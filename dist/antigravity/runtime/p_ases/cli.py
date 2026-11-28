@@ -26,7 +26,9 @@ from .owner_authorization import (
     OwnerAuthorizationError, authorize_chat_confirmed_plan, authorize_operator_reported_plan,
     authorize_plan, create_authorization_plan,
     issue63_deferred_merge_details, ordinary_merge_details, read_authorization_plan,
-    resume_authorization, write_authorization_plan, _read_history as _verified_owner_history,
+    resume_authorization, write_authorization_plan,
+    _validate_ordinary_adc_authorization_subject,
+    _read_history as _verified_owner_history,
 )
 from .owner_authorization import capture_direct_chat_confirmation
 from .consumer_activation import (

@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / "runtime"))
 from p_ases.adc import publish_adc
 from p_ases.cli import (
     CLI_ADVANCE_TARGETS, CLIError, OwnerAuthorizationError, _audit_independent, _delivery_final,
+    _validate_owner_authorization_source,
     _owner_merge_gate, _parser, _require_current_user_review_authority, _work_command, main,
 )
 from p_ases.delivery import ReadinessResult
@@ -696,6 +697,26 @@ class PasesCLITests(unittest.TestCase):
         authorize.assert_called_once()
         self.assertEqual(authorize.call_args.kwargs["subject_bytes"], b"exact ADC bytes")
         publish.assert_called_once()
+
+    def test_owner_authorize_supersede_source_revalidates_ordinary_adc(self):
+        raw = b"exact ADC bytes"
+        plan = {
+            "operation": "ADC_SUPERSEDE", "issue_number": 81, "target_issue_number": 81,
+            "subject_sha256": hashlib.sha256(raw).hexdigest(),
+            "details": {"predecessor_comment_id": 7240361510},
+        }
+        github = SimpleNamespace(repo="puchinya/ai-agent-workflow")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            subject = Path(temp_dir) / "adc.md"
+            subject.write_bytes(raw)
+            args = SimpleNamespace(subject_file=subject)
+            parsed = SimpleNamespace(issue_number=81)
+            with patch("p_ases.cli.parse_adc", return_value=parsed), \
+                    patch("p_ases.cli._validate_ordinary_adc_authorization_subject") as validate:
+                _validate_owner_authorization_source(
+                    args, plan, "puchinya/ai-agent-workflow", github,
+                )
+        validate.assert_called_once_with(github, plan, raw)
 
     def test_activation_setup_pending_stage_is_not_a_success_exit_code(self):
         fake_github = SimpleNamespace(repo="puchinya/ai-agent-workflow")
