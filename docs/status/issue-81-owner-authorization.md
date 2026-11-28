@@ -35,7 +35,7 @@
 - PR #82 is open and bound to Issue #81. Initial CI failures at `223beff` (a distribution link and an Issue #79 fixture missing `kind:single`) were fixed; official distribution generation now passes.
 - Independent review at `9052d5f` confirmed the earlier live Phase, attention-label, and approved-ADC-pointer rechecks added in `a3509e6`.
 - That review also found that V4 User Review evidence did not pass the solo-owner Final Delivery allowlist and that the evaluator did not bind the V4 prior-feedback digest. Commit `73cfc10` adds both checks and regression tests for the evaluator, Final Delivery, and CLI paths.
-- The prior independent review findings are fixed in the current runtime source. Check PR #82 for the fresh review attached to its live HEAD. No PR merge, release, tag push, parent activation, or Issue #26 closure has been authorized or performed.
+- The prior independent review findings are fixed in the current runtime source. The final PR handoff will report a fresh independent review of its exact HEAD. No PR merge, release, tag push, parent activation, or Issue #26 closure has been authorized or performed.
 
 <a id="3-verification-evidence"></a>
 ## 3 Verification evidence
