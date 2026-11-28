@@ -1,8 +1,8 @@
 # Issue 81 status
 
-- Updated: 2026-11-28 16:15 UTC
+- Updated: 2026-11-28 16:27 UTC
 - Current phase: `execution` (P-ASES `issue advance` returned `ADVANCED`; Issue labels read back as `phase:execution`, `kind:single`)
-- Current branch and HEAD: `pases/issue-81-owner-authorization-cli` / implementation HEAD `525911fb25ee3b45606f6a92b78a76d37a523a62` (this status entry is a docs-only follow-up)
+- Current branch and HEAD: `pases/issue-81-owner-authorization-cli` / CI-fix HEAD `a854f039e46c8d0dd3f802ea4785d00a76c276d2` (PR #82 also contains this status-only follow-up)
 
 <!-- contents:start -->
 **Contents**
@@ -29,27 +29,29 @@
 <a id="in-progress"></a>
 ## 2 In progress
 
-- Prepare the exact Issue #81 pull request and hand it off for current-HEAD CI, review, and host smoke.
+- PR [#82](https://github.com/puchinya/ai-agent-workflow/pull/82) is open and bound to Issue #81. Its initial current-HEAD matrix run (#46164436395, HEAD `223beff`) ran 696 tests per job and failed with one distribution-link failure plus ten errors caused by an Issue #79 fake missing `kind:single`.
+- Corrected the Issue #79 fake to represent an ordinary single Issue and changed the test-spec links in the package-distributed spec to canonical GitHub URLs. Rebuilt all three packages with `tools/build_dist.py`; the fixes are in CI-fix HEAD `a854f039e46c8d0dd3f802ea4785d00a76c276d2`. New exact-HEAD GitHub checks are pending.
 - No PR merge, release, tag push, parent activation, or Issue #26 closure has been authorized or performed.
 
 <a id="verification-evidence"></a>
 ## 3 Verification evidence
 
 - Focused suites passed: `tests/test_owner_authorization.py` (34), `tests/test_owner_consent.py` (9), `tests/test_user_review_relay.py` (16), `tests/test_user_review.py` (23), `tests/test_p_ases_cli.py` (37), and `tests/test_user_review_cli.py` (21).
-- `python -m p_ases docs format --check`: CLEAN.
-- `python -m p_ases docs validate`: VALID, no errors.
+- `python -m p_ases docs format --check`: CLEAN after the package-link fix.
+- `python -m p_ases docs validate`: VALID, no errors after the package-link fix.
 - `python tools/build_dist.py --check`: generated package tree matches (281 files).
-- `git diff --check`: clean before the status-only follow-up.
+- `python tools/validate_dist.py`: all three host packages validate independently.
+- `git diff --cached --check`: clean for the CI-fix commit.
 
 <a id="untested"></a>
 ## 4 Untested
 
 - Real Codex-host and Claude Code-host smoke tests: NOT RUN.
 - Independent native review of the complete implementation at the current PR HEAD: NOT RUN.
-- Full test suite: NOT RUN; the approved ADC's focused test mapping was run instead.
-- Exact-HEAD GitHub Actions and Required Checks: pending PR handoff.
+- Local full test suite: NOT RUN. The initial PR CI run did execute the full 696-test suite on each matrix job but failed as described above.
+- Exact-HEAD GitHub Actions and Required Checks on `a854f039e46c8d0dd3f802ea4785d00a76c276d2`: pending.
 
 <a id="next-checkpoint"></a>
 ## 5 Next checkpoint
 
-Create or reuse the exact Issue #81 PR, then run the configured current-HEAD checks, independent review, and both host smoke tests. Re-evaluate all evidence at the exact final PR HEAD. Merge requires a separate explicit authorization for that PR at its current HEAD.
+Wait for current-HEAD CI on PR #82, then complete independent review and both host smoke tests. Re-evaluate all evidence at the exact final PR HEAD. Merge requires a separate explicit authorization for that PR at its current HEAD.
