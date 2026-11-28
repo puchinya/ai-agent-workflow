@@ -563,7 +563,7 @@ class PasesCLITests(unittest.TestCase):
         self.assertEqual(emit.call_args.args[0]["status"], "PENDING_APPROVAL")
         apply_plan.assert_not_called()
 
-    def test_owner_authorize_commit_cli_fails_closed_without_reading_stdin_or_writing(self):
+    def test_owner_authorize_commit_requires_a_plan_without_reading_stdin_or_writing(self):
         fake_github = SimpleNamespace(repo="puchinya/ai-agent-workflow", writes=0)
         stdin = Mock()
         output = io.StringIO()
@@ -578,9 +578,46 @@ class PasesCLITests(unittest.TestCase):
                 "--repo", "puchinya/ai-agent-workflow", "--root", temp_dir,
             ])
         self.assertEqual(status, 2)
-        self.assertIn("CHAT_CONFIRMATION_REQUIRED", output.getvalue())
+        self.assertIn("authorization plan", output.getvalue())
         stdin.read.assert_not_called()
         self.assertEqual(fake_github.writes, 0)
+
+    def test_owner_authorize_commit_dispatches_ordinary_adc_via_v4_path(self):
+        plan = {
+            "operation": "ADC_APPROVE", "issue_number": 82, "target_issue_number": 82,
+            "subject_sha256": "a" * 64, "plan_sha256": "b" * 64,
+            "approval_scope_sha256": "c" * 64,
+        }
+        decision = {
+            "status": "AUTHORIZED", "operation": "ADC_APPROVE",
+            "evidence_type": "PASES_OWNER_DECISION_V4",
+            "evidence_channel": "operator_reported_cli_v1", "owner_decision_comment_id": 101,
+        }
+        published = {"status": "PUBLISHED", "operation": "ADC_APPROVE", "adc_comment_id": 102}
+        fake_github = SimpleNamespace(repo="puchinya/ai-agent-workflow")
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            subject = Path(temp_dir) / "adc.md"
+            subject.write_bytes(b"exact ADC bytes")
+            plan_path = Path(temp_dir) / "plan.json"
+            with patch("p_ases.cli._runtime_root", return_value=Path(temp_dir)), \
+                    patch("p_ases.cli.discover_repository", return_value="puchinya/ai-agent-workflow"), \
+                    patch("p_ases.cli.GitHub", return_value=fake_github), \
+                    patch("p_ases.cli.read_authorization_plan", return_value=plan), \
+                    patch("p_ases.cli._validate_owner_authorization_source", return_value=None), \
+                    patch("p_ases.cli.authorize_operator_reported_plan", return_value=decision) as authorize, \
+                    patch("p_ases.cli._publish_owner_approved_ordinary_adc", return_value=published) as publish, \
+                    contextlib.redirect_stdout(output):
+                status = main([
+                    "delivery", "owner-authorize-commit", "--plan", str(plan_path),
+                    "--subject-file", str(subject), "--repo", "puchinya/ai-agent-workflow",
+                    "--root", temp_dir,
+                ])
+        self.assertEqual(status, 0)
+        self.assertEqual(json.loads(output.getvalue()), published)
+        authorize.assert_called_once()
+        self.assertEqual(authorize.call_args.kwargs["subject_bytes"], b"exact ADC bytes")
+        publish.assert_called_once()
 
     def test_activation_setup_pending_stage_is_not_a_success_exit_code(self):
         fake_github = SimpleNamespace(repo="puchinya/ai-agent-workflow")

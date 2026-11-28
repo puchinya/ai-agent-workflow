@@ -1,9 +1,9 @@
 """Verify append-only owner decisions from all supported authorization routes.
 
 V1 remains delegated relay evidence and V2 remains owner-local TTY evidence.
-V3 records an operator-reported direct chat confirmation followed by a
-GitHub-authenticated action. V3 is not a chat-host signature or an independent
-approval relay.
+V3 records the existing Issue #63 chat-confirmed route. V4 records the
+operator-reported standard-host route for ordinary Issues. Neither version is
+a chat-host signature or an independent approval relay.
 """
 from __future__ import annotations
 
@@ -19,8 +19,10 @@ from .github import GitHubError
 SCHEMA = "PASES_OWNER_DECISION_V1"
 SCHEMA_V2 = "PASES_OWNER_DECISION_V2"
 SCHEMA_V3 = "PASES_OWNER_DECISION_V3"
-SCHEMAS = frozenset({SCHEMA, SCHEMA_V2, SCHEMA_V3})
+SCHEMA_V4 = "PASES_OWNER_DECISION_V4"
+SCHEMAS = frozenset({SCHEMA, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4})
 OPERATIONS = frozenset({"ADC_SUPERSEDE", "RULESET_PLAN_APPLY", "PR_MERGE", "EXECUTION_ADOPTION"})
+OPERATIONS_V4 = OPERATIONS | {"ADC_APPROVE"}
 FIELDS = frozenset({
     "schema", "repository", "issue_number", "operation", "subject_sha256",
     "pr_number", "pr_head_sha40", "owner_id", "evidence_channel",
@@ -30,12 +32,14 @@ FIELDS_V2 = FIELDS | {"plan_sha256", "operation_plan_sha256"}
 FIELDS_V3 = FIELDS | {
     "plan_sha256", "operation_plan_sha256", "approval_scope_sha256",
 }
+FIELDS_V4 = FIELDS_V3
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 SHA40 = re.compile(r"[0-9a-f]{40}\Z")
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 START = "<!-- PASES_OWNER_DECISION_V1\n"
 START_V2 = "<!-- PASES_OWNER_DECISION_V2\n"
 START_V3 = "<!-- PASES_OWNER_DECISION_V3\n"
+START_V4 = "<!-- PASES_OWNER_DECISION_V4\n"
 END = "\n-->"
 OWNER_ID = 3744776
 REPOSITORY_ID = 1401910271
@@ -95,9 +99,9 @@ class OwnerDecision:
             "evidence_channel": self.evidence_channel,
             **({"plan_sha256": self.plan_sha256,
                 "operation_plan_sha256": self.operation_plan_sha256}
-               if self.schema in {SCHEMA_V2, SCHEMA_V3} else {}),
+               if self.schema in {SCHEMA_V2, SCHEMA_V3, SCHEMA_V4} else {}),
             **({"approval_scope_sha256": self.approval_scope_sha256}
-               if self.schema == SCHEMA_V3 else {}),
+               if self.schema in {SCHEMA_V3, SCHEMA_V4} else {}),
         }
 
 
@@ -110,6 +114,8 @@ def parse_owner_decision(body: str) -> OwnerDecision:
         schema, start, expected_fields, channel = SCHEMA_V2, START_V2, FIELDS_V2, "owner_local_tty_v1"
     elif body.startswith(START_V3):
         schema, start, expected_fields, channel = SCHEMA_V3, START_V3, FIELDS_V3, "chat_confirmed_gh_v1"
+    elif body.startswith(START_V4):
+        schema, start, expected_fields, channel = SCHEMA_V4, START_V4, FIELDS_V4, "operator_reported_cli_v1"
     else:
         raise OwnerDecisionError("owner decision marker is missing")
     raw = body[len(start):-len(END)]
@@ -120,7 +126,8 @@ def parse_owner_decision(body: str) -> OwnerDecision:
     if not isinstance(data, dict) or set(data) != expected_fields:
         raise OwnerDecisionError("unexpected owner decision fields")
     if (json.dumps(data, sort_keys=True, ensure_ascii=True, separators=(",", ":")) != raw
-            or data["schema"] != schema or data["operation"] not in OPERATIONS
+            or data["schema"] != schema
+            or data["operation"] not in (OPERATIONS_V4 if schema == SCHEMA_V4 else OPERATIONS)
             or data["evidence_channel"] != channel):
         raise OwnerDecisionError("noncanonical or unsupported owner decision")
     if (not isinstance(data["repository"], str) or REPOSITORY.fullmatch(data["repository"]) is None
@@ -128,21 +135,28 @@ def parse_owner_decision(body: str) -> OwnerDecision:
             or not isinstance(data["subject_sha256"], str)
             or SHA256.fullmatch(data["subject_sha256"]) is None):
         raise OwnerDecisionError("owner decision subject is invalid")
-    if schema in {SCHEMA_V2, SCHEMA_V3} and (not isinstance(data["plan_sha256"], str)
+    if schema in {SCHEMA_V2, SCHEMA_V3, SCHEMA_V4} and (not isinstance(data["plan_sha256"], str)
                                             or SHA256.fullmatch(data["plan_sha256"]) is None):
         raise OwnerDecisionError("owner-local decision plan digest is invalid")
     operation_plan_sha256 = data.get("operation_plan_sha256")
-    if schema in {SCHEMA_V2, SCHEMA_V3} and operation_plan_sha256 is not None and (
+    if schema in {SCHEMA_V2, SCHEMA_V3, SCHEMA_V4} and operation_plan_sha256 is not None and (
             not isinstance(operation_plan_sha256, str)
             or SHA256.fullmatch(operation_plan_sha256) is None):
         raise OwnerDecisionError("operation plan digest is invalid")
-    if (schema in {SCHEMA_V2, SCHEMA_V3} and data["operation"] in {"RULESET_PLAN_APPLY", "EXECUTION_ADOPTION"}
+    if (schema in {SCHEMA_V2, SCHEMA_V3, SCHEMA_V4} and data["operation"] in {"RULESET_PLAN_APPLY", "EXECUTION_ADOPTION"}
             and operation_plan_sha256 != data["subject_sha256"]):
         raise OwnerDecisionError("operation plan digest differs from its decision subject")
     approval_scope_sha256 = data.get("approval_scope_sha256")
-    if schema == SCHEMA_V3 and (not isinstance(approval_scope_sha256, str)
+    if schema in {SCHEMA_V3, SCHEMA_V4} and (not isinstance(approval_scope_sha256, str)
                                 or SHA256.fullmatch(approval_scope_sha256) is None):
-        raise OwnerDecisionError("chat-confirmed approval scope digest is invalid")
+        raise OwnerDecisionError("owner approval scope digest is invalid")
+    if schema == SCHEMA_V4:
+        if data["issue_number"] in {57, 63}:
+            raise OwnerDecisionError("ordinary Issue V4 cannot reinterpret #57 or #63 history")
+        if data["operation"] in {"ADC_APPROVE", "ADC_SUPERSEDE"} and operation_plan_sha256 != data["subject_sha256"]:
+            raise OwnerDecisionError("ADC operation-plan digest differs from its exact ADC subject")
+        if data["operation"] in {"RULESET_PLAN_APPLY", "EXECUTION_ADOPTION"}:
+            raise OwnerDecisionError("ordinary Issue V4 cannot authorize Activation or adoption operations")
     if data["operation"] == "EXECUTION_ADOPTION" and schema != SCHEMA_V3:
         raise OwnerDecisionError("execution adoption requires the exact chat-confirmed V3 decision")
     predecessor = data["predecessor_comment_id"]
@@ -153,7 +167,7 @@ def parse_owner_decision(body: str) -> OwnerDecision:
         raise OwnerDecisionError("PR subject must contain both number and HEAD")
     if pr is not None and (not _positive(pr) or not isinstance(head, str) or SHA40.fullmatch(head) is None):
         raise OwnerDecisionError("owner decision PR subject is invalid")
-    if data["operation"] == "ADC_SUPERSEDE" and pr is not None:
+    if data["operation"] in {"ADC_APPROVE", "ADC_SUPERSEDE"} and pr is not None:
         raise OwnerDecisionError("ADC operations must not bind a PR")
     if data["operation"] == "RULESET_PLAN_APPLY" and pr is not None:
         raise OwnerDecisionError("Ruleset plan decisions must not bind a PR")
@@ -223,7 +237,7 @@ def read_verified_owner_decision(
     """
     repository = getattr(github, "repo", None)
     if (not isinstance(repository, str) or REPOSITORY.fullmatch(repository) is None
-            or not _positive(issue_number) or not _positive(owner_id) or operation not in OPERATIONS
+            or not _positive(issue_number) or not _positive(owner_id) or operation not in OPERATIONS_V4
             or not isinstance(subject_sha256, str) or SHA256.fullmatch(subject_sha256) is None):
         raise OwnerDecisionError("invalid requested owner decision scope")
     if ((expected_pr_number is None) != (expected_pr_head_sha40 is None)
@@ -290,6 +304,15 @@ def read_verified_owner_decision(
         decision = verify_owner_decision_history(
             listed, repository, issue_number, owner_id, operation, subject_sha256,
         )
+        if decision.schema == SCHEMA_V4 and repository.casefold() == "puchinya/ai-agent-workflow":
+            from .phase_evidence import BOOTSTRAP_ISSUES
+            labels = issue.get("labels") if isinstance(issue, dict) else None
+            kinds = ([row.get("name") for row in labels if isinstance(row, dict)
+                      and isinstance(row.get("name"), str) and row["name"].startswith("kind:")]
+                     if isinstance(labels, list) else [])
+            if (issue_number in BOOTSTRAP_ISSUES or len(kinds) != 1
+                    or kinds[0] not in {"kind:single", "kind:child"}):
+                raise OwnerDecisionError("V4 owner decision is not on an ordinary single or child Issue")
         if (decision.pr_number != expected_pr_number
                 or decision.pr_head_sha40 != expected_pr_head_sha40):
             raise OwnerDecisionError("owner decision PR identity differs from the requested operation")
@@ -326,7 +349,7 @@ def verify_owner_decision_history(
     No caller-provided identity or comment body is itself human consent.
     """
     if (not isinstance(repository, str) or not _positive(issue_number)
-            or not _positive(owner_id) or operation not in OPERATIONS
+            or not _positive(owner_id) or operation not in OPERATIONS_V4
             or not isinstance(subject_sha256, str) or SHA256.fullmatch(subject_sha256) is None):
         raise OwnerDecisionError("invalid requested owner decision scope")
     scoped = verify_owner_decision_history_tail(comments, repository, issue_number, owner_id)

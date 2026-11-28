@@ -38,6 +38,8 @@
   - [12.5 DES-F79-005 Session boundary](#125-des-f79-005-session-boundary)
   - [12.6 DES-F79-006 Exact merge approval](#126-des-f79-006-exact-merge-approval)
   - [12.7 DES-F79-007 Stable document and package boundary](#127-des-f79-007-stable-document-and-package-boundary)
+- [13 Issue #81 — standard-host Owner authorization](#13-issue-81-standard-host-owner-authorization)
+  - [13.1 DES-OAC-001 Host-mediated explicit authorization](#131-des-oac-001-host-mediated-explicit-authorization)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -66,6 +68,7 @@
 - [DES-F79-005](#des-f79-005) — 12.5 DES-F79-005 Session boundary
 - [DES-F79-006](#des-f79-006) — 12.6 DES-F79-006 Exact merge approval
 - [DES-F79-007](#des-f79-007) — 12.7 DES-F79-007 Stable document and package boundary
+- [DES-OAC-001](#des-oac-001) — 13.1 DES-OAC-001 Host-mediated explicit authorization
 <!-- heading-map:end -->
 
 
@@ -355,3 +358,19 @@ The local immutable User Review session and canonical authenticated owner decisi
 <a id="des-f79-007-stable-document-and-package-boundary"></a>
 ### 12.7 DES-F79-007 Stable document and package boundary
 `runtime/p_ases` owns authority; Skills orchestrate; three `dist/` packages are generated and checked. No new process engine, historical metadata rewrite or Activation dependency is introduced.
+
+<a id="issue-81-standard-host-owner-authorization-design"></a>
+## 13 Issue #81 — standard-host Owner authorization
+
+Owning Issue: [Issue #81](https://github.com/puchinya/ai-agent-workflow/issues/81)
+Normative behavior: [Workflow specification, REQ-OAC-001–006](../specs/workflow-spec.md#issue-81-standard-host-owner-authorization)
+Runtime ownership: [Runtime design](runtime-design.md#issue-81-standard-host-owner-authorization-runtime)
+Requirement traceability: REQ-OAC-001 and REQ-OAC-002 map to DES-OAC-001.
+
+<a id="des-oac-001"></a>
+<a id="des-oac-001-host-mediated-explicit-authorization"></a>
+### 13.1 DES-OAC-001 Host-mediated explicit authorization
+
+The standard-host Skill owns the interaction boundary. It renders the complete read-only plan identity and effects, then waits for a direct and explicit owner response to that exact subject in the same conversation. Only the agent that observed that response invokes the one-shot commit command. The CLI receives the canonical plan and operation subject files; it does not receive a chat transcript or a claimed role, source, or conversation identifier. Its decision carrier therefore records `operator_reported_cli_v1`, not host attestation. The Skill and both host adapters must state this limit and must not treat assistant output, a vague continuation, a file, or an external comment as approval.
+
+The same interaction is available through the canonical Skills for Codex and Claude Code. Host packaging remains adapter-specific, but the scope shown to the owner and the CLI operation are the same. No additional server, resident host process, custom integration, owner TTY, manual GitHub comment, or user-entered SHA is introduced. Real-host behavior is measured independently per host and is not inferred from a mocked CLI test.

@@ -1,10 +1,10 @@
-"""Verify User Review decision carriers from V1, V2, and chat-confirmed V3.
+"""Verify User Review decision carriers from V1 through standard-host V4.
 
 V1 remains delegated relay evidence. V2 is owner-local TTY evidence and does
-not claim a ChatGPT signature. V3 records operator-reported direct chat
-confirmation plus a GitHub-authenticated action; it is not a signed chat-host
-attestation. The evaluator checks the complete current feedback snapshot and
-exact review subject for every version.
+not claim a ChatGPT signature. V3 records the existing Issue #63 chat-confirmed
+route; V4 records the operator-reported standard-host route for ordinary
+Issues. Neither is a signed chat-host attestation. The evaluator checks the
+complete current feedback snapshot and exact review subject for every version.
 """
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from typing import Any, Mapping
 USER_REVIEW_DECISION_SCHEMA = "PASES_USER_REVIEW_DECISION_V1"
 USER_REVIEW_DECISION_SCHEMA_V2 = "PASES_USER_REVIEW_DECISION_V2"
 USER_REVIEW_DECISION_SCHEMA_V3 = "PASES_USER_REVIEW_DECISION_V3"
+USER_REVIEW_DECISION_SCHEMA_V4 = "PASES_USER_REVIEW_DECISION_V4"
 FIELDS_V1 = frozenset({
     "schema", "repository", "issue_number", "pr_number", "decision",
     "owner_id", "review_session_id", "readiness_sha256", "adc_sha256",
@@ -25,6 +26,7 @@ FIELDS_V1 = frozenset({
 })
 FIELDS_V2 = FIELDS_V1 | {"feedback_sha256", "plan_sha256"}
 FIELDS_V3 = FIELDS_V2 | {"approval_scope_sha256"}
+FIELDS_V4 = FIELDS_V3
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 SHA40 = re.compile(r"[0-9a-f]{40}\Z")
 USER_REVIEW_SCHEMA_PREFIX = "PASES_USER_REVIEW_DECISION_"
@@ -79,12 +81,16 @@ def parse_user_review_decision(body: Any) -> dict[str, Any]:
         fields, channel = FIELDS_V1, "delegated_github_relay"
     elif schema == USER_REVIEW_DECISION_SCHEMA_V2:
         fields, channel = FIELDS_V2, "owner_local_tty_v1"
-    else:
+    elif schema == USER_REVIEW_DECISION_SCHEMA_V3:
         fields, channel = FIELDS_V3, "chat_confirmed_gh_v1"
+    elif schema == USER_REVIEW_DECISION_SCHEMA_V4:
+        fields, channel = FIELDS_V4, "operator_reported_cli_v1"
+    else:
+        raise UserReviewRelayError("unknown dedicated User Review schema")
     if not isinstance(payload, dict) or set(payload) != fields or _canonical(payload) != body:
         raise UserReviewRelayError("dedicated review fields or canonical bytes differ")
     if (payload["schema"] not in {USER_REVIEW_DECISION_SCHEMA, USER_REVIEW_DECISION_SCHEMA_V2,
-                                   USER_REVIEW_DECISION_SCHEMA_V3}
+                                   USER_REVIEW_DECISION_SCHEMA_V3, USER_REVIEW_DECISION_SCHEMA_V4}
             or payload["decision"] != "APPROVED"
             or payload["evidence_channel"] != channel
             or not isinstance(payload["repository"], str)
@@ -97,14 +103,17 @@ def parse_user_review_decision(body: Any) -> dict[str, Any]:
             or (payload["predecessor_comment_id"] is not None
                 and not _positive(payload["predecessor_comment_id"]))):
         raise UserReviewRelayError("invalid review-decision subject, owner, or schema")
-    if schema in {USER_REVIEW_DECISION_SCHEMA_V2, USER_REVIEW_DECISION_SCHEMA_V3} and not all(
+    if schema == USER_REVIEW_DECISION_SCHEMA_V4 and payload["issue_number"] in {57, 63}:
+        raise UserReviewRelayError("standard-host V4 User Review is restricted to ordinary Issues")
+    if schema in {USER_REVIEW_DECISION_SCHEMA_V2, USER_REVIEW_DECISION_SCHEMA_V3,
+                  USER_REVIEW_DECISION_SCHEMA_V4} and not all(
             isinstance(payload[key], str) and SHA256.fullmatch(payload[key])
             for key in ("feedback_sha256", "plan_sha256")):
         raise UserReviewRelayError("owner-local User Review plan/feedback digest is invalid")
-    if schema == USER_REVIEW_DECISION_SCHEMA_V3 and (
+    if schema in {USER_REVIEW_DECISION_SCHEMA_V3, USER_REVIEW_DECISION_SCHEMA_V4} and (
             not isinstance(payload["approval_scope_sha256"], str)
             or not SHA256.fullmatch(payload["approval_scope_sha256"])):
-        raise UserReviewRelayError("chat-confirmed User Review scope digest is invalid")
+        raise UserReviewRelayError("owner User Review scope digest is invalid")
     return payload
 
 
@@ -164,10 +173,11 @@ class UserReviewRelayApproval:
             "review_session_sha256": self.review_session_sha256,
             "predecessor_comment_id": self.predecessor_comment_id,
         }
-        if self.evidence_type in {USER_REVIEW_DECISION_SCHEMA_V2, USER_REVIEW_DECISION_SCHEMA_V3}:
+        if self.evidence_type in {USER_REVIEW_DECISION_SCHEMA_V2, USER_REVIEW_DECISION_SCHEMA_V3,
+                                  USER_REVIEW_DECISION_SCHEMA_V4}:
             evidence["feedback_sha256"] = self.feedback_sha256
             evidence["plan_sha256"] = self.plan_sha256
-        if self.evidence_type == USER_REVIEW_DECISION_SCHEMA_V3:
+        if self.evidence_type in {USER_REVIEW_DECISION_SCHEMA_V3, USER_REVIEW_DECISION_SCHEMA_V4}:
             evidence["approval_scope_sha256"] = self.approval_scope_sha256
         return evidence
 
@@ -232,7 +242,7 @@ def verify_user_review_decision_history(
             continue
         if marker not in {
                 USER_REVIEW_DECISION_SCHEMA, USER_REVIEW_DECISION_SCHEMA_V2,
-                USER_REVIEW_DECISION_SCHEMA_V3}:
+                USER_REVIEW_DECISION_SCHEMA_V3, USER_REVIEW_DECISION_SCHEMA_V4}:
             raise UserReviewRelayError("unknown or malformed dedicated User Review marker")
         decision = parse_user_review_decision(body)
         if (decision["repository"] != repository or decision["issue_number"] != issue_number
@@ -266,11 +276,12 @@ def verify_user_review_decision_history(
                     or decision["adc_sha256"] != adc_sha256
                     or decision["pr_head_sha40"] != pr_head_sha40):
                 raise UserReviewRelayError("carrier predates session or has stale approval subject")
-            if decision["schema"] in {USER_REVIEW_DECISION_SCHEMA_V2, USER_REVIEW_DECISION_SCHEMA_V3}:
+            if decision["schema"] in {USER_REVIEW_DECISION_SCHEMA_V2, USER_REVIEW_DECISION_SCHEMA_V3,
+                                       USER_REVIEW_DECISION_SCHEMA_V4}:
                 if ((feedback_sha256 is not None and decision["feedback_sha256"] != feedback_sha256)
                         or (plan_sha256 is not None and decision["plan_sha256"] != plan_sha256)):
                     raise UserReviewRelayError("owner-local User Review feedback or plan digest is stale")
-            if (decision["schema"] == USER_REVIEW_DECISION_SCHEMA_V3
+            if (decision["schema"] in {USER_REVIEW_DECISION_SCHEMA_V3, USER_REVIEW_DECISION_SCHEMA_V4}
                     and approval_scope_sha256 is not None
                     and decision["approval_scope_sha256"] != approval_scope_sha256):
                 raise UserReviewRelayError("chat-confirmed User Review scope is stale")
@@ -300,7 +311,7 @@ def _history_rows(history: UserReviewDecisionHistory, repository: str, issue_num
             continue
         if marker not in {
                 USER_REVIEW_DECISION_SCHEMA, USER_REVIEW_DECISION_SCHEMA_V2,
-                USER_REVIEW_DECISION_SCHEMA_V3}:
+                USER_REVIEW_DECISION_SCHEMA_V3, USER_REVIEW_DECISION_SCHEMA_V4}:
             raise UserReviewRelayError("unknown or malformed dedicated User Review marker")
         decision = parse_user_review_decision(body)
         if (decision["repository"] != repository or decision["issue_number"] != issue_number
@@ -370,13 +381,39 @@ def user_review_decision_v3_body(
     return body
 
 
+def user_review_decision_v4_body(
+    *, repository: str, issue_number: int, pr_number: int, owner_id: int,
+    review_session_id: str, readiness_sha256: str, adc_sha256: str,
+    pr_head_sha40: str, feedback_sha256: str, plan_sha256: str,
+    approval_scope_sha256: str, predecessor_comment_id: int | None,
+) -> str:
+    payload = {
+        "schema": USER_REVIEW_DECISION_SCHEMA_V4, "repository": repository,
+        "issue_number": issue_number, "pr_number": pr_number, "decision": "APPROVED",
+        "owner_id": owner_id, "review_session_id": review_session_id,
+        "readiness_sha256": readiness_sha256, "adc_sha256": adc_sha256,
+        "pr_head_sha40": pr_head_sha40, "feedback_sha256": feedback_sha256,
+        "plan_sha256": plan_sha256, "approval_scope_sha256": approval_scope_sha256,
+        "evidence_channel": "operator_reported_cli_v1",
+        "predecessor_comment_id": predecessor_comment_id,
+    }
+    body = _canonical(payload)
+    parse_user_review_decision(body)
+    return body
+
+
 def publish_owner_local_user_review_decision(
     github: Any, *, repository: str, issue_number: int, pr_number: int,
     repository_owner_user_id: int, session: Any, readiness_sha256: str,
     adc_sha256: str, pr_head_sha40: str, feedback_sha256: str,
     plan_sha256: str, approval_scope_sha256: str | None = None,
+    operator_reported: bool = False,
 ) -> UserReviewRelayApproval:
-    """Append a legacy V2 or exact V3 carrier after its typed approval gate."""
+    """Append a V2, V3, or operator-reported V4 carrier after its approval gate."""
+    if type(operator_reported) is not bool:
+        raise UserReviewRelayError("operator-reported route selector must be boolean")
+    if operator_reported and (issue_number in {57, 63} or approval_scope_sha256 is None):
+        raise UserReviewRelayError("operator-reported V4 is restricted to ordinary Issues and needs an exact scope")
     session.validate()
 
     def read_history() -> UserReviewDecisionHistory:
@@ -413,7 +450,17 @@ def publish_owner_local_user_review_decision(
     if any(decision["review_session_id"] == session.sha256 for _id, decision, _row in rows):
         raise UserReviewRelayError("this immutable User Review session already has a decision")
     predecessor = rows[-1][0] if rows else None
-    if approval_scope_sha256 is None:
+    if operator_reported:
+        body = user_review_decision_v4_body(
+            repository=repository, issue_number=issue_number, pr_number=pr_number,
+            owner_id=repository_owner_user_id, review_session_id=session.sha256,
+            readiness_sha256=readiness_sha256, adc_sha256=adc_sha256,
+            pr_head_sha40=pr_head_sha40, feedback_sha256=feedback_sha256,
+            plan_sha256=plan_sha256, approval_scope_sha256=approval_scope_sha256,
+            predecessor_comment_id=predecessor,
+        )
+        expected_schema = USER_REVIEW_DECISION_SCHEMA_V4
+    elif approval_scope_sha256 is None:
         body = user_review_decision_v2_body(
             repository=repository, issue_number=issue_number, pr_number=pr_number,
             owner_id=repository_owner_user_id, review_session_id=session.sha256,
@@ -469,4 +516,21 @@ def publish_chat_confirmed_user_review_decision(
         readiness_sha256=readiness_sha256, adc_sha256=adc_sha256,
         pr_head_sha40=pr_head_sha40, feedback_sha256=feedback_sha256,
         plan_sha256=plan_sha256, approval_scope_sha256=approval_scope_sha256,
+    )
+
+
+def publish_operator_reported_user_review_decision(
+    github: Any, *, repository: str, issue_number: int, pr_number: int,
+    repository_owner_user_id: int, session: Any, readiness_sha256: str,
+    adc_sha256: str, pr_head_sha40: str, feedback_sha256: str,
+    plan_sha256: str, approval_scope_sha256: str,
+) -> UserReviewRelayApproval:
+    """Publish ordinary-Issue V4 evidence after the host reports direct approval."""
+    return publish_owner_local_user_review_decision(
+        github, repository=repository, issue_number=issue_number, pr_number=pr_number,
+        repository_owner_user_id=repository_owner_user_id, session=session,
+        readiness_sha256=readiness_sha256, adc_sha256=adc_sha256,
+        pr_head_sha40=pr_head_sha40, feedback_sha256=feedback_sha256,
+        plan_sha256=plan_sha256, approval_scope_sha256=approval_scope_sha256,
+        operator_reported=True,
     )

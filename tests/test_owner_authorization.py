@@ -15,13 +15,15 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
 
 from p_ases.owner_authorization import (
-    OwnerAuthorizationError, authorize_chat_confirmed_plan, authorize_plan,
+    OwnerAuthorizationError, authorize_chat_confirmed_plan, authorize_operator_reported_plan, authorize_plan,
     capture_direct_chat_confirmation, create_authorization_plan, resume_authorization,
     issue63_deferred_merge_details, read_authorization_plan, write_authorization_plan,
 )
 from p_ases.github import GitHubError
+from p_ases.adc import ADCError
 from p_ases.cli import (_create_merge_attempt, _merge_readback, _perform_authorized_merge,
-                        _owner_authorization_plan_command, _publish_owner_approved_adc)
+                        _owner_authorization_plan_command, _publish_owner_approved_adc,
+                        _publish_owner_approved_ordinary_adc)
 from p_ases.consumer_activation import verify_setup_pr_ready_to_merge
 
 
@@ -84,7 +86,8 @@ class FakeGitHub:
 
     def issue(self, number: int):
         return {"number": number, "state": "open", "pull_request": None,
-                "repository_url": f"https://api.github.com/repos/{REPOSITORY}"}
+                "repository_url": f"https://api.github.com/repos/{REPOSITORY}",
+                "labels": ([{"name": "kind:single"}] if number not in {57, 63} else [])}
 
     def authenticated_user(self):
         return {"id": self.actor_id, "login": "puchinya", "type": "User"}
@@ -93,16 +96,17 @@ class FakeGitHub:
         return self.prs[number]
 
     def issue_comments(self, number: int):
-        return list(self.comments[number])
+        return list(self.comments.get(number, []))
 
     def issue_comment(self, number: int, comment_id: int):
-        for row in self.comments[number]:
+        for row in self.comments.get(number, []):
             if row["id"] == comment_id:
                 return row
         return None
 
     def create_issue_comment(self, number: int, body: str):
-        comment_id = 100 + len(self.comments[number])
+        comments = self.comments.setdefault(number, [])
+        comment_id = 100 + len(comments)
         row = {
             "id": comment_id, "body": body,
             "created_at": "2026-10-17T15:00:00Z", "updated_at": "2026-10-17T15:00:00Z",
@@ -111,7 +115,7 @@ class FakeGitHub:
             "issue_url": f"https://api.github.com/repos/{REPOSITORY}/issues/{number}",
             "html_url": f"https://github.com/{REPOSITORY}/issues/{number}#issuecomment-{comment_id}",
         }
-        self.comments[number].append(row)
+        comments.append(row)
         self.writes.append((number, body))
         return row
 
@@ -334,6 +338,84 @@ class OwnerAuthorizationTests(unittest.TestCase):
             self.assertEqual(resumed["evidence_type"], "PASES_OWNER_DECISION_V3")
             self.assertEqual(resumed["evidence_channel"], "chat_confirmed_gh_v1")
             self.assertEqual(resumed["approval_scope_sha256"], plan["approval_scope_sha256"])
+
+    def test_operator_reported_ordinary_adc_decision_is_v4_and_read_only_resumable(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            github = FakeGitHub()
+            details = {"publish_state": "approved"}
+            with patch("p_ases.owner_authorization.worktree_clean", return_value=True), \
+                    patch("p_ases.owner_authorization.head_sha40", return_value=PLAN_HEAD), \
+                    patch("p_ases.owner_authorization._validate_ordinary_adc_authorization_subject"):
+                plan = create_authorization_plan(
+                    github, root, operation="ADC_APPROVE", subject_sha256=SUBJECT_SHA,
+                    issue_number=82, target_issue_number=82, details=details,
+                )
+                path = root / "owner-plan.json"
+                write_authorization_plan(path, plan)
+                source_checks = []
+                result = authorize_operator_reported_plan(
+                    github, root, plan,
+                    source_validator=lambda: source_checks.append("checked"),
+                    subject_bytes=b"exact approval-ready adc bytes",
+                )
+                resumed = resume_authorization(github, path)
+            self.assertEqual(result["evidence_type"], "PASES_OWNER_DECISION_V4")
+            self.assertEqual(result["evidence_channel"], "operator_reported_cli_v1")
+            self.assertEqual(source_checks, ["checked", "checked"])
+            self.assertEqual(len(github.writes), 1)
+            body = github.comments[82][0]["body"]
+            self.assertIn("PASES_OWNER_DECISION_V4", body)
+            self.assertEqual(resumed["status"], "AUTHORIZED")
+            self.assertEqual(resumed["approval_scope_sha256"], plan["approval_scope_sha256"])
+
+    def test_operator_reported_second_source_check_blocks_before_owner_decision_write(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            github = FakeGitHub()
+            with patch("p_ases.owner_authorization.worktree_clean", return_value=True), \
+                    patch("p_ases.owner_authorization.head_sha40", return_value=PLAN_HEAD), \
+                    patch("p_ases.owner_authorization._validate_ordinary_adc_authorization_subject"):
+                plan = create_authorization_plan(
+                    github, root, operation="ADC_APPROVE", subject_sha256=SUBJECT_SHA,
+                    issue_number=82, target_issue_number=82, details={"publish_state": "approved"},
+                )
+                calls = 0
+
+                def stale_second_read():
+                    nonlocal calls
+                    calls += 1
+                    if calls == 2:
+                        raise OwnerAuthorizationError("source changed before decision write")
+                    return None
+
+                with self.assertRaisesRegex(OwnerAuthorizationError, "source changed"):
+                    authorize_operator_reported_plan(
+                        github, root, plan, source_validator=stale_second_read,
+                        subject_bytes=b"exact approval-ready adc bytes",
+                    )
+            self.assertEqual(github.writes, [])
+
+    def test_legacy_v2_v3_paths_do_not_write_new_ordinary_adc_approve_operations(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            github = FakeGitHub()
+            with patch("p_ases.owner_authorization.worktree_clean", return_value=True), \
+                    patch("p_ases.owner_authorization.head_sha40", return_value=PLAN_HEAD):
+                plan = create_authorization_plan(
+                    github, root, operation="ADC_APPROVE", subject_sha256=SUBJECT_SHA,
+                    issue_number=82, target_issue_number=82, details={"publish_state": "approved"},
+                )
+                path = root / "owner-plan.json"
+                write_authorization_plan(path, plan)
+                grant = capture_direct_chat_confirmation(
+                    plan, response="承認する", user_role="user", same_conversation=True,
+                )
+                with self.assertRaisesRegex(OwnerAuthorizationError, "requires the ordinary-Issue V4"):
+                    authorize_plan(github, root, path, stdin=TTY())
+                with self.assertRaisesRegex(OwnerAuthorizationError, "require the standard-host V4"):
+                    authorize_chat_confirmed_plan(github, root, plan, grant)
+            self.assertEqual(github.writes, [])
 
     def test_chat_grant_rejects_vague_response_and_untrusted_provenance(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -593,6 +675,28 @@ class OwnerAuthorizationTests(unittest.TestCase):
                 target_issue_number=63, pr_number=65, pr_head_sha40="d" * 40,
             )
 
+    def test_ordinary_user_review_plan_checks_pr_identity_without_merge_association(self):
+        github = FakeGitHub()
+        github.prs[90] = {
+            "number": 90, "state": "open", "merged": False, "draft": False,
+            "head": {"sha": "d" * 40, "repo": {"full_name": REPOSITORY}},
+            "base": {"repo": {"full_name": REPOSITORY}},
+        }
+        details = {
+            "review_session_sha256": "1" * 64, "readiness_sha256": "2" * 64,
+            "adc_sha256": "3" * 64, "pr_head_sha40": "d" * 40,
+            "feedback_sha256": "4" * 64,
+        }
+        with patch("p_ases.owner_authorization.worktree_clean", return_value=True), \
+                patch("p_ases.owner_authorization.head_sha40", return_value=PLAN_HEAD):
+            plan = create_authorization_plan(
+                github, Path("."), operation="USER_REVIEW", subject_sha256="5" * 64,
+                issue_number=82, target_issue_number=82, pr_number=90,
+                pr_head_sha40="d" * 40, details=details,
+            )
+        self.assertEqual(plan["issue_number"], 82)
+        self.assertEqual(plan["target_issue_number"], 82)
+
     def test_adc_local_commit_dispatches_exact_publication_then_phase_rebaseline(self):
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary) / "successor.md"
@@ -631,6 +735,96 @@ class OwnerAuthorizationTests(unittest.TestCase):
                 current_pointer=previous.pointer, check_current_pointer=True,
             )
             rebaseline.assert_called_once()
+
+    def test_ordinary_adc_approve_uses_v4_and_existing_pointer_writer(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "candidate.md"
+            source.write_bytes(b"exact approved ordinary ADC bytes\n")
+            subject_sha256 = hashlib.sha256(source.read_bytes()).hexdigest()
+            contract = SimpleNamespace(sha256=subject_sha256)
+            pointer = SimpleNamespace(state="approved", comment_id=222, sha256=subject_sha256,
+                                      byte_length=len(source.read_bytes()))
+            published = SimpleNamespace(pointer=pointer,
+                                        contract=SimpleNamespace(content=source.read_bytes()))
+            verified_decision = SimpleNamespace(
+                comment_id=111,
+                decision=SimpleNamespace(schema="PASES_OWNER_DECISION_V4",
+                                         evidence_channel="operator_reported_cli_v1"),
+            )
+            plan = {
+                "operation": "ADC_APPROVE", "issue_number": 82, "target_issue_number": 82,
+                "subject_sha256": subject_sha256, "plan_sha256": "a" * 64,
+                "approval_scope_sha256": "d" * 64, "details": {"publish_state": "approved"},
+            }
+            decision = {
+                "owner_decision_comment_id": 111, "evidence_type": "PASES_OWNER_DECISION_V4",
+                "evidence_channel": "operator_reported_cli_v1",
+            }
+            args = SimpleNamespace(subject_file=source)
+            with patch("p_ases.cli.parse_adc", return_value=contract), \
+                    patch("p_ases.cli.read_verified_owner_decision", return_value=verified_decision) as read_decision, \
+                    patch("p_ases.cli.verify_adc", side_effect=[ADCError(
+                        "Issue has no Agent Development Contract pointer"), published]), \
+                    patch("p_ases.cli.publish_adc", return_value=pointer) as publish:
+                result = _publish_owner_approved_ordinary_adc(
+                    args, REPOSITORY, FakeGitHub(), plan, decision, subject_bytes=source.read_bytes(),
+                )
+            self.assertEqual(result["status"], "PUBLISHED")
+            self.assertEqual(result["operation"], "ADC_APPROVE")
+            self.assertEqual(result["adc_sha256"], subject_sha256)
+            self.assertEqual(read_decision.call_args.kwargs["expected_schema"], "PASES_OWNER_DECISION_V4")
+            self.assertIsNone(publish.call_args.kwargs["expected_current"])
+            self.assertFalse(publish.call_args.kwargs["supersede"])
+            self.assertTrue(publish.call_args.kwargs["explicitly_approved"])
+
+    def test_ordinary_adc_supersede_binds_exact_predecessor_before_publication(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "successor.md"
+            source.write_bytes(b"exact successor ADC bytes\n")
+            subject_sha256 = hashlib.sha256(source.read_bytes()).hexdigest()
+            contract = SimpleNamespace(sha256=subject_sha256)
+            previous_pointer = SimpleNamespace(
+                state="approved", comment_id=221, sha256="b" * 64, byte_length=1200,
+            )
+            previous = SimpleNamespace(pointer=previous_pointer)
+            published_pointer = SimpleNamespace(
+                state="approved", comment_id=222, sha256=subject_sha256,
+            )
+            published = SimpleNamespace(
+                pointer=published_pointer, contract=SimpleNamespace(content=source.read_bytes()),
+            )
+            verified_decision = SimpleNamespace(
+                comment_id=111,
+                decision=SimpleNamespace(schema="PASES_OWNER_DECISION_V4",
+                                         evidence_channel="operator_reported_cli_v1"),
+            )
+            predecessor = {
+                "predecessor_comment_id": previous_pointer.comment_id,
+                "predecessor_sha256": previous_pointer.sha256,
+                "predecessor_byte_length": previous_pointer.byte_length,
+                "predecessor_state": previous_pointer.state,
+            }
+            plan = {
+                "operation": "ADC_SUPERSEDE", "issue_number": 82, "target_issue_number": 82,
+                "subject_sha256": subject_sha256, "plan_sha256": "a" * 64,
+                "approval_scope_sha256": "d" * 64, "details": predecessor,
+            }
+            decision = {
+                "owner_decision_comment_id": 111, "evidence_type": "PASES_OWNER_DECISION_V4",
+                "evidence_channel": "operator_reported_cli_v1",
+            }
+            args = SimpleNamespace(subject_file=source)
+            with patch("p_ases.cli.parse_adc", return_value=contract), \
+                    patch("p_ases.cli.read_verified_owner_decision", return_value=verified_decision), \
+                    patch("p_ases.cli.verify_adc", side_effect=[previous, published]), \
+                    patch("p_ases.cli.publish_adc", return_value=published_pointer) as publish:
+                result = _publish_owner_approved_ordinary_adc(
+                    args, REPOSITORY, FakeGitHub(), plan, decision, subject_bytes=source.read_bytes(),
+                )
+            self.assertEqual(result["status"], "PUBLISHED")
+            self.assertEqual(result["operation"], "ADC_SUPERSEDE")
+            self.assertIs(publish.call_args.kwargs["expected_current"], previous_pointer)
+            self.assertTrue(publish.call_args.kwargs["supersede"])
 
     def test_lost_merge_response_never_retries_while_pr_remains_open(self):
         from unittest.mock import patch

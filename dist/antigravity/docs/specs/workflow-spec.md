@@ -54,6 +54,13 @@
   - [10.5 REQ-F79-005 User Review boundary](#105-req-f79-005-user-review-boundary)
   - [10.6 REQ-F79-006 Explicit ordinary merge authority](#106-req-f79-006-explicit-ordinary-merge-authority)
   - [10.7 REQ-F79-007 Contract and distribution synchronization](#107-req-f79-007-contract-and-distribution-synchronization)
+- [11 Issue #81 — standard-host Owner authorization](#11-issue-81-standard-host-owner-authorization)
+  - [11.1 REQ-OAC-001 Direct same-conversation approval](#111-req-oac-001-direct-same-conversation-approval)
+  - [11.2 REQ-OAC-002 Operator-reported evidence boundary](#112-req-oac-002-operator-reported-evidence-boundary)
+  - [11.3 REQ-OAC-003 Exact plan and live subject validation](#113-req-oac-003-exact-plan-and-live-subject-validation)
+  - [11.4 REQ-OAC-004 Separate operation authority and versioned carriers](#114-req-oac-004-separate-operation-authority-and-versioned-carriers)
+  - [11.5 REQ-OAC-005 Single-use writes and recovery](#115-req-oac-005-single-use-writes-and-recovery)
+  - [11.6 REQ-OAC-006 Standard-host availability](#116-req-oac-006-standard-host-availability)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -96,6 +103,12 @@
 - [REQ-F79-005](#req-f79-005) — 10.5 REQ-F79-005 User Review boundary
 - [REQ-F79-006](#req-f79-006) — 10.6 REQ-F79-006 Explicit ordinary merge authority
 - [REQ-F79-007](#req-f79-007) — 10.7 REQ-F79-007 Contract and distribution synchronization
+- [REQ-OAC-001](#req-oac-001) — 11.1 REQ-OAC-001 Direct same-conversation approval
+- [REQ-OAC-002](#req-oac-002) — 11.2 REQ-OAC-002 Operator-reported evidence boundary
+- [REQ-OAC-003](#req-oac-003) — 11.3 REQ-OAC-003 Exact plan and live subject validation
+- [REQ-OAC-004](#req-oac-004) — 11.4 REQ-OAC-004 Separate operation authority and versioned carriers
+- [REQ-OAC-005](#req-oac-005) — 11.5 REQ-OAC-005 Single-use writes and recovery
+- [REQ-OAC-006](#req-oac-006) — 11.6 REQ-OAC-006 Standard-host availability
 <!-- heading-map:end -->
 
 
@@ -426,7 +439,7 @@ For self-authored `solo_owner` User Review, `evaluate_user_review` receives the 
 
 V1 delegated-relay and V2 `owner_local_tty_v1` meanings remain unchanged. V3 uses `PASES_OWNER_DECISION_V3` or `PASES_USER_REVIEW_DECISION_V3` and `evidence_channel=chat_confirmed_gh_v1`. It records operator-reported direct same-conversation user approval plus an authenticated GitHub owner action; it is not an independent relay and not a signed or cryptographically authenticated chat event. The approval scope digest binds the presentation; it does not attest who said it. The chat integration must receive the actual user-role event in the same conversation and ask for approval of the displayed repository, Issue, operation, exact ADC/plan SHA or PR+HEAD, and scope. A vague continuation, assistant text, another chat without trusted transfer, CLI flag, arbitrary JSON/file, or unverified role fails with `CHAT_CONFIRMATION_REQUIRED` or `CHAT_PROVENANCE_UNAVAILABLE`. If the host cannot provide the direct user-role event, do not claim approval or write a V3 record. Owner-decision carriers are recognized only at the exact HTML comment prefix; User Review carriers are recognized from the top-level JSON `schema`. Incidental prose mentions do not enter either history, and unknown/malformed records in carrier position still fail closed. No approval TTY, plan-SHA retyping, or manual GitHub UI comment is required.
 
-`delivery owner-authorize-plan` remains a read-only exact-scope preview. The CLI `owner-authorize-commit` fails closed because a CLI cannot authenticate a chat user-role event. Only the in-process chat integration may pass an ephemeral typed grant to the runtime. Immediately before a GitHub write it must revalidate the clean source HEAD, exact plan, pinned repository/owner IDs, current Issue/PR/ADC/Ruleset subject, and authenticated GitHub actor ID. A stale subject, non-owner actor, 403, malformed comment URL, edited/deleted/duplicate record, or ambiguous write blocks. Every GitHub API operation uses `gh` via `GitHub`; POST JSON goes to stdin. Repository fetch/push and remote-ref/object readback use the existing Git boundary and are the only GitHub-hosted transport exception; they do not read or write GitHub API state. Read-only recovery never repeats a POST.
+`delivery owner-authorize-plan` remains a read-only exact-scope preview. The existing V3 `owner-authorize-commit` integration remains unavailable to a CLI because a CLI cannot authenticate a chat user-role event; only the in-process chat integration can pass the V3 typed grant. Ordinary Issue operations covered by Issue #81 use the distinct V4 operator-reported CLI route in §11. Immediately before a GitHub write, either route revalidates the clean source HEAD, exact plan, pinned repository/owner IDs, current Issue/PR/ADC/Ruleset subject, and authenticated GitHub actor ID. A stale subject, non-owner actor, 403, malformed comment URL, edited/deleted/duplicate record, or ambiguous write blocks. Every GitHub API operation uses `gh` via `GitHub`; POST JSON goes to stdin. Repository fetch/push and remote-ref/object readback use the existing Git boundary and are the only GitHub-hosted transport exception; they do not read or write GitHub API state. Read-only recovery never repeats a POST.
 
 `ADC_SUPERSEDE`, `RULESET_PLAN_APPLY`, `USER_REVIEW`, and each exact PR_MERGE target are separate one-time operations. V3 records bind repository, Issue, operation, subject digest, plan and approval-scope digests, optional PR/HEAD, owner actor, evidence channel, and append-only predecessor. Keep all V1/V2 bytes and meanings. Cross-version replays, duplicates, gaps, edits, deletions, incomplete pagination, and wrong direct/list/direct identity fail closed. `ADC_SUPERSEDE` binds the successor bytes and current approved predecessor pointer; after its exact approval, the existing ADC writer publishes/readbacks the generation. The phase runtime verifies the typed V3 `ADC_SUPERSEDE` decision against the current ADC SHA before appending technical Intent/Applied records. This is automatic technical phase evidence and does not create a separate `PHASE_REBASE` decision. `RULESET_PLAN_APPLY` binds the exact blocker-free Ruleset plan; after V3 owner decision it also appends and owner-authenticates the existing exact two-line Issue #57 approval, then uses the existing single Ruleset writer. `USER_REVIEW` V3 binds exact session, Readiness, ADC, PR HEAD, prior full feedback digest, plan and approval scope; its typed evidence enters the same evaluator and Final Delivery rereads the full carrier chain and feedback snapshot. It never creates a formal self-approval. Setup PR merge and PR #64 merge each require separate exact current HEAD plans and approvals. A merge is issued at most once after all gates pass; uncertain responses are resolved by GitHub readback only.
 
@@ -518,3 +531,46 @@ A normal PR_MERGE plan requires verified current Final Delivery, a distinct exac
 <a id="req-f79-007-contract-and-distribution-synchronization"></a>
 ### 10.7 REQ-F79-007 Contract and distribution synchronization
 The current implementation authority is the approved ADC, not a separate Implementation Contract approval. Runtime CLI/Skills, normative specification/design, independent Oracles and generated OpenAI/Claude/Antigravity distributions must agree; historical evidence remains immutable.
+
+<a id="issue-81-standard-host-owner-authorization"></a>
+## 11 Issue #81 — standard-host Owner authorization
+
+Owning Issue: [Issue #81](https://github.com/puchinya/ai-agent-workflow/issues/81)
+Related design: [Workflow design](../design/workflow-design.md) and [Runtime design](../design/runtime-design.md)
+Test specification: [P-ASES lifecycle tests](../testing/pases-lifecycle-tests.md) and [Runtime tests](../testing/runtime-tests.md)
+
+<a id="req-oac-001"></a>
+<a id="req-oac-001-direct-same-conversation-approval"></a>
+### 11.1 REQ-OAC-001 Direct same-conversation approval
+
+Standard Codex and Claude Code agents may invoke the one-shot `delivery owner-authorize-commit` path only after presenting the full repository, Issue, operation, exact subject, plan SHA, approval-scope SHA, PR/HEAD where applicable, and effects, then receiving the owner's direct, explicit approval for that exact subject in the same conversation. No dedicated server, custom host, resident process, manual GitHub comment, owner TTY, or SHA re-entry is required.
+
+<a id="req-oac-002"></a>
+<a id="req-oac-002-operator-reported-evidence-boundary"></a>
+### 11.2 REQ-OAC-002 Operator-reported evidence boundary
+
+The CLI cannot prove the source, role, or conversation identity of the approval. Its V4 evidence records the agent/operator report as `operator_reported_cli_v1`; it is not host-attested or cryptographically signed. The agent must not invoke the CLI for assistant text, vague continuation, files, Issue comments, external posts, or any response other than the direct same-conversation user approval. A malicious or misbehaving agent with CLI access is outside this boundary. Host-attested evidence remains the separate scope of Issue #45.
+
+<a id="req-oac-003"></a>
+<a id="req-oac-003-exact-plan-and-live-subject-validation"></a>
+### 11.3 REQ-OAC-003 Exact plan and live subject validation
+
+The commit path consumes the exact canonical plan and operation subject files. Before the first mutation it revalidates clean source HEAD, repository and owner IDs, authenticated GitHub actor ID, target Issue/PR/ADC/User Review subject, plan bytes and approval-scope digest, current Phase and ADC pointer where applicable, and every existing operation-specific gate. Stale, mismatched, incomplete, or unauthorized state blocks before a dependent write. GitHub API access continues only through `runtime/p_ases/github.py`; source-repository object transfer continues only through the existing Git boundary.
+
+<a id="req-oac-004"></a>
+<a id="req-oac-004-separate-operation-authority-and-versioned-carriers"></a>
+### 11.4 REQ-OAC-004 Separate operation authority and versioned carriers
+
+For an ordinary Issue, initial ADC publication uses `ADC_APPROVE` only when no pointer exists; a later publication uses `ADC_SUPERSEDE` bound to the exact approved predecessor. `USER_REVIEW` and `PR_MERGE` remain separate one-time plans and approvals. User Review does not authorize merge, and PR_MERGE still requires the full current Final Delivery gate. Ordinary Issue ADC and PR_MERGE decisions use `PASES_OWNER_DECISION_V4`; User Review uses `PASES_USER_REVIEW_DECISION_V4`; each uses `operator_reported_cli_v1` and is stored on its target Issue. Preserve V1/V2/V3 bytes and meanings, keep #57/#63 history unchanged, and do not combine ADC, User Review, merge, Ruleset, Admin, or Activation authority.
+
+<a id="req-oac-005"></a>
+<a id="req-oac-005-single-use-writes-and-recovery"></a>
+### 11.5 REQ-OAC-005 Single-use writes and recovery
+
+Each exact plan authorizes one operation at most once. The writer performs direct/list/direct exact readback. An ambiguous outcome is reconciled with reads only; a possibly successful POST, PUT, or merge is never repeated. Duplicate, edited, deleted, gapped, replayed, stale, wrong-actor, wrong-subject, or externally posted approval evidence fails closed without the dependent write.
+
+<a id="req-oac-006"></a>
+<a id="req-oac-006-standard-host-availability"></a>
+### 11.6 REQ-OAC-006 Standard-host availability
+
+The route is available through the standard Codex and Claude Code host instructions and behaves identically for the same exact plan. It preserves existing Verification, Acceptance, Self-Audit, Independent Review, Required CI, Readiness, User Review, Final Delivery, and merge gates. Native host smoke outcomes are reported separately for Codex and Claude Code; mocks are not real-host evidence.

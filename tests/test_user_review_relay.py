@@ -35,11 +35,13 @@ from p_ases.user_review_relay import (
     USER_REVIEW_DECISION_SCHEMA,
     USER_REVIEW_DECISION_SCHEMA_V2,
     USER_REVIEW_DECISION_SCHEMA_V3,
+    USER_REVIEW_DECISION_SCHEMA_V4,
     UserReviewDecisionHistory,
     UserReviewRelayError,
     has_user_review_decision_marker,
     parse_user_review_decision,
     publish_owner_local_user_review_decision,
+    publish_operator_reported_user_review_decision,
     verify_user_review_decision_history,
 )
 
@@ -101,6 +103,21 @@ def chat_confirmed_decision_body(*, feedback_sha256: str, plan_sha256: str,
     payload.update({
         "schema": USER_REVIEW_DECISION_SCHEMA_V3,
         "evidence_channel": "chat_confirmed_gh_v1",
+        "feedback_sha256": feedback_sha256,
+        "plan_sha256": plan_sha256,
+        "approval_scope_sha256": approval_scope_sha256,
+    })
+    payload.update(overrides)
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"))
+
+
+def operator_reported_decision_body(*, feedback_sha256: str, plan_sha256: str,
+                                    approval_scope_sha256: str, **overrides: object) -> str:
+    payload = json.loads(decision_body())
+    payload.update({
+        "schema": USER_REVIEW_DECISION_SCHEMA_V4,
+        "issue_number": 82,
+        "evidence_channel": "operator_reported_cli_v1",
         "feedback_sha256": feedback_sha256,
         "plan_sha256": plan_sha256,
         "approval_scope_sha256": approval_scope_sha256,
@@ -215,6 +232,20 @@ class UserReviewRelayTests(unittest.TestCase):
             with self.subTest(body=invalid), self.assertRaises(UserReviewRelayError):
                 parse_user_review_decision(invalid)
 
+    def test_operator_reported_v4_is_ordinary_issue_only(self) -> None:
+        baseline = feedback_digest(())
+        scope_sha = "9" * 64
+        record = parse_user_review_decision(operator_reported_decision_body(
+            feedback_sha256=baseline, plan_sha256="f" * 64, approval_scope_sha256=scope_sha,
+        ))
+        self.assertEqual(record["schema"], USER_REVIEW_DECISION_SCHEMA_V4)
+        self.assertEqual(record["evidence_channel"], "operator_reported_cli_v1")
+        with self.assertRaisesRegex(UserReviewRelayError, "restricted to ordinary Issues"):
+            parse_user_review_decision(operator_reported_decision_body(
+                feedback_sha256=baseline, plan_sha256="f" * 64,
+                approval_scope_sha256=scope_sha, issue_number=63,
+            ))
+
     def test_verifies_genesis_for_the_actual_session_and_returns_typed_evidence(self) -> None:
         comment = github_comment(decision_body())
         prose = github_comment(
@@ -321,6 +352,66 @@ class UserReviewRelayTests(unittest.TestCase):
                 plan_sha256="f" * 64,
             )
         self.assertEqual(github.writes, 1)
+
+    def test_operator_reported_v4_publisher_writes_ordinary_issue_once(self) -> None:
+        issue_number = 82
+        verification_subject = replace(VERIFICATION_SUBJECT, issue_number=issue_number).validate()
+        readiness = ReadinessResult("PASS", verification_subject, (), ("f" * 64,), "a" * 64).validate()
+        review_subject = UserReviewSubject(verification_subject, readiness.sha256).validate()
+        session = UserReviewSession(review_subject, SESSION_STARTED_AT).validate()
+
+        class FakeGitHub:
+            repo = REPOSITORY
+
+            def __init__(self):
+                self.comments = []
+                self.writes = 0
+
+            def issue_comments(self, number):
+                if number != issue_number:
+                    raise AssertionError("unexpected Issue")
+                return list(self.comments)
+
+            def issue_comment(self, number, comment_id):
+                if number != issue_number:
+                    raise AssertionError("unexpected Issue")
+                return next((row for row in self.comments if row["id"] == comment_id), None)
+
+            def create_issue_comment(self, number, body):
+                if number != issue_number:
+                    raise AssertionError("unexpected Issue")
+                self.writes += 1
+                row = vars(github_comment(body, comment_id=101, source_issue=issue_number,
+                                          html_url_issue=issue_number))
+                self.comments.append(row)
+                return {"id": row["id"]}
+
+        github = FakeGitHub()
+        baseline_feedback = feedback_digest(())
+        approval = publish_operator_reported_user_review_decision(
+            github, repository=REPOSITORY, issue_number=issue_number, pr_number=PR_NUMBER,
+            repository_owner_user_id=OWNER_ID, session=session,
+            readiness_sha256=readiness.sha256, adc_sha256=ADC_SHA256,
+            pr_head_sha40=PR_HEAD_SHA40, feedback_sha256=baseline_feedback,
+            plan_sha256="f" * 64, approval_scope_sha256="9" * 64,
+        )
+        self.assertEqual(approval.evidence_type, USER_REVIEW_DECISION_SCHEMA_V4)
+        self.assertEqual(approval.evidence_channel, "operator_reported_cli_v1")
+        self.assertEqual(approval.approval_scope_sha256, "9" * 64)
+        self.assertEqual(github.writes, 1)
+        carrier = SimpleNamespace(**github.comments[0])
+        snapshot = FeedbackSnapshot(
+            review_subject, (carrier_feedback_event(carrier),), (), "2026-10-17T09:02:00Z",
+        ).validate()
+        result = evaluate_user_review(
+            session, readiness, PR_HEAD_SHA40, snapshot,
+            review_mode="solo_owner", pr_author_user_id=OWNER_ID,
+            repository_owner_user_id=OWNER_ID,
+            authenticated_verifier_user_id=READ_ONLY_VERIFIER_ID,
+            allowed_human_user_ids=(OWNER_ID,), relay_approval=approval,
+        )
+        self.assertEqual(result.status, "APPROVED")
+        self.assertEqual(result.selected_approval_evidence["evidence_type"], USER_REVIEW_DECISION_SCHEMA_V4)
 
     def test_chain_requires_null_genesis_and_immediate_predecessors(self) -> None:
         previous = github_comment(

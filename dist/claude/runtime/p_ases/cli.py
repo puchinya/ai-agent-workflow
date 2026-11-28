@@ -23,7 +23,8 @@ from .adc import (
 )
 from .admin_auth import AdminAuthError, temporary_admin_client
 from .owner_authorization import (
-    OwnerAuthorizationError, authorize_chat_confirmed_plan, authorize_plan, create_authorization_plan,
+    OwnerAuthorizationError, authorize_chat_confirmed_plan, authorize_operator_reported_plan,
+    authorize_plan, create_authorization_plan,
     issue63_deferred_merge_details, ordinary_merge_details, read_authorization_plan,
     resume_authorization, write_authorization_plan, _read_history as _verified_owner_history,
 )
@@ -2367,7 +2368,7 @@ def _ruleset_operation_plan(github: GitHub, plan_path: Path) -> tuple[dict[str, 
 
 
 def _user_review_owner_context(args: argparse.Namespace, repository: str,
-                               github: GitHub) -> dict[str, Any]:
+                               github: GitHub, issue_number: int = 63) -> dict[str, Any]:
     github = _read_only_github(github)
     if args.session is None or args.readiness is None or args.feedback_snapshot is None:
         raise OwnerAuthorizationError(
@@ -2379,12 +2380,12 @@ def _user_review_owner_context(args: argparse.Namespace, repository: str,
     subject = session.subject
     verification_subject = subject.verification_subject
     if (verification_subject.repository != repository
-            or verification_subject.issue_number != 63 or snapshot.subject != subject
+            or verification_subject.issue_number != issue_number or snapshot.subject != subject
             or readiness.status != "PASS" or readiness.subject != verification_subject
             or readiness.sha256 != subject.readiness_sha256
             or snapshot.unresolved_thread_ids):
         raise OwnerAuthorizationError("User Review session, Readiness, feedback snapshot, or Issue identity is stale")
-    _solo_owner_identity(github, repository, 63, verification_subject.pr_number,
+    _solo_owner_identity(github, repository, issue_number, verification_subject.pr_number,
                          verification_subject.pr_head_sha40)
     observed_at = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
     current = _review_payload_from_github(github, subject, observed_at=observed_at)
@@ -2399,7 +2400,7 @@ def _user_review_owner_context(args: argparse.Namespace, repository: str,
         "feedback_sha256": feedback_digest(current.events),
     }
     subject_sha256 = hashlib.sha256(_canonical({
-        "repository": repository, "issue_number": 63,
+        "repository": repository, "issue_number": issue_number,
         "pr_number": verification_subject.pr_number, **details,
     })).hexdigest()
     return {"session": session, "readiness": readiness, "snapshot": snapshot,
@@ -2415,35 +2416,56 @@ def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
     target_issue: int | None = None
     pr_number: int | None = None
     pr_head: str | None = None
-    if operation == "ADC_SUPERSEDE":
+    if operation in {"ADC_APPROVE", "ADC_SUPERSEDE"}:
         if args.subject_file is None or args.ruleset_plan is not None:
-            raise OwnerAuthorizationError("ADC_SUPERSEDE plan requires --subject-file")
+            raise OwnerAuthorizationError(f"{operation} plan requires --subject-file")
+        if args.target_issue == 57:
+            raise OwnerAuthorizationError("ADC authorization cannot target the Activation Issue")
+        if operation == "ADC_APPROVE" and args.target_issue in {None, 63}:
+            raise OwnerAuthorizationError("ADC_APPROVE requires an ordinary --target-issue")
+        target_issue = None if args.target_issue in {None, 63} else args.target_issue
+        adc_issue = target_issue or 63
         path = args.subject_file
         if path.is_symlink() or not path.is_file():
-            raise OwnerAuthorizationError("ADC successor source must be a regular file")
+            raise OwnerAuthorizationError("ADC source must be a regular file")
         raw = path.read_bytes()
-        adc = parse_adc(raw, repository, 63)
+        adc = parse_adc(raw, repository, adc_issue)
         subject_sha256 = hashlib.sha256(raw).hexdigest()
-        if adc.issue_number != 63:
-            raise OwnerAuthorizationError("ADC successor source is not for Issue #63")
-        try:
-            predecessor = verify_adc(github, 63).pointer
-        except ADCError as exc:
-            raise OwnerAuthorizationError("ADC_SUPERSEDE requires the current approved predecessor") from exc
-        if predecessor.state != "approved":
-            raise OwnerAuthorizationError("ADC_SUPERSEDE requires the current approved predecessor")
-        try:
-            validate_approval_ready_adc(
-                raw, repository, 63, current_pointer=predecessor, check_current_pointer=True,
-            )
-        except ADCError as exc:
-            raise OwnerAuthorizationError(f"ADC_SUPERSEDE candidate is not approval-ready: {exc}") from exc
-        details = {
-            "predecessor_comment_id": predecessor.comment_id,
-            "predecessor_sha256": predecessor.sha256,
-            "predecessor_byte_length": predecessor.byte_length,
-            "predecessor_state": predecessor.state,
-        }
+        if operation == "ADC_APPROVE":
+            try:
+                verify_adc(github, adc_issue)
+            except ADCError as exc:
+                if str(exc) != "Issue has no Agent Development Contract pointer":
+                    raise OwnerAuthorizationError("ADC_APPROVE could not verify an empty current pointer") from exc
+            else:
+                raise OwnerAuthorizationError("ADC_APPROVE requires that the Issue has no current ADC pointer")
+            issue = github.issue(adc_issue)
+            if not isinstance(issue, dict) or issue.get("state") != "open":
+                raise OwnerAuthorizationError("ADC_APPROVE requires an open target Issue")
+            try:
+                validate_approval_ready_adc(raw, repository, adc_issue, check_current_pointer=True)
+            except ADCError as exc:
+                raise OwnerAuthorizationError(f"ADC_APPROVE candidate is not approval-ready: {exc}") from exc
+            details = {"publish_state": "approved"}
+        else:
+            try:
+                predecessor = verify_adc(github, adc_issue).pointer
+            except ADCError as exc:
+                raise OwnerAuthorizationError("ADC_SUPERSEDE requires the current approved predecessor") from exc
+            if predecessor.state != "approved":
+                raise OwnerAuthorizationError("ADC_SUPERSEDE requires the current approved predecessor")
+            try:
+                validate_approval_ready_adc(
+                    raw, repository, adc_issue, current_pointer=predecessor, check_current_pointer=True,
+                )
+            except ADCError as exc:
+                raise OwnerAuthorizationError(f"ADC_SUPERSEDE candidate is not approval-ready: {exc}") from exc
+            details = {
+                "predecessor_comment_id": predecessor.comment_id,
+                "predecessor_sha256": predecessor.sha256,
+                "predecessor_byte_length": predecessor.byte_length,
+                "predecessor_state": predecessor.state,
+            }
     elif operation == "RULESET_PLAN_APPLY":
         if args.ruleset_plan is None or args.subject_file is not None:
             raise OwnerAuthorizationError("RULESET_PLAN_APPLY plan requires --ruleset-plan")
@@ -2459,7 +2481,10 @@ def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
     elif operation == "USER_REVIEW":
         if args.subject_file is not None or args.ruleset_plan is not None:
             raise OwnerAuthorizationError("USER_REVIEW plan does not accept ADC or Ruleset source files")
-        context = _user_review_owner_context(args, repository, github)
+        if args.target_issue == 57:
+            raise OwnerAuthorizationError("User Review cannot target the Activation Issue")
+        target_issue = None if args.target_issue in {None, 63} else args.target_issue
+        context = _user_review_owner_context(args, repository, github, target_issue or 63)
         subject_sha256 = context["subject_sha256"]
         pr_number, pr_head = context["pr_number"], context["pr_head_sha40"]
         details = context["details"]
@@ -2507,8 +2532,7 @@ def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
         raise OwnerAuthorizationError("unsupported owner authorization operation")
     plan = create_authorization_plan(
         github, root, operation=operation, subject_sha256=subject_sha256,
-        issue_number=(target_issue if operation == "PR_MERGE"
-                      and target_issue not in {57, 63} else 63),
+        issue_number=(target_issue if target_issue not in {None, 57, 63} else 63),
         target_issue_number=target_issue,
         pr_number=pr_number, pr_head_sha40=pr_head, details=details,
     )
@@ -2522,30 +2546,36 @@ def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
 
 def _validate_owner_authorization_source(args: argparse.Namespace, plan: dict[str, Any],
                                          repository: str, github: GitHub) -> dict[str, Any] | None:
-    if plan["operation"] == "ADC_SUPERSEDE":
+    if plan["operation"] in {"ADC_APPROVE", "ADC_SUPERSEDE"}:
         path = args.subject_file
         if path is None or path.is_symlink() or not path.is_file():
-            raise OwnerAuthorizationError("ADC_SUPERSEDE commit requires the same regular --subject-file")
+            raise OwnerAuthorizationError("ADC authorization commit requires the same regular --subject-file")
         raw = path.read_bytes()
-        parsed = parse_adc(raw, repository, 63)
-        if parsed.issue_number != 63 or hashlib.sha256(raw).hexdigest() != plan["subject_sha256"]:
+        issue_number = plan["target_issue_number"] or 63
+        parsed = parse_adc(raw, repository, issue_number)
+        if parsed.issue_number != issue_number or hashlib.sha256(raw).hexdigest() != plan["subject_sha256"]:
             raise OwnerAuthorizationError("ADC source bytes differ from the exact authorization plan")
-        try:
-            predecessor = verify_adc(github, 63).pointer
-        except ADCError as exc:
-            raise OwnerAuthorizationError("current approved ADC predecessor is unavailable") from exc
-        expected_predecessor = plan["details"]
-        if (predecessor.comment_id != expected_predecessor.get("predecessor_comment_id")
-                or predecessor.sha256 != expected_predecessor.get("predecessor_sha256")
-                or predecessor.byte_length != expected_predecessor.get("predecessor_byte_length")
-                or predecessor.state != expected_predecessor.get("predecessor_state")):
-            raise OwnerAuthorizationError("current approved ADC predecessor changed after plan creation")
-        try:
-            validate_approval_ready_adc(
-                raw, repository, 63, current_pointer=predecessor, check_current_pointer=True,
-            )
-        except ADCError as exc:
-            raise OwnerAuthorizationError(f"ADC_SUPERSEDE candidate is not approval-ready: {exc}") from exc
+        if issue_number == 63:
+            if plan["operation"] != "ADC_SUPERSEDE":
+                raise OwnerAuthorizationError("Issue #63 requires its existing ADC_SUPERSEDE route")
+            try:
+                predecessor = verify_adc(github, issue_number).pointer
+            except ADCError as exc:
+                raise OwnerAuthorizationError("current approved ADC predecessor is unavailable") from exc
+            expected_predecessor = plan["details"]
+            if (predecessor.comment_id != expected_predecessor.get("predecessor_comment_id")
+                    or predecessor.sha256 != expected_predecessor.get("predecessor_sha256")
+                    or predecessor.byte_length != expected_predecessor.get("predecessor_byte_length")
+                    or predecessor.state != expected_predecessor.get("predecessor_state")):
+                raise OwnerAuthorizationError("current approved ADC predecessor changed after plan creation")
+            try:
+                validate_approval_ready_adc(
+                    raw, repository, issue_number, current_pointer=predecessor, check_current_pointer=True,
+                )
+            except ADCError as exc:
+                raise OwnerAuthorizationError(f"ADC_SUPERSEDE candidate is not approval-ready: {exc}") from exc
+        else:
+            _validate_ordinary_adc_authorization_subject(github, plan, raw)
     elif plan["operation"] == "RULESET_PLAN_APPLY":
         if args.ruleset_plan is None or args.ruleset_plan.is_symlink() or not args.ruleset_plan.is_file():
             raise OwnerAuthorizationError("RULESET_PLAN_APPLY commit requires the same regular --ruleset-plan")
@@ -2556,6 +2586,12 @@ def _validate_owner_authorization_source(args: argparse.Namespace, plan: dict[st
             raise OwnerAuthorizationError("Ruleset plan changed or no longer requires an approved write")
     elif plan["operation"] == "PR_MERGE":
         target = plan["target_issue_number"]
+        if target not in {57, 63}:
+            gate = _owner_merge_gate(args, _runtime_root(args), github, plan)
+            if (gate["final_delivery_sha256"] != plan["details"].get("final_delivery_sha256")
+                    or hashlib.sha256(_canonical(gate["subject"])).hexdigest()
+                       != plan["details"].get("final_delivery_subject_sha256")):
+                raise OwnerAuthorizationError("ordinary merge Final Delivery changed after exact-plan creation")
         details = (issue63_deferred_merge_details(
             github, pr_number=plan["pr_number"], pr_head_sha40=plan["pr_head_sha40"],
         ) if target == 63 else {"target_issue_number": target}
@@ -2572,13 +2608,13 @@ def _validate_owner_authorization_source(args: argparse.Namespace, plan: dict[st
         if expected != plan["subject_sha256"] or details != plan["details"]:
             raise OwnerAuthorizationError("PR merge subject digest differs from the exact target PR")
     elif plan["operation"] == "USER_REVIEW":
-        context = _user_review_owner_context(args, repository, github)
+        context = _user_review_owner_context(args, repository, github, plan["issue_number"])
         if (context["subject_sha256"] != plan["subject_sha256"]
                 or context["details"] != plan["details"]
                 or context["pr_number"] != plan["pr_number"]
                 or context["pr_head_sha40"] != plan["pr_head_sha40"]):
             raise OwnerAuthorizationError("live User Review session, Readiness, feedback, or PR differs from its plan")
-        return {"session": context["session"], "subject_sha256": context["subject_sha256"]}
+        return context
     elif plan["operation"] == "EXECUTION_ADOPTION":
         path = getattr(args, "adoption_plan", None)
         if path is None:
@@ -2597,13 +2633,34 @@ def _validate_owner_authorization_source(args: argparse.Namespace, plan: dict[st
 
 def _owner_authorization_commit_command(args: argparse.Namespace, repository: str,
                                         root: Path, github: GitHub) -> int:
-    # A CLI process has no trustworthy ChatGPT user-role event. It must not
-    # accept consent through stdin, flags, or a JSON file. The V3 in-process
-    # orchestrator API is the only route that can bind a live chat response.
-    raise OwnerAuthorizationError(
-        "CHAT_CONFIRMATION_REQUIRED: obtain approval for the exact displayed scope in this chat, "
-        "then use the in-process chat authorization integration; CLI approval is disabled"
+    plan = read_authorization_plan(args.plan)
+    operation = plan["operation"]
+    if (operation not in {"ADC_APPROVE", "ADC_SUPERSEDE", "USER_REVIEW", "PR_MERGE"}
+            or plan["target_issue_number"] in {None, 57, 63}
+            or plan["issue_number"] != plan["target_issue_number"]):
+        raise OwnerAuthorizationError(
+            "standard-host authorization is limited to ordinary Issue ADC, User Review, and PR merge plans"
+        )
+    source_validator = lambda: _validate_owner_authorization_source(args, plan, repository, github)
+    subject_bytes = None
+    if operation in {"ADC_APPROVE", "ADC_SUPERSEDE"}:
+        if (args.subject_file is None or args.subject_file.is_symlink()
+                or not args.subject_file.is_file()):
+            raise OwnerAuthorizationError("ADC authorization commit requires the same regular --subject-file")
+        subject_bytes = args.subject_file.read_bytes()
+    result = authorize_operator_reported_plan(
+        github, root, plan, source_validator=source_validator, subject_bytes=subject_bytes,
     )
+    if operation in {"ADC_APPROVE", "ADC_SUPERSEDE"}:
+        result = _publish_owner_approved_ordinary_adc(
+            args, repository, github, plan, result, subject_bytes=subject_bytes,
+        )
+    elif operation == "PR_MERGE":
+        result = _perform_authorized_merge(args, root, github, plan, result)
+    _json(result)
+    return 0 if result.get("status") in {
+        "AUTHORIZED", "PUBLISHED", "MERGED", "MERGED_READBACK",
+    } else 2
 
 
 def execute_chat_confirmed_authorization(
@@ -2712,6 +2769,70 @@ def _publish_owner_approved_adc(args: argparse.Namespace, repository: str, githu
             "adc_comment_id": published.pointer.comment_id,
             "adc_sha256": published.pointer.sha256,
             "state": published.pointer.state, "phase_rebaseline": phase_result}
+
+
+def _publish_owner_approved_ordinary_adc(
+    args: argparse.Namespace, repository: str, github: GitHub, plan: dict[str, Any],
+    decision: dict[str, Any], *, subject_bytes: bytes,
+) -> dict[str, Any]:
+    """Publish the exact ordinary-Issue ADC named by a V4 owner decision."""
+    issue_number = plan["target_issue_number"]
+    operation = plan["operation"]
+    if (operation not in {"ADC_APPROVE", "ADC_SUPERSEDE"}
+            or issue_number in {None, 57, 63} or plan["issue_number"] != issue_number
+            or repository.casefold() != "puchinya/ai-agent-workflow"):
+        raise OwnerAuthorizationError("ordinary ADC publication requires a standard V4 Issue plan")
+    if (args.subject_file is None or args.subject_file.is_symlink() or not args.subject_file.is_file()
+            or args.subject_file.read_bytes() != subject_bytes
+            or hashlib.sha256(subject_bytes).hexdigest() != plan["subject_sha256"]):
+        raise OwnerAuthorizationError("ADC publication source differs from the exact authorized bytes")
+    try:
+        contract = parse_adc(subject_bytes, repository, issue_number)
+        verified_decision = read_verified_owner_decision(
+            github, issue_number=issue_number, owner_id=_ISSUE63_OWNER_ID,
+            operation=operation, subject_sha256=contract.sha256,
+            expected_plan_sha256=plan["plan_sha256"], repository_id=_ISSUE63_REPOSITORY_ID,
+            expected_approval_scope_sha256=plan["approval_scope_sha256"],
+            expected_schema="PASES_OWNER_DECISION_V4",
+        )
+    except (ADCError, OwnerDecisionError) as exc:
+        raise OwnerAuthorizationError("exact ordinary-Issue V4 ADC decision did not pass readback") from exc
+    if (verified_decision.comment_id != decision.get("owner_decision_comment_id")
+            or decision.get("evidence_type") != "PASES_OWNER_DECISION_V4"
+            or decision.get("evidence_channel") != "operator_reported_cli_v1"):
+        raise OwnerAuthorizationError("ADC publication requires this exact operator-reported V4 decision")
+    try:
+        current = None
+        try:
+            current = verify_adc(github, issue_number).pointer
+        except ADCError as exc:
+            if (operation != "ADC_APPROVE"
+                    or str(exc) != "Issue has no Agent Development Contract pointer"):
+                raise
+        if operation == "ADC_APPROVE" and current is not None:
+            raise ADCError("ADC_APPROVE requires the Issue to have no current ADC pointer")
+        if operation == "ADC_SUPERSEDE":
+            predecessor = plan["details"]
+            if (current is None or current.state != "approved"
+                    or current.comment_id != predecessor.get("predecessor_comment_id")
+                    or current.sha256 != predecessor.get("predecessor_sha256")
+                    or current.byte_length != predecessor.get("predecessor_byte_length")):
+                raise ADCError("current approved predecessor differs from the exact approved plan")
+        pointer = publish_adc(
+            github, issue_number, subject_bytes, state="approved", explicitly_approved=True,
+            supersede=operation == "ADC_SUPERSEDE", expected_current=current,
+        )
+        published = verify_adc(github, issue_number)
+        if (published.pointer != pointer or published.pointer.sha256 != contract.sha256
+                or published.pointer.state != "approved" or published.contract.content != subject_bytes):
+            raise ADCError("approved ADC publication failed exact pointer and byte readback")
+    except ADCError as exc:
+        raise OwnerAuthorizationError(f"approved ordinary-Issue ADC publication failed: {exc}") from exc
+    return {"status": "PUBLISHED", "operation": operation,
+            "owner_decision_comment_id": verified_decision.comment_id,
+            "adc_comment_id": published.pointer.comment_id,
+            "adc_sha256": published.pointer.sha256,
+            "state": published.pointer.state}
 
 
 def _merge_attempt_path(root: Path, plan_sha256: str) -> Path:
@@ -2881,8 +3002,12 @@ def _perform_authorized_merge(args: argparse.Namespace, root: Path, github: GitH
                               plan: dict[str, Any], decision: dict[str, Any]) -> dict[str, Any]:
     """Revalidate target gates and make at most one exact-HEAD merge request."""
     if (decision.get("status") != "AUTHORIZED" or decision.get("operation") != "PR_MERGE"
-            or decision.get("evidence_type") != "PASES_OWNER_DECISION_V3"
-            or decision.get("evidence_channel") != "chat_confirmed_gh_v1"
+            or (decision.get("evidence_type"), decision.get("evidence_channel")) not in {
+                ("PASES_OWNER_DECISION_V3", "chat_confirmed_gh_v1"),
+                ("PASES_OWNER_DECISION_V4", "operator_reported_cli_v1"),
+            }
+            or (decision.get("evidence_type") == "PASES_OWNER_DECISION_V4"
+                and plan.get("target_issue_number") in {57, 63})
             or decision.get("chat_signature") is not False
             or type(decision.get("owner_decision_comment_id")) is not int
             or decision["owner_decision_comment_id"] < 1):
@@ -2980,6 +3105,23 @@ def _owner_authorization_resume_command(args: argparse.Namespace, repository: st
     plan = read_authorization_plan(args.plan)
     if plan["operation"] != "USER_REVIEW":
         result = resume_authorization(github, args.plan)
+        if (plan["operation"] in {"ADC_APPROVE", "ADC_SUPERSEDE"}
+                and result.get("status") == "AUTHORIZED"):
+            try:
+                current = verify_adc(github, plan["target_issue_number"]).pointer
+            except ADCError as exc:
+                _json({**result, "status": "AUTHORIZED_PENDING_OPERATION",
+                       "adc_readback": "UNAVAILABLE_OR_NOT_PUBLISHED", "reason": str(exc)})
+                return 2
+            if current.sha256 == plan["subject_sha256"] and current.state == "approved":
+                _json({**result, "status": "PUBLISHED", "adc_comment_id": current.comment_id,
+                       "adc_sha256": current.sha256, "state": current.state})
+                return 0
+            _json({**result, "status": "AUTHORIZED_PENDING_OPERATION",
+                   "adc_readback": "CURRENT_POINTER_DIFFERS",
+                   "current_adc_comment_id": current.comment_id,
+                   "current_adc_sha256": current.sha256, "current_adc_state": current.state})
+            return 2
         if plan["operation"] == "PR_MERGE" and result.get("status") == "AUTHORIZED":
             path = _merge_attempt_path(root, plan["plan_sha256"])
             if path.exists() or path.is_symlink():
@@ -3013,17 +3155,18 @@ def _owner_authorization_resume_command(args: argparse.Namespace, repository: st
     readiness = read_readiness(args.readiness)
     details = plan["details"]
     verification_subject = session.subject.verification_subject
+    review_issue = plan["target_issue_number"] or 63
     if (session.sha256 != details["review_session_sha256"]
             or session.subject.readiness_sha256 != details["readiness_sha256"]
             or readiness.status != "PASS" or readiness.sha256 != details["readiness_sha256"]
             or verification_subject.repository != repository
-            or verification_subject.issue_number != 63
+            or verification_subject.issue_number != review_issue
             or verification_subject.pr_number != plan["pr_number"]
             or verification_subject.pr_head_sha40 != details["pr_head_sha40"]
             or verification_subject.adc_sha256 != details["adc_sha256"]):
         raise OwnerAuthorizationError("User Review recovery session or Readiness differs from the plan")
     owner_id, pr_author_id, verifier_id = _solo_owner_identity(
-        github, repository, 63, plan["pr_number"], details["pr_head_sha40"],
+        github, repository, review_issue, plan["pr_number"], details["pr_head_sha40"],
     )
     approval = _read_user_review_relay_approval(
         github, session=session, readiness=readiness, owner_id=owner_id, verifier_id=verifier_id,
@@ -3031,15 +3174,16 @@ def _owner_authorization_resume_command(args: argparse.Namespace, repository: st
         approval_scope_sha256=plan["approval_scope_sha256"],
     )
     if (approval is None or approval.evidence_type not in {
-            "PASES_USER_REVIEW_DECISION_V2", "PASES_USER_REVIEW_DECISION_V3"}
+            "PASES_USER_REVIEW_DECISION_V2", "PASES_USER_REVIEW_DECISION_V3",
+            "PASES_USER_REVIEW_DECISION_V4"}
             or approval.plan_sha256 != plan["plan_sha256"]):
         _json({"status": "NOT_FOUND_OR_BLOCKED", "plan_sha256": plan["plan_sha256"],
                "reasons": ["exact owner User Review carrier is missing or stale"]})
         return 2
-    if (approval.evidence_type == "PASES_USER_REVIEW_DECISION_V3"
+    if (approval.evidence_type in {"PASES_USER_REVIEW_DECISION_V3", "PASES_USER_REVIEW_DECISION_V4"}
             and approval.approval_scope_sha256 != plan["approval_scope_sha256"]):
         _json({"status": "NOT_FOUND_OR_BLOCKED", "plan_sha256": plan["plan_sha256"],
-               "reasons": ["exact chat-confirmed User Review scope is missing or stale"]})
+               "reasons": ["exact owner User Review scope is missing or stale"]})
         return 2
     observed_at = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
     fresh = _review_payload_from_github(github, session.subject, observed_at=observed_at)
@@ -3113,8 +3257,22 @@ def _solo_owner_identity(github: ReadOnlyGitHub, repository: str, issue_number: 
         github.verify_read_only_scope()
     except GitHubError as exc:
         raise CLIError("User Review read-only verifier route is not positively verified") from exc
-    if repository.casefold() != "puchinya/ai-agent-workflow" or issue_number != 63:
-        raise CLIError("solo_owner identity is only configured for puchinya/ai-agent-workflow Issue #63")
+    if (repository.casefold() != "puchinya/ai-agent-workflow"
+            or type(issue_number) is not int or issue_number < 1 or issue_number == 57):
+        raise CLIError("solo_owner identity is configured for ordinary Issues and the existing Issue #63 route")
+    if issue_number != 63:
+        from .phase_evidence import BOOTSTRAP_ISSUES
+        issue = github.issue(issue_number)
+        labels = issue.get("labels") if isinstance(issue, dict) else None
+        kinds = ([row.get("name") for row in labels if isinstance(row, dict)
+                  and isinstance(row.get("name"), str) and row["name"].startswith("kind:")]
+                 if isinstance(labels, list) else [])
+        if (issue_number in BOOTSTRAP_ISSUES
+                or not isinstance(issue, dict) or issue.get("number") != issue_number
+                or issue.get("state") != "open" or issue.get("pull_request") is not None
+                or issue.get("repository_url") != f"https://api.github.com/repos/{repository}"
+                or len(kinds) != 1 or kinds[0] not in {"kind:single", "kind:child"}):
+            raise CLIError("solo_owner User Review requires an open ordinary single or child Issue")
     metadata = github.repository_metadata()
     owner = metadata.get("owner") if isinstance(metadata, dict) else None
     full_name = metadata.get("full_name") if isinstance(metadata, dict) else None
@@ -4712,8 +4870,8 @@ def _parser() -> argparse.ArgumentParser:
     owner_plan = delivery_commands.add_parser(
         "owner-authorize-plan", help="read live GitHub subjects and write an immutable owner authorization plan")
     owner_plan.add_argument("operation", choices=(
-        "ADC_SUPERSEDE", "RULESET_PLAN_APPLY", "USER_REVIEW", "PR_MERGE", "EXECUTION_ADOPTION"))
-    owner_plan.add_argument("--subject-file", type=Path, help="exact successor ADC bytes for ADC_SUPERSEDE")
+        "ADC_APPROVE", "ADC_SUPERSEDE", "RULESET_PLAN_APPLY", "USER_REVIEW", "PR_MERGE", "EXECUTION_ADOPTION"))
+    owner_plan.add_argument("--subject-file", type=Path, help="exact candidate ADC bytes for ADC_APPROVE or ADC_SUPERSEDE")
     owner_plan.add_argument("--ruleset-plan", type=Path, help="canonical Ruleset plan for RULESET_PLAN_APPLY")
     owner_plan.add_argument("--adoption-plan", type=Path,
                             help="complete exact-HEAD Issue #63 / PR #64 adoption plan")
@@ -4724,7 +4882,7 @@ def _parser() -> argparse.ArgumentParser:
     owner_plan.add_argument("--pr", type=_positive_number, help="exact PR number for PR_MERGE")
     owner_plan.add_argument("--head", help="exact current PR HEAD SHA-40 for PR_MERGE")
     owner_plan.add_argument("--target-issue", type=_positive_number,
-                            help="Issue closed by the PR (57/63 use their legacy procedures)")
+                            help="ordinary Issue for ADC/User Review, or Issue closed by PR_MERGE")
     owner_plan.add_argument("--delivery-plan", type=Path,
                             help="frozen Verification Plan for ordinary PR_MERGE")
     owner_plan.add_argument("--verification", type=Path,
@@ -4741,7 +4899,7 @@ def _parser() -> argparse.ArgumentParser:
     owner_plan.add_argument("--repo", help="repository owner/name; defaults to origin")
     owner_plan.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
     owner_commit = delivery_commands.add_parser(
-        "owner-authorize-commit", help="deprecated; chat approvals are accepted only by the in-process integration")
+        "owner-authorize-commit", help="commit one exact ordinary-Issue plan after standard-host owner approval")
     owner_commit.add_argument("--plan", required=True, type=Path, help="exact canonical owner authorization plan")
     owner_commit.add_argument("--subject-file", type=Path, help="same ADC source used by ADC_SUPERSEDE plan")
     owner_commit.add_argument("--ruleset-plan", type=Path, help="same canonical Ruleset plan used for approval")
