@@ -1,8 +1,9 @@
 # Issue 81 status
 
-- Updated: 2026-11-28 16:27 UTC
+- Updated: 2026-11-28 17:27 UTC
 - Current phase: `execution` (P-ASES `issue advance` returned `ADVANCED`; Issue labels read back as `phase:execution`, `kind:single`)
-- Current branch and HEAD: `pases/issue-81-owner-authorization-cli` / CI-fix HEAD `a854f039e46c8d0dd3f802ea4785d00a76c276d2` (PR #82 also contains this status-only follow-up)
+- Branch: `pases/issue-81-owner-authorization-cli`
+- PR #82 remains open and unmerged. The latest implementation commit verified in CI is `a3509e6e4e06df9f543bfae14e1bb22d5515578a`.
 
 <!-- contents:start -->
 **Contents**
@@ -29,29 +30,29 @@
 <a id="in-progress"></a>
 ## 2 In progress
 
-- PR [#82](https://github.com/puchinya/ai-agent-workflow/pull/82) is open and bound to Issue #81. Its initial current-HEAD matrix run (#46164436395, HEAD `223beff`) ran 696 tests per job and failed with one distribution-link failure plus ten errors caused by an Issue #79 fake missing `kind:single`.
-- Corrected the Issue #79 fake to represent an ordinary single Issue and changed the test-spec links in the package-distributed spec to canonical GitHub URLs. Rebuilt all three packages with `tools/build_dist.py`; the fixes are in CI-fix HEAD `a854f039e46c8d0dd3f802ea4785d00a76c276d2`. New exact-HEAD GitHub checks are pending.
+- PR [#82](https://github.com/puchinya/ai-agent-workflow/pull/82) is open and bound to Issue #81. Initial CI at `223beff` exposed a distribution-link failure and an Issue #79 fake missing `kind:single`; both were fixed and the official builder regenerated all three packages.
+- An independent review of `20e9e9c` found that ordinary User Review owner authorization did not recheck live Issue Phase, attention labels, or the current approved ADC pointer. Commit `a3509e6` adds those checks to both plan creation and commit preflight through their shared live-context validator, with regression coverage for Phase drift, attention, ADC comment-ID drift, ADC digest drift, and non-approved pointers.
+- The same review found stale HEAD/CI details in this status document; this update records the exact implementation commit and latest exact-HEAD check result.
 - No PR merge, release, tag push, parent activation, or Issue #26 closure has been authorized or performed.
 
 <a id="verification-evidence"></a>
 ## 3 Verification evidence
 
-- Focused suites passed: `tests/test_owner_authorization.py` (34), `tests/test_owner_consent.py` (9), `tests/test_user_review_relay.py` (16), `tests/test_user_review.py` (23), `tests/test_p_ases_cli.py` (37), and `tests/test_user_review_cli.py` (21).
-- `python -m p_ases docs format --check`: CLEAN after the package-link fix.
-- `python -m p_ases docs validate`: VALID, no errors after the package-link fix.
-- `python tools/build_dist.py --check`: generated package tree matches (281 files).
-- `python tools/validate_dist.py`: all three host packages validate independently.
-- `git diff --cached --check`: clean for the CI-fix commit.
+- `tests/test_p_ases_cli.py`: 38 passed after the live Phase/attention/ADC regression was added.
+- Latest exact-HEAD Actions run [#46170195814](https://github.com/puchinya/ai-agent-workflow/actions/runs/46170195814) on `a3509e6e4e06df9f543bfae14e1bb22d5515578a`: all 5 checks passed (four OS/Python test matrix jobs and pull-request metadata).
+- `python -m p_ases docs format --check`: CLEAN; `python -m p_ases docs validate`: VALID.
+- `python tools/build_dist.py --check`: all 281 generated files match; `python tools/validate_dist.py`: all three host packages validate independently.
+- `git diff --check`: clean.
 
 <a id="untested"></a>
 ## 4 Untested
 
-- Real Codex-host and Claude Code-host smoke tests: NOT RUN.
-- Independent native review of the complete implementation at the current PR HEAD: NOT RUN.
-- Local full test suite: NOT RUN. The initial PR CI run did execute the full 696-test suite on each matrix job but failed as described above.
-- Exact-HEAD GitHub Actions and Required Checks on `a854f039e46c8d0dd3f802ea4785d00a76c276d2`: pending.
+- Real standard-host Codex and Claude Code smoke tests: NOT RUN. The Issue is still in `execution`; no exact User Review authorization plan has been created or committed.
+- Formal P-ASES Self-Audit: NOT RUN. No frozen Verification Plan exists in this worktree; `audit self` requires one bound to the exact ADC and subject.
+- Independent review of the final post-fix PR HEAD: pending. The prior review covered `20e9e9c` and its findings are recorded above.
+- Local full test suite: NOT RUN. The latest exact-HEAD CI matrix passed on `a3509e6`.
 
 <a id="next-checkpoint"></a>
 ## 5 Next checkpoint
 
-Wait for current-HEAD CI on PR #82, then complete independent review and both host smoke tests. Re-evaluate all evidence at the exact final PR HEAD. Merge requires a separate explicit authorization for that PR at its current HEAD.
+Complete a fresh independent review at the final PR HEAD. Host smoke remains subject to an eligible exact User Review plan; PR_MERGE requires its own separate exact-head authorization and is not authorized by the Issue #81 implementation approval.
