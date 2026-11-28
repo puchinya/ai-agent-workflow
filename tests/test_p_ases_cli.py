@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT / "runtime"))
 from p_ases.adc import publish_adc
 from p_ases.cli import (
     CLI_ADVANCE_TARGETS, CLIError, OwnerAuthorizationError, _audit_independent, _delivery_final,
-    _owner_merge_gate, _parser, _work_command, main,
+    _owner_merge_gate, _parser, _require_current_user_review_authority, _work_command, main,
 )
 from p_ases.delivery import ReadinessResult
 from p_ases.audits import AuditError, IndependentReviewV3, read_independent_review
@@ -64,6 +64,42 @@ def child_review_context(root, subject, provenance=""):
 
 
 class PasesCLITests(unittest.TestCase):
+    def test_user_review_owner_authority_rechecks_live_phase_attention_and_adc_pointer(self):
+        issue = {
+            "number": 82, "state": "open", "pull_request": None,
+            "labels": [{"name": "kind:single"}, {"name": "phase:user-review"}],
+        }
+        subject = SimpleNamespace(adc_comment_id=101, adc_sha256="a" * 64)
+        pointer = SimpleNamespace(state="approved", comment_id=101, sha256="a" * 64)
+        github = SimpleNamespace(issue=Mock(return_value=issue))
+
+        with patch("p_ases.cli.verify_adc", return_value=SimpleNamespace(pointer=pointer)) as verify:
+            _require_current_user_review_authority(github, 82, subject)
+        verify.assert_called_once_with(github, 82)
+
+        for labels, reason in (
+            ([{"name": "kind:single"}, {"name": "phase:execution"}], "phase changed"),
+            ([{"name": "kind:single"}, {"name": "phase:user-review"},
+              {"name": "attention:blocked"}], "attention state"),
+        ):
+            with self.subTest(reason=reason):
+                github.issue.return_value = {**issue, "labels": labels}
+                with patch("p_ases.cli.verify_adc") as verify:
+                    with self.assertRaisesRegex(OwnerAuthorizationError, reason):
+                        _require_current_user_review_authority(github, 82, subject)
+                verify.assert_not_called()
+
+        github.issue.return_value = issue
+        for stale_pointer in (
+            SimpleNamespace(state="approved", comment_id=102, sha256="a" * 64),
+            SimpleNamespace(state="approved", comment_id=101, sha256="b" * 64),
+            SimpleNamespace(state="pending", comment_id=101, sha256="a" * 64),
+        ):
+            with self.subTest(pointer=stale_pointer):
+                with patch("p_ases.cli.verify_adc", return_value=SimpleNamespace(pointer=stale_pointer)):
+                    with self.assertRaisesRegex(OwnerAuthorizationError, "ADC pointer differs"):
+                        _require_current_user_review_authority(github, 82, subject)
+
     def test_independent_audit_accepts_real_child_result_with_missing_host_ids_as_limited(self):
         subject = VerificationSubject("octo/repo", 30, 55, 123, "a" * 64, "b" * 64, "c" * 40)
         with tempfile.TemporaryDirectory() as temporary:

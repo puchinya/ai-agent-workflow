@@ -2385,6 +2385,7 @@ def _user_review_owner_context(args: argparse.Namespace, repository: str,
             or readiness.sha256 != subject.readiness_sha256
             or snapshot.unresolved_thread_ids):
         raise OwnerAuthorizationError("User Review session, Readiness, feedback snapshot, or Issue identity is stale")
+    _require_current_user_review_authority(github, issue_number, verification_subject)
     _solo_owner_identity(github, repository, issue_number, verification_subject.pr_number,
                          verification_subject.pr_head_sha40)
     observed_at = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
@@ -2407,6 +2408,32 @@ def _user_review_owner_context(args: argparse.Namespace, repository: str,
             "details": details, "subject_sha256": subject_sha256,
             "pr_number": verification_subject.pr_number,
             "pr_head_sha40": verification_subject.pr_head_sha40}
+
+
+def _require_current_user_review_authority(
+    github: ReadOnlyGitHub, issue_number: int, verification_subject: VerificationSubject,
+) -> None:
+    """Require the live Issue phase and approved ADC pointer to match the review subject."""
+    try:
+        issue = github.issue(issue_number)
+        kind, phase, attention = _issue_kind_phase(issue, issue_number)
+    except (CLIError, GitHubError) as exc:
+        raise OwnerAuthorizationError("current User Review Issue state is unavailable") from exc
+    if kind not in {IssueKind.SINGLE, IssueKind.CHILD}:
+        raise OwnerAuthorizationError("User Review requires an ordinary single or child Issue")
+    if phase is not Phase.USER_REVIEW:
+        raise OwnerAuthorizationError("User Review Issue phase changed after the exact session was created")
+    if attention:
+        raise OwnerAuthorizationError("User Review Issue has an active attention state")
+    try:
+        verified_adc = verify_adc(github, issue_number)
+    except (ADCError, GitHubError) as exc:
+        raise OwnerAuthorizationError("current approved ADC pointer is unavailable") from exc
+    pointer = verified_adc.pointer
+    if (pointer.state != "approved"
+            or pointer.comment_id != verification_subject.adc_comment_id
+            or pointer.sha256 != verification_subject.adc_sha256):
+        raise OwnerAuthorizationError("current approved ADC pointer differs from the exact User Review session")
 
 
 def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
