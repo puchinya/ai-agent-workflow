@@ -537,7 +537,7 @@ The current implementation authority is the approved ADC, not a separate Impleme
 
 Owning Issue: [Issue #81](https://github.com/puchinya/ai-agent-workflow/issues/81)
 Related design: [Workflow design](../design/workflow-design.md) and [Runtime design](../design/runtime-design.md)
-Test specification: [P-ASES lifecycle tests](../testing/pases-lifecycle-tests.md) and [Runtime tests](../testing/runtime-tests.md)
+Test specification: [P-ASES lifecycle tests](https://github.com/puchinya/ai-agent-workflow/blob/main/docs/testing/pases-lifecycle-tests.md) and [Runtime tests](https://github.com/puchinya/ai-agent-workflow/blob/main/docs/testing/runtime-tests.md)
 
 <a id="req-oac-001"></a>
 <a id="req-oac-001-direct-same-conversation-approval"></a>
