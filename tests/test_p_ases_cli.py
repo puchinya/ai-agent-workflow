@@ -404,6 +404,48 @@ class PasesCLITests(unittest.TestCase):
         github.repository_rulesets.assert_not_called()
         github.effective_branch_rules.assert_not_called()
 
+        ordinary_subject = VerificationSubject(
+            repository, 82, 90, 701, "b" * 64, "c" * 64, head,
+        ).validate()
+        ordinary_readiness = ReadinessResult("PASS", ordinary_subject, (), ("d" * 64,), "e" * 64).validate()
+        ordinary_user_subject = UserReviewSubject(ordinary_subject, ordinary_readiness.sha256).validate()
+        ordinary_review = UserReviewResult(
+            "APPROVED", ordinary_user_subject, "f" * 64, (), "user-review", "user-review-relay:555", (),
+            {
+                "evidence_type": "PASES_USER_REVIEW_DECISION_V4",
+                "evidence_channel": "operator_reported_cli_v1", "comment_id": 555,
+                "body_sha256": "1" * 64, "owner_id": 3744776,
+                "created_at": "2026-10-18T00:00:00Z", "review_session_sha256": "2" * 64,
+                "predecessor_comment_id": None, "feedback_sha256": "f" * 64,
+                "plan_sha256": "4" * 64, "approval_scope_sha256": "5" * 64,
+            },
+        ).validate()
+        ordinary_verification = VerificationResult(
+            "PASS", ordinary_subject, (), "6" * 64, "7" * 64, ("8" * 64,), (),
+        ).validate()
+        session.subject = ordinary_user_subject
+        snapshot.subject = ordinary_user_subject
+        args.issue, args.pr = 82, 90
+        profile.final_delivery_review_mode = "solo_owner"
+        patch_values["_approved_issue_adc"]["return_value"] = ({"number": 82}, adc)
+        patch_values["_subject"]["return_value"] = ordinary_subject
+        patch_values["_readback_current_pr"]["return_value"] = {
+            "number": 90, "state": "open", "head_sha": head,
+            "base_ref": "main", "base_sha": "9" * 40,
+        }
+        patch_values["read_readiness"]["return_value"] = ordinary_readiness
+        patch_values["_read_review_record"]["return_value"] = (
+            ordinary_user_subject, ordinary_review, snapshot_sha,
+        )
+        patch_values["evaluate_user_review"]["return_value"] = ordinary_review
+        patch_values["read_verification_result"]["return_value"] = ordinary_verification
+        patch_values["_calculate_verification"]["return_value"] = (ordinary_verification, ())
+        exit_code, v4_result, v4_patched = run_delivery()
+        self.assertEqual(exit_code, 0, v4_result)
+        self.assertEqual(v4_result["status"], "READY_FOR_EXPLICIT_MERGE_AUTHORIZATION")
+        self.assertEqual(v4_result["schema"], "PASES_FINAL_DELIVERY_V3")
+        self.assertEqual(v4_patched["_read_user_review_relay_approval"].call_count, 2)
+
     def test_adoption_refresh_cli_is_exact_issue_scoped(self):
         args = _parser().parse_args([
             "work", "adoption-refresh", "63", "--repo", "puchinya/ai-agent-workflow",

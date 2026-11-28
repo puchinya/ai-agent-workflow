@@ -467,12 +467,12 @@ Only a canonical plan whose local and live subjects still match can reach its op
 <a id="tst-oac-004"></a>
 ### 3.3 TST-OAC-004 V4 carriers and operation separation
 
-**Setup and action:** Use `tests/test_owner_authorization.py`, `tests/test_user_review_relay.py`, and `tests/test_user_review.py` to round-trip canonical owner and User Review V4 carriers and their history readers. Cover ADC_APPROVE with no pointer, ADC_SUPERSEDE with an exact approved predecessor, USER_REVIEW with its exact session/readiness/ADC/HEAD/feedback subject, and PR_MERGE with exact Final Delivery inputs. Mutate schema version, operation, target Issue, predecessor, actor, channel, plan/scope digest, and subject. Load V1/V2/V3 fixtures and compare their original serialized bytes and decisions.
+**Setup and action:** Use `tests/test_owner_authorization.py`, `tests/test_user_review_relay.py`, `tests/test_user_review.py`, `tests/test_final_delivery.py`, and `tests/test_p_ases_cli.py` to round-trip canonical owner and User Review V4 carriers and their history readers. Cover ADC_APPROVE with no pointer, ADC_SUPERSEDE with an exact approved predecessor, USER_REVIEW with its exact session/readiness/ADC/HEAD/feedback subject, and PR_MERGE with exact Final Delivery inputs. Verify a V4 User Review carrier passes the solo-owner Final Delivery gates and that a mismatched V4 prior-feedback digest blocks approval. Mutate schema version, operation, target Issue, predecessor, actor, channel, plan/scope digest, and subject. Load V1/V2/V3 fixtures and compare their original serialized bytes and decisions.
 
 <a id="ora-oac-004"></a>
 #### 3.3.1 ORA-OAC-004 Expected result
 
-Ordinary Issue decisions round-trip only as their designated V4 carrier with the exact operation subject and predecessor. User Review and PR_MERGE are distinct, and no operation authorizes another. V1/V2/V3 fixtures preserve their bytes and historical meanings; #57/#63 history is not reinterpreted.
+Ordinary Issue decisions round-trip only as their designated V4 carrier with the exact operation subject and predecessor. V4 User Review binds its prior-feedback digest through final evaluation and remains eligible for the existing solo-owner Final Delivery gates. User Review and PR_MERGE are distinct, and no operation authorizes another. V1/V2/V3 fixtures preserve their bytes and historical meanings; #57/#63 history is not reinterpreted.
 
 <a id="tst-oac-005"></a>
 ### 3.4 TST-OAC-005 At-most-once writes and recovery

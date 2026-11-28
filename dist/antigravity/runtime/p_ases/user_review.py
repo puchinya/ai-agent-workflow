@@ -472,7 +472,10 @@ def _evaluate_typed_relay_review(
                     and row.updated_at == approval.created_at and not row.edited and not row.deleted]
         if len(matching) != 1:
             reasons.append("dedicated carrier is absent or changed in complete feedback snapshot")
-        if approval.evidence_type in {"PASES_USER_REVIEW_DECISION_V2", "PASES_USER_REVIEW_DECISION_V3"}:
+        if approval.evidence_type in {
+            "PASES_USER_REVIEW_DECISION_V2", "PASES_USER_REVIEW_DECISION_V3",
+            "PASES_USER_REVIEW_DECISION_V4",
+        }:
             prior_events = [row for row in rows
                             if not (row.channel == "issue-comment" and row.event_id == str(approval.comment_id))]
             if (not isinstance(approval.feedback_sha256, str)

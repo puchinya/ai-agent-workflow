@@ -413,6 +413,18 @@ class UserReviewRelayTests(unittest.TestCase):
         self.assertEqual(result.status, "APPROVED")
         self.assertEqual(result.selected_approval_evidence["evidence_type"], USER_REVIEW_DECISION_SCHEMA_V4)
 
+        stale_digest = replace(approval, feedback_sha256="d" * 64)
+        blocked = evaluate_user_review(
+            session, readiness, PR_HEAD_SHA40, snapshot,
+            review_mode="solo_owner", pr_author_user_id=OWNER_ID,
+            repository_owner_user_id=OWNER_ID,
+            authenticated_verifier_user_id=READ_ONLY_VERIFIER_ID,
+            allowed_human_user_ids=(OWNER_ID,), relay_approval=stale_digest,
+        )
+        self.assertEqual(blocked.status, "BLOCKED")
+        self.assertIn("owner-local User Review approval is bound to a different prior feedback snapshot",
+                      blocked.reasons)
+
     def test_chain_requires_null_genesis_and_immediate_predecessors(self) -> None:
         previous = github_comment(
             decision_body(review_session_id="e" * 64), comment_id=100,

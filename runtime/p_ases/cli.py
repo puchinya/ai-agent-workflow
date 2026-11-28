@@ -3713,7 +3713,7 @@ def _delivery_final(args: argparse.Namespace, repository: str, root: Path, githu
                 and (not isinstance(saved_review.selected_approval_evidence, dict)
                      or saved_review.selected_approval_evidence.get("evidence_type")
                      not in {"PASES_USER_REVIEW_DECISION_V1", "PASES_USER_REVIEW_DECISION_V2",
-                             "PASES_USER_REVIEW_DECISION_V3"})):
+                             "PASES_USER_REVIEW_DECISION_V3", "PASES_USER_REVIEW_DECISION_V4"})):
             blockers.append("solo_owner approved record is not backed by its dedicated carrier")
         fresh_subject = UserReviewSubject(subject, readiness.sha256).validate()
         observed_at = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
