@@ -371,6 +371,37 @@ class OwnerAuthorizationTests(unittest.TestCase):
             self.assertEqual(resumed["status"], "AUTHORIZED")
             self.assertEqual(resumed["approval_scope_sha256"], plan["approval_scope_sha256"])
 
+    def test_foreign_owner_decision_marker_blocks_operator_reported_write_before_post(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            github = FakeGitHub()
+            details = {"publish_state": "approved"}
+            with patch("p_ases.owner_authorization.worktree_clean", return_value=True), \
+                    patch("p_ases.owner_authorization.head_sha40", return_value=PLAN_HEAD), \
+                    patch("p_ases.owner_authorization._validate_ordinary_adc_authorization_subject"):
+                plan = create_authorization_plan(
+                    github, root, operation="ADC_APPROVE", subject_sha256=SUBJECT_SHA,
+                    issue_number=82, target_issue_number=82, details=details,
+                )
+                github.comments[82] = [{
+                    "id": 99,
+                    "body": _decision_body_v4(plan, None),
+                    "created_at": "2026-10-17T15:00:00Z",
+                    "updated_at": "2026-10-17T15:00:00Z",
+                    "user": {"id": OWNER_ID + 1, "login": "external-user", "type": "User"},
+                    "url": f"https://api.github.com/repos/{REPOSITORY}/issues/comments/99",
+                    "issue_url": f"https://api.github.com/repos/{REPOSITORY}/issues/82",
+                    "html_url": f"https://github.com/{REPOSITORY}/issues/82#issuecomment-99",
+                }]
+
+                with self.assertRaisesRegex(OwnerAuthorizationError, "not the configured owner"):
+                    authorize_operator_reported_plan(
+                        github, root, plan, source_validator=lambda: None,
+                        subject_bytes=b"exact approval-ready adc bytes",
+                    )
+
+            self.assertEqual(github.writes, [])
+
     def test_pr_merge_resume_reads_closed_issue_only_with_exact_attempt_and_merged_pr(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

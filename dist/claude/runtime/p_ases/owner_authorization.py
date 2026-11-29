@@ -674,8 +674,10 @@ def read_authorization_plan(path: Path) -> dict[str, Any]:
     return plan
 
 
-def _read_history(github: Any, issue_number: int = ISSUE_NUMBER) -> tuple[tuple[int, Any], ...]:
-    """Read every V1/V2 decision carrier direct/list/direct before appending."""
+def _read_history(
+    github: Any, issue_number: int = ISSUE_NUMBER, *, reject_foreign_markers: bool = False,
+) -> tuple[tuple[int, Any], ...]:
+    """Read owner decisions direct/list/direct, optionally rejecting foreign markers."""
     _check_identity(github, issue_number, None, None, None)
     initial = github.issue_comments(issue_number)
     def marked(rows: list[Any]) -> list[dict[str, Any]]:
@@ -683,11 +685,13 @@ def _read_history(github: Any, issue_number: int = ISSUE_NUMBER) -> tuple[tuple[
         for row in rows:
             body = row.get("body") if isinstance(row, dict) else None
             user = row.get("user") if isinstance(row, dict) else None
-            # Public Issue comments, even with a reserved marker, cannot become
-            # authoritative owner operations or poison the owner decision chain.
+            trusted_owner = (isinstance(user, dict) and user.get("type") == "User"
+                             and user.get("id") == OWNER_ID)
+            # Writers include foreign-authored reserved markers so the complete
+            # history validator rejects them before any dependent owner-decision
+            # write. Feedback readers keep treating those comments as feedback.
             if (_has_owner_decision_marker(body)
-                    and isinstance(user, dict) and user.get("type") == "User"
-                    and user.get("id") == OWNER_ID):
+                    and (reject_foreign_markers or trusted_owner)):
                 selected.append(row)
         return selected
     first = marked(initial)
@@ -997,7 +1001,7 @@ def authorize_plan(
             "evidence_channel": approval.evidence_channel, "chat_signature": False,
         }
 
-    history = _read_history(github, plan["issue_number"])
+    history = _read_history(github, plan["issue_number"], reject_foreign_markers=True)
     same_subject = [(comment_id, decision) for comment_id, decision in history
                     if decision.operation == plan["operation"]
                     and decision.subject_sha256 == plan["subject_sha256"]
@@ -1133,7 +1137,7 @@ def authorize_chat_confirmed_plan(
             "evidence_channel": approval.evidence_channel, "chat_signature": False,
         }
 
-    history = _read_history(github, checked["issue_number"])
+    history = _read_history(github, checked["issue_number"], reject_foreign_markers=True)
     same_subject = [(comment_id, decision) for comment_id, decision in history
                     if decision.operation == checked["operation"]
                     and decision.subject_sha256 == checked["subject_sha256"]
@@ -1280,7 +1284,7 @@ def authorize_operator_reported_plan(
             "evidence_channel": approval.evidence_channel, "chat_signature": False,
         }
 
-    history = _read_history(github, issue_number)
+    history = _read_history(github, issue_number, reject_foreign_markers=True)
     same_subject = [(comment_id, record) for comment_id, record in history
                     if record.operation == operation
                     and record.subject_sha256 == checked["subject_sha256"]
