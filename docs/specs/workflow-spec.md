@@ -61,6 +61,10 @@
   - [11.4 REQ-OAC-004 Separate operation authority and versioned carriers](#114-req-oac-004-separate-operation-authority-and-versioned-carriers)
   - [11.5 REQ-OAC-005 Single-use writes and recovery](#115-req-oac-005-single-use-writes-and-recovery)
   - [11.6 REQ-OAC-006 Standard-host availability](#116-req-oac-006-standard-host-availability)
+  - [11.7 REQ-OAC-007 Exact User Review rework decision](#117-req-oac-007-exact-user-review-rework-decision)
+  - [11.8 REQ-OAC-008 Legacy recovery compatibility](#118-req-oac-008-legacy-recovery-compatibility)
+  - [11.9 REQ-OAC-009 Self-host bootstrap](#119-req-oac-009-self-host-bootstrap)
+  - [11.10 REQ-OAC-010 Recovery after a recorded V5 decision](#1110-req-oac-010-recovery-after-a-recorded-v5-decision)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -109,6 +113,10 @@
 - [REQ-OAC-004](#req-oac-004) — 11.4 REQ-OAC-004 Separate operation authority and versioned carriers
 - [REQ-OAC-005](#req-oac-005) — 11.5 REQ-OAC-005 Single-use writes and recovery
 - [REQ-OAC-006](#req-oac-006) — 11.6 REQ-OAC-006 Standard-host availability
+- [REQ-OAC-007](#req-oac-007) — 11.7 REQ-OAC-007 Exact User Review rework decision
+- [REQ-OAC-008](#req-oac-008) — 11.8 REQ-OAC-008 Legacy recovery compatibility
+- [REQ-OAC-009](#req-oac-009) — 11.9 REQ-OAC-009 Self-host bootstrap
+- [REQ-OAC-010](#req-oac-010) — 11.10 REQ-OAC-010 Recovery after a recorded V5 decision
 <!-- heading-map:end -->
 
 
@@ -561,7 +569,7 @@ The commit path consumes the exact canonical plan and operation subject files. B
 <a id="req-oac-004-separate-operation-authority-and-versioned-carriers"></a>
 ### 11.4 REQ-OAC-004 Separate operation authority and versioned carriers
 
-For an ordinary Issue, initial ADC publication uses `ADC_APPROVE` only when no pointer exists; a later publication uses `ADC_SUPERSEDE` bound to the exact approved predecessor. `USER_REVIEW` and `PR_MERGE` remain separate one-time plans and approvals. User Review does not authorize merge, and PR_MERGE still requires the full current Final Delivery gate. Ordinary Issue ADC and PR_MERGE decisions use `PASES_OWNER_DECISION_V4`; User Review uses `PASES_USER_REVIEW_DECISION_V4`; each uses `operator_reported_cli_v1` and is stored on its target Issue. Preserve V1/V2/V3 bytes and meanings, keep #57/#63 history unchanged, and do not combine ADC, User Review, merge, Ruleset, Admin, or Activation authority.
+For an ordinary Issue, initial ADC publication uses `ADC_APPROVE` only when no pointer exists; a later publication uses `ADC_SUPERSEDE` bound to the exact approved predecessor. `USER_REVIEW`, `USER_REVIEW_REWORK`, `USER_REVIEW_REWORK_RECOVERY`, and `PR_MERGE` remain separate one-time plans and decisions. User Review does not authorize merge, and PR_MERGE still requires the full current Final Delivery gate. Ordinary Issue ADC and PR_MERGE decisions use `PASES_OWNER_DECISION_V4`; User Review approval uses `PASES_USER_REVIEW_DECISION_V4`; User Review rework uses a distinct `PASES_USER_REVIEW_DECISION_V5` with `decision=CHANGES_REQUESTED`; the fixed recovery uses a separate `PASES_USER_REVIEW_REWORK_RECOVERY_V1` with `decision=RECOVERY_AUTHORIZED`. Each operator-reported carrier uses `operator_reported_cli_v1` and is stored on its target Issue. Preserve V1/V2/V3/V4/V5 bytes and meanings, keep #57/#63 history unchanged, and do not combine ADC, User Review, merge, Ruleset, Admin, or Activation authority.
 
 <a id="req-oac-005"></a>
 <a id="req-oac-005-single-use-writes-and-recovery"></a>
@@ -574,3 +582,37 @@ Each exact plan authorizes one operation at most once. The writer performs direc
 ### 11.6 REQ-OAC-006 Standard-host availability
 
 The route is available through the standard Codex and Claude Code host instructions and behaves identically for the same exact plan. For Issue #81's real-host gate, a standard Codex smoke is required; Claude Code is reported separately, and NOT RUN is nonblocking only when the user explicitly excludes it. A NOT RUN host is never described as validated. TST-OAC-001 must complete on Codex during Verification. During Verification, TST-OAC-006 checks the stage guard: while its prerequisites are unmet, no User Review or PR_MERGE plan or commit may start, and the later host stages are recorded as NOT RUN rather than complete. After Verification, Acceptance, Self-Audit, Independent Review, Required CI, and Readiness pass for the current HEAD, Final Delivery performs the actual User Review and a separate exact-HEAD PR_MERGE host operation on the same standard Codex host. PR_MERGE still requires a separate explicit authorization for the exact current PR HEAD and every existing Final Delivery gate. A later-stage NOT RUN does not block Verification but blocks Issue completion. Claude Code is NOT RUN because the user explicitly excluded it; this is nonblocking for the host gate and is not a validation claim. User Review does not authorize merge. Mocks are not real-host evidence.
+
+<a id="req-oac-007"></a>
+<a id="req-oac-007-exact-user-review-rework-decision"></a>
+### 11.7 REQ-OAC-007 Exact User Review rework decision
+
+For Issue #81's fixed bootstrap, the existing V4 approval remains in the append-only carrier history and is the exact predecessor of V5. The historical feedback digest remains unchanged. The two ADC-named P1 targets may be carried by their single unchanged PR review event; bind that event's full digest separately in the V2 rework scope.
+
+During V5 re-evaluation, retain the exact directly verified V5 Issue-comment event in the evaluation snapshot so actor, body digest, and timestamp checks can match it. Exclude only that control event from the feedback digest; exclude the prior V4 carrier from the evaluation feedback and bind the ADC-named PR remediation event through its separate digest.
+
+In `solo_owner` mode, `USER_REVIEW_REWORK` requires direct same-conversation approval of one exact plan. Its V5 `CHANGES_REQUESTED` carrier binds the ordinary Issue, PR and reviewed HEAD, session ADC and current ADC pointer, PASS Readiness, immutable session, full pre-decision feedback digest, remediation targets, and scope digest. The standard Codex CLI reports the authenticated owner action through `operator_reported_cli_v1`; a formal review on the owner's own PR or a free-form Issue/PR comment is not a substitute. `user-review sync/status` selects V5 only after complete direct/list/direct history, actor, predecessor, edit/deletion, plan/session/subject, feedback snapshot, and thread checks pass. A valid decision may return to `execution` only from `user-review`; new scope, approval, merge, or a general Phase restart is never implied. Existing V1–V4 bytes and semantics remain unchanged.
+
+<a id="req-oac-008"></a>
+<a id="req-oac-008-legacy-recovery-compatibility"></a>
+### 11.8 REQ-OAC-008 Legacy recovery compatibility
+
+Keep #63 `ADC_SUPERSEDE` plans whose `target_issue_number` is null on their historical V3 authorization/status/read path. Keep #57/#63 and open ordinary PR_MERGE recovery on their existing V3 decision route and statuses. Use the new closed-Issue V4 recovery only for an ordinary Issue with a canonical matching merge-attempt intent, exact V4 owner decision and scope, owner-merged exact PR HEAD, and full direct/list/direct readback. All recovery paths remain read-only, perform zero GitHub writes, and never retry a possibly successful operation.
+
+<a id="req-oac-009"></a>
+<a id="req-oac-009-self-host-bootstrap"></a>
+### 11.9 REQ-OAC-009 Self-host bootstrap
+
+The one-time Issue #81 bootstrap is limited to PR #82, its fixed historical User Review session/Readiness/feedback and reviewed HEAD, the current approved ADC, and the unresolved P1 findings named by the approved rework plan. Preserve and verify the existing work Binding while appending the current ADC generation. Create one clean local commit whose sole parent is the old PR HEAD and whose source paths and deterministic distribution mirrors contain only changes required by REQ-OAC-007/008. Keep the remote PR HEAD and Issue phase/labels unchanged until the exact `USER_REVIEW_REWORK` plan has a direct user approval, its V5 `CHANGES_REQUESTED` carrier reads back exactly, and `phase:execution` reads back. Then push that one commit once, without force, and confirm both branch and PR HEAD; run all current-HEAD gates again. For ADC control-comment direct/list/direct checks, compare canonical comment fields and stable human actor identity (ID, login, and type); presentation metadata such as `avatar_url` is not identity. Any other Issue/PR/HEAD/session/Readiness/feedback/actor, path or scope drift, extra commit, early push, or ambiguous write blocks. This exception does not create User Review approval, merge authority, or Issue-close permission.
+
+<a id="req-oac-010"></a>
+<a id="req-oac-010-recovery-after-a-recorded-v5-decision"></a>
+### 11.10 REQ-OAC-010 Recovery after a recorded V5 decision
+
+For the fixed Issue #81 bootstrap only, recover when the exact V5 `CHANGES_REQUESTED` comment #7253466549 and its original `USER_REVIEW_REWORK` plan are intact, the prior sync/status attempt did not move `phase:user-review`, and the one local source commit has a corrected V5 event projection. Bind the recovery plan to original plan SHA `469b97a2fb3a1051fa0b196ff640a626aef9e339ef8c91c71be1de0715f85f24`, scope SHA `3df633de7f1858e583c1abc2eb5b6dff569ae3862ce5653dd7b492f0aa5bd925`, source commit `76670a0c9140149b388013f8402e5082eb5e70cd`, V5 ID and body digest, old session/Readiness/feedback, current approved ADC, unchanged remote PR #82 HEAD `33496f67d9dad7734d0c5d514dc5f67c854c0aa8`, and the corrected source HEAD/path/scope.
+
+For this fixed recovery, the current approved ADC is Issue #81 comment #7255561938 with SHA-256 `483365f836715a2a37f7a2593e9d40fa30101527a9e3471e76855607bab57e7f`. Its only added feedback exception is PR #82 conversation comment #7253706085: owner user ID `3744776`, type `User`, created/updated `2026-11-29T09:21:14Z`, body SHA-256 `bb5465b76dedb6ac7ce4f2487911c3e765e3f0fd5fd2dcb4cc279d839c494510`, and URL `https://github.com/puchinya/ai-agent-workflow/pull/82#issuecomment-7253706085`. The recovery plan binds these fields and the runtime requires exact direct/list/direct agreement, no edit/deletion, and a timestamp after the original V5. The complete recovery evaluation snapshot includes the unchanged old feedback, the single PR review event carrying both named remediation targets from the original plan, this one additional comment, and the original V5 event. Preserve the old feedback digest by separately binding the remediation review event to the original plan and the added comment to the current ADC/recovery plan; evaluate the original V5 against that unchanged digest. Any other added, missing, duplicate, edited, deleted, or changed feedback blocks.
+
+Require a new read-only `USER_REVIEW_REWORK_RECOVERY` plan and separate direct approval. After verifying the original V5 by complete direct/list/direct history, append one `PASES_USER_REVIEW_REWORK_RECOVERY_V1` record with `decision=RECOVERY_AUTHORIZED`. Read the recovery record back exactly before reevaluating the original V5 event; retain that event in the evaluation snapshot while excluding it from the historical feedback digest. Only the exact `CHANGES_REQUESTED` result may transition `phase:user-review` to `execution`, followed by complete label readback. The same approved plan may then push the single corrected bootstrap commit once and confirm both the branch and PR HEAD.
+
+Do not post or retry a second V5. Never treat the recovery record as a new User Review decision, approval, feedback event, Readiness result, or PR_MERGE authorization. Missing, edited, deleted, duplicate, replayed, or mismatched original V5/plan evidence; changed Issue/PR/HEAD/session/Readiness/feedback/ADC/actor/path/scope; unresolved threads; an already-transitioned Phase; incomplete history; or ambiguous recovery writes block dependent writes and require read-only reconciliation. No merge, Issue close, release, or tag push is permitted.

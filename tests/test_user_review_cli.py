@@ -23,7 +23,8 @@ from p_ases.user_review import (
 )
 from p_ases.cli import (
     CLIError, _latest_review_snapshot, _parser, _read_only_github, _readiness_phase_blocker,
-    _review_phase_transition, _solo_owner_identity, _user_review_run,
+    _review_phase_transition, _solo_owner_identity, _user_review_rework_recovery_run,
+    _user_review_run,
 )
 
 
@@ -47,6 +48,7 @@ class UserReviewCliRegressionTests(unittest.TestCase):
     class FakeGitHub:
         def __init__(self, phase="verification", attention=None, kind_labels=None):
             self.phase = phase
+            self.issue_number = 31
             self.attention = attention
             self.kind_labels = list(kind_labels if kind_labels is not None else ["kind:child"])
             self.label_writes = []
@@ -62,7 +64,7 @@ class UserReviewCliRegressionTests(unittest.TestCase):
                       + [{"name": f"phase:{self.phase}"}])
             if self.attention is not None:
                 labels.append({"name": f"attention:{self.attention}"})
-            return {"number": 31, "state": "open", "pull_request": None, "labels": labels}
+            return {"number": self.issue_number, "state": "open", "pull_request": None, "labels": labels}
 
         def replace_issue_labels(self, _number, labels):
             self.label_writes.append(list(labels))
@@ -293,6 +295,134 @@ class UserReviewCliRegressionTests(unittest.TestCase):
         _review_phase_transition(github, 31, IssueKind.CHILD, pending, "sync")
         self.assertEqual(github.phase, "user-review")
         self.assertEqual(github.writes, 1)
+
+    def test_exact_v5_changes_requested_result_transitions_user_review_once(self):
+        evidence = {
+            "evidence_type": "PASES_USER_REVIEW_DECISION_V5",
+            "evidence_channel": "operator_reported_cli_v1",
+            "comment_id": 901, "body_sha256": "f" * 64,
+            "owner_id": 42, "created_at": "2026-11-29T00:00:00Z",
+            "review_session_sha256": "a" * 64, "predecessor_comment_id": None,
+            "feedback_sha256": "b" * 64, "plan_sha256": "c" * 64,
+            "approval_scope_sha256": "d" * 64,
+            "session_adc_comment_id": 123, "session_adc_sha256": "e" * 64,
+            "session_pr_head_sha40": "a" * 40,
+            "current_adc_comment_id": 124, "current_adc_sha256": "9" * 64,
+            "source_head_sha40": "b" * 40,
+            "remediation_targets": ["issue-comment:7250413476"],
+            "remediation_scope_sha256": "8" * 64, "bootstrap": True,
+        }
+        result = UserReviewResult(
+            "CHANGES_REQUESTED", USER_SUBJECT, "b" * 64,
+            ("approved V5 request requires in-scope changes",), "execution",
+            selected_change_request_evidence=evidence,
+        ).validate()
+        github = self.FakeGitHub(phase="user-review", kind_labels=["kind:child"])
+
+        _review_phase_transition(github, 31, IssueKind.CHILD, result, "sync")
+
+        self.assertEqual(github.phase, "execution")
+        self.assertEqual(github.kind_labels, ["kind:child"])
+        self.assertEqual(github.label_writes, [["kind:child", "phase:execution"]])
+
+    def test_recovery_sync_requires_exact_recovery_record_before_phase_transition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            verification_subject = VerificationSubject(
+                "octo/repo", 81, 82, 456, "b" * 64, "c" * 64, HEAD,
+            ).validate()
+            readiness = ReadinessResult(
+                "PASS", verification_subject, (), ("d" * 64,), "e" * 64,
+            ).validate()
+            review_subject = UserReviewSubject(verification_subject, readiness.sha256).validate()
+            session = UserReviewSession(review_subject, "2026-11-29T00:00:00Z").validate()
+            verification_plan = SimpleNamespace(
+                repository="octo/repo", issue_number=81, adc_comment_id=456,
+                adc_sha256="b" * 64, sha256="c" * 64,
+            )
+            original_plan = {"plan_sha256": "f" * 64,
+                             "details": {"feedback_sha256": "1" * 64}}
+            recovery_plan = {
+                "operation": "USER_REVIEW_REWORK_RECOVERY", "issue_number": 81,
+                "pr_number": 82, "pr_head_sha40": HEAD, "plan_sha256": "2" * 64,
+                "details": {},
+            }
+            snapshot = SimpleNamespace(
+                sha256="3" * 64, events=(), unresolved_thread_ids=(),
+            )
+            result = UserReviewResult(
+                "CHANGES_REQUESTED", review_subject, original_plan["details"]["feedback_sha256"],
+                ("exact original V5 recovery",), "execution",
+                selected_change_request_evidence={
+                    "evidence_type": "PASES_USER_REVIEW_DECISION_V5",
+                    "evidence_channel": "operator_reported_cli_v1",
+                    "comment_id": 901, "body_sha256": "7" * 64,
+                    "owner_id": 42, "created_at": "2026-11-29T00:01:00Z",
+                    "review_session_sha256": session.sha256,
+                    "predecessor_comment_id": None,
+                    "feedback_sha256": original_plan["details"]["feedback_sha256"],
+                    "plan_sha256": original_plan["plan_sha256"],
+                    "approval_scope_sha256": "8" * 64,
+                    "session_adc_comment_id": verification_subject.adc_comment_id,
+                    "session_adc_sha256": verification_subject.adc_sha256,
+                    "session_pr_head_sha40": HEAD,
+                    "current_adc_comment_id": verification_subject.adc_comment_id,
+                    "current_adc_sha256": verification_subject.adc_sha256,
+                    "source_head_sha40": HEAD,
+                    "remediation_targets": ["pr-review:1:item"],
+                    "remediation_scope_sha256": "9" * 64, "bootstrap": False,
+                },
+            ).validate()
+            context = {
+                "original_plan": original_plan,
+                "original_v5": SimpleNamespace(comment_id=901),
+                "session": session, "readiness": readiness,
+                "snapshot": snapshot, "details": {}, "subject_sha256": "5" * 64,
+                "separately_bound_feedback_events": (),
+                "pr_number": 82, "pr_head_sha40": HEAD, "source_head_sha40": "6" * 40,
+                "owner_id": 42, "pr_author_user_id": 42, "verifier_id": 43,
+                "issue_kind": IssueKind.SINGLE, "issue_phase": Phase.USER_REVIEW,
+            }
+            args = SimpleNamespace(
+                verb="sync", issue=81, pr=82, head=HEAD,
+                plan=root / "verification-plan.json", readiness=root / "readiness.json",
+                session=root / "session.json", feedback_snapshot=root / "feedback.json",
+                recovery_plan=root / "recovery-plan.json", original_rework_plan=root / "old-plan.json",
+                rework_plan=None, new_scope=False,
+            )
+            args.plan.write_bytes(b"verification")
+            args.readiness.write_bytes(b"readiness")
+            broker = self.FakeGitHub(phase="user-review", kind_labels=["kind:single"])
+            broker.issue_number = 81
+            recovery_record = SimpleNamespace(comment_id=902)
+            output = io.StringIO()
+            with patch("p_ases.cli.read_authorization_plan", side_effect=[recovery_plan]), \
+                    patch("p_ases.cli.read_plan", return_value=verification_plan), \
+                    patch("p_ases.cli.read_review_session", return_value=session), \
+                    patch("p_ases.cli.read_readiness", return_value=readiness), \
+                    patch("p_ases.cli._user_review_rework_recovery_context", return_value=context), \
+                    patch("p_ases.cli._read_user_review_rework_recovery_decision",
+                          return_value=recovery_record) as read_recovery, \
+                    patch("p_ases.cli._read_only_github", return_value=broker), \
+                    patch("p_ases.cli._evaluate_typed_rework_review", return_value=result), \
+                    patch("p_ases.cli.feedback_snapshot_path", return_value=root / "snapshot.json"), \
+                    patch("p_ases.cli._review_record_path", return_value=root / "result.json"), \
+                    patch("p_ases.cli.write_feedback_snapshot"), \
+                    patch("p_ases.cli.read_feedback_snapshot", return_value=snapshot), \
+                    patch("p_ases.cli._write_immutable"), \
+                    patch("p_ases.cli._read_review_record",
+                          return_value=(review_subject, result, snapshot.sha256)), \
+                    patch("p_ases.cli._review_phase_transition",
+                          side_effect=lambda _gh, _issue, _kind, _result, _op:
+                          setattr(broker, "phase", "execution")) as transition, \
+                    contextlib.redirect_stdout(output):
+                status = _user_review_rework_recovery_run(args, "octo/repo", root, broker)
+
+            self.assertEqual(status, 0, output.getvalue())
+            self.assertEqual(json.loads(output.getvalue())["operation"], "USER_REVIEW_REWORK_RECOVERY")
+            self.assertEqual(broker.phase, "execution")
+            transition.assert_called_once()
+            self.assertGreaterEqual(read_recovery.call_count, 2)
 
     def test_readiness_phase_guard_requires_verification_or_exact_user_review_session(self):
         with tempfile.TemporaryDirectory() as directory:

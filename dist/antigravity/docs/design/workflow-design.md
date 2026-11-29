@@ -40,6 +40,9 @@
   - [12.7 DES-F79-007 Stable document and package boundary](#127-des-f79-007-stable-document-and-package-boundary)
 - [13 Issue #81 — standard-host Owner authorization](#13-issue-81-standard-host-owner-authorization)
   - [13.1 DES-OAC-001 Host-mediated explicit authorization](#131-des-oac-001-host-mediated-explicit-authorization)
+  - [13.2 DES-OAC-005 User Review rework orchestration](#132-des-oac-005-user-review-rework-orchestration)
+  - [13.3 Self-host bootstrap sequencing](#133-self-host-bootstrap-sequencing)
+  - [13.4 Issue #81 recovery sequence](#134-issue-81-recovery-sequence)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -69,6 +72,7 @@
 - [DES-F79-006](#des-f79-006) — 12.6 DES-F79-006 Exact merge approval
 - [DES-F79-007](#des-f79-007) — 12.7 DES-F79-007 Stable document and package boundary
 - [DES-OAC-001](#des-oac-001) — 13.1 DES-OAC-001 Host-mediated explicit authorization
+- [DES-OAC-005](#des-oac-005) — 13.2 DES-OAC-005 User Review rework orchestration
 <!-- heading-map:end -->
 
 
@@ -363,7 +367,7 @@ The local immutable User Review session and canonical authenticated owner decisi
 ## 13 Issue #81 — standard-host Owner authorization
 
 Owning Issue: [Issue #81](https://github.com/puchinya/ai-agent-workflow/issues/81)
-Normative behavior: [Workflow specification, REQ-OAC-001–006](../specs/workflow-spec.md#issue-81-standard-host-owner-authorization)
+Normative behavior: [Workflow specification, REQ-OAC-001–010](../specs/workflow-spec.md#issue-81-standard-host-owner-authorization)
 Runtime ownership: [Runtime design](runtime-design.md#issue-81-standard-host-owner-authorization-runtime)
 Requirement traceability: REQ-OAC-001 and REQ-OAC-002 map to DES-OAC-001.
 
@@ -374,3 +378,20 @@ Requirement traceability: REQ-OAC-001 and REQ-OAC-002 map to DES-OAC-001.
 The standard-host Skill owns the interaction boundary. It renders the complete read-only plan identity and effects, then waits for a direct and explicit owner response to that exact subject in the same conversation. Only the agent that observed that response invokes the one-shot commit command. The CLI receives the canonical plan and operation subject files; it does not receive a chat transcript or a claimed role, source, or conversation identifier. Its decision carrier therefore records `operator_reported_cli_v1`, not host attestation. The Skill and both host adapters must state this limit and must not treat assistant output, a vague continuation, a file, or an external comment as approval.
 
 The same interaction is available through the canonical Skills for Codex and Claude Code. Host packaging remains adapter-specific, but the scope shown to the owner and the CLI operation are the same. No additional server, resident host process, custom integration, owner TTY, manual GitHub comment, or user-entered SHA is introduced. Real-host behavior is measured independently per host and is not inferred from a mocked CLI test.
+
+<a id="des-oac-005"></a>
+<a id="des-oac-005-user-review-rework-orchestration"></a>
+### 13.2 DES-OAC-005 User Review rework orchestration
+
+`USER_REVIEW_REWORK` is a host mediated operator decision with a frozen exact plan. The plan captures the old User Review session and Readiness, the session ADC and PR HEAD, the current approved ADC pointer, current source HEAD, full pre-decision feedback digest, remediation target list, and scope digest. The standard Codex host presents those values and waits for a direct user approval before the one-shot V5 decision write. V5 records only `CHANGES_REQUESTED`; it is not User Review approval, merge authority, or general permission to change scope.
+
+The host then runs `user-review sync` or `status` against the same session, Readiness, feedback snapshot, plan, and PR HEAD. The runtime reads the complete owner carrier history and all feedback surfaces, removes only verified ADC control carriers and the selected V5 carrier from the historical feedback digest, and blocks on subject drift, changed feedback, unresolved threads, or new scope. Only a fully matching result permits the existing `user-review` to `execution` phase transition. A subsequent bootstrap push is a separate, Issue #81-only command that requires the same V5 evidence and execution-phase readback; all current-HEAD delivery gates are rebuilt after the resulting commit.
+
+### 13.3 Self-host bootstrap sequencing
+
+Issue #81's prior review session is immutable and references an ADC generation that is no longer current. The host first confirms the original work Binding, appends the current ADC generation with the existing base and branch values, and verifies the unchanged history prefix. It then creates one local direct-child commit while the remote PR stays at its reviewed HEAD. The exact rework plan separates historical session/Readiness/feedback from the current ADC and local source commit. The host obtains direct approval, writes V5 once, verifies the full rework result and `phase:execution`, and only then invokes the fixed bootstrap push. The push is at most once; exact remote branch and PR-head readback confirms its result. All later gates bind the pushed HEAD.
+
+<a id="issue-81-recovery-sequence"></a>
+### 13.4 Issue #81 recovery sequence
+
+The recovery sequence for REQ-OAC-010 is specified by [DES-OAC-008](runtime-design.md#des-oac-008). Keep its plan, carrier, exact phase readback, and one-time push in that order. The existing V5 remains immutable; recovery does not create a new review decision, approval, or merge authorization. The current ADC binds the only allowed post-V5 PR comment, and the exact recovery plan preserves the historical feedback digest while including all separately bound remediation events in its evaluation snapshot.

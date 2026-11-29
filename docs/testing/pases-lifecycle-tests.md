@@ -87,6 +87,12 @@
     - [4.1.1 ORA-OAC-001 Expected result](#411-ora-oac-001-expected-result)
   - [4.2 TST-OAC-006 User Review and PR_MERGE host separation](#42-tst-oac-006-user-review-and-prmerge-host-separation)
     - [4.2.1 ORA-OAC-006 Expected result](#421-ora-oac-006-expected-result)
+  - [4.3 TST-OAC-007 Exact User Review rework lifecycle](#43-tst-oac-007-exact-user-review-rework-lifecycle)
+    - [4.3.1 ORA-OAC-007 Expected result](#431-ora-oac-007-expected-result)
+  - [4.4 TST-OAC-009 Self-host bootstrap sequence](#44-tst-oac-009-self-host-bootstrap-sequence)
+    - [4.4.1 ORA-OAC-009 Expected result](#441-ora-oac-009-expected-result)
+  - [4.5 TST-OAC-010 Recovery after a recorded V5 decision](#45-tst-oac-010-recovery-after-a-recorded-v5-decision)
+    - [4.5.1 ORA-OAC-010 Expected result](#451-ora-oac-010-expected-result)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -167,6 +173,12 @@
 - [ORA-OAC-001](#ora-oac-001) — 4.1.1 ORA-OAC-001 Expected result
 - [TST-OAC-006](#tst-oac-006) — 4.2 TST-OAC-006 User Review and PR_MERGE host separation
 - [ORA-OAC-006](#ora-oac-006) — 4.2.1 ORA-OAC-006 Expected result
+- [TST-OAC-007](#tst-oac-007) — 4.3 TST-OAC-007 Exact User Review rework lifecycle
+- [ORA-OAC-007](#ora-oac-007) — 4.3.1 ORA-OAC-007 Expected result
+- [TST-OAC-009](#tst-oac-009) — 4.4 TST-OAC-009 Self-host bootstrap sequence
+- [ORA-OAC-009](#ora-oac-009) — 4.4.1 ORA-OAC-009 Expected result
+- [TST-OAC-010](#tst-oac-010) — 4.5 TST-OAC-010 Recovery after a recorded V5 decision
+- [ORA-OAC-010](#ora-oac-010) — 4.5.1 ORA-OAC-010 Expected result
 <!-- heading-map:end -->
 
 
@@ -620,3 +632,41 @@ Codex invokes commit only after observing the owner's direct explicit same-conve
 #### 4.2.1 ORA-OAC-006 Expected result
 
 During Verification, Codex confirms that User Review and PR_MERGE plans/commits remain unstarted while prerequisites are unmet, records both later stages as NOT RUN, and does not treat the guard as completing the host smoke. During Final Delivery, Codex shows each complete scope before asking and requires distinct direct decisions for User Review and PR_MERGE on the exact current HEAD. Every existing Final Delivery gate is preserved; User Review cannot authorize merge; drift blocks before a dependent write; no ambiguous merge response is retried. Claude Code is reported per host and stage; NOT RUN is nonblocking only when the user explicitly excluded it, and is never treated as PASS. The Verification-stage guard can pass while the later Codex host stages remain NOT RUN, but those unobserved Final Delivery stages block Issue completion.
+
+<a id="tst-oac-007"></a>
+### 4.3 TST-OAC-007 Exact User Review rework lifecycle
+
+**Setup and action:** Use `tests/test_user_review.py`, `tests/test_user_review_relay.py`, `tests/test_user_review_cli.py`, `tests/test_owner_authorization.py`, and `tests/test_p_ases_cli.py`. Start from an exact immutable session, PASS Readiness, approved session ADC, complete feedback snapshot, exact PR subject, and an Issue at `phase:user-review`. Create `USER_REVIEW_REWORK`, present its full plan in the user's language, and require direct approval of that exact plan before one V5 `CHANGES_REQUESTED` write. Exercise current ADC/HEAD/session/Readiness/feedback/scope changes, unknown or duplicate carriers, wrong actors, edited/deleted history, incomplete pagination, unresolved threads, and new scope; count writes and verify these fail closed. On the exact success path, sync the V5 result, verify the single phase transition to `execution`, then for the fixed Issue #81 bootstrap subject verify the exact clean direct-child commit is pushed once and the remote branch and PR HEAD read back to that commit. Rebuild the ordinary current-HEAD gates after the push. No host smoke mock substitutes for the actual same-conversation approval event.
+
+<a id="ora-oac-007"></a>
+#### 4.3.1 ORA-OAC-007 Expected result
+
+Only an exact V5 decision with complete direct/list/direct evidence and unchanged current feedback returns `CHANGES_REQUESTED`/`next_phase=execution`. It cannot produce approval or merge authority. A successful sync from `user-review` makes one exact readback-confirmed transition to `execution`; invalid state produces no phase write. The Issue #81 bootstrap push requires its exact approved plan, V5 decision, execution-phase readback, fixed branch and old remote HEAD, one clean direct-child commit within the approved paths, and exact pushed-HEAD readback; ambiguous writes are never retried.
+
+<a id="tst-oac-009"></a>
+### 4.4 TST-OAC-009 Self-host bootstrap sequence
+
+For V5 re-evaluation, include the exact verified V5 Issue event in the evaluation snapshot while excluding it from the feedback digest. Accept only when its actor, body digest, timestamps, and edit/deletion state match the typed V5 readback; reject an absent or changed event projection before any Phase-label write.
+
+Preserve the historical User Review V4 carrier as V5's exact predecessor. Verify V4 through its exact ID after V5 is appended, while generic approval selection still rejects V5. Keep the historical feedback digest fixed, bind the exact ADC-named PR review event in a separate remediation digest, and reject unknown, edited, wrong-actor, wrong-HEAD, or deleted added feedback.
+
+Requirement: [REQ-OAC-009](../specs/workflow-spec.md#req-oac-009). Design: [DES-OAC-007](../design/runtime-design.md#des-oac-007).
+
+**Setup and action:** Use the exact Issue #81/PR #82 historical session, PASS Readiness, complete feedback snapshot, old PR HEAD, current approved ADC pointer, and preserved current-generation work Binding. Confirm `context show` and `work bind` retain the original base, branch, initial HEAD, and binding-history prefix. Create one clean local child commit on the fixed branch without changing the remote PR or Issue labels. Exercise stale ADC/HEAD/session/feedback/actor, unresolved thread, extra commit, merge commit, dirty worktree, unrelated source path, non-builder-generated distribution path, premature push, and ambiguous push response. For ADC control-comment direct/list/direct reads, vary `avatar_url` while preserving user ID/login/type and require acceptance; mutate stable actor identity, body, timestamp, repository URL, or duplicate/listed carrier and require rejection. Before exact V5 plan approval and the Phase readback, count remote writes and require zero. After approval, count one V5 decision, one Phase update, and at most one Git push; verify exact branch and PR-head readback and require every later gate to bind the new HEAD. Record the actual Codex host operation separately from mocks; Claude Code remains NOT RUN at the user's direction.
+
+<a id="ora-oac-009"></a>
+#### 4.4.1 ORA-OAC-009 Expected result
+
+The fixed exception accepts only the complete historical tuple and the single clean local commit that is the direct child of the old PR HEAD. It preserves the prior Binding history and leaves the remote branch unchanged before direct plan approval, V5 readback, and `phase:execution` confirmation. Any precondition drift blocks with zero dependent GitHub/Git writes. A successful push is issued once and is confirmed at both the branch and PR; lost or ambiguous responses are reconciled with reads only. If a subsequent invocation finds both refs already at the exact child, it reports recovered without another push. No User Review approval, merge, or Issue close is created.
+
+<a id="tst-oac-010"></a>
+### 4.5 TST-OAC-010 Recovery after a recorded V5 decision
+
+Requirement: [REQ-OAC-010](../specs/workflow-spec.md#req-oac-010). Design: [DES-OAC-008](../design/runtime-design.md#des-oac-008).
+
+**Setup and action:** Use `tests/test_owner_authorization.py`, `tests/test_user_review_relay.py`, `tests/test_user_review.py`, `tests/test_user_review_cli.py`, and `tests/test_p_ases_cli.py`. Preserve the exact old V5 and original plan, then exercise the fixed recovery plan against the exact old session/Readiness/feedback, current approved ADC #7255561938, old remote PR HEAD, corrected source commit, and path digest. Verify that a distinct direct approval is required and one `PASES_USER_REVIEW_REWORK_RECOVERY_V1` write follows only after full V1–V5 direct/list/direct verification. For PR comment #7253706085, require direct/list/direct equality of event ID, owner ID/type, timestamps, body digest, and URL, and bind that exact event in the recovery plan. Include the complete old snapshot, the single PR review event carrying both named remediation targets, the added PR comment, and V5 in the evaluation snapshot; exclude the separately bound remediation event and V5 control event from the historical feedback digest so the original digest remains fixed. Simulate a lost response after POST, a lost response before persistence, duplicate/edited/deleted V5, duplicate recovery, incomplete history, wrong actor, changed source/ADC/feedback/Phase, unresolved thread, and mismatched original plan; count writes and label updates. On the exact success path, transition `user-review` to `execution` once, read back all labels, then push the exact child once and confirm branch plus PR HEAD. The recovery carrier must not select approval or merge authority.
+
+<a id="ora-oac-010"></a>
+#### 4.5.1 ORA-OAC-010 Expected result
+
+The old V5 and its plan remain byte-for-byte unchanged. Only the explicitly ADC-bound PR comment #7253706085 may be added after V5; the single PR review event carrying both named remediation targets remains bound by the original plan, and both it and the added comment appear with the old snapshot and V5 in the full evaluation snapshot without changing the old digest. Any other drift or incomplete history blocks before a dependent write. An ambiguous recovery POST gets only read reconciliation and never a second POST. Only the exact recovery carrier plus exact original V5 evaluation permits the one `user-review` to `execution` transition. Push is unavailable before that Phase readback and is limited to the approved direct-child source. No User Review approval, merge, Issue close, release, or tag push is implied.

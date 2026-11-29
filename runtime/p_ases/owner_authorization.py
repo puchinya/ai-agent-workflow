@@ -16,7 +16,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from .git import GitError, head_sha40, worktree_clean
+from .git import (
+    GitError, changed_paths_between, commit_parent_sha40, commit_parents_sha40,
+    head_sha40, is_ancestor, worktree_clean,
+)
 from .github import GitHubError
 from .owner_consent import (
     END, FIELDS_V2, FIELDS_V3, FIELDS_V4, OPERATIONS, OWNER_ID, REPOSITORY_ID,
@@ -29,7 +32,9 @@ from .work import WorkError, closing_issue_references, parse_issue_association
 REPOSITORY = "puchinya/ai-agent-workflow"
 ISSUE_NUMBER = 63
 PLAN_SCHEMA = "PASES_OWNER_AUTHORIZATION_PLAN_V2"
-PLAN_OPERATIONS = OPERATIONS | {"ADC_APPROVE", "USER_REVIEW"}
+PLAN_OPERATIONS = OPERATIONS | {
+    "ADC_APPROVE", "USER_REVIEW", "USER_REVIEW_REWORK", "USER_REVIEW_REWORK_RECOVERY",
+}
 PLAN_FIELDS = frozenset({
     "schema", "repository", "repository_id", "owner_id", "issue_number",
     "operation", "subject_sha256", "pr_number", "pr_head_sha40",
@@ -42,6 +47,124 @@ RULESET_APPROVAL_PREFIX = "PASES-RULESET-APPROVE: "
 ISSUE63_MERGE_COMMIT_MESSAGE = (
     "Implementation delivered. Issue #63 remains open pending verified Consumer Activation V2."
 )
+BOOTSTRAP_REWORK = {
+    "review_session_sha256": "a013911387321ccd68bdb663da304a586a59ca659caa2969bcbbcdc7a83a8e4a",
+    "readiness_sha256": "1778ee92c572d75f8695e612be09da24415d27680b1275a2b92cd797a19d9fcb",
+    "session_adc_sha256": "b36267029a2a9effed9cce640985f33a688ecfed32e98106c9d9c8eab933807b",
+    "session_pr_head_sha40": "33496f67d9dad7734d0c5d514dc5f67c854c0aa8",
+    "feedback_sha256": "10743805c9503c483e0d4a761211789e717cc127de601b8e63cb53f649294aaf",
+    "current_adc_comment_id": 7251801078,
+    "current_adc_sha256": "38863b5666b74fcec13458b0f64448014d754f9085e3819225914e5a252a095b",
+}
+BOOTSTRAP_REWORK_TARGETS = (
+    "pr-review:6101461887:P1-legacy-issue63-adc-supersede-resume",
+    "pr-review:6101461887:P1-pr-merge-recovery-v3-compatibility",
+)
+BOOTSTRAP_REWORK_RECOVERY = {
+    "original_plan_sha256": "469b97a2fb3a1051fa0b196ff640a626aef9e339ef8c91c71be1de0715f85f24",
+    "original_approval_scope_sha256": "3df633de7f1858e583c1abc2eb5b6dff569ae3862ce5653dd7b492f0aa5bd925",
+    "original_source_head_sha40": "76670a0c9140149b388013f8402e5082eb5e70cd",
+    "original_v5_comment_id": 7253466549,
+    "review_session_sha256": BOOTSTRAP_REWORK["review_session_sha256"],
+    "readiness_sha256": BOOTSTRAP_REWORK["readiness_sha256"],
+    "session_adc_comment_id": 7249507024,
+    "session_adc_sha256": BOOTSTRAP_REWORK["session_adc_sha256"],
+    "session_pr_head_sha40": BOOTSTRAP_REWORK["session_pr_head_sha40"],
+    "feedback_sha256": BOOTSTRAP_REWORK["feedback_sha256"],
+    "current_adc_comment_id": 7255561938,
+    "current_adc_sha256": "483365f836715a2a37f7a2593e9d40fa30101527a9e3471e76855607bab57e7f",
+    "remote_pr_head_sha40": BOOTSTRAP_REWORK["session_pr_head_sha40"],
+}
+BOOTSTRAP_REWORK_ADDITIONAL_POST_V5_FEEDBACK = {
+    "channel": "pr-comment",
+    "event_id": "7253706085",
+    "actor_id": OWNER_ID,
+    "actor_type": "User",
+    "created_at": "2026-11-29T09:21:14Z",
+    "updated_at": "2026-11-29T09:21:14Z",
+    "body_sha256": "bb5465b76dedb6ac7ce4f2487911c3e765e3f0fd5fd2dcb4cc279d839c494510",
+    "source_url": "https://github.com/puchinya/ai-agent-workflow/pull/82#issuecomment-7253706085",
+}
+_BOOTSTRAP_REWORK_SOURCE_PATHS = frozenset({
+    "runtime/p_ases/owner_authorization.py", "runtime/p_ases/owner_consent.py",
+    "runtime/p_ases/cli.py", "runtime/p_ases/git.py", "runtime/p_ases/user_review_relay.py",
+    "runtime/p_ases/user_review.py", "runtime/p_ases/phases.py",
+    "tests/test_owner_authorization.py", "tests/test_owner_consent.py",
+    "tests/test_user_review_relay.py", "tests/test_user_review.py",
+    "tests/test_user_review_cli.py", "tests/test_p_ases_cli.py",
+    "docs/specs/workflow-spec.md", "docs/specs/runtime-spec.md",
+    "docs/design/workflow-design.md", "docs/design/runtime-design.md",
+    "docs/testing/pases-lifecycle-tests.md", "docs/testing/runtime-tests.md",
+    "docs/testing/traceability.md", "workflow/skills/user-review/SKILL.md",
+    "workflow/skills/work-execution/SKILL.md", "workflow/skills/delivery-control/SKILL.md",
+    "adapters/openai/README.md", "adapters/claude/README.md",
+    "dist/openai/docs/specs/workflow-spec.md", "dist/claude/docs/specs/workflow-spec.md",
+    "dist/antigravity/docs/specs/workflow-spec.md", "docs/status/issue-81-owner-authorization.md",
+})
+_BOOTSTRAP_REWORK_DIST_PATHS = frozenset(
+    f"dist/{host}/{path}"
+    for host in ("openai", "claude", "antigravity")
+    for path in (
+        "runtime/p_ases/owner_authorization.py", "runtime/p_ases/owner_consent.py",
+        "runtime/p_ases/cli.py", "runtime/p_ases/git.py", "runtime/p_ases/user_review_relay.py",
+        "runtime/p_ases/user_review.py", "runtime/p_ases/phases.py",
+        "docs/specs/workflow-spec.md", "docs/specs/runtime-spec.md",
+        "docs/design/workflow-design.md", "docs/design/runtime-design.md",
+        "skills/user-review/SKILL.md", "skills/work-execution/SKILL.md",
+        "skills/delivery-control/SKILL.md",
+    )
+) | frozenset({"dist/openai/README.md", "dist/claude/README.md"})
+BOOTSTRAP_REWORK_PATHS = _BOOTSTRAP_REWORK_SOURCE_PATHS | _BOOTSTRAP_REWORK_DIST_PATHS
+
+
+def rework_scope_sha256(issue_number: int, pr_number: int, details: dict[str, Any]) -> str:
+    payload = {
+        "schema": "PASES_USER_REVIEW_REWORK_SCOPE_V2",
+        "issue_number": issue_number, "pr_number": pr_number,
+        "session_pr_head_sha40": details.get("session_pr_head_sha40"),
+        "feedback_sha256": details.get("feedback_sha256"),
+        "prior_review_decision_comment_id": details.get("prior_review_decision_comment_id"),
+        "remediation_targets": details.get("remediation_targets"),
+        "remediation_feedback_sha256": details.get("remediation_feedback_sha256"),
+    }
+    return hashlib.sha256(_canonical(payload)).hexdigest()
+
+
+def recovery_scope_sha256(issue_number: int, pr_number: int, details: dict[str, Any]) -> str:
+    payload = {
+        "schema": "PASES_USER_REVIEW_REWORK_RECOVERY_SCOPE_V1",
+        "issue_number": issue_number, "pr_number": pr_number,
+        "details": {key: value for key, value in details.items()
+                    if key != "recovery_scope_sha256"},
+    }
+    return hashlib.sha256(_canonical(payload)).hexdigest()
+
+
+def recovery_subject_sha256(details: dict[str, Any]) -> str:
+    payload = {
+        "schema": "PASES_USER_REVIEW_REWORK_RECOVERY_SUBJECT_V1",
+        "repository": REPOSITORY, "issue_number": 81, "pr_number": 82,
+        "remote_pr_head_sha40": details.get("remote_pr_head_sha40"),
+        "source_head_sha40": details.get("source_head_sha40"),
+        "details": details,
+    }
+    return hashlib.sha256(_canonical(payload)).hexdigest()
+
+
+def validate_bootstrap_rework_source(root: Path, *, source_head_sha40: str,
+                                     pr_head_sha40: str) -> tuple[str, ...]:
+    """Require the one permitted local bootstrap commit and exact path set."""
+    try:
+        parents = commit_parents_sha40(root, source_head_sha40)
+        if (parents != (pr_head_sha40,) or commit_parent_sha40(root, source_head_sha40) != pr_head_sha40
+                or not is_ancestor(root, pr_head_sha40, source_head_sha40)):
+            raise OwnerAuthorizationError("bootstrap commit must be the single direct child of the old PR HEAD")
+        paths = changed_paths_between(root, pr_head_sha40, source_head_sha40)
+    except GitError as exc:
+        raise OwnerAuthorizationError(str(exc)) from exc
+    if not paths or not set(paths).issubset(BOOTSTRAP_REWORK_PATHS):
+        raise OwnerAuthorizationError("bootstrap commit contains paths outside the approved REQ-OAC-007/008/009 scope")
+    return paths
 
 
 class OwnerAuthorizationError(ValueError):
@@ -412,7 +535,8 @@ def create_authorization_plan(
             or (pr_number is not None and not _positive(pr_number))
             or (pr_head_sha40 is not None and (not isinstance(pr_head_sha40, str)
                                                or SHA40.fullmatch(pr_head_sha40) is None))
-            or ((operation in {"PR_MERGE", "USER_REVIEW", "EXECUTION_ADOPTION"})
+            or ((operation in {"PR_MERGE", "USER_REVIEW", "USER_REVIEW_REWORK",
+                               "USER_REVIEW_REWORK_RECOVERY", "EXECUTION_ADOPTION"})
                 != (pr_number is not None))):
         raise OwnerAuthorizationError("operation plan has an invalid exact subject")
     if operation == "ADC_APPROVE" and not ordinary_target:
@@ -427,6 +551,13 @@ def create_authorization_plan(
         raise OwnerAuthorizationError("execution adoption is restricted to Issue #63 / PR #64")
     if operation == "USER_REVIEW" and target_issue_number == 57:
         raise OwnerAuthorizationError("User Review cannot target the Activation Issue")
+    if operation == "USER_REVIEW_REWORK" and (
+            target_issue_number in {None, 57, 63} or pr_number is None or pr_head_sha40 is None):
+        raise OwnerAuthorizationError("USER_REVIEW_REWORK requires one exact ordinary Issue, PR and remote HEAD")
+    if operation == "USER_REVIEW_REWORK_RECOVERY" and (
+            target_issue_number != 81 or pr_number != 82
+            or pr_head_sha40 != BOOTSTRAP_REWORK_RECOVERY["remote_pr_head_sha40"]):
+        raise OwnerAuthorizationError("USER_REVIEW_REWORK_RECOVERY is restricted to the fixed Issue #81 / PR #82 subject")
     root = Path(root)
     if root.is_symlink() or not root.is_dir():
         raise OwnerAuthorizationError("owner authorization requires a regular repository root")
@@ -516,7 +647,8 @@ def _validate_plan(value: Any) -> dict[str, Any]:
             or (plan.get("pr_head_sha40") is not None and (not isinstance(plan["pr_head_sha40"], str)
                                                             or SHA40.fullmatch(plan["pr_head_sha40"]) is None))
             or ((plan.get("pr_number") is None) != (plan.get("pr_head_sha40") is None))
-            or ((plan["operation"] in {"PR_MERGE", "USER_REVIEW", "EXECUTION_ADOPTION"})
+            or ((plan["operation"] in {"PR_MERGE", "USER_REVIEW", "USER_REVIEW_REWORK",
+                                        "USER_REVIEW_REWORK_RECOVERY", "EXECUTION_ADOPTION"})
                 != (plan.get("pr_number") is not None))
             or not isinstance(plan.get("source_head_sha40"), str)
             or SHA40.fullmatch(plan["source_head_sha40"]) is None
@@ -601,6 +733,92 @@ def _validate_plan(value: Any) -> dict[str, Any]:
                 or not isinstance(details.get("pr_head_sha40"), str)
                 or SHA40.fullmatch(details["pr_head_sha40"]) is None):
             raise OwnerAuthorizationError("User Review authorization plan details are invalid")
+    if plan["operation"] == "USER_REVIEW_REWORK":
+        expected_fields = {
+            "review_session_sha256", "readiness_sha256", "adc_sha256", "pr_head_sha40",
+            "session_adc_comment_id", "session_adc_sha256", "session_pr_head_sha40",
+            "feedback_sha256", "current_adc_comment_id", "current_adc_sha256",
+            "source_head_sha40", "prior_review_decision_comment_id",
+            "remediation_targets", "remediation_feedback_sha256",
+            "remediation_scope_sha256", "bootstrap",
+        }
+        targets = details.get("remediation_targets")
+        if (plan["target_issue_number"] in {None, 57, 63}
+                or set(details) != expected_fields
+                or details.get("pr_head_sha40") != plan["pr_head_sha40"]
+                or details.get("session_pr_head_sha40") != plan["pr_head_sha40"]
+                or details.get("source_head_sha40") != plan["source_head_sha40"]
+                or any(not isinstance(details.get(key), str) or SHA256.fullmatch(details[key]) is None
+                       for key in ("review_session_sha256", "readiness_sha256", "adc_sha256",
+                                   "session_adc_sha256", "feedback_sha256", "current_adc_sha256",
+                                   "remediation_feedback_sha256", "remediation_scope_sha256"))
+                or details.get("adc_sha256") != details.get("session_adc_sha256")
+                or not _positive(details.get("session_adc_comment_id"))
+                or not _positive(details.get("current_adc_comment_id"))
+                or (details.get("prior_review_decision_comment_id") is not None
+                    and not _positive(details.get("prior_review_decision_comment_id")))
+                or not isinstance(details.get("session_pr_head_sha40"), str)
+                or SHA40.fullmatch(details["session_pr_head_sha40"]) is None
+                or not isinstance(details.get("source_head_sha40"), str)
+                or SHA40.fullmatch(details["source_head_sha40"]) is None
+                or type(details.get("bootstrap")) is not bool
+                or not isinstance(targets, list) or not targets
+                or any(not isinstance(item, str) or not item for item in targets)
+                or targets != sorted(set(targets))
+                or details.get("remediation_scope_sha256")
+                   != rework_scope_sha256(plan["issue_number"], plan["pr_number"], details)):
+            raise OwnerAuthorizationError("USER_REVIEW_REWORK plan details are invalid")
+        if details["bootstrap"]:
+            for key, value in BOOTSTRAP_REWORK.items():
+                actual_key = key
+                if details.get(actual_key) != value:
+                    raise OwnerAuthorizationError("bootstrap USER_REVIEW_REWORK subject differs from Issue #81 contract")
+            if (plan["issue_number"] != 81 or plan["target_issue_number"] != 81
+                    or plan["pr_number"] != 82
+                    or details["session_adc_comment_id"] != 7249507024
+                    or details["session_pr_head_sha40"] != BOOTSTRAP_REWORK["session_pr_head_sha40"]
+                    or not _positive(details.get("prior_review_decision_comment_id"))
+                    or targets != list(BOOTSTRAP_REWORK_TARGETS)):
+                raise OwnerAuthorizationError("bootstrap USER_REVIEW_REWORK is outside the fixed Issue #81 subject")
+        elif (details["adc_sha256"] != details["current_adc_sha256"]
+              or details["session_adc_comment_id"] != details["current_adc_comment_id"]
+              or details["session_pr_head_sha40"] != details["source_head_sha40"]):
+            raise OwnerAuthorizationError("ordinary USER_REVIEW_REWORK must use one current exact subject")
+    if plan["operation"] == "USER_REVIEW_REWORK_RECOVERY":
+        expected_fields = {
+            "original_plan_sha256", "original_approval_scope_sha256", "original_source_head_sha40",
+            "original_v5_comment_id", "original_v5_body_sha256", "original_v5_owner_id",
+            "original_v5_created_at", "original_v5_updated_at", "review_session_sha256",
+            "readiness_sha256", "session_adc_comment_id", "session_adc_sha256",
+            "session_pr_head_sha40", "feedback_sha256", "current_adc_comment_id",
+            "current_adc_sha256", "remote_pr_head_sha40", "source_head_sha40",
+            "source_paths", "source_paths_sha256", "additional_post_v5_feedback_event",
+            "recovery_scope_sha256",
+        }
+        paths = details.get("source_paths")
+        if (plan["issue_number"] != 81 or plan["target_issue_number"] != 81
+                or plan["pr_number"] != 82
+                or plan["pr_head_sha40"] != BOOTSTRAP_REWORK_RECOVERY["remote_pr_head_sha40"]
+                or set(details) != expected_fields
+                or any(details.get(key) != value for key, value in BOOTSTRAP_REWORK_RECOVERY.items())
+                or details.get("original_v5_owner_id") != OWNER_ID
+                or details.get("additional_post_v5_feedback_event")
+                   != BOOTSTRAP_REWORK_ADDITIONAL_POST_V5_FEEDBACK
+                or details.get("source_head_sha40") != plan["source_head_sha40"]
+                or not all(isinstance(details.get(key), str) and SHA256.fullmatch(details[key])
+                           for key in ("original_v5_body_sha256", "source_paths_sha256"))
+                or not isinstance(details.get("original_v5_created_at"), str)
+                or not details["original_v5_created_at"].endswith("Z")
+                or details.get("original_v5_updated_at") != details.get("original_v5_created_at")
+                or not isinstance(paths, list) or not paths
+                or paths != sorted(set(paths))
+                or any(not isinstance(path, str) or not path for path in paths)
+                or not set(paths).issubset(BOOTSTRAP_REWORK_PATHS)
+                or hashlib.sha256(_canonical(paths)).hexdigest() != details.get("source_paths_sha256")
+                or details.get("recovery_scope_sha256")
+                   != recovery_scope_sha256(plan["issue_number"], plan["pr_number"], details)
+                or plan["subject_sha256"] != recovery_subject_sha256(details)):
+            raise OwnerAuthorizationError("USER_REVIEW_REWORK_RECOVERY details differ from the fixed Issue #81 contract")
     if plan["operation"] == "EXECUTION_ADOPTION":
         adoption = details.get("adoption_plan") if set(details) == {"adoption_plan"} else None
         required = {
@@ -932,6 +1150,8 @@ def authorize_plan(
         )
     if plan["operation"] == "ADC_APPROVE":
         raise OwnerAuthorizationError("ADC_APPROVE requires the ordinary-Issue V4 standard-host route")
+    if plan["operation"] in {"USER_REVIEW_REWORK", "USER_REVIEW_REWORK_RECOVERY"}:
+        raise OwnerAuthorizationError("User Review rework/recovery requires its dedicated standard-host carrier")
     try:
         if not worktree_clean(Path(root)) or head_sha40(Path(root)) != plan["source_head_sha40"]:
             raise OwnerAuthorizationError("fixed reviewed source HEAD changed or worktree is dirty")
@@ -1068,6 +1288,10 @@ def authorize_chat_confirmed_plan(
     chat confirmation and the authenticated GitHub actor, not a signed chat.
     """
     checked = _validate_plan(plan)
+    if checked["operation"] == "USER_REVIEW_REWORK_RECOVERY":
+        raise OwnerAuthorizationError("USER_REVIEW_REWORK_RECOVERY requires its dedicated recovery carrier")
+    if checked["operation"] == "USER_REVIEW_REWORK":
+        raise OwnerAuthorizationError("USER_REVIEW_REWORK uses the standard-host V5 carrier, not V3")
     if (checked["operation"] == "ADC_APPROVE"
             or (checked["operation"] == "ADC_SUPERSEDE"
                 and checked["target_issue_number"] not in {None, 57, 63})):
@@ -1195,7 +1419,7 @@ def authorize_operator_reported_plan(
     source_validator: Callable[[], Any] | None = None,
     subject_bytes: bytes | None = None,
 ) -> dict[str, Any]:
-    """Append standard-host V4 evidence for one exact ordinary-Issue plan.
+    """Append standard-host V4/V5 evidence for one exact ordinary-Issue plan.
 
     The caller is responsible for invoking this only after observing the direct
     owner approval in the same conversation. This function deliberately takes
@@ -1204,7 +1428,8 @@ def authorize_operator_reported_plan(
     checked = _validate_plan(plan)
     operation = checked["operation"]
     issue_number = checked["target_issue_number"]
-    if (operation not in {"ADC_APPROVE", "ADC_SUPERSEDE", "USER_REVIEW", "PR_MERGE"}
+    if (operation not in {"ADC_APPROVE", "ADC_SUPERSEDE", "USER_REVIEW", "USER_REVIEW_REWORK",
+                          "USER_REVIEW_REWORK_RECOVERY", "PR_MERGE"}
             or issue_number in {None, 57, 63} or checked["issue_number"] != issue_number):
         raise OwnerAuthorizationError("CLI V4 authorization is limited to ordinary Issue operations")
     try:
@@ -1233,14 +1458,47 @@ def authorize_operator_reported_plan(
                 or candidate.get("pr_head_sha40") != checked["pr_head_sha40"]):
             raise OwnerAuthorizationError("validated User Review context differs from the approved plan")
 
+    def validate_user_review_rework_context(candidate: Any) -> None:
+        if not isinstance(candidate, dict):
+            raise OwnerAuthorizationError("USER_REVIEW_REWORK requires a live exact session and feedback context")
+        details = checked["details"]
+        session = candidate.get("session")
+        if (candidate.get("details") != details
+                or getattr(session, "sha256", None) != details.get("review_session_sha256")
+                or getattr(getattr(session, "subject", None), "readiness_sha256", None)
+                   != details.get("readiness_sha256")
+                or candidate.get("subject_sha256") != checked["subject_sha256"]
+                or candidate.get("pr_number") != checked["pr_number"]
+                or candidate.get("pr_head_sha40") != checked["pr_head_sha40"]
+                or candidate.get("source_head_sha40") != checked["source_head_sha40"]):
+            raise OwnerAuthorizationError("validated USER_REVIEW_REWORK context differs from the approved plan")
+
+    def validate_user_review_rework_recovery_context(candidate: Any) -> None:
+        if not isinstance(candidate, dict):
+            raise OwnerAuthorizationError("USER_REVIEW_REWORK_RECOVERY requires a live exact recovery context")
+        if (candidate.get("details") != checked["details"]
+                or candidate.get("subject_sha256") != checked["subject_sha256"]
+                or candidate.get("pr_number") != checked["pr_number"]
+                or candidate.get("pr_head_sha40") != checked["pr_head_sha40"]
+                or candidate.get("source_head_sha40") != checked["source_head_sha40"]
+                or candidate.get("original_v5") is None
+                or candidate.get("original_plan", {}).get("plan_sha256")
+                   != checked["details"].get("original_plan_sha256")):
+            raise OwnerAuthorizationError("validated recovery context differs from the approved plan")
+
     if operation in {"ADC_APPROVE", "ADC_SUPERSEDE"}:
         _validate_ordinary_adc_authorization_subject(github, checked, subject_bytes)
     if source_validator is not None:
         context = source_validator()
-    if operation == "USER_REVIEW":
+    if operation in {"USER_REVIEW", "USER_REVIEW_REWORK", "USER_REVIEW_REWORK_RECOVERY"}:
         if source_validator is None:
-            raise OwnerAuthorizationError("USER_REVIEW requires a live source validator before authorization")
-        validate_user_review_context(context)
+            raise OwnerAuthorizationError(f"{operation} requires a live source validator before authorization")
+        if operation == "USER_REVIEW":
+            validate_user_review_context(context)
+        elif operation == "USER_REVIEW_REWORK":
+            validate_user_review_rework_context(context)
+        else:
+            validate_user_review_rework_recovery_context(context)
 
     refreshed = create_authorization_plan(
         github, root, operation=operation, subject_sha256=checked["subject_sha256"],
@@ -1258,6 +1516,10 @@ def authorize_operator_reported_plan(
         context = source_validator()
     if operation == "USER_REVIEW":
         validate_user_review_context(context)
+    elif operation == "USER_REVIEW_REWORK":
+        validate_user_review_rework_context(context)
+    elif operation == "USER_REVIEW_REWORK_RECOVERY":
+        validate_user_review_rework_recovery_context(context)
     identity = github.authenticated_user()
     if identity.get("type") != "User" or identity.get("id") != OWNER_ID:
         raise OwnerAuthorizationError("authenticated GitHub actor changed before authorization")
@@ -1282,6 +1544,45 @@ def authorize_operator_reported_plan(
             "owner_decision_comment_id": approval.comment_id,
             "evidence_type": approval.evidence_type,
             "evidence_channel": approval.evidence_channel, "chat_signature": False,
+        }
+
+    if operation == "USER_REVIEW_REWORK":
+        if not isinstance(context, dict):
+            raise OwnerAuthorizationError("live USER_REVIEW_REWORK context is unavailable")
+        details = checked["details"]
+        from .user_review_relay import publish_operator_reported_user_review_rework_decision
+        decision = publish_operator_reported_user_review_rework_decision(
+            github, repository=REPOSITORY, owner_id=OWNER_ID,
+            verifier_id=identity["id"], session=context["session"],
+            readiness=context["readiness"], plan=checked,
+        )
+        return {
+            "status": "AUTHORIZED", "operation": operation,
+            "plan_sha256": checked["plan_sha256"], "subject_sha256": checked["subject_sha256"],
+            "approval_scope_sha256": checked["approval_scope_sha256"],
+            "owner_decision_comment_id": decision.comment_id,
+            "evidence_type": decision.evidence_type,
+            "evidence_channel": decision.evidence_channel,
+            "decision": "CHANGES_REQUESTED", "chat_signature": False,
+        }
+
+    if operation == "USER_REVIEW_REWORK_RECOVERY":
+        if not isinstance(context, dict):
+            raise OwnerAuthorizationError("live recovery context is unavailable")
+        from .user_review_relay import publish_operator_reported_user_review_rework_recovery
+        decision = publish_operator_reported_user_review_rework_recovery(
+            github, plan=checked, original_plan=context["original_plan"],
+            session=context["session"], readiness=context["readiness"],
+            verifier_id=identity["id"], original_v5=context["original_v5"],
+        )
+        return {
+            "status": "RECOVERY_AUTHORIZED", "operation": operation,
+            "plan_sha256": checked["plan_sha256"], "subject_sha256": checked["subject_sha256"],
+            "approval_scope_sha256": checked["approval_scope_sha256"],
+            "owner_decision_comment_id": decision.comment_id,
+            "evidence_type": "PASES_USER_REVIEW_REWORK_RECOVERY_V1",
+            "evidence_channel": "operator_reported_cli_v1",
+            "decision": "RECOVERY_AUTHORIZED", "chat_signature": False,
         }
 
     history = _read_history(github, issue_number, reject_foreign_markers=True)
@@ -1344,6 +1645,8 @@ def resume_authorization(
 ) -> dict[str, Any]:
     """Read-only reconciliation for a decision or an already-claimed merge."""
     plan = read_authorization_plan(plan_path)
+    if plan["operation"] == "USER_REVIEW_REWORK_RECOVERY":
+        raise OwnerAuthorizationError("recovery requires the dedicated V1 direct/list/direct reader")
     if merge_attempt_intent is not None:
         if not isinstance(merge_attempt_intent, dict):
             return {"status": "NOT_FOUND_OR_BLOCKED", "plan_sha256": plan["plan_sha256"],
@@ -1358,19 +1661,33 @@ def resume_authorization(
             "merge_method": "merge",
             "source_head_sha40": plan["source_head_sha40"],
         }
-        if (plan["operation"] != "PR_MERGE" or plan["target_issue_number"] in {57, 63}
+        if (plan["operation"] != "PR_MERGE"
                 or not _positive(expected_intent["owner_decision_comment_id"])
                 or merge_attempt_intent != expected_intent):
             return {"status": "NOT_FOUND_OR_BLOCKED", "plan_sha256": plan["plan_sha256"],
                     "reasons": ["merge attempt intent does not match the exact ordinary PR_MERGE plan"]}
+    expected_schema = None
+    allow_closed_recovery = False
+    if merge_attempt_intent is not None:
+        try:
+            current_issue = github.issue(plan["issue_number"])
+        except GitHubError as exc:
+            return {"status": "NOT_FOUND_OR_BLOCKED", "plan_sha256": plan["plan_sha256"],
+                    "reasons": [f"merge recovery Issue readback is unavailable: {exc}"]}
+        closed_ordinary = (plan["target_issue_number"] not in {57, 63}
+                           and isinstance(current_issue, dict)
+                           and current_issue.get("state") == "closed")
+        if closed_ordinary:
+            expected_schema = SCHEMA_V4
+            allow_closed_recovery = True
     try:
         verified = read_verified_owner_decision(
             github, issue_number=plan["issue_number"], owner_id=OWNER_ID,
             operation=plan["operation"], subject_sha256=plan["subject_sha256"],
             expected_pr_number=plan["pr_number"], expected_pr_head_sha40=plan["pr_head_sha40"],
             expected_plan_sha256=plan["plan_sha256"], repository_id=REPOSITORY_ID,
-            expected_schema=(SCHEMA_V4 if merge_attempt_intent is not None else None),
-            allow_closed_pr_merge_recovery=merge_attempt_intent is not None,
+            expected_schema=expected_schema,
+            allow_closed_pr_merge_recovery=allow_closed_recovery,
         )
     except OwnerDecisionError as exc:
         return {"status": "NOT_FOUND_OR_BLOCKED", "plan_sha256": plan["plan_sha256"], "reasons": [str(exc)]}
