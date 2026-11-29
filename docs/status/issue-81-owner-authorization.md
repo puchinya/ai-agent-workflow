@@ -1,19 +1,14 @@
 # Issue 81 status
 
-- Updated: 2026-11-29
-- Current phase: `user-review`; latest live readback found Issue #81 open and `BOUND`.
-- Branch: `pases/issue-81-owner-authorization-cli`.
-- PR [#82](https://github.com/puchinya/ai-agent-workflow/pull/82) remains open and unmerged at HEAD `33496f67d9dad7734d0c5d514dc5f67c854c0aa8`.
-- Current approved ADC: comment [#7255561938](https://github.com/puchinya/ai-agent-workflow/issues/81#issuecomment-7255561938), SHA-256 `483365f836715a2a37f7a2593e9d40fa30101527a9e3471e76855607bab57e7f`, 34,758 bytes. It was published under ADC_SUPERSEDE plan `b32cec1a83ba32220f8eca45b148c6ade47a1043fff07ebefe51216b06cf6849` and independently verified as `approved`.
-- The User Review session remains bound to prior approved ADC comment #7249507024, SHA-256 `b36267029a2a9effed9cce640985f33a688ecfed32e98106c9d9c8eab933807b`, and the PR HEAD above.
-- The current Binding preserves base `main` / `c325dc839c38b49d2cac31a3dae230fae72e86ae`, branch, worktree, and initial HEAD while appending ADC #7255561938; `context show` returned `BOUND`.
-- The fixed original V5 #7253466549 remains unchanged. The recovery carrier has not been posted, Phase has not changed, and the local child commit has not been pushed.
-
-This status page records the current recovery checkpoint. New source revisions make older exact-HEAD Verification, Acceptance, Self-Audit, Independent Review, CI, Readiness, and host-operation evidence historical.
+- Updated: 2026-11-30 JST.
+- Snapshot source HEAD: `db900a4575f9abc525b937bfb8131f949318a336`.
+- At this snapshot, Issue #81 is open in `phase:execution`; PR [#82](https://github.com/puchinya/ai-agent-workflow/pull/82) is open and unmerged at the same HEAD. Branch: `pases/issue-81-owner-authorization-cli`.
+- Current approved ADC: Issue comment [#7255561938](https://github.com/puchinya/ai-agent-workflow/issues/81#issuecomment-7255561938), SHA-256 `483365f836715a2a37f7a2593e9d40fa30101527a9e3471e76855607bab57e7f`.
+- The live Issue labels and exact P-ASES records are authoritative if they move after this snapshot. The status page records evidence for the source HEAD above; a later source commit makes its exact-HEAD checks historical until rerun.
 
 <!-- contents:start -->
 **Contents**
-- [1 Recovery scope](#1-recovery-scope)
+- [1 Recovery record](#1-recovery-record)
 - [2 Implementation state](#2-implementation-state)
 - [3 Verification evidence](#3-verification-evidence)
 - [4 Remaining gates](#4-remaining-gates)
@@ -24,34 +19,39 @@ This status page records the current recovery checkpoint. New source revisions m
 <!-- heading-map:end -->
 
 
-<a id="1-recovery-scope"></a>
-## 1 Recovery scope
+<a id="1-recovery-record"></a>
+## 1 Recovery record
 
-- REQ-OAC-010 binds exactly one post-V5 event newly named by the current ADC: PR #82 conversation comment #7253706085, owner ID `3744776`, type `User`, created/updated `2026-11-29T09:21:14Z`, body SHA-256 `bb5465b76dedb6ac7ce4f2487911c3e765e3f0fd5fd2dcb4cc279d839c494510`, URL `https://github.com/puchinya/ai-agent-workflow/pull/82#issuecomment-7253706085`.
-- Recovery validates direct/list/direct equality for that event and rejects edits, deletion, duplicates, or any other feedback drift. The complete evaluation snapshot includes the unchanged old feedback, the original-plan PR review event carrying both named remediation targets, this comment, and the original V5. Separate event binding preserves the old feedback digest.
-- The follow-up ADC authorizes this bounded source correction and later read-only recovery-plan preparation. A distinct direct approval of the exact Recovery plan is still required before a recovery decision, Phase update, or push. Merge, Issue close, release, and tag push are outside this authorization.
+- The approved Recovery V1 plan SHA-256 is `8ba2117a42b6f2f7ec703e7e2093bffd1961aa0355a3a90563021d4f7ba25ee1`; its approval scope SHA-256 is `09e9d89761f3d638886fc011f02a7e13c6384174420032404c040125a870a7bb`.
+- Recovery authorization was recorded at Issue comment [#7256316257](https://github.com/puchinya/ai-agent-workflow/issues/81#issuecomment-7256316257) as `RECOVERY_AUTHORIZED`, bound to current ADC #7255561938, the original V5 CHANGES_REQUESTED #7253466549, and the approved recovery plan.
+- The added feedback event is PR #82 comment #7253706085 by owner `3744776`, type `User`, created and updated `2026-11-29T09:21:14Z`, body SHA-256 `bb5465b76dedb6ac7ce4f2487911c3e765e3f0fd5fd2dcb4cc279d839c494510`. The Recovery decision records the full feedback snapshot SHA-256 `10743805c9503c483e0d4a761211789e717cc127de601b8e63cb53f649294aaf`.
+- The authorized Phase transition was read back as `phase:execution`. The plan's source commit `db900a4575f9abc525b937bfb8131f949318a336`, the direct child of prior PR HEAD `33496f67d9dad7734d0c5d514dc5f67c854c0aa8`, was pushed once and read back as PR #82's HEAD.
+- The prior User Review session and approval were bound to the superseded ADC generation. They remain historical evidence and do not approve the current source or authorize merge.
 
 <a id="2-implementation-state"></a>
 ## 2 Implementation state
 
-- REQ-OAC-010 runtime validation, recovery plan details, User Review evaluation, regression tests, specifications, design, skills, and adapter guidance now bind the exact additional event while preserving the original V5 and digest.
-- Recovery authorization initially stopped before its writer call because `owner_authorization.py` did not import the recovery writer. The missing lazy import and dispatch regression test are included in the single local, unpushed child commit whose sole parent is PR HEAD `33496f67d9dad7734d0c5d514dc5f67c854c0aa8`; all changed paths remain within the fixed bootstrap allowlist.
-- No recovery carrier has been posted. No Phase write or PR push has been attempted.
+- REQ-OAC-010 recovery binds post-V5 PR comment #7253706085 as the one additional feedback event, preserves the original V5, and rejects other feedback drift.
+- The recovery writer dispatch fix and regression test are included in commit `db900a4575f9abc525b937bfb8131f949318a336`.
+- The fresh independent review of that exact HEAD found one A finding: this status page still described the pre-recovery phase and pending operations, contrary to the approved ADC's status-sync requirement and Reviewer Checklist item 12. P-ASES recorded the result as BLOCKED, review SHA-256 `9af57691d6e775d4694eb2f18b64d4bdafd3119d73e33930fdb7ce5b122bcba3`; the review-context artifact SHA-256 is `c95d991f2a8f2388ea1652597f64282fce8358f81189f2a960bcfb82c5743191`. This page corrects that finding; the successor HEAD still requires a fresh review.
 
 <a id="3-verification-evidence"></a>
 ## 3 Verification evidence
 
-- `python -m unittest discover -s tests`: 725 tests passed, including the new exact recovery-writer dispatch regression test. `tests/test_owner_authorization.py` passed all 43 tests.
-- `p_ases docs validate`, `p_ases docs format --check`, `compileall`, and `git diff --check` passed.
-- `tools/build_dist.py` generated 281 files; `tools/build_dist.py --check`, `tools/validate_dist.py` for OpenAI/Claude/Antigravity, and `tools/validate_parent_acceptance.py 16-skills-package` passed.
-- Live `adc verify 81` returned `VERIFIED` for comment #7255561938 and the exact approved SHA. Live `context show` returned `BOUND` and preserved the prior frozen binding values.
-- The previous read-only Codex host smoke found the expected missing recovery carrier. The attempted recovery commit stopped at the local missing-import error before the writer was called; it posted no carrier and made no Phase or PR change. A new exact plan and Codex host smoke are required for the corrected source.
-- These local tests and host readbacks do not claim current-HEAD CI or a completed recovery operation. Claude Code smoke remains NOT RUN at the user's direction.
+The following results apply to exact source HEAD `db900a4575f9abc525b937bfb8131f949318a336`:
+
+- Local full suite: 725 tests passed. `docs validate`, compileall, `tools/build_dist.py --check` (281 expected files), all three `validate_dist.py` checks, and `git diff --check` passed.
+- GitHub Actions [run #603](https://github.com/puchinya/ai-agent-workflow/actions/runs/46267011041): all five jobs succeeded.
+- Verification: PASS, result SHA-256 `cafc24b9f52fb082c6d6411919719a726e0d29b4e4fc28e205690ecca7401c23`, Issue comment [#7256815695](https://github.com/puchinya/ai-agent-workflow/issues/81#issuecomment-7256815695).
+- Acceptance: PASS, result SHA-256 `39bada6f4d16701434e318c42ae81d9e1a5c18f8d61e36c260e45dffc98c7a8e`, Issue comment [#7256831123](https://github.com/puchinya/ai-agent-workflow/issues/81#issuecomment-7256831123).
+- Self-Audit: PASS, audit SHA-256 `aa4cf89a7ed90576a03741852688a022586f89504f315da80b757590c86c6d33`.
+- Codex real-host verification: PASS for the approved Recovery operation and its readbacks on this source HEAD. This is not the later Final Delivery User Review or PR_MERGE host smoke.
+- Claude Code smoke: NOT RUN at the user's direction. Final Delivery User Review/PR_MERGE smoke and Readiness have not run for this exact HEAD.
 
 <a id="4-remaining-gates"></a>
 ## 4 Remaining gates
 
-- Prepare a new read-only `USER_REVIEW_REWORK_RECOVERY` plan against the current ADC, exact amended source/path digest, original V5, current feedback, and preserved session. Run the requested Codex host smoke on this source without writing the recovery carrier.
-- Present the new Recovery plan SHA and scope for separate direct approval. Only after that approval may one recovery decision be recorded, the exact `phase:execution` transition be read back, and the same plan push the direct child once.
-- Current-HEAD Verification, Acceptance, Self-Audit, Independent Review, Required CI, Readiness, and Final Delivery User Review/PR_MERGE stages remain outstanding after recovery. PR #82 stays open unless separately authorized for merge at its exact current HEAD.
-- Claude Code is skipped at the user's direction.
+- Re-run exact-HEAD verification evidence after the status correction is committed, including Verification, Acceptance, Self-Audit, fresh Independent Review, Required CI, and Readiness.
+- Only after those gates pass may Issue #81 advance from `execution` to `verification` and the current-generation User Review begin. The prior User Review result is not reusable.
+- Final Delivery's User Review and separate PR_MERGE host smoke remain outstanding. The Claude Code smoke remains explicitly NOT RUN and is not reported as PASS.
+- PR #82 remains open and unmerged. Merge, Issue close, release, and tag push have not been authorized by this status record.
