@@ -16,12 +16,13 @@ sys.path.insert(0, str(ROOT / "runtime"))
 
 from p_ases.owner_authorization import (
     OwnerAuthorizationError, authorize_chat_confirmed_plan, authorize_operator_reported_plan, authorize_plan,
-    capture_direct_chat_confirmation, create_authorization_plan, resume_authorization,
+    capture_direct_chat_confirmation, create_authorization_plan, resume_authorization, _decision_body_v4,
     issue63_deferred_merge_details, read_authorization_plan, write_authorization_plan,
 )
 from p_ases.github import GitHubError
 from p_ases.adc import ADCError
 from p_ases.cli import (_create_merge_attempt, _merge_readback, _perform_authorized_merge,
+                        _owner_authorization_resume_command,
                         _owner_authorization_plan_command, _publish_owner_approved_adc,
                         _publish_owner_approved_ordinary_adc)
 from p_ases.consumer_activation import verify_setup_pr_ready_to_merge
@@ -79,13 +80,14 @@ class FakeGitHub:
         self.comments: dict[int, list[dict[str, object]]] = {63: [], 57: []}
         self.writes: list[tuple[int, str]] = []
         self.prs: dict[int, dict[str, object]] = {}
+        self.issue_states: dict[int, str] = {}
 
     def repository_metadata(self):
         return {"id": REPOSITORY_ID, "full_name": REPOSITORY,
                 "owner": {"id": OWNER_ID, "login": "puchinya", "type": "User"}}
 
     def issue(self, number: int):
-        return {"number": number, "state": "open", "pull_request": None,
+        return {"number": number, "state": self.issue_states.get(number, "open"), "pull_request": None,
                 "repository_url": f"https://api.github.com/repos/{REPOSITORY}",
                 "labels": ([{"name": "kind:single"}] if number not in {57, 63} else [])}
 
@@ -368,6 +370,134 @@ class OwnerAuthorizationTests(unittest.TestCase):
             self.assertIn("PASES_OWNER_DECISION_V4", body)
             self.assertEqual(resumed["status"], "AUTHORIZED")
             self.assertEqual(resumed["approval_scope_sha256"], plan["approval_scope_sha256"])
+
+    def test_pr_merge_resume_reads_closed_issue_only_with_exact_attempt_and_merged_pr(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            github = FakeGitHub()
+            pr_number = 82
+            pr_head = "c" * 40
+            pr_body = "Implementation delivery.\n\nCloses #82"
+            pr_title = "Fix standard-host owner authorization"
+            merge_details = {
+                "target_issue_number": 82,
+                "association_mode": "auto_close",
+                "pr_body_sha256": hashlib.sha256(pr_body.encode()).hexdigest(),
+                "pr_title_sha256": hashlib.sha256(pr_title.encode()).hexdigest(),
+                "pr_commits_sha256": "1" * 64,
+                "closing_issue_numbers": [82],
+                "pr_base_ref": "main",
+                "pr_base_sha40": "2" * 40,
+                "merge_method": "merge",
+                "final_delivery_sha256": "3" * 64,
+                "final_delivery_subject_sha256": "4" * 64,
+            }
+            github.prs[pr_number] = {
+                "number": pr_number, "state": "open", "merged": False, "draft": False,
+                "head": {"sha": pr_head, "repo": {"full_name": REPOSITORY}},
+                "base": {"ref": "main", "sha": "2" * 40,
+                         "repo": {"full_name": REPOSITORY}},
+                "title": pr_title, "body": pr_body,
+            }
+            with patch("p_ases.owner_authorization.worktree_clean", return_value=True), \
+                    patch("p_ases.owner_authorization.head_sha40", return_value=PLAN_HEAD), \
+                    patch("p_ases.owner_authorization._check_identity"), \
+                    patch("p_ases.owner_authorization.ordinary_merge_details", return_value=merge_details):
+                plan = create_authorization_plan(
+                    github, root, operation="PR_MERGE", subject_sha256=SUBJECT_SHA,
+                    issue_number=82, target_issue_number=82,
+                    pr_number=pr_number, pr_head_sha40=pr_head, details=merge_details,
+                )
+            plan_path = root / "owner-plan.json"
+            write_authorization_plan(plan_path, plan)
+            decision_comment = github.create_issue_comment(82, _decision_body_v4(plan, None))
+            github.issue_states[82] = "closed"
+            github.prs[pr_number] = {
+                **github.prs[pr_number], "state": "closed", "merged": True,
+                "merge_commit_sha": "5" * 40,
+                "merged_by": {"id": OWNER_ID, "type": "User"},
+            }
+            intent = {
+                "schema": "PASES_PR_MERGE_ATTEMPT_V1",
+                "plan_sha256": plan["plan_sha256"],
+                "owner_decision_comment_id": decision_comment["id"],
+                "target_issue_number": 82,
+                "pr_number": pr_number,
+                "head_sha40": pr_head,
+                "merge_method": "merge",
+                "source_head_sha40": PLAN_HEAD,
+            }
+            merge_attempt_path = root / ".p_ases" / "owner-authorization" / "merge-attempts" / f"{plan['plan_sha256']}.json"
+            _create_merge_attempt(merge_attempt_path, intent, root=root)
+
+            output = []
+            args = SimpleNamespace(plan=plan_path, session=None, readiness=None)
+            with patch("p_ases.cli._json", side_effect=output.append):
+                status = _owner_authorization_resume_command(args, REPOSITORY, root, github)
+
+            self.assertEqual(status, 0)
+            self.assertEqual(output[0]["status"], "AUTHORIZED")
+            self.assertEqual(output[0]["merge_status"], "MERGED_READBACK")
+            self.assertEqual(output[0]["merge_readback"]["issue_state"], "closed")
+            self.assertEqual(github.writes, [(82, decision_comment["body"])])
+
+            for invalid_pr in (
+                {**github.prs[pr_number], "head": {"sha": "e" * 40,
+                    "repo": {"full_name": REPOSITORY}}},
+                {**github.prs[pr_number], "merged_by": {"id": OWNER_ID + 1, "type": "User"}},
+            ):
+                with self.subTest(invalid_pr=invalid_pr):
+                    github.prs[pr_number] = invalid_pr
+                    output.clear()
+                    with patch("p_ases.cli._json", side_effect=output.append):
+                        status = _owner_authorization_resume_command(args, REPOSITORY, root, github)
+                    self.assertEqual(status, 2)
+                    self.assertEqual(output[0]["status"], "NOT_FOUND_OR_BLOCKED")
+                    self.assertEqual(github.writes, [(82, decision_comment["body"])])
+
+            merge_attempt_path.unlink()
+            external_intent = root.parent / "external-merge-attempt.json"
+            external_intent.write_bytes(json.dumps(
+                intent, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+            ).encode() + b"\n")
+            merge_attempt_path.symlink_to(external_intent)
+            with self.assertRaisesRegex(OwnerAuthorizationError, "not a regular file"):
+                _owner_authorization_resume_command(args, REPOSITORY, root, github)
+            self.assertEqual(github.writes, [(82, decision_comment["body"])])
+
+    def test_pr_merge_resume_does_not_accept_closed_issue_without_attempt_intent(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            github = FakeGitHub()
+            github.issue_states[82] = "closed"
+            plan = {
+                "schema": "PASES_OWNER_AUTHORIZATION_PLAN_V2", "repository": REPOSITORY,
+                "repository_id": REPOSITORY_ID, "owner_id": OWNER_ID, "issue_number": 82,
+                "operation": "PR_MERGE", "subject_sha256": SUBJECT_SHA, "pr_number": 82,
+                "pr_head_sha40": "c" * 40, "target_issue_number": 82,
+                "source_head_sha40": PLAN_HEAD,
+                "details": {
+                    "target_issue_number": 82, "association_mode": "auto_close",
+                    "pr_body_sha256": "1" * 64, "pr_title_sha256": "2" * 64,
+                    "pr_commits_sha256": "3" * 64, "closing_issue_numbers": [82],
+                    "pr_base_ref": "main", "pr_base_sha40": "4" * 40,
+                    "merge_method": "merge", "final_delivery_sha256": "5" * 64,
+                    "final_delivery_subject_sha256": "6" * 64,
+                },
+            }
+            from p_ases.owner_authorization import _approval_scope_sha256, _canonical
+            plan["approval_scope_sha256"] = _approval_scope_sha256(plan)
+            plan["plan_sha256"] = hashlib.sha256(_canonical(plan)).hexdigest()
+            plan_path = root / "owner-plan.json"
+            write_authorization_plan(plan_path, plan)
+
+            output = []
+            args = SimpleNamespace(plan=plan_path, session=None, readiness=None)
+            with patch("p_ases.cli._json", side_effect=output.append):
+                status = _owner_authorization_resume_command(args, REPOSITORY, root, github)
+
+            self.assertEqual(status, 2)
+            self.assertEqual(output[0]["status"], "NOT_FOUND_OR_BLOCKED")
 
     def test_operator_reported_second_source_check_blocks_before_owner_decision_write(self):
         with tempfile.TemporaryDirectory() as temporary:

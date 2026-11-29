@@ -227,13 +227,15 @@ def read_verified_owner_decision(
     subject_sha256: str, expected_pr_number: int | None = None,
     expected_pr_head_sha40: str | None = None, expected_plan_sha256: str | None = None,
     repository_id: int | None = None, expected_approval_scope_sha256: str | None = None,
-    expected_schema: str | None = None,
+    expected_schema: str | None = None, allow_closed_pr_merge_recovery: bool = False,
 ) -> VerifiedOwnerDecision:
     """Read one exact owner decision after full issue and direct/list/direct checks.
 
     This is a read-only verifier. Chat-origin handling belongs to the in-process
     host integration and is reported rather than cryptographically attested; a
-    GitHub comment alone never creates consent.
+    GitHub comment alone never creates consent. Closed ordinary Issues are
+    readable only for a caller-proven, exact PR_MERGE attempt whose PR already
+    reads back as merged by the configured owner at the authorized HEAD.
     """
     repository = getattr(github, "repo", None)
     if (not isinstance(repository, str) or REPOSITORY.fullmatch(repository) is None
@@ -271,9 +273,34 @@ def read_verified_owner_decision(
                 or (repository_id is not None and metadata.get("id") != repository_id)
                 or not isinstance(owner, dict) or owner.get("type") != "User" or owner.get("id") != owner_id):
             raise OwnerDecisionError("repository identity differs from the configured decision owner")
-        if (not isinstance(issue, dict) or issue.get("number") != issue_number or issue.get("state") != "open"
+        issue_is_open = (isinstance(issue, dict) and issue.get("number") == issue_number
+                         and issue.get("state") == "open")
+        closed_pr_merge_recovery = (
+            allow_closed_pr_merge_recovery and operation == "PR_MERGE"
+            and issue_number not in {57, 63} and expected_pr_number is not None
+            and expected_pr_head_sha40 is not None and isinstance(issue, dict)
+            and issue.get("number") == issue_number and issue.get("state") == "closed"
+        )
+        if (not (issue_is_open or closed_pr_merge_recovery)
                 or issue.get("pull_request") is not None or issue.get("repository_url") != expected_repo_url):
             raise OwnerDecisionError("owner decision target is not the configured open repository Issue")
+        if closed_pr_merge_recovery:
+            pr = github.pull_request(expected_pr_number)
+            head = pr.get("head") if isinstance(pr, dict) else None
+            base = pr.get("base") if isinstance(pr, dict) else None
+            head_repo = head.get("repo") if isinstance(head, dict) else None
+            base_repo = base.get("repo") if isinstance(base, dict) else None
+            merger = pr.get("merged_by") if isinstance(pr, dict) else None
+            if (pr.get("number") != expected_pr_number or pr.get("state") != "closed"
+                    or pr.get("merged") is not True or not isinstance(head, dict)
+                    or head.get("sha") != expected_pr_head_sha40
+                    or not isinstance(head_repo, dict) or head_repo.get("full_name") != repository
+                    or not isinstance(base_repo, dict) or base_repo.get("full_name") != repository
+                    or not isinstance(merger, dict) or merger.get("id") != owner_id
+                    or merger.get("type") != "User"
+                    or not isinstance(pr.get("merge_commit_sha"), str)
+                    or SHA40.fullmatch(pr["merge_commit_sha"]) is None):
+                raise OwnerDecisionError("closed target Issue recovery requires the exact owner-merged PR HEAD")
 
         initial = github.issue_comments(issue_number)
         initial_candidates = [row for row in initial if _has_owner_decision_marker(
@@ -316,6 +343,8 @@ def read_verified_owner_decision(
         if (decision.pr_number != expected_pr_number
                 or decision.pr_head_sha40 != expected_pr_head_sha40):
             raise OwnerDecisionError("owner decision PR identity differs from the requested operation")
+        if closed_pr_merge_recovery and decision.schema != SCHEMA_V4:
+            raise OwnerDecisionError("closed target Issue recovery requires the ordinary Issue V4 decision")
         if expected_plan_sha256 is not None and decision.plan_sha256 != expected_plan_sha256:
             raise OwnerDecisionError("owner decision plan digest differs from the requested operation")
         if (expected_approval_scope_sha256 is not None

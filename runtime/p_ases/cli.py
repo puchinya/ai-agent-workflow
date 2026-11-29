@@ -3133,7 +3133,30 @@ def _owner_authorization_resume_command(args: argparse.Namespace, repository: st
                                        root: Path, github: GitHub) -> int:
     plan = read_authorization_plan(args.plan)
     if plan["operation"] != "USER_REVIEW":
-        result = resume_authorization(github, args.plan)
+        merge_attempt_intent = None
+        merge_attempt_path = None
+        if plan["operation"] == "PR_MERGE":
+            merge_attempt_path = _merge_attempt_path(root, plan["plan_sha256"])
+            if merge_attempt_path.exists() or merge_attempt_path.is_symlink():
+                if (merge_attempt_path.is_symlink() or not merge_attempt_path.is_file()
+                        or not _path_components_without_symlinks(merge_attempt_path, root)):
+                    raise OwnerAuthorizationError("merge attempt record is not a regular file")
+                try:
+                    raw_intent = merge_attempt_path.read_bytes()
+                    merge_attempt_intent = json.loads(raw_intent.decode("utf-8", errors="strict"))
+                    if raw_intent != _canonical(merge_attempt_intent) + b"\n":
+                        raise OwnerAuthorizationError(
+                            "merge attempt record is not in canonical byte form; no retry is permitted"
+                        )
+                except OwnerAuthorizationError:
+                    raise
+                except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+                    raise OwnerAuthorizationError(
+                        "merge attempt record is unreadable; no retry is permitted"
+                    ) from exc
+        result = resume_authorization(
+            github, args.plan, merge_attempt_intent=merge_attempt_intent,
+        )
         if (plan["operation"] in {"ADC_APPROVE", "ADC_SUPERSEDE"}
                 and result.get("status") == "AUTHORIZED"):
             try:
@@ -3151,29 +3174,19 @@ def _owner_authorization_resume_command(args: argparse.Namespace, repository: st
                    "current_adc_comment_id": current.comment_id,
                    "current_adc_sha256": current.sha256, "current_adc_state": current.state})
             return 2
-        if plan["operation"] == "PR_MERGE" and result.get("status") == "AUTHORIZED":
-            path = _merge_attempt_path(root, plan["plan_sha256"])
-            if path.exists() or path.is_symlink():
-                if path.is_symlink() or not path.is_file():
-                    raise OwnerAuthorizationError("merge attempt record is not a regular file")
-                try:
-                    intent = json.loads(path.read_text(encoding="utf-8"))
-                    if (not isinstance(intent, dict) or intent.get("plan_sha256") != plan["plan_sha256"]
-                            or intent.get("pr_number") != plan["pr_number"]
-                            or intent.get("head_sha40") != plan["pr_head_sha40"]):
-                        raise OwnerAuthorizationError("merge attempt record conflicts with the exact plan")
-                    result = {**result, "merge_attempt_intent": True,
-                              "merge_readback": _merge_readback(github, plan)}
-                    result["merge_status"] = ("MERGED_AWAITING_ISSUE_COMPLETION"
-                                               if plan["target_issue_number"] == 63 else "MERGED_READBACK")
-                except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-                    raise OwnerAuthorizationError("merge attempt record is unreadable; no retry is permitted") from exc
-                except OwnerAuthorizationError:
-                    current = github.pull_request(plan["pr_number"])
-                    result["merge_attempt_intent"] = True
-                    result["merge_status"] = ("MERGE_OUTCOME_UNKNOWN_NO_RETRY"
-                                               if current.get("merged") is not True else "MERGE_READBACK_INVALID")
-                    result["merge_readback_error"] = "attempt intent exists; merge endpoint will not be retried"
+        if (plan["operation"] == "PR_MERGE" and result.get("status") == "AUTHORIZED"
+                and merge_attempt_intent is not None):
+            try:
+                result = {**result, "merge_attempt_intent": True,
+                          "merge_readback": _merge_readback(github, plan)}
+                result["merge_status"] = ("MERGED_AWAITING_ISSUE_COMPLETION"
+                                           if plan["target_issue_number"] == 63 else "MERGED_READBACK")
+            except OwnerAuthorizationError:
+                current = github.pull_request(plan["pr_number"])
+                result["merge_attempt_intent"] = True
+                result["merge_status"] = ("MERGE_OUTCOME_UNKNOWN_NO_RETRY"
+                                           if current.get("merged") is not True else "MERGE_READBACK_INVALID")
+                result["merge_readback_error"] = "attempt intent exists; merge endpoint will not be retried"
         _json(result)
         return 0 if (result.get("status") == "AUTHORIZED"
                      and result.get("merge_status") not in {"MERGE_OUTCOME_UNKNOWN_NO_RETRY",

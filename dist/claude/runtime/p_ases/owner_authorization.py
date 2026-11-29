@@ -1335,19 +1335,46 @@ def authorize_operator_reported_plan(
     }
 
 
-def resume_authorization(github: Any, plan_path: Path) -> dict[str, Any]:
-    """Read-only reconciliation for a decision that may have been posted."""
+def resume_authorization(
+    github: Any, plan_path: Path, *, merge_attempt_intent: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Read-only reconciliation for a decision or an already-claimed merge."""
     plan = read_authorization_plan(plan_path)
+    if merge_attempt_intent is not None:
+        if not isinstance(merge_attempt_intent, dict):
+            return {"status": "NOT_FOUND_OR_BLOCKED", "plan_sha256": plan["plan_sha256"],
+                    "reasons": ["merge attempt intent is not an object"]}
+        expected_intent = {
+            "schema": "PASES_PR_MERGE_ATTEMPT_V1",
+            "plan_sha256": plan["plan_sha256"],
+            "owner_decision_comment_id": merge_attempt_intent.get("owner_decision_comment_id"),
+            "target_issue_number": plan["target_issue_number"],
+            "pr_number": plan["pr_number"],
+            "head_sha40": plan["pr_head_sha40"],
+            "merge_method": "merge",
+            "source_head_sha40": plan["source_head_sha40"],
+        }
+        if (plan["operation"] != "PR_MERGE" or plan["target_issue_number"] in {57, 63}
+                or not _positive(expected_intent["owner_decision_comment_id"])
+                or merge_attempt_intent != expected_intent):
+            return {"status": "NOT_FOUND_OR_BLOCKED", "plan_sha256": plan["plan_sha256"],
+                    "reasons": ["merge attempt intent does not match the exact ordinary PR_MERGE plan"]}
     try:
         verified = read_verified_owner_decision(
             github, issue_number=plan["issue_number"], owner_id=OWNER_ID,
             operation=plan["operation"], subject_sha256=plan["subject_sha256"],
             expected_pr_number=plan["pr_number"], expected_pr_head_sha40=plan["pr_head_sha40"],
             expected_plan_sha256=plan["plan_sha256"], repository_id=REPOSITORY_ID,
+            expected_schema=(SCHEMA_V4 if merge_attempt_intent is not None else None),
+            allow_closed_pr_merge_recovery=merge_attempt_intent is not None,
         )
     except OwnerDecisionError as exc:
         return {"status": "NOT_FOUND_OR_BLOCKED", "plan_sha256": plan["plan_sha256"], "reasons": [str(exc)]}
     decision = verified.decision
+    if (merge_attempt_intent is not None
+            and merge_attempt_intent["owner_decision_comment_id"] != verified.comment_id):
+        return {"status": "NOT_FOUND_OR_BLOCKED", "plan_sha256": plan["plan_sha256"],
+                "reasons": ["merge attempt intent references a different owner decision carrier"]}
     if (decision.schema in {SCHEMA_V3, SCHEMA_V4}
             and decision.approval_scope_sha256 != plan["approval_scope_sha256"]):
         return {"status": "NOT_FOUND_OR_BLOCKED", "plan_sha256": plan["plan_sha256"],
