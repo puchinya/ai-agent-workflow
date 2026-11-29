@@ -5,7 +5,7 @@
 - Branch: `pases/issue-81-owner-authorization-cli`
 - PR [#82](https://github.com/puchinya/ai-agent-workflow/pull/82) is open and unmerged.
 - Latest runtime implementation commit: `07d0734c27d2175218bd76be3b71412f901befad`.
-- Latest source HEAD before the generated-document correction: `e8406bb3c94dfecae95999c0382bafe8f5082257`.
+- Latest source HEAD: `3d96360371f850112a355fa2a8538384dec9bba6` (`docs(issue-81): sync generated host spec copies`).
 - Current approved ADC: comment [#7249004836](https://github.com/puchinya/ai-agent-workflow/issues/81#issuecomment-7249004836), SHA-256 `5ba8c7351aca83ebe8bdbf529ebb236ff542c30976c6d98f5d5699833d6bd0c7` (14,102 bytes). Its predecessor is approved comment [#7248842984](https://github.com/puchinya/ai-agent-workflow/issues/81#issuecomment-7248842984), SHA-256 `e76546794288b633baf6f583fe70a2ecd68db655f91fa97f291aea7a581c8264`.
 
 <!-- contents:start -->
@@ -36,18 +36,18 @@
 ## 2 In progress
 
 - PR #82 remains open and unmerged on branch `pases/issue-81-owner-authorization-cli`.
-- The approved gate change is recorded in `docs/specs/workflow-spec.md` and `docs/testing/pases-lifecycle-tests.md`. Its three generated package spec copies are being regenerated from the canonical source; runtime code and executable tests are unchanged.
-- The exact Codex `ADC_SUPERSEDE` approval was executed on source HEAD `bb1b9ba33074d36d3f3626462441aed12f09ed6b`. It establishes the positive approval/publication observation for TST-OAC-001. The negative-control observation is still NOT RUN, so TST-OAC-001 is not yet complete.
+- The approved gate change is recorded in `docs/specs/workflow-spec.md` and `docs/testing/pases-lifecycle-tests.md`. The three generated package spec copies were regenerated from the canonical source with `python tools/build_dist.py`; runtime code and executable tests are unchanged.
+- The latest Codex `ADC_SUPERSEDE` used approved plan SHA `dcc3824bfc8412950b981a5a93f868799ea0675eeef04d100a1d9d9051a99b78` at source HEAD `e8406bb3c94dfecae95999c0382bafe8f5082257`. Owner decision and approved ADC comments were read back as #7249001581 and #7249004836. This establishes the positive approval/publication observation for TST-OAC-001. The negative-control observation is still NOT RUN, so TST-OAC-001 is not yet complete.
 - Claude Code smoke is recorded as NOT RUN at the user's direction and is nonblocking for this Issue's host gate. This does not claim Claude Code was validated.
 - Codex User Review / PR_MERGE host evidence is NOT RUN. These stages still require their exact prerequisites, distinct plans and direct approvals; a real PR_MERGE also requires separate explicit authorization for the exact current PR HEAD.
-- Existing Verification, Acceptance, Self-Audit, and Independent Review records bind to earlier ADC generations and PR subjects. They are historical and do not verify the current ADC generation.
+- Existing Verification, Acceptance, Self-Audit, and Independent Review records bind to earlier ADC generations and PR subjects. They are historical and do not verify the current ADC generation or current HEAD.
 
 <a id="3-verification-evidence"></a>
 ## 3 Verification evidence
 
 - Owner decision comment [#7249001581](https://github.com/puchinya/ai-agent-workflow/issues/81#issuecomment-7249001581) and ADC comment [#7249004836](https://github.com/puchinya/ai-agent-workflow/issues/81#issuecomment-7249004836) were returned by the one-shot `ADC_SUPERSEDE` commit as `PUBLISHED`.
 - Independent `adc verify 81 --repo puchinya/ai-agent-workflow` returned `VERIFIED` for comment `7249004836`, exact bytes, and approved state.
-- GitHub Actions run [#46212002329](https://github.com/puchinya/ai-agent-workflow/actions/runs/46212002329) on source HEAD `e8406bb` failed before tests at the distribution precheck because the three generated spec copies were stale; later jobs were skipped. This correction regenerates those files through `python tools/build_dist.py`; exact-head CI is pending.
+- GitHub Actions run [#46212002329](https://github.com/puchinya/ai-agent-workflow/actions/runs/46212002329) on source HEAD `e8406bb` failed before tests at the distribution precheck because the three generated spec copies were stale; later jobs were skipped. After regenerating those files through `python tools/build_dist.py`, exact-head run [#46212906584](https://github.com/puchinya/ai-agent-workflow/actions/runs/46212906584) passed all CI jobs on HEAD `3d96360`, including unit tests, documentation validation, specification traceability, generated distribution checks, and package validation.
 - The preceding implementation HEAD `bb1b9ba` had 701 local tests passing and CI run [#46208491413](https://github.com/puchinya/ai-agent-workflow/actions/runs/46208491413) passed 5/5 checks. Those results predate the approved ADC successor and documentation update.
 
 <a id="4-untested"></a>
@@ -61,4 +61,4 @@
 <a id="5-next-checkpoint"></a>
 ## 5 Next checkpoint
 
-Finish the generated-document correction and status update, run the required checks, and obtain exact-head CI. Record the remaining Codex TST-OAC-001 negative control, produce fresh Verification and Acceptance evidence for the successor ADC, and rerun Self-Audit and Independent Review. Then proceed through Readiness and User Review. PR_MERGE remains a distinct exact-plan authorization and may run only after the repository owner explicitly approves merging the exact current PR HEAD.
+Record current-HEAD Verification and Acceptance evidence for the successor ADC, rerun Self-Audit and Independent Review, then proceed through Readiness and User Review. TST-OAC-001 still needs its Codex negative control. PR_MERGE remains a distinct exact-plan authorization and may run only after the repository owner explicitly approves merging the exact current PR HEAD.
