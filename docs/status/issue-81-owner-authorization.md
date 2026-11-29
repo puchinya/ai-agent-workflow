@@ -5,6 +5,7 @@
 - Branch: `pases/issue-81-owner-authorization-cli`
 - PR [#82](https://github.com/puchinya/ai-agent-workflow/pull/82) is open and unmerged.
 - Latest runtime implementation commit: `07d0734c27d2175218bd76be3b71412f901befad`.
+- Latest staged-gate documentation commit: `d1767769cfee3ee67ccdd598cda2e0fd6cb0ed05`.
 - ADC successor source HEAD: `6f0be20722902e851e776c3b7090d8f291625933`.
 - Current approved ADC: comment [#7249507024](https://github.com/puchinya/ai-agent-workflow/issues/81#issuecomment-7249507024), SHA-256 `b36267029a2a9effed9cce640985f33a688ecfed32e98106c9d9c8eab933807b` (15,866 bytes). Its predecessor is approved comment [#7249004836](https://github.com/puchinya/ai-agent-workflow/issues/81#issuecomment-7249004836), SHA-256 `5ba8c7351aca83ebe8bdbf529ebb236ff542c30976c6d98f5d5699833d6bd0c7`.
 
@@ -43,7 +44,7 @@
 - Verification-stage TST-OAC-006 guard and Final Delivery User Review/PR_MERGE host operations are NOT RUN. The latter remain required after exact-current-HEAD Verification, Acceptance, Self-Audit, Independent Review, Required CI, and Readiness; a merge also needs a separate exact-HEAD PR_MERGE decision.
 - Claude Code smoke is recorded as NOT RUN at the user's direction and is nonblocking for this Issue's host gate. This does not claim Claude Code was validated.
 - Codex User Review / PR_MERGE host evidence is NOT RUN. These stages still require their exact prerequisites, distinct plans and direct approvals; a real PR_MERGE also requires separate explicit authorization for the exact current PR HEAD.
-- Existing Verification, Acceptance, Self-Audit, and Independent Review records bind to earlier ADC generations and PR subjects. They are historical and do not verify the current ADC generation or current HEAD. Current CI for the staged gate change is pending.
+- The earlier Verification, Acceptance, Self-Audit, and Independent Review records bind to older ADC generations/PR subjects and are not current evidence. Current-subject Verification, Acceptance, Self-Audit, Independent Review, and Readiness remain to be recorded.
 
 <a id="3-verification-evidence"></a>
 ## 3 Verification evidence
@@ -51,6 +52,7 @@
 - The one-shot `ADC_SUPERSEDE` for plan `bba1c053a73d508080629af0af6835469745714ff359ee3530e8c900bcb72c2c` returned a canonical approved successor chain. Owner decision comment [#7249503503](https://github.com/puchinya/ai-agent-workflow/issues/81#issuecomment-7249503503) records the exact plan/scope/subject; ADC comment [#7249507024](https://github.com/puchinya/ai-agent-workflow/issues/81#issuecomment-7249507024) is the approved payload and pointer comment [#7249507572](https://github.com/puchinya/ai-agent-workflow/issues/81#issuecomment-7249507572) binds it to predecessor #7249004836.
 - Independent `adc verify 81 --repo puchinya/ai-agent-workflow` returned `VERIFIED` for comment `7249507024`, exact SHA `b36267029a2a9effed9cce640985f33a688ecfed32e98106c9d9c8eab933807b`, 15,866 bytes, and approved state.
 - The builder generated 281 package files; only the three approved generated `workflow-spec.md` copies changed. The root marketplace JSON SHA-256 remained `c7a73855b44b99be7dbef6470f993a156ebe1c3c3ae8308eacae7af25c28454d`.
+- On staged-gate documentation HEAD `d1767769cfee3ee67ccdd598cda2e0fd6cb0ed05`, `p_ases docs validate --root .`, specification/test-oracle traceability, `tools/build_dist.py --check`, and the 701-test unittest suite passed. GitHub Actions run [#46217033008](https://github.com/puchinya/ai-agent-workflow/actions/runs/46217033008) (#599) passed for that same HEAD. The status-record follow-up commit changes the PR HEAD, so its required exact-HEAD checks and P-ASES evidence must be refreshed.
 - GitHub Actions run [#46212002329](https://github.com/puchinya/ai-agent-workflow/actions/runs/46212002329) on source HEAD `e8406bb` failed before tests at the distribution precheck because the three generated spec copies were stale; later jobs were skipped. After regenerating those files through `python tools/build_dist.py`, exact-head run [#46212906584](https://github.com/puchinya/ai-agent-workflow/actions/runs/46212906584) passed all CI jobs on HEAD `3d96360`, including unit tests, documentation validation, specification traceability, generated distribution checks, and package validation.
 - The preceding implementation HEAD `bb1b9ba` had 701 local tests passing and CI run [#46208491413](https://github.com/puchinya/ai-agent-workflow/actions/runs/46208491413) passed 5/5 checks. Those results predate the approved ADC successor and documentation update.
 
@@ -65,4 +67,4 @@
 <a id="5-next-checkpoint"></a>
 ## 5 Next checkpoint
 
-Commit and publish the staged-lifecycle docs/generated-spec change, then establish fresh exact-HEAD Verification, Acceptance, Self-Audit, Independent Review, Required CI, and Readiness evidence. Complete the TST-OAC-001 Codex negative control and the Verification-stage TST-OAC-006 guard. After Readiness, perform the distinct Codex User Review and PR_MERGE operations for Final Delivery; the latter requires separate explicit authorization for the exact current PR HEAD.
+Refresh the exact-HEAD Verification, Acceptance, Self-Audit, Independent Review, Required CI, and Readiness evidence after the status-record update. Complete the TST-OAC-001 Codex negative control and the Verification-stage TST-OAC-006 guard. After Readiness, perform the distinct Codex User Review and PR_MERGE operations for Final Delivery; the latter requires separate explicit authorization for the exact current PR HEAD.
