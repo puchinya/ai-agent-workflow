@@ -1,7 +1,7 @@
 # Issue 81 status
 
 - 更新: 2026-12-01 JST。
-- Issue #81 は `phase:execution`、PR #82 は open・未マージ。ライブのPR HEADは[PR #82](https://github.com/puchinya/ai-agent-workflow/pull/82)を参照する。
+- Issue #81のPhaseとPR #82のopen/merge状態はライブ状態を参照する。現在のPR HEADは[PR #82](https://github.com/puchinya/ai-agent-workflow/pull/82)で確認する。
 - 現行の承認ADCはIssue comment [#7255561938](https://github.com/puchinya/ai-agent-workflow/issues/81#issuecomment-7255561938)、SHA-256 `483365f836715a2a37f7a2593e9d40fa30101527a9e3471e76855607bab57e7f`。
 - このページはIssue #81のRecoveryと実装経緯を記録する。検証ゲートの有効性は、常にライブPR HEADと同一subjectに結び付いた最新P-ASES結果で判断する。下記の `4ff73ee` に対する結果は、そのHEADに限る履歴であり、後続HEADのPASSとして再利用しない。
 
@@ -35,18 +35,26 @@
 <a id="3-verification-evidence"></a>
 ## 3 Verification evidence
 
-以下はstatusページを更新する前の実装HEAD `4ff73ee7cabfb3977c885948eba4cde882af0171` に対する履歴である。
+### 3.1 `4ff73ee` の履歴
 
 - 729件のunittest、`compileall`、dist 281件照合、OpenAI/Claude Code/Antigravity配布物検証、docs/traceability検証、`git diff --check` はPASS。GitHub Actions [run #46475583438](https://github.com/puchinya/ai-agent-workflow/actions/runs/46475583438) は5/5 jobs success。
 - P-ASES Verification PASS: result SHA-256 `ad22680a231d0aefdd242089d9c7de7dfeb8528a6262fdad720a13572e8ad61e`、Issue comment [#7287554308](https://github.com/puchinya/ai-agent-workflow/issues/81#issuecomment-7287554308)。Acceptance PASS: result SHA-256 `f82d6cb9f252e5ab002e25de53301a559e50c96dfeea51a25b76cf7115c8b0df`、Issue comment [#7287601700](https://github.com/puchinya/ai-agent-workflow/issues/81#issuecomment-7287601700)。これらは `4ff73ee` のみを対象とする。
 - 旧Self-Audit記録 `8c0ecd04164ac842b343c048ee905864f4a53f3e38fcab482d8dad393315788b` はPASSと出力されたが、status同期を見落としたため現行ゲートPASSとして扱わない。
 - 独立レビューはBLOCKED。P-ASES review SHA-256 `f7c88635e58e86ec5ca9b7c5749587be4813524bf66c910a1d19d404d4cddc95`、未編集child artifact SHA-256 `10360d017eb3f293fb01db1f24f406097d02f96de0ff145bfa49096c2341e290`。所見 `A-OAC-STATUS-001` によりChecklist 12がFAILとなったため、4ffのreadinessはBLOCKED。spawn session IDは取得できず、provenance confidenceはLIMITED。
 
-このstatus更新自体がPR HEADを進める。上記の4ff結果を更新後HEADの結果として扱わず、新HEADでVerification、Acceptance、Self-Audit、独立レビュー、Required CI、Readinessを取り直す。
+### 3.2 `4443eaf` のexact-subject記録
+
+- PR #82のHEADとbranch refは `4443eafb82d24536d8ed287b94c17fd3f83b9c33` で一致。worktree clean。これはstatusページだけを更新した `4ff73ee` の子commit。
+- 729件のunittestはPASS。ログSHA-256 `cb664cca1fc86b83fd6112fe29a42fff29e596fe8ef1a72ea62e06018afc8819`。GitHub Actions [run #46489013248](https://github.com/puchinya/ai-agent-workflow/actions/runs/46489013248) は5/5 jobs success。
+- P-ASES Verification PASS: result SHA-256 `989ac55e96b86f2f5a745e8cda0b5e51fd0d11f4f7948bf15301ec921040f8f9`、Issue comment [#7288809322](https://github.com/puchinya/ai-agent-workflow/issues/81#issuecomment-7288809322)。Acceptance `feature_manual` PASS: result SHA-256 `9cef92d8ae0e49c4fc6e3387ba8d5a38bd29daf1633b3726ff70f79241657328`、Issue comment [#7288864295](https://github.com/puchinya/ai-agent-workflow/issues/81#issuecomment-7288864295)。
+- Self-Audit PASS、22/22 units: SHA-256 `f84816572ebd32759dad38ae54a92b9633e9c73aa81525f10b3e112db50241c7`。Verification evidenceには25件のexact-subject observationsを使用。
+- 独立レビュー結果は `4443eaf` の当時のstatus文面に対しBLOCKED、22 units。P-ASES review SHA-256 `c060f153b6fd022f7706f5605248b01778dde5cc86a77e8189873faba2b4c398`、未編集child artifact SHA-256 `dd591afe3dbdd8c0ba5a0ccaaedd215707d1797f688207fc24cfff25472bca28`、provenance confidence `LIMITED`（spawn session IDなし）。所見 `A-OAC-STATUS-002` は、PASS済みのVerification、Acceptance、Self-Audit、CIをstatusが未完了扱いした点。このページの今回の修正に反映した。レビュー結果は修正前のstatus文面に結び付くため、新しいHEADのPASSとして扱わない。
+
+この節の結果は記載した各commitだけに結び付く履歴であり、別HEADのPASSとして再利用しない。現行ゲートと残件は、ライブPR HEAD、IssueのPhase、subject一致を確認したうえで、P-ASESのVerification、Acceptance、Self-Audit、Independent Review、Required CI、Readinessの最新結果から判断する。このページはゲート状態のライブ表示を代替しない。
 
 <a id="4-remaining-gates"></a>
 ## 4 Remaining gates
 
-- 現在のstatus修正commitをPR #82のライブHEADとして読み戻した後、そのexact subjectで全ゲートを取り直す。PASSがそろうまでは `execution` を維持する。
-- Claude Code smokeはユーザーの指示でNOT RUN。Final Delivery段階の標準Codex User Reviewと別個のPR_MERGE host smokeも未実施で、Issue完了前に必要。
+- 現在の残件とPhaseは、[Issue #81](https://github.com/puchinya/ai-agent-workflow/issues/81)とPR #82のライブ状態、および現行exact subjectに結び付いたP-ASES結果から読む。Statusページに特定HEADのゲートを「現在」として固定しない。
+- Issue完了前のFinal Delivery要件: Claude Code smokeはユーザーの指示でNOT RUN（host gateでは非blocking）。標準Codex User Reviewと別個のPR_MERGE host smokeはReadiness後に実施する。
 - PR #82はopen・未マージ。PR merge、Issue close、release、tag pushは実施・承認されていない。
