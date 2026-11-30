@@ -483,7 +483,7 @@ def _evaluate_typed_relay_review(
     if not isinstance(approval, UserReviewRelayApproval):
         if isinstance(approval, UserReviewRelayChangeRequest):
             reasons.append("V5 CHANGES_REQUESTED cannot satisfy a User Review approval")
-        else:
+        elif approval is not None:
             reasons.append("verified typed owner relay approval is missing")
     if review_mode != "solo_owner":
         reasons.append("relay approval requires solo_owner review mode")
@@ -502,6 +502,13 @@ def _evaluate_typed_relay_review(
         reasons.append("GitHub feedback enumeration is incomplete")
     if snapshot.unresolved_thread_ids:
         reasons.append("unresolved GitHub review threads remain")
+    review_started = _time(session.started_at)
+    for row in rows:
+        if row.deleted or (row.edited and _time(row.updated_at) >= review_started):
+            reasons.append("GitHub feedback was deleted or edited during this review session")
+        if (row.channel == "pr-review" and row.kind == "approved"
+                and row.actor_id == pr_author_user_id):
+            reasons.append("formal self-approval is not accepted as solo_owner User Review evidence")
     if isinstance(approval, UserReviewRelayApproval):
         if (approval.review_session_sha256 != session.sha256
                 or approval.owner_id != repository_owner_user_id):
@@ -528,13 +535,7 @@ def _evaluate_typed_relay_review(
             if (not isinstance(approval.feedback_sha256, str)
                     or feedback_digest(prior_events) != approval.feedback_sha256):
                 reasons.append("owner-local User Review approval is bound to a different prior feedback snapshot")
-        review_started = _time(session.started_at)
         for row in rows:
-            if row.deleted or (row.edited and _time(row.updated_at) >= review_started):
-                reasons.append("GitHub feedback was deleted or edited during this review session")
-            if (row.channel == "pr-review" and row.kind == "approved"
-                    and row.actor_id == pr_author_user_id):
-                reasons.append("formal self-approval is not accepted as solo_owner User Review evidence")
             if (row.actor_id in allowed and row.kind in {"questions", "changes_requested", "blocked"}
                     and not (row.channel == "issue-comment" and row.event_id == str(approval.comment_id))
                     and _time(row.updated_at) >= _time(approval.created_at)):
@@ -542,6 +543,11 @@ def _evaluate_typed_relay_review(
     if reasons:
         return UserReviewResult("BLOCKED", subject, digest, tuple(dict.fromkeys(reasons)),
                                 "user-review", None, snapshot.unresolved_thread_ids).validate()
+    if approval is None:
+        return UserReviewResult(
+            "PENDING", subject, digest, ("awaiting verified owner User Review decision",),
+            "user-review", None, snapshot.unresolved_thread_ids,
+        ).validate()
     return UserReviewResult(
         "APPROVED", subject, digest, (), "user-review",
         "user-review-relay:" + str(approval.comment_id), snapshot.unresolved_thread_ids,

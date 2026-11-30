@@ -2489,13 +2489,27 @@ def _verified_rework_adc_control_ids(
     return controlled
 
 
-def _user_review_rework_targets(snapshot: FeedbackSnapshot, *, owner_id: int) -> tuple[str, ...]:
+def _user_review_rework_targets(
+    snapshot: FeedbackSnapshot, *, owner_id: int, session_started_at: str,
+    control_comment_ids: set[int],
+) -> tuple[str, ...]:
+    try:
+        session_start = datetime.fromisoformat(session_started_at.replace("Z", "+00:00"))
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise OwnerAuthorizationError("USER_REVIEW_REWORK session start time is invalid") from exc
     targets = tuple(sorted({f"{event.channel}:{event.event_id}" for event in snapshot.events
                             if event.actor_id == owner_id and event.actor_type == "User"
                             and event.kind in {"questions", "changes_requested", "blocked"}
-                            and not event.deleted}))
+                            and not event.deleted
+                            and not (event.channel == "issue-comment"
+                                     and event.event_id.isdigit()
+                                     and int(event.event_id) in control_comment_ids)
+                            and datetime.fromisoformat(event.updated_at.replace("Z", "+00:00"))
+                                > session_start}))
     if not targets:
-        raise OwnerAuthorizationError("USER_REVIEW_REWORK requires explicit existing owner feedback to address")
+        raise OwnerAuthorizationError(
+            "USER_REVIEW_REWORK requires owner feedback created or updated after the exact User Review session began"
+        )
     return targets
 
 
@@ -2752,7 +2766,10 @@ def _user_review_rework_context(
     rework_snapshot = FeedbackSnapshot(subject, rework_events,
                                        current.unresolved_thread_ids, current.observed_at).validate()
     targets = (list(BOOTSTRAP_REWORK_TARGETS) if bootstrap
-               else list(_user_review_rework_targets(snapshot, owner_id=owner_id)))
+               else list(_user_review_rework_targets(
+                   snapshot, owner_id=owner_id, session_started_at=session.started_at,
+                   control_comment_ids=control_ids,
+               )))
     details = {
         "review_session_sha256": session.sha256,
         "readiness_sha256": readiness.sha256,
@@ -4225,7 +4242,8 @@ def _read_user_review_relay_approval(
     )
     if readiness.status != "PASS" or readiness.sha256 != session.subject.readiness_sha256:
         raise UserReviewRelayError("typed carrier was read for stale Review Readiness")
-    if through_comment_id is not None and approval.comment_id != through_comment_id:
+    if through_comment_id is not None and (
+            approval is None or approval.comment_id != through_comment_id):
         raise UserReviewRelayError("historical User Review carrier does not end at the exact plan predecessor")
     return approval
 

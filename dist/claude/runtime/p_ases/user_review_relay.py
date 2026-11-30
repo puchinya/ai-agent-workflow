@@ -582,7 +582,7 @@ def verify_user_review_decision_history(
     session: Any, readiness_sha256: str, adc_sha256: str, pr_head_sha40: str,
     feedback_sha256: str | None = None, plan_sha256: str | None = None,
     approval_scope_sha256: str | None = None,
-) -> UserReviewRelayApproval:
+) -> UserReviewRelayApproval | None:
     if (not isinstance(history, UserReviewDecisionHistory)
             or history.pagination_complete is not True
             or not _positive(repository_owner_user_id)
@@ -600,67 +600,32 @@ def verify_user_review_decision_history(
             or subj.pr_head_sha40 != pr_head_sha40
             or session.subject.readiness_sha256 != readiness_sha256):
         raise UserReviewRelayError("session and requested review subject mismatch")
-    matching: list[tuple[int, dict[str, Any], tuple[Any, ...]]] = []
-    for comment in history.listed_comments:
-        body = _field(comment, "body")
-        if not isinstance(body, str):
-            raise UserReviewRelayError("missing GitHub Issue comment body")
-        marker = _user_review_decision_marker(body)
-        if marker is None:
-            continue
-        if marker not in {
-                USER_REVIEW_DECISION_SCHEMA, USER_REVIEW_DECISION_SCHEMA_V2,
-                USER_REVIEW_DECISION_SCHEMA_V3, USER_REVIEW_DECISION_SCHEMA_V4,
-                USER_REVIEW_DECISION_SCHEMA_V5}:
-            raise UserReviewRelayError("unknown or malformed dedicated User Review marker")
-        decision = parse_user_review_decision(body)
-        if (decision["repository"] != repository or decision["issue_number"] != issue_number
-                or decision["pr_number"] != pr_number
-                or decision["owner_id"] != repository_owner_user_id):
-            raise UserReviewRelayError("carrier in this Issue has a different review owner or scope")
-        one = _identity(comment, repository, issue_number, repository_owner_user_id)
-        direct_before = history.direct_before.get(one[0])
-        direct_after = history.direct_after.get(one[0])
-        if (direct_before is None or direct_after is None
-                or _identity(direct_before, repository, issue_number, repository_owner_user_id) != one
-                or _identity(direct_after, repository, issue_number, repository_owner_user_id) != one):
-            raise UserReviewRelayError("dedicated carrier direct/list/direct readback disagrees")
-        matching.append((one[0], decision, one))
-    if not matching:
-        raise UserReviewRelayError("no dedicated carrier in complete Issue history")
-    matching.sort(key=lambda x: x[0])
-    preceding: int | None = None
-    sessions: set[str] = set()
-    current: list[tuple[int, dict[str, Any], tuple[Any, ...]]] = []
-    for comment_id, decision, identity in matching:
-        if decision["predecessor_comment_id"] != preceding:
-            raise UserReviewRelayError("carrier has a missing, skipped or nonmonotonic predecessor")
-        preceding = comment_id
-        if (decision["review_session_id"] == session.sha256
-                and decision["schema"] == USER_REVIEW_DECISION_SCHEMA_V5):
-            raise UserReviewRelayError("V5 CHANGES_REQUESTED cannot satisfy a User Review approval")
-        if decision["review_session_id"] in sessions:
-            raise UserReviewRelayError("dedicated User Review session has repeated approval")
-        sessions.add(decision["review_session_id"])
-        if decision["review_session_id"] == session.sha256:
-            if (_timestamp(identity[2]) <= _timestamp(session.started_at)
-                    or decision["readiness_sha256"] != readiness_sha256
-                    or decision["adc_sha256"] != adc_sha256
-                    or decision["pr_head_sha40"] != pr_head_sha40):
-                raise UserReviewRelayError("carrier predates session or has stale approval subject")
-            if decision["schema"] in {USER_REVIEW_DECISION_SCHEMA_V2, USER_REVIEW_DECISION_SCHEMA_V3,
-                                       USER_REVIEW_DECISION_SCHEMA_V4}:
-                if ((feedback_sha256 is not None and decision["feedback_sha256"] != feedback_sha256)
-                        or (plan_sha256 is not None and decision["plan_sha256"] != plan_sha256)):
-                    raise UserReviewRelayError("owner-local User Review feedback or plan digest is stale")
-            if (decision["schema"] in {USER_REVIEW_DECISION_SCHEMA_V3, USER_REVIEW_DECISION_SCHEMA_V4}
-                    and approval_scope_sha256 is not None
-                    and decision["approval_scope_sha256"] != approval_scope_sha256):
-                raise UserReviewRelayError("chat-confirmed User Review scope is stale")
-            current.append((comment_id, decision, identity))
+    rows = _history_rows(
+        history, repository, issue_number, pr_number, repository_owner_user_id,
+    )
+    current = [row for row in rows if row[1]["review_session_id"] == session.sha256]
+    if any(decision["schema"] == USER_REVIEW_DECISION_SCHEMA_V5
+           for _comment_id, decision, _identity_row in current):
+        raise UserReviewRelayError("V5 CHANGES_REQUESTED cannot satisfy a User Review approval")
+    if not current:
+        return None
     if len(current) != 1:
-        raise UserReviewRelayError("expected exactly one current-session carrier")
+        raise UserReviewRelayError("expected exactly one current-session approval carrier")
     comment_id, decision, identity = current[0]
+    if (_timestamp(identity[2]) <= _timestamp(session.started_at)
+            or decision["readiness_sha256"] != readiness_sha256
+            or decision["adc_sha256"] != adc_sha256
+            or decision["pr_head_sha40"] != pr_head_sha40):
+        raise UserReviewRelayError("carrier predates session or has stale approval subject")
+    if decision["schema"] in {USER_REVIEW_DECISION_SCHEMA_V2, USER_REVIEW_DECISION_SCHEMA_V3,
+                               USER_REVIEW_DECISION_SCHEMA_V4}:
+        if ((feedback_sha256 is not None and decision["feedback_sha256"] != feedback_sha256)
+                or (plan_sha256 is not None and decision["plan_sha256"] != plan_sha256)):
+            raise UserReviewRelayError("owner-local User Review feedback or plan digest is stale")
+    if (decision["schema"] in {USER_REVIEW_DECISION_SCHEMA_V3, USER_REVIEW_DECISION_SCHEMA_V4}
+            and approval_scope_sha256 is not None
+            and decision["approval_scope_sha256"] != approval_scope_sha256):
+        raise UserReviewRelayError("chat-confirmed User Review scope is stale")
     return UserReviewRelayApproval(
         comment_id=comment_id, body_sha256=hashlib.sha256(identity[1].encode("utf-8")).hexdigest(),
         owner_id=repository_owner_user_id, created_at=identity[2],
@@ -701,20 +666,27 @@ def _history_rows(history: UserReviewDecisionHistory, repository: str, issue_num
     if len({item[0] for item in collected}) != len(collected):
         raise UserReviewRelayError("dedicated carrier comment ID is duplicated")
     predecessor: int | None = None
-    session_schemas: dict[str, str] = {}
+    session_records: dict[str, dict[str, Any]] = {}
     previous_session_id: str | None = None
     for comment_id, decision, _identity_row in collected:
         if decision["predecessor_comment_id"] != predecessor:
             raise UserReviewRelayError("dedicated carrier history has a skipped or wrong predecessor")
         session_id, schema = decision["review_session_id"], decision["schema"]
-        prior_schema = session_schemas.get(session_id)
-        if prior_schema is not None and not (
+        prior = session_records.get(session_id)
+        if prior is not None and not (
                 schema == USER_REVIEW_DECISION_SCHEMA_V5
-                and prior_schema in {USER_REVIEW_DECISION_SCHEMA_V2, USER_REVIEW_DECISION_SCHEMA_V3,
-                                     USER_REVIEW_DECISION_SCHEMA_V4}
+                and prior["schema"] in {USER_REVIEW_DECISION_SCHEMA_V2, USER_REVIEW_DECISION_SCHEMA_V3,
+                                         USER_REVIEW_DECISION_SCHEMA_V4}
                 and previous_session_id == session_id):
             raise UserReviewRelayError("dedicated User Review session is replayed across evidence versions")
-        session_schemas[session_id] = schema
+        if prior is not None:
+            immutable_fields = (
+                "repository", "issue_number", "pr_number", "owner_id", "review_session_id",
+                "readiness_sha256", "adc_sha256", "pr_head_sha40",
+            )
+            if any(decision.get(key) != prior.get(key) for key in immutable_fields):
+                raise UserReviewRelayError("same-session V5 subject differs from its prior approval")
+        session_records[session_id] = decision
         previous_session_id = session_id
         predecessor = comment_id
     return tuple(collected)
@@ -997,6 +969,8 @@ def publish_owner_local_user_review_decision(
             pr_head_sha40=pr_head_sha40, feedback_sha256=feedback_sha256,
             plan_sha256=plan_sha256, approval_scope_sha256=approval_scope_sha256,
         )
+        if approval is None:
+            raise UserReviewRelayError("owner-local User Review carrier is missing after publication")
         if approval.evidence_type != expected_schema:
             raise UserReviewRelayError("readback did not select the requested User Review carrier version")
         return approval

@@ -20,7 +20,7 @@ from p_ases.adc import publish_adc
 from p_ases.cli import (
     CLI_ADVANCE_TARGETS, CLIError, OwnerAuthorizationError, _audit_independent, _delivery_final,
     _read_user_review_relay_approval, _verify_adc_control_comment_readback,
-    _validate_owner_authorization_source,
+    _user_review_rework_targets, _validate_owner_authorization_source,
     _owner_authorization_commit_command, _owner_merge_gate, _parser,
     _require_current_user_review_authority, _work_command, main,
 )
@@ -32,7 +32,9 @@ from p_ases.git import GitError, push_bootstrap_commit_exact
 from p_ases.owner_consent import OwnerDecisionError
 from p_ases.phase_evidence import PhaseEvidenceError, VerifiedOrdinaryIssueContext
 from p_ases.phases import IssueKind
-from p_ases.user_review import UserReviewResult, UserReviewSession, UserReviewSubject
+from p_ases.user_review import (
+    FeedbackEvent, FeedbackSnapshot, UserReviewResult, UserReviewSession, UserReviewSubject,
+)
 from p_ases.verification import VerificationResult
 from test_adc_intake import FakeGitHub, adc_bytes
 
@@ -68,6 +70,60 @@ def child_review_context(root, subject, provenance=""):
 
 
 class PasesCLITests(unittest.TestCase):
+    def test_user_review_rework_targets_exclude_pre_session_history_and_control_carriers(self):
+        verification_subject = VerificationSubject(
+            "puchinya/ai-agent-workflow", 81, 82, 7255561938,
+            "a" * 64, "b" * 64, "c" * 40,
+        ).validate()
+        review_subject = UserReviewSubject(verification_subject, "d" * 64).validate()
+        started_at = "2026-11-29T16:34:50.317996Z"
+
+        def event(channel, event_id, created_at, *, actor_id=3744776):
+            if channel == "issue-comment":
+                source_url = (f"https://github.com/puchinya/ai-agent-workflow/issues/81"
+                              f"#issuecomment-{event_id}")
+            elif channel == "pr-comment":
+                source_url = (f"https://github.com/puchinya/ai-agent-workflow/pull/82"
+                              f"#issuecomment-{event_id}")
+            else:
+                source_url = (f"https://github.com/puchinya/ai-agent-workflow/pull/82"
+                              f"#pullrequestreview-{event_id}")
+            return FeedbackEvent(
+                channel=channel, event_id=str(event_id), actor_id=actor_id,
+                actor_login="puchinya" if actor_id == 3744776 else "other",
+                actor_type="User", created_at=created_at, updated_at=created_at,
+                kind="questions", head_sha40=None, body_sha256="e" * 64,
+                source_url=source_url,
+            ).validate()
+
+        events = tuple(sorted((
+            event("issue-comment", 100, "2026-11-29T12:00:00Z"),
+            event("pr-review", 200, "2026-11-29T13:00:00Z"),
+            event("pr-comment", 300, "2026-11-30T14:50:17Z"),
+            event("issue-comment", 400, "2026-11-30T15:00:00Z"),
+            event("pr-comment", 500, "2026-11-30T15:05:00Z", actor_id=99),
+        ), key=lambda row: (row.channel, row.event_id)))
+        snapshot = FeedbackSnapshot(
+            review_subject, events, (), "2026-11-30T15:10:00Z",
+        ).validate()
+
+        self.assertEqual(
+            _user_review_rework_targets(
+                snapshot, owner_id=3744776, session_started_at=started_at,
+                control_comment_ids={400},
+            ),
+            ("pr-comment:300",),
+        )
+        historical_only_events = tuple(row for row in events if row.event_id in {"100", "200"})
+        historical_only = FeedbackSnapshot(
+            review_subject, historical_only_events, (), "2026-11-30T15:10:00Z",
+        ).validate()
+        with self.assertRaisesRegex(OwnerAuthorizationError, "after the exact User Review session began"):
+            _user_review_rework_targets(
+                historical_only, owner_id=3744776, session_started_at=started_at,
+                control_comment_ids=set(),
+            )
+
     def test_adc_control_comment_readback_ignores_avatar_url_but_checks_stable_identity(self):
         github = ReadOnlyGitHub("puchinya/ai-agent-workflow")
         issue_number, comment_id = 81, 7251801614
@@ -130,6 +186,32 @@ class PasesCLITests(unittest.TestCase):
         self.assertEqual([row["id"] for row in history.listed_comments], [7250847719])
         self.assertEqual(set(history.direct_before), {7250847719})
         self.assertEqual(set(history.direct_after), {7250847719})
+
+    def test_user_review_reader_allows_valid_history_without_current_session_approval(self):
+        subject = VerificationSubject(
+            "puchinya/ai-agent-workflow", 81, 82, 7249507024,
+            "b" * 64, "c" * 64, "33496f67d9dad7734d0c5d514dc5f67c854c0aa8",
+        ).validate()
+        readiness = ReadinessResult("PASS", subject, (), ("f" * 64,), "a" * 64).validate()
+        session = UserReviewSession(
+            UserReviewSubject(subject, readiness.sha256).validate(), "2026-11-30T04:00:00Z",
+        ).validate()
+        v4 = {"id": 7250847719, "body": '{"schema":"PASES_USER_REVIEW_DECISION_V4"}'}
+        v5 = {"id": 7251900000, "body": '{"schema":"PASES_USER_REVIEW_DECISION_V5"}'}
+        github = ReadOnlyGitHub("puchinya/ai-agent-workflow")
+        direct_rows = [copy.deepcopy(v4), copy.deepcopy(v5), copy.deepcopy(v4), copy.deepcopy(v5)]
+        with patch.object(github, "verify_read_only_scope", return_value=None), \
+                patch.object(github, "issue_comments", side_effect=[[v4, v5], [v4, v5]]), \
+                patch.object(github, "issue_comment", side_effect=direct_rows), \
+                patch("p_ases.cli.verify_user_review_decision_history", return_value=None) as verify:
+            result = _read_user_review_relay_approval(
+                github, session=session, readiness=readiness, owner_id=3744776,
+                verifier_id=3744776,
+            )
+        self.assertIsNone(result)
+        self.assertNotIn("allow_missing_current_approval", verify.call_args.kwargs)
+        history = verify.call_args.args[0]
+        self.assertEqual([row["id"] for row in history.listed_comments], [7250847719, 7251900000])
 
     def test_user_review_owner_authority_rechecks_live_phase_attention_and_adc_pointer(self):
         issue = {
