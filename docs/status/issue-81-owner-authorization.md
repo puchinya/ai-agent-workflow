@@ -10,6 +10,8 @@
 - [1 Recovery record](#1-recovery-record)
 - [2 Implementation state](#2-implementation-state)
 - [3 Verification evidence](#3-verification-evidence)
+  - [3.1 `4ff73ee` の履歴](#31-4ff73ee-の履歴)
+  - [3.2 `4443eaf` のexact-subject記録](#32-4443eaf-のexact-subject記録)
 - [4 Remaining gates](#4-remaining-gates)
 <!-- contents:end -->
 
