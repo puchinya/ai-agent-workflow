@@ -54,7 +54,8 @@ class OrdinaryGitHub:
 
     def issue(self, number):
         return {"number": number, "state": self.issue_state if number == 79 else "open",
-                "pull_request": None, "repository_url": f"https://api.github.com/repos/{REPO}"}
+                "pull_request": None, "repository_url": f"https://api.github.com/repos/{REPO}",
+                "labels": [{"name": "kind:single"}] if number == 79 else []}
 
     def authenticated_user(self):
         return {"id": 3744776, "login": "puchinya", "type": "User"}

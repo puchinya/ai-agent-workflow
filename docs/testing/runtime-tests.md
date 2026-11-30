@@ -61,6 +61,18 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [2.24.1 ORA-RT-024 Expected result](#2241-ora-rt-024-expected-result)
   - [2.25 TST-RT-025 Issue #79 exact correction and merge boundaries](#225-tst-rt-025-issue-79-exact-correction-and-merge-boundaries)
     - [2.25.1 ORA-RT-025 Expected result](#2251-ora-rt-025-expected-result)
+- [3 Issue #81 — standard-host Owner authorization runtime tests](#3-issue-81-standard-host-owner-authorization-runtime-tests)
+  - [3.1 TST-OAC-002 Operator-reported trust boundary](#31-tst-oac-002-operator-reported-trust-boundary)
+    - [3.1.1 ORA-OAC-002 Expected result](#311-ora-oac-002-expected-result)
+  - [3.2 TST-OAC-003 Exact plan and live-subject validation](#32-tst-oac-003-exact-plan-and-live-subject-validation)
+    - [3.2.1 ORA-OAC-003 Expected result](#321-ora-oac-003-expected-result)
+  - [3.3 TST-OAC-004 V4 carriers and operation separation](#33-tst-oac-004-v4-carriers-and-operation-separation)
+    - [3.3.1 ORA-OAC-004 Expected result](#331-ora-oac-004-expected-result)
+  - [3.4 TST-OAC-005 At-most-once writes and recovery](#34-tst-oac-005-at-most-once-writes-and-recovery)
+    - [3.4.1 ORA-OAC-005 Expected result](#341-ora-oac-005-expected-result)
+  - [3.5 TST-OAC-008 Legacy recovery compatibility](#35-tst-oac-008-legacy-recovery-compatibility)
+    - [3.5.1 ORA-OAC-008 Expected result](#351-ora-oac-008-expected-result)
+  - [3.6 V5 recovery runtime coverage](#36-v5-recovery-runtime-coverage)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -115,6 +127,16 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
 - [ORA-RT-024](#ora-rt-024) — 2.24.1 ORA-RT-024 Expected result
 - [TST-RT-025](#tst-rt-025) — 2.25 TST-RT-025 Issue #79 exact correction and merge boundaries
 - [ORA-RT-025](#ora-rt-025) — 2.25.1 ORA-RT-025 Expected result
+- [TST-OAC-002](#tst-oac-002) — 3.1 TST-OAC-002 Operator-reported trust boundary
+- [ORA-OAC-002](#ora-oac-002) — 3.1.1 ORA-OAC-002 Expected result
+- [TST-OAC-003](#tst-oac-003) — 3.2 TST-OAC-003 Exact plan and live-subject validation
+- [ORA-OAC-003](#ora-oac-003) — 3.2.1 ORA-OAC-003 Expected result
+- [TST-OAC-004](#tst-oac-004) — 3.3 TST-OAC-004 V4 carriers and operation separation
+- [ORA-OAC-004](#ora-oac-004) — 3.3.1 ORA-OAC-004 Expected result
+- [TST-OAC-005](#tst-oac-005) — 3.4 TST-OAC-005 At-most-once writes and recovery
+- [ORA-OAC-005](#ora-oac-005) — 3.4.1 ORA-OAC-005 Expected result
+- [TST-OAC-008](#tst-oac-008) — 3.5 TST-OAC-008 Legacy recovery compatibility
+- [ORA-OAC-008](#ora-oac-008) — 3.5.1 ORA-OAC-008 Expected result
 <!-- heading-map:end -->
 
 
@@ -349,6 +371,8 @@ For `RULESET_PLAN_APPLY`, require a blocker-free canonical plan and exact V3 app
 
 For V3 `USER_REVIEW`, bind session, Readiness, ADC, exact PR HEAD, prior full feedback digest, plan and scope digests. Verify null genesis, immediate predecessor, strict `created_at > started_at`, unchanged timestamps, direct/list/direct URLs and distinct read-only verifier identity. The evaluator accepts only a typed V3 carrier; current feedback excluding that carrier must equal the bound prior digest, all surfaces must be read, and no unresolved thread/later feedback may remain. Persist V3 selected evidence in `PASES_USER_REVIEW_RESULT_V2`; Final Delivery re-reads full history and snapshot and reproduces the exact result. Reject wrong actor/author/owner, stale or changed scope, self-approval, edits/deletions, incomplete pagination, replay, and unresolved threads.
 
+For ordinary `solo_owner` User Review, exercise the shared complete-history validator with historical V4→V5 pairs and Recovery V1 controls, then start/sync/status a new exact session without a current decision. Require the full valid history to return no approval and the CLI to persist/read back `PENDING` while preserving the same immutable session. Add one exact current-session V4 and require `APPROVED`; keep current-session V5 unapprovable. Mutate an immutable V4/V5 subject field and require rejection. Missing/incomplete direct/list/direct history, duplicate/replayed decisions, edited/deleted feedback, stale HEAD/Readiness, wrong actor, or unresolved threads remain `BLOCKED`; no approval or change-request write may be created for PENDING.
+
 For PR merge, keep separate exact-HEAD grants for the Issue #57 Setup PR and PR #64. Test stale HEAD, failed current gates, wrong PR/repository/target and non-owner actor as zero merge requests. Simulate lost merge response; durable attempt and read-only resume must never issue a second request. The Phase bootstrap remains automatic after approved ADC and uses only technical Intent/Applied evidence with at most one label PUT.
 
 <a id="ora-rt-019"></a>
@@ -419,3 +443,66 @@ The existing phase artifact-impact parser also accepts `Test Oracles and traceab
 #### 2.25.1 ORA-RT-025 Expected result
 
 Only a matching approved subject and trusted actor may add one rework Intent, one complete-label PUT and one Applied. A missing Applied forbids ordinary advance until exact recovery; no second PUT occurs after uncertainty. Existing sessions, expired HEAD, foreign evidence, and excess cycles block. Optional D never blocks; historical review bytes do not change. An authenticated owner PR_MERGE comment must not invalidate previously approved exact User Review feedback; an ordinary post-approval human question must. A changed base/Final Delivery blocks ordinary PR merge before any attempt record or API mutation; approved Issue #57/#63 special cases remain intact.
+
+<a id="issue-81-standard-host-owner-authorization-runtime-tests"></a>
+## 3 Issue #81 — standard-host Owner authorization runtime tests
+
+Owning Issue: [Issue #81](https://github.com/puchinya/ai-agent-workflow/issues/81)
+Specification: [REQ-OAC-002–008](../specs/workflow-spec.md#issue-81-standard-host-owner-authorization)
+Design: [DES-OAC-002–004 and DES-OAC-006](../design/runtime-design.md#issue-81-standard-host-owner-authorization-runtime)
+
+<a id="tst-oac-002"></a>
+### 3.1 TST-OAC-002 Operator-reported trust boundary
+
+**Setup and action:** Exercise CLI parser and owner-decision/User Review relay paths using `tests/test_owner_authorization.py`, `tests/test_owner_consent.py`, `tests/test_user_review_relay.py`, and `tests/test_user_review_cli.py`. Submit canonical V4 records with `operator_reported_cli_v1`; try assistant text, vague continuation, file or stdin consent, consent flags, claimed host/role/conversation fields, Issue comments, external posts, and unsupported evidence channels. Inspect accepted payloads, CLI errors, and the complete fake GitHub request sequence.
+
+<a id="ora-oac-002"></a>
+#### 3.1.1 ORA-OAC-002 Expected result
+
+The only accepted V4 channel is `operator_reported_cli_v1`, and the runtime never claims it proves chat source, role, or conversation identity. No arbitrary consent input is accepted. Rejections occur before the dependent GitHub write, and the error/evidence wording does not describe V4 as host-attested or cryptographically signed.
+
+<a id="tst-oac-003"></a>
+### 3.2 TST-OAC-003 Exact plan and live-subject validation
+
+**Setup and action:** Use `tests/test_owner_authorization.py` and `tests/test_p_ases_cli.py` with canonical plans for ADC_APPROVE, ADC_SUPERSEDE, USER_REVIEW, and PR_MERGE. Mutate one bound input at a time: clean-worktree status, source HEAD, repository or configured owner, authenticated actor, plan bytes/digest, approval-scope digest, ADC pointer, Phase, PR/base/HEAD, User Review session/feedback, or operation-specific gate. Inspect the fake transport and assert side-effect counts.
+
+<a id="ora-oac-003"></a>
+#### 3.2.1 ORA-OAC-003 Expected result
+
+Only a canonical plan whose local and live subjects still match can reach its operation handler. Each stale, mismatched, unauthorized, or incomplete input blocks before the dependent mutation; GitHub API requests remain routed through `github.py`, and Git operations remain routed through `git.py`.
+
+<a id="tst-oac-004"></a>
+### 3.3 TST-OAC-004 V4 carriers and operation separation
+
+**Setup and action:** Use `tests/test_owner_authorization.py`, `tests/test_user_review_relay.py`, `tests/test_user_review.py`, `tests/test_final_delivery.py`, and `tests/test_p_ases_cli.py` to round-trip canonical owner and User Review V4/V5 carriers and their history readers. Cover ADC_APPROVE with no pointer, ADC_SUPERSEDE with an exact approved predecessor, USER_REVIEW with its exact session/readiness/ADC/HEAD/feedback subject, USER_REVIEW_REWORK with its exact current/historical subject and feedback, and PR_MERGE with exact Final Delivery inputs. Verify rework planning selects only owner feedback created or last edited after the immutable session start, excludes the exact approval carrier, and blocks when no target remains. Verify a V4 User Review carrier passes the solo-owner Final Delivery gates, V5 cannot satisfy approval, and stale feedback blocks a change request. Mutate schema version, operation, target Issue, predecessor, actor, channel, plan/scope digest, and subject. Load V1/V2/V3/V4 fixtures and compare their original serialized bytes and decisions.
+
+<a id="ora-oac-004"></a>
+#### 3.3.1 ORA-OAC-004 Expected result
+
+Ordinary Issue decisions round-trip only as their designated V4 or V5 carrier with the exact operation subject and predecessor. V4 User Review binds its prior-feedback digest through final evaluation and remains eligible for the existing solo-owner Final Delivery gates. V5 records only `CHANGES_REQUESTED`, cannot satisfy approval, and requires the exact feedback digest. User Review/rework and PR_MERGE are distinct, and no operation authorizes another. V1/V2/V3/V4 fixtures preserve their bytes and historical meanings; #57/#63 history is not reinterpreted.
+
+<a id="tst-oac-005"></a>
+### 3.4 TST-OAC-005 At-most-once writes and recovery
+
+**Setup and action:** Use `tests/test_owner_consent.py`, `tests/test_owner_authorization.py`, `tests/test_user_review_relay.py`, and `tests/test_p_ases_cli.py`. Count POST/PUT/merge calls for success, exact retry, duplicate plan, stale subject, duplicate/edited/deleted/gapped/replayed history, wrong actor, externally authored reserved owner-decision markers, direct/list/direct mismatch, and process interruption after a possibly successful write. A foreign-authored reserved marker must fail during preflight with zero dependent writes. Simulate a lost response and test read-only reconciliation. For ordinary PR_MERGE, interrupt after the single merge attempt succeeds and closes its target Issue; resume with the exact canonical attempt intent and owner decision, then vary PR HEAD, merger identity, and presence of the attempt intent. Verify ADC and User Review writers retain their existing operation-specific readback.
+
+<a id="ora-oac-005"></a>
+#### 3.4.1 ORA-OAC-005 Expected result
+
+Each exact plan produces at most one operation attempt. Exact unique success is confirmed with direct/list/direct readback. Ambiguous results trigger reads only; no POST, PUT, or merge is repeated. A closed ordinary target Issue can be reconciled only from the exact canonical merge intent, matching V4 decision, and exact owner-merged PR HEAD; absent or inconsistent evidence blocks. Any other untrusted or inconsistent history, including an externally authored reserved owner-decision marker, blocks before the dependent write.
+
+<a id="tst-oac-008"></a>
+### 3.5 TST-OAC-008 Legacy recovery compatibility
+
+**Setup and action:** Use `tests/test_owner_authorization.py`, `tests/test_owner_consent.py`, and `tests/test_p_ases_cli.py`. Read a #63 `ADC_SUPERSEDE` plan with `target_issue_number=null` and verify its prior V3 result/status path without an ADC pointer probe or write. For PR_MERGE, create exact merge-attempt intent for #57, #63, and open ordinary Issues with legacy V3 decisions; inspect the reader schema/channel and status. Close an ordinary Issue only with an exact V4 decision, owner-merged PR HEAD, and matching canonical intent. Mutate intent, target, actor, PR HEAD, issue state, decision version, scope, or direct/list/direct reads. Assert every recovery path performs zero GitHub writes and never repeats a merge.
+
+<a id="ora-oac-008"></a>
+#### 3.5.1 ORA-OAC-008 Expected result
+
+The #63 null-target ADC plan remains V3 `AUTHORIZED` with its historical CLI result shape. #57/#63 and open ordinary PR_MERGE resumes keep the V3 reader/status behavior. Only a closed ordinary Issue uses V4 with the exact intent and owner-merged PR subject. Drift or incomplete history returns the existing blocked result. All tested resumes are read-only and issue zero POST, PUT, merge, or retry calls.
+
+### 3.6 V5 recovery runtime coverage
+
+REQ-OAC-010 runtime implementation coverage is exercised through `tests/test_owner_authorization.py`, `tests/test_user_review_relay.py`, `tests/test_user_review_cli.py`, and `tests/test_p_ases_cli.py`. The stable lifecycle oracle and end-to-end recovery sequence are defined in [TST-OAC-010](pases-lifecycle-tests.md#tst-oac-010) and [ORA-OAC-010](pases-lifecycle-tests.md#ora-oac-010).
+
+The Issue #81 recovery regression also proves that the full snapshot retains the original named PR review remediations and the single ADC-bound post-V5 PR comment while the V5 evaluator keeps the original historical feedback digest. The post-V5 comment is accepted only after direct/list/direct identity equality and exact plan binding; altered fields, duplicates, or an unbound event block.

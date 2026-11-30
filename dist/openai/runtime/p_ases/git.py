@@ -231,6 +231,38 @@ def push_branch_exact(repo: Path, branch_ref: str, expected_sha40: str, remote: 
         raise GitError("pushed Activation setup commit did not pass exact remote readback")
 
 
+def push_bootstrap_commit_exact(
+    repo: Path, branch_ref: str, expected_remote_sha40: str, commit_sha40: str,
+    remote: str = "origin",
+) -> bool:
+    """Push exactly one already-approved bootstrap child with a no-retry readback."""
+    if current_branch(repo) != branch_ref or head_sha40(repo) != commit_sha40 or not worktree_clean(repo):
+        raise GitError("bootstrap source branch, commit or worktree changed before push")
+    if commit_parents_sha40(repo, commit_sha40) != (expected_remote_sha40,):
+        raise GitError("bootstrap commit is not the single direct child of the exact remote PR HEAD")
+    remote_before = remote_branch_sha(repo, branch_ref, remote)
+    if remote_before == commit_sha40:
+        return False
+    if remote_before != expected_remote_sha40:
+        raise GitError("remote bootstrap branch changed after its exact PR HEAD was approved")
+    push_error: Exception | None = None
+    try:
+        run_git(repo, "push", remote, f"{commit_sha40}:refs/heads/{branch_ref}")
+    except GitError as exc:
+        push_error = exc
+    try:
+        actual = remote_branch_sha(repo, branch_ref, remote)
+    except GitError as read_error:
+        if push_error is not None:
+            raise GitError("bootstrap push response is ambiguous and remote readback failed; no retry was attempted") from read_error
+        raise
+    if actual != commit_sha40:
+        if push_error is not None:
+            raise GitError("bootstrap push was not confirmed by exact remote readback; no retry was attempted") from push_error
+        raise GitError("pushed bootstrap commit did not pass exact remote readback")
+    return True
+
+
 def commit_and_push_one_path(repo: Path, branch_ref: str, path: str, message: str) -> str:
     if path != ".agent/project.json" or not isinstance(message, str) or not message.strip():
         raise GitError("Activation setup may commit only .agent/project.json with a message")

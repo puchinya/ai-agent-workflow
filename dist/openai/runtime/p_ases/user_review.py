@@ -300,9 +300,12 @@ class UserReviewResult:
     selected_approval_event: str | None = None
     unresolved_thread_ids: tuple[str, ...] = ()
     selected_approval_evidence: dict[str, Any] | None = None
+    selected_change_request_evidence: dict[str, Any] | None = None
 
     def validate(self) -> "UserReviewResult":
         self.subject.validate()
+        if self.selected_approval_evidence is not None and self.selected_change_request_evidence is not None:
+            raise UserReviewError("User Review cannot select both approval and change-request carriers")
         if self.status not in STATES:
             raise UserReviewError("User Review status is invalid")
         if not SHA256.fullmatch(self.feedback_sha256):
@@ -335,6 +338,9 @@ class UserReviewResult:
             elif evidence_type == "PASES_USER_REVIEW_DECISION_V3":
                 expected = base_expected | {"feedback_sha256", "plan_sha256", "approval_scope_sha256"}
                 expected_channel = "chat_confirmed_gh_v1"
+            elif evidence_type == "PASES_USER_REVIEW_DECISION_V4":
+                expected = base_expected | {"feedback_sha256", "plan_sha256", "approval_scope_sha256"}
+                expected_channel = "operator_reported_cli_v1"
             else:
                 expected = base_expected
                 expected_channel = None
@@ -342,7 +348,7 @@ class UserReviewResult:
                     or set(evidence) != expected
                     or evidence_type not in {
                         "PASES_USER_REVIEW_DECISION_V1", "PASES_USER_REVIEW_DECISION_V2",
-                        "PASES_USER_REVIEW_DECISION_V3"}
+                        "PASES_USER_REVIEW_DECISION_V3", "PASES_USER_REVIEW_DECISION_V4"}
                     or evidence["evidence_channel"] != expected_channel
                     or type(evidence["comment_id"]) is not int
                     or evidence["comment_id"] < 1
@@ -360,14 +366,50 @@ class UserReviewResult:
                        + str(evidence["comment_id"])
                     or self.status != "APPROVED"):
                 raise UserReviewError("invalid dedicated relay approval evidence")
-            if (evidence_type in {"PASES_USER_REVIEW_DECISION_V2", "PASES_USER_REVIEW_DECISION_V3"}
+            if (evidence_type in {"PASES_USER_REVIEW_DECISION_V2", "PASES_USER_REVIEW_DECISION_V3",
+                                  "PASES_USER_REVIEW_DECISION_V4"}
                     and any(not isinstance(evidence.get(key), str) or not SHA256.fullmatch(evidence[key])
                             for key in ("feedback_sha256", "plan_sha256"))):
-                raise UserReviewError("invalid owner-local V2 User Review digests")
-            if (evidence_type == "PASES_USER_REVIEW_DECISION_V3"
+                raise UserReviewError("invalid owner-local User Review plan/feedback digests")
+            if (evidence_type in {"PASES_USER_REVIEW_DECISION_V3", "PASES_USER_REVIEW_DECISION_V4"}
                     and (not isinstance(evidence.get("approval_scope_sha256"), str)
                          or not SHA256.fullmatch(evidence["approval_scope_sha256"]))):
-                raise UserReviewError("invalid chat-confirmed V3 User Review scope digest")
+                raise UserReviewError("invalid owner V3/V4 User Review scope digest")
+            _time(evidence["created_at"])
+        if self.selected_change_request_evidence is not None:
+            evidence = self.selected_change_request_evidence
+            expected = {
+                "evidence_type", "evidence_channel", "comment_id", "body_sha256",
+                "owner_id", "created_at", "review_session_sha256", "predecessor_comment_id",
+                "feedback_sha256", "plan_sha256", "approval_scope_sha256",
+                "session_adc_comment_id", "session_adc_sha256", "session_pr_head_sha40", "current_adc_comment_id",
+                "current_adc_sha256", "source_head_sha40", "remediation_targets",
+                "remediation_scope_sha256", "bootstrap",
+            }
+            targets = evidence.get("remediation_targets") if isinstance(evidence, dict) else None
+            if (not isinstance(evidence, dict) or set(evidence) != expected
+                    or evidence.get("evidence_type") != "PASES_USER_REVIEW_DECISION_V5"
+                    or evidence.get("evidence_channel") != "operator_reported_cli_v1"
+                    or self.status != "CHANGES_REQUESTED" or self.next_phase != "execution"
+                    or self.feedback_sha256 != evidence.get("feedback_sha256")
+                    or self.selected_approval_event is not None
+                    or any(type(evidence.get(key)) is not int or evidence[key] < 1
+                           for key in ("comment_id", "owner_id", "session_adc_comment_id",
+                                       "current_adc_comment_id"))
+                    or any(not isinstance(evidence.get(key), str) or not SHA256.fullmatch(evidence[key])
+                           for key in ("body_sha256", "review_session_sha256", "feedback_sha256",
+                                       "plan_sha256", "approval_scope_sha256", "session_adc_sha256",
+                                       "current_adc_sha256", "remediation_scope_sha256"))
+                    or any(not isinstance(evidence.get(key), str) or not SHA40.fullmatch(evidence[key])
+                           for key in ("session_pr_head_sha40", "source_head_sha40"))
+                    or type(evidence.get("bootstrap")) is not bool
+                    or not isinstance(targets, list) or not targets
+                    or any(not isinstance(item, str) or not item for item in targets)
+                    or targets != sorted(set(targets))
+                    or (evidence.get("predecessor_comment_id") is not None
+                        and (type(evidence["predecessor_comment_id"]) is not int
+                             or evidence["predecessor_comment_id"] < 1))):
+                raise UserReviewError("invalid dedicated V5 User Review change-request evidence")
             _time(evidence["created_at"])
         return self
 
@@ -383,13 +425,18 @@ class UserReviewResult:
                  "unresolved_thread_ids": list(self.unresolved_thread_ids)}
         if self.selected_approval_evidence is not None:
             value["selected_approval_evidence"] = self.selected_approval_evidence
+        if self.selected_change_request_evidence is not None:
+            value["selected_change_request_evidence"] = self.selected_change_request_evidence
         return value
 
     @classmethod
     def from_dict(cls, value: Any) -> "UserReviewResult":
         expected = {"feedback_sha256", "next_phase", "reasons", "selected_approval_event",
                     "status", "subject", "unresolved_thread_ids"}
-        if not isinstance(value, dict) or set(value) not in (expected, expected | {"selected_approval_evidence"}):
+        optional = {"selected_approval_evidence", "selected_change_request_evidence"}
+        if not isinstance(value, dict) or set(value) not in (
+                expected, expected | {"selected_approval_evidence"},
+                expected | {"selected_change_request_evidence"}, expected | optional):
             raise UserReviewError("User Review result has unknown or missing fields")
         raw_subject = value["subject"]
         if not isinstance(raw_subject, dict) or set(raw_subject) != {"verification_subject", "readiness_sha256"}:
@@ -403,7 +450,8 @@ class UserReviewResult:
         return cls(value["status"], subject, value["feedback_sha256"], tuple(value["reasons"]),
                    value["next_phase"], value["selected_approval_event"],
                    tuple(value["unresolved_thread_ids"]),
-                   value.get("selected_approval_evidence")).validate()
+                   value.get("selected_approval_evidence"),
+                   value.get("selected_change_request_evidence")).validate()
 
 
 def _evaluate_typed_relay_review(
@@ -421,7 +469,7 @@ def _evaluate_typed_relay_review(
     approval: Any,
 ) -> UserReviewResult:
     """Keep delegated owner evidence separate from formal and attested chat."""
-    from .user_review_relay import UserReviewRelayApproval
+    from .user_review_relay import UserReviewRelayApproval, UserReviewRelayChangeRequest
 
     subject = session.subject
     rows = snapshot.events
@@ -433,7 +481,10 @@ def _evaluate_typed_relay_review(
         reasons.append("feedback snapshot changed since the previous decision")
     allowed = tuple(allowed_human_user_ids)
     if not isinstance(approval, UserReviewRelayApproval):
-        reasons.append("verified typed owner relay approval is missing")
+        if isinstance(approval, UserReviewRelayChangeRequest):
+            reasons.append("V5 CHANGES_REQUESTED cannot satisfy a User Review approval")
+        elif approval is not None:
+            reasons.append("verified typed owner relay approval is missing")
     if review_mode != "solo_owner":
         reasons.append("relay approval requires solo_owner review mode")
     if (type(repository_owner_user_id) is not int or repository_owner_user_id <= 0
@@ -451,6 +502,13 @@ def _evaluate_typed_relay_review(
         reasons.append("GitHub feedback enumeration is incomplete")
     if snapshot.unresolved_thread_ids:
         reasons.append("unresolved GitHub review threads remain")
+    review_started = _time(session.started_at)
+    for row in rows:
+        if row.deleted or (row.edited and _time(row.updated_at) >= review_started):
+            reasons.append("GitHub feedback was deleted or edited during this review session")
+        if (row.channel == "pr-review" and row.kind == "approved"
+                and row.actor_id == pr_author_user_id):
+            reasons.append("formal self-approval is not accepted as solo_owner User Review evidence")
     if isinstance(approval, UserReviewRelayApproval):
         if (approval.review_session_sha256 != session.sha256
                 or approval.owner_id != repository_owner_user_id):
@@ -468,19 +526,16 @@ def _evaluate_typed_relay_review(
                     and row.updated_at == approval.created_at and not row.edited and not row.deleted]
         if len(matching) != 1:
             reasons.append("dedicated carrier is absent or changed in complete feedback snapshot")
-        if approval.evidence_type in {"PASES_USER_REVIEW_DECISION_V2", "PASES_USER_REVIEW_DECISION_V3"}:
+        if approval.evidence_type in {
+            "PASES_USER_REVIEW_DECISION_V2", "PASES_USER_REVIEW_DECISION_V3",
+            "PASES_USER_REVIEW_DECISION_V4",
+        }:
             prior_events = [row for row in rows
                             if not (row.channel == "issue-comment" and row.event_id == str(approval.comment_id))]
             if (not isinstance(approval.feedback_sha256, str)
                     or feedback_digest(prior_events) != approval.feedback_sha256):
                 reasons.append("owner-local User Review approval is bound to a different prior feedback snapshot")
-        review_started = _time(session.started_at)
         for row in rows:
-            if row.deleted or (row.edited and _time(row.updated_at) >= review_started):
-                reasons.append("GitHub feedback was deleted or edited during this review session")
-            if (row.channel == "pr-review" and row.kind == "approved"
-                    and row.actor_id == pr_author_user_id):
-                reasons.append("formal self-approval is not accepted as solo_owner User Review evidence")
             if (row.actor_id in allowed and row.kind in {"questions", "changes_requested", "blocked"}
                     and not (row.channel == "issue-comment" and row.event_id == str(approval.comment_id))
                     and _time(row.updated_at) >= _time(approval.created_at)):
@@ -488,10 +543,95 @@ def _evaluate_typed_relay_review(
     if reasons:
         return UserReviewResult("BLOCKED", subject, digest, tuple(dict.fromkeys(reasons)),
                                 "user-review", None, snapshot.unresolved_thread_ids).validate()
+    if approval is None:
+        return UserReviewResult(
+            "PENDING", subject, digest, ("awaiting verified owner User Review decision",),
+            "user-review", None, snapshot.unresolved_thread_ids,
+        ).validate()
     return UserReviewResult(
         "APPROVED", subject, digest, (), "user-review",
         "user-review-relay:" + str(approval.comment_id), snapshot.unresolved_thread_ids,
         approval.as_selected_evidence(),
+    ).validate()
+
+
+def _evaluate_typed_rework_review(
+    session: UserReviewSession, readiness: ReadinessResult, current_pr_head_sha40: str,
+    snapshot: "FeedbackSnapshot", *, review_mode: str | None,
+    pr_author_user_id: int | None, repository_owner_user_id: int | None,
+    authenticated_verifier_user_id: int | None, allowed_human_user_ids: Iterable[int],
+    all_feedback_surfaces_read: bool, previous_feedback_sha256: str | None,
+    new_scope_requested: bool, change_request: Any,
+    separately_bound_feedback_events: Iterable[FeedbackEvent] = (),
+) -> UserReviewResult:
+    """Evaluate exact V5 evidence; only the recovery caller supplies separately bound events."""
+    from .user_review_relay import UserReviewRelayChangeRequest
+
+    subject = session.subject
+    carrier_id = (str(change_request.comment_id)
+                  if isinstance(change_request, UserReviewRelayChangeRequest) else None)
+    separately_bound = tuple(separately_bound_feedback_events)
+    separately_bound_keys = {(event.channel, event.event_id) for event in separately_bound
+                             if isinstance(event, FeedbackEvent)}
+    invalid_separately_bound = (
+        len(separately_bound_keys) != len(separately_bound)
+        or any(not isinstance(event, FeedbackEvent) or event.channel == "issue-comment"
+               or not any(candidate == event for candidate in snapshot.events)
+               for event in separately_bound)
+    )
+    if invalid_separately_bound:
+        separately_bound_keys = set()
+    prior_events = tuple(event for event in snapshot.events
+                         if not (event.channel == "issue-comment" and event.event_id == carrier_id)
+                         and (event.channel, event.event_id) not in separately_bound_keys)
+    digest = feedback_digest(prior_events)
+    reasons: list[str] = []
+    if invalid_separately_bound:
+        reasons.append("separately bound recovery feedback is missing, duplicated or changed")
+    allowed = tuple(allowed_human_user_ids)
+    if not isinstance(change_request, UserReviewRelayChangeRequest):
+        reasons.append("verified exact V5 User Review rework decision is missing")
+    if review_mode != "solo_owner":
+        reasons.append("V5 rework decision requires solo_owner review mode")
+    if (type(repository_owner_user_id) is not int or repository_owner_user_id <= 0
+            or type(pr_author_user_id) is not int or pr_author_user_id != repository_owner_user_id
+            or type(authenticated_verifier_user_id) is not int or authenticated_verifier_user_id <= 0
+            or repository_owner_user_id not in allowed):
+        reasons.append("repository owner, PR author, policy or read-only verifier identity mismatch")
+    if (readiness.status != "PASS" or readiness.subject != subject.verification_subject
+            or readiness.sha256 != subject.readiness_sha256
+            or current_pr_head_sha40 != subject.verification_subject.pr_head_sha40):
+        reasons.append("historical session Readiness or remote PR HEAD is stale")
+    if not all_feedback_surfaces_read:
+        reasons.append("GitHub feedback enumeration is incomplete")
+    if snapshot.unresolved_thread_ids:
+        reasons.append("unresolved GitHub review threads remain")
+    if new_scope_requested:
+        reasons.append("new scope requires a separate requirements decision")
+    if isinstance(change_request, UserReviewRelayChangeRequest):
+        if (change_request.review_session_sha256 != session.sha256
+                or change_request.owner_id != repository_owner_user_id
+                or change_request.feedback_sha256 != digest
+                or (previous_feedback_sha256 is not None
+                    and previous_feedback_sha256 != change_request.feedback_sha256)):
+            reasons.append("V5 rework decision does not match this exact session and full feedback snapshot")
+        carrier = [event for event in snapshot.events
+                   if event.channel == "issue-comment" and event.event_id == str(change_request.comment_id)]
+        if (len(carrier) != 1 or carrier[0].actor_id != change_request.owner_id
+                or carrier[0].actor_type != "User"
+                or carrier[0].body_sha256 != change_request.body_sha256
+                or carrier[0].created_at != change_request.created_at
+                or carrier[0].updated_at != change_request.created_at
+                or carrier[0].edited or carrier[0].deleted):
+            reasons.append("exact V5 carrier is absent or changed in the complete feedback snapshot")
+    if reasons:
+        return UserReviewResult("BLOCKED", subject, digest, tuple(dict.fromkeys(reasons)),
+                                "user-review", None, snapshot.unresolved_thread_ids).validate()
+    assert isinstance(change_request, UserReviewRelayChangeRequest)
+    return UserReviewResult(
+        "CHANGES_REQUESTED", subject, change_request.feedback_sha256,
+        ("exact-scope owner rework decision requests execution",), "execution", None,
+        snapshot.unresolved_thread_ids, None, change_request.as_selected_evidence(),
     ).validate()
 
 
@@ -522,6 +662,20 @@ def evaluate_user_review(
             raise UserReviewError("session evaluation requires a full FeedbackSnapshot")
         snapshot = events.validate()
         subject = session.subject
+        from .user_review_relay import UserReviewRelayChangeRequest
+        if snapshot.subject != subject:
+            raise UserReviewError("feedback snapshot belongs to a different User Review subject")
+        if isinstance(relay_approval, UserReviewRelayChangeRequest):
+            return _evaluate_typed_rework_review(
+                session, readiness, current_pr_head_sha40, snapshot,
+                review_mode=review_mode, pr_author_user_id=pr_author_user_id,
+                repository_owner_user_id=repository_owner_user_id,
+                authenticated_verifier_user_id=authenticated_verifier_user_id,
+                allowed_human_user_ids=allowed_human_user_ids,
+                all_feedback_surfaces_read=all_feedback_surfaces_read,
+                previous_feedback_sha256=previous_feedback_sha256,
+                new_scope_requested=new_scope_requested, change_request=relay_approval,
+            )
         if snapshot.subject != subject:
             raise UserReviewError("feedback snapshot belongs to a different User Review subject")
         if relay_approval is not None or review_mode == "solo_owner":

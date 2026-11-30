@@ -68,6 +68,22 @@ def chat_confirmed_decision_body(**overrides: object) -> str:
     return f"<!-- PASES_OWNER_DECISION_V3\n{canonical}\n-->"
 
 
+def operator_reported_decision_body(**overrides: object) -> str:
+    payload = json.loads(decision_body().removeprefix("<!-- PASES_OWNER_DECISION_V1\n").removesuffix("\n-->"))
+    payload.update({
+        "schema": "PASES_OWNER_DECISION_V4",
+        "issue_number": 82,
+        "operation": "ADC_APPROVE",
+        "evidence_channel": "operator_reported_cli_v1",
+        "plan_sha256": "f" * 64,
+        "operation_plan_sha256": SUBJECT_SHA,
+        "approval_scope_sha256": "d" * 64,
+    })
+    payload.update(overrides)
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return f"<!-- PASES_OWNER_DECISION_V4\n{canonical}\n-->"
+
+
 class OwnerDecisionRecordTests(unittest.TestCase):
     def test_canonical_record_binds_exact_operation_and_subject(self):
         body = decision_body()
@@ -104,6 +120,23 @@ class OwnerDecisionRecordTests(unittest.TestCase):
             parse_owner_decision(chat_confirmed_decision_body(evidence_channel="owner_local_tty_v1"))
         with self.assertRaises(OwnerDecisionError):
             parse_owner_decision(chat_confirmed_decision_body(approval_scope_sha256="invalid"))
+
+    def test_v4_is_limited_to_ordinary_issue_owner_operations(self):
+        record = parse_owner_decision(operator_reported_decision_body())
+        self.assertEqual(record.schema, "PASES_OWNER_DECISION_V4")
+        self.assertEqual(record.issue_number, 82)
+        self.assertEqual(record.operation, "ADC_APPROVE")
+        self.assertEqual(record.operation_plan_sha256, SUBJECT_SHA)
+        self.assertEqual(record.evidence_channel, "operator_reported_cli_v1")
+        self.assertEqual(parse_owner_decision(
+            operator_reported_decision_body()
+        ).as_dict(), json.loads(operator_reported_decision_body().split("\n", 1)[1].removesuffix("\n-->")))
+        with self.assertRaisesRegex(OwnerDecisionError, "cannot reinterpret #57 or #63"):
+            parse_owner_decision(operator_reported_decision_body(issue_number=63))
+        with self.assertRaisesRegex(OwnerDecisionError, "Activation or adoption"):
+            parse_owner_decision(operator_reported_decision_body(operation="RULESET_PLAN_APPLY"))
+        with self.assertRaises(OwnerDecisionError):
+            parse_owner_decision(operator_reported_decision_body(evidence_channel="chat_confirmed_gh_v1"))
 
     def test_rejects_noncanonical_json_unknown_fields_and_wrong_channel(self):
         with self.assertRaises(OwnerDecisionError):

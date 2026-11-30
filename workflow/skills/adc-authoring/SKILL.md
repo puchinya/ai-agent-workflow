@@ -8,6 +8,8 @@ description: Author measurable Agent Development Contracts from an explicit user
 
 Owner: runtime/p_ases/adc.py. Inputs are an explicitly authorized request, repository and Issue identity, applicable product specifications, and the canonical ADC template. Requirements must state observable acceptance conditions; include scope, architecture decisions, affected artifacts, exact changes, invariants, non-goals, verification obligations, checklist, and completion gates.
 
+Write ADC prose in the user's language for the current request, including the scope, requirements, approval presentation, and decision effects. Keep parser-required section headings, requirement IDs, schema names, operation names, command arguments, repository names, paths, and hashes in their canonical forms; translate the surrounding explanations, not those machine-readable tokens. If the user explicitly requests another language, follow that request.
+
 ## Workflow
 
 1. Confirm the request's source and execution intent with request-intake.
