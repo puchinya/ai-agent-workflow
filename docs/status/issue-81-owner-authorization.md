@@ -1,10 +1,9 @@
 # Issue 81 status
 
-- Updated: 2026-11-30 JST.
-- Snapshot source HEAD: `db900a4575f9abc525b937bfb8131f949318a336`.
-- At this snapshot, Issue #81 is open in `phase:execution`; PR [#82](https://github.com/puchinya/ai-agent-workflow/pull/82) is open and unmerged at the same HEAD. Branch: `pases/issue-81-owner-authorization-cli`.
-- Current approved ADC: Issue comment [#7255561938](https://github.com/puchinya/ai-agent-workflow/issues/81#issuecomment-7255561938), SHA-256 `483365f836715a2a37f7a2593e9d40fa30101527a9e3471e76855607bab57e7f`.
-- The live Issue labels and exact P-ASES records are authoritative if they move after this snapshot. The status page records evidence for the source HEAD above; a later source commit makes its exact-HEAD checks historical until rerun.
+- 更新: 2026-12-01 JST。
+- Issue #81 は `phase:execution`、PR #82 は open・未マージ。ライブのPR HEADは[PR #82](https://github.com/puchinya/ai-agent-workflow/pull/82)を参照する。
+- 現行の承認ADCはIssue comment [#7255561938](https://github.com/puchinya/ai-agent-workflow/issues/81#issuecomment-7255561938)、SHA-256 `483365f836715a2a37f7a2593e9d40fa30101527a9e3471e76855607bab57e7f`。
+- このページはIssue #81のRecoveryと実装経緯を記録する。検証ゲートの有効性は、常にライブPR HEADと同一subjectに結び付いた最新P-ASES結果で判断する。下記の `4ff73ee` に対する結果は、そのHEADに限る履歴であり、後続HEADのPASSとして再利用しない。
 
 <!-- contents:start -->
 **Contents**
@@ -22,36 +21,32 @@
 <a id="1-recovery-record"></a>
 ## 1 Recovery record
 
-- The approved Recovery V1 plan SHA-256 is `8ba2117a42b6f2f7ec703e7e2093bffd1961aa0355a3a90563021d4f7ba25ee1`; its approval scope SHA-256 is `09e9d89761f3d638886fc011f02a7e13c6384174420032404c040125a870a7bb`.
-- Recovery authorization was recorded at Issue comment [#7256316257](https://github.com/puchinya/ai-agent-workflow/issues/81#issuecomment-7256316257) as `RECOVERY_AUTHORIZED`, bound to current ADC #7255561938, the original V5 CHANGES_REQUESTED #7253466549, and the approved recovery plan.
-- The added feedback event is PR #82 comment #7253706085 by owner `3744776`, type `User`, created and updated `2026-11-29T09:21:14Z`, body SHA-256 `bb5465b76dedb6ac7ce4f2487911c3e765e3f0fd5fd2dcb4cc279d839c494510`. The Recovery decision records the full feedback snapshot SHA-256 `10743805c9503c483e0d4a761211789e717cc127de601b8e63cb53f649294aaf`.
-- The authorized Phase transition was read back as `phase:execution`. The plan's source commit `db900a4575f9abc525b937bfb8131f949318a336`, the direct child of prior PR HEAD `33496f67d9dad7734d0c5d514dc5f67c854c0aa8`, was pushed once and read back as PR #82's HEAD.
-- The prior User Review session and approval were bound to the superseded ADC generation. They remain historical evidence and do not approve the current source or authorize merge.
+- Recovery V1 plan SHA-256 `8ba2117a42b6f2f7ec703e7e2093bffd1961aa0355a3a90563021d4f7ba25ee1`、approval-scope SHA-256 `09e9d89761f3d638886fc01102f7a7e13c6384174420032404c040125a870a7bb` は個別に直接承認された。Recovery decisionはIssue comment [#7256316257](https://github.com/puchinya/ai-agent-workflow/issues/81#issuecomment-7256316257) に一度記録され、`phase:user-review -> execution` を読み戻した後、bootstrap commit `db900a4575f9abc525b937bfb8131f949318a336` をPRへ一度だけpushした。
+- 復旧対象の元User Review V5 [#7253466549](https://github.com/puchinya/ai-agent-workflow/pull/82#issuecomment-7253466549) とplanは不変。ADCにbindした唯一の追加feedbackはPR comment [#7253706085](https://github.com/puchinya/ai-agent-workflow/pull/82#issuecomment-7253706085)、body SHA-256 `bb5465b76dedb6ac7ce4f2487911c3e765e3f0fd5fd2dcb4cc279d839c494510`。
+- 後続のUser Review V5 `CHANGES_REQUESTED` はIssue comment [#7286489022](https://github.com/puchinya/ai-agent-workflow/issues/81#issuecomment-7286489022)。USER_REVIEW_REWORK plan SHA-256 `0601e4dea0fedaa8a0f4f5f6b2e76623a19eb6e8dc080cbf43d745bf3f09db87`、scope SHA-256 `376243ee1c605425c06805a5a648b7ca65394869b7df1fd673e6acf3449c9ac5` を直接承認し、再指摘への修正を実行した。実装HEAD `4ff73ee7cabfb3977c885948eba4cde882af0171` は直前の `51ab75c008ddd14e61477a014bcd73ece9fd6f14` の子commit。
 
 <a id="2-implementation-state"></a>
 ## 2 Implementation state
 
-- REQ-OAC-010 recovery binds post-V5 PR comment #7253706085 as the one additional feedback event, preserves the original V5, and rejects other feedback drift.
-- The recovery writer dispatch fix and regression test are included in commit `db900a4575f9abc525b937bfb8131f949318a336`.
-- The fresh independent review of that exact HEAD found one A finding: this status page still described the pre-recovery phase and pending operations, contrary to the approved ADC's status-sync requirement and Reviewer Checklist item 12. P-ASES recorded the result as BLOCKED, review SHA-256 `9af57691d6e775d4694eb2f18b64d4bdafd3119d73e33930fdb7ce5b122bcba3`; the review-context artifact SHA-256 is `c95d991f2a8f2388ea1652597f64282fce8358f81189f2a960bcfb82c5743191`. This page corrects that finding; the successor HEAD still requires a fresh review.
+- User Review履歴検証を共有化し、既存の有効なV4からV5への履歴を受理する。現行carrierがない場合と、有効履歴に新しいdecisionがない場合を区別して `None` / `PENDING` を返し、rework feedbackの対象選択を正す修正を `4ff73ee` に含めた。
+- `4ff73ee` は承認済みADC #7255561938、main base `c325dc839c38b49d2cac31a3dae230fae72e86ae` に結び付く。statusページ更新commitはこのページだけの変更であり、実装コードを変更しない。
+- 新しいexact-head gate結果がそろうまではIssueを `phase:execution` のままにし、User Review承認・PR_MERGE・mergeの完了を示さない。
 
 <a id="3-verification-evidence"></a>
 ## 3 Verification evidence
 
-The following results apply to exact source HEAD `db900a4575f9abc525b937bfb8131f949318a336`:
+以下はstatusページを更新する前の実装HEAD `4ff73ee7cabfb3977c885948eba4cde882af0171` に対する履歴である。
 
-- Local full suite: 725 tests passed. `docs validate`, compileall, `tools/build_dist.py --check` (281 expected files), all three `validate_dist.py` checks, and `git diff --check` passed.
-- GitHub Actions [run #603](https://github.com/puchinya/ai-agent-workflow/actions/runs/46267011041): all five jobs succeeded.
-- Verification: PASS, result SHA-256 `cafc24b9f52fb082c6d6411919719a726e0d29b4e4fc28e205690ecca7401c23`, Issue comment [#7256815695](https://github.com/puchinya/ai-agent-workflow/issues/81#issuecomment-7256815695).
-- Acceptance: PASS, result SHA-256 `39bada6f4d16701434e318c42ae81d9e1a5c18f8d61e36c260e45dffc98c7a8e`, Issue comment [#7256831123](https://github.com/puchinya/ai-agent-workflow/issues/81#issuecomment-7256831123).
-- Self-Audit: PASS, audit SHA-256 `aa4cf89a7ed90576a03741852688a022586f89504f315da80b757590c86c6d33`.
-- Codex real-host verification: PASS for the approved Recovery operation and its readbacks on this source HEAD. This is not the later Final Delivery User Review or PR_MERGE host smoke.
-- Claude Code smoke: NOT RUN at the user's direction. Final Delivery User Review/PR_MERGE smoke and Readiness have not run for this exact HEAD.
+- 729件のunittest、`compileall`、dist 281件照合、OpenAI/Claude Code/Antigravity配布物検証、docs/traceability検証、`git diff --check` はPASS。GitHub Actions [run #46475583438](https://github.com/puchinya/ai-agent-workflow/actions/runs/46475583438) は5/5 jobs success。
+- P-ASES Verification PASS: result SHA-256 `ad22680a231d0aefdd242089d9c7de7dfeb8528a6262fdad720a13572e8ad61e`、Issue comment [#7287554308](https://github.com/puchinya/ai-agent-workflow/issues/81#issuecomment-7287554308)。Acceptance PASS: result SHA-256 `f82d6cb9f252e5ab002e25de53301a559e50c96dfeea51a25b76cf7115c8b0df`、Issue comment [#7287601700](https://github.com/puchinya/ai-agent-workflow/issues/81#issuecomment-7287601700)。これらは `4ff73ee` のみを対象とする。
+- 旧Self-Audit記録 `8c0ecd04164ac842b343c048ee905864f4a53f3e38fcab482d8dad393315788b` はPASSと出力されたが、status同期を見落としたため現行ゲートPASSとして扱わない。
+- 独立レビューはBLOCKED。P-ASES review SHA-256 `f7c88635e58e86ec5ca9b7c5749587be4813524bf66c910a1d19d404d4cddc95`、未編集child artifact SHA-256 `10360d017eb3f293fb01db1f24f406097d02f96de0ff145bfa49096c2341e290`。所見 `A-OAC-STATUS-001` によりChecklist 12がFAILとなったため、4ffのreadinessはBLOCKED。spawn session IDは取得できず、provenance confidenceはLIMITED。
+
+このstatus更新自体がPR HEADを進める。上記の4ff結果を更新後HEADの結果として扱わず、新HEADでVerification、Acceptance、Self-Audit、独立レビュー、Required CI、Readinessを取り直す。
 
 <a id="4-remaining-gates"></a>
 ## 4 Remaining gates
 
-- Re-run exact-HEAD verification evidence after the status correction is committed, including Verification, Acceptance, Self-Audit, fresh Independent Review, Required CI, and Readiness.
-- Only after those gates pass may Issue #81 advance from `execution` to `verification` and the current-generation User Review begin. The prior User Review result is not reusable.
-- Final Delivery's User Review and separate PR_MERGE host smoke remain outstanding. The Claude Code smoke remains explicitly NOT RUN and is not reported as PASS.
-- PR #82 remains open and unmerged. Merge, Issue close, release, and tag push have not been authorized by this status record.
+- 現在のstatus修正commitをPR #82のライブHEADとして読み戻した後、そのexact subjectで全ゲートを取り直す。PASSがそろうまでは `execution` を維持する。
+- Claude Code smokeはユーザーの指示でNOT RUN。Final Delivery段階の標準Codex User Reviewと別個のPR_MERGE host smokeも未実施で、Issue完了前に必要。
+- PR #82はopen・未マージ。PR merge、Issue close、release、tag pushは実施・承認されていない。
