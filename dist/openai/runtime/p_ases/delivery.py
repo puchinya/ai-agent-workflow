@@ -336,7 +336,7 @@ def evaluate_final_delivery(
                 or (isinstance(user_review.selected_approval_evidence, dict)
                     and user_review.selected_approval_evidence.get("evidence_type")
                     in {"PASES_USER_REVIEW_DECISION_V1", "PASES_USER_REVIEW_DECISION_V2",
-                        "PASES_USER_REVIEW_DECISION_V3"}
+                        "PASES_USER_REVIEW_DECISION_V3", "PASES_USER_REVIEW_DECISION_V4"}
                     and isinstance(user_review.selected_approval_event, str)
                     and user_review.selected_approval_event.startswith("user-review-relay:"))
             )

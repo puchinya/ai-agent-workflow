@@ -1,10 +1,10 @@
-"""Verify User Review decision carriers from V1, V2, and chat-confirmed V3.
+"""Verify User Review decision carriers from V1 through standard-host V5.
 
 V1 remains delegated relay evidence. V2 is owner-local TTY evidence and does
-not claim a ChatGPT signature. V3 records operator-reported direct chat
-confirmation plus a GitHub-authenticated action; it is not a signed chat-host
-attestation. The evaluator checks the complete current feedback snapshot and
-exact review subject for every version.
+not claim a ChatGPT signature. V3 records the existing Issue #63 chat-confirmed
+route; V4 records the operator-reported standard-host route for ordinary
+Issues. V5 records a separate operator-reported CHANGES_REQUESTED rework
+decision. None is a signed chat-host attestation.
 """
 from __future__ import annotations
 
@@ -18,6 +18,9 @@ from typing import Any, Mapping
 USER_REVIEW_DECISION_SCHEMA = "PASES_USER_REVIEW_DECISION_V1"
 USER_REVIEW_DECISION_SCHEMA_V2 = "PASES_USER_REVIEW_DECISION_V2"
 USER_REVIEW_DECISION_SCHEMA_V3 = "PASES_USER_REVIEW_DECISION_V3"
+USER_REVIEW_DECISION_SCHEMA_V4 = "PASES_USER_REVIEW_DECISION_V4"
+USER_REVIEW_DECISION_SCHEMA_V5 = "PASES_USER_REVIEW_DECISION_V5"
+USER_REVIEW_REWORK_RECOVERY_SCHEMA_V1 = "PASES_USER_REVIEW_REWORK_RECOVERY_V1"
 FIELDS_V1 = frozenset({
     "schema", "repository", "issue_number", "pr_number", "decision",
     "owner_id", "review_session_id", "readiness_sha256", "adc_sha256",
@@ -25,9 +28,27 @@ FIELDS_V1 = frozenset({
 })
 FIELDS_V2 = FIELDS_V1 | {"feedback_sha256", "plan_sha256"}
 FIELDS_V3 = FIELDS_V2 | {"approval_scope_sha256"}
+FIELDS_V4 = FIELDS_V3
+FIELDS_V5 = FIELDS_V3 | {
+    "session_adc_comment_id", "session_adc_sha256", "session_pr_head_sha40", "current_adc_comment_id",
+    "current_adc_sha256", "source_head_sha40", "remediation_targets",
+    "remediation_scope_sha256", "bootstrap",
+}
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 SHA40 = re.compile(r"[0-9a-f]{40}\Z")
 USER_REVIEW_SCHEMA_PREFIX = "PASES_USER_REVIEW_DECISION_"
+USER_REVIEW_RECOVERY_SCHEMA_PREFIX = "PASES_USER_REVIEW_REWORK_RECOVERY_"
+RECOVERY_FIELDS_V1 = frozenset({
+    "schema", "repository", "issue_number", "pr_number", "decision", "owner_id",
+    "review_session_sha256", "readiness_sha256", "session_adc_comment_id",
+    "session_adc_sha256", "session_pr_head_sha40", "feedback_sha256",
+    "original_plan_sha256", "original_approval_scope_sha256", "original_source_head_sha40",
+    "original_v5_comment_id", "original_v5_body_sha256", "original_v5_owner_id",
+    "original_v5_created_at", "original_v5_updated_at", "current_adc_comment_id",
+    "current_adc_sha256", "remote_pr_head_sha40", "source_head_sha40",
+    "source_paths", "source_paths_sha256", "recovery_plan_sha256",
+    "recovery_scope_sha256", "evidence_channel", "predecessor_comment_id",
+})
 
 
 class UserReviewRelayError(ValueError):
@@ -79,13 +100,21 @@ def parse_user_review_decision(body: Any) -> dict[str, Any]:
         fields, channel = FIELDS_V1, "delegated_github_relay"
     elif schema == USER_REVIEW_DECISION_SCHEMA_V2:
         fields, channel = FIELDS_V2, "owner_local_tty_v1"
-    else:
+    elif schema == USER_REVIEW_DECISION_SCHEMA_V3:
         fields, channel = FIELDS_V3, "chat_confirmed_gh_v1"
+    elif schema == USER_REVIEW_DECISION_SCHEMA_V4:
+        fields, channel = FIELDS_V4, "operator_reported_cli_v1"
+    elif schema == USER_REVIEW_DECISION_SCHEMA_V5:
+        fields, channel = FIELDS_V5, "operator_reported_cli_v1"
+    else:
+        raise UserReviewRelayError("unknown dedicated User Review schema")
     if not isinstance(payload, dict) or set(payload) != fields or _canonical(payload) != body:
         raise UserReviewRelayError("dedicated review fields or canonical bytes differ")
+    expected_decision = ("CHANGES_REQUESTED" if schema == USER_REVIEW_DECISION_SCHEMA_V5 else "APPROVED")
     if (payload["schema"] not in {USER_REVIEW_DECISION_SCHEMA, USER_REVIEW_DECISION_SCHEMA_V2,
-                                   USER_REVIEW_DECISION_SCHEMA_V3}
-            or payload["decision"] != "APPROVED"
+                                   USER_REVIEW_DECISION_SCHEMA_V3, USER_REVIEW_DECISION_SCHEMA_V4,
+                                   USER_REVIEW_DECISION_SCHEMA_V5}
+            or payload["decision"] != expected_decision
             or payload["evidence_channel"] != channel
             or not isinstance(payload["repository"], str)
             or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", payload["repository"])
@@ -97,14 +126,37 @@ def parse_user_review_decision(body: Any) -> dict[str, Any]:
             or (payload["predecessor_comment_id"] is not None
                 and not _positive(payload["predecessor_comment_id"]))):
         raise UserReviewRelayError("invalid review-decision subject, owner, or schema")
-    if schema in {USER_REVIEW_DECISION_SCHEMA_V2, USER_REVIEW_DECISION_SCHEMA_V3} and not all(
+    if schema == USER_REVIEW_DECISION_SCHEMA_V4 and payload["issue_number"] in {57, 63}:
+        raise UserReviewRelayError("standard-host V4 User Review is restricted to ordinary Issues")
+    if schema in {USER_REVIEW_DECISION_SCHEMA_V2, USER_REVIEW_DECISION_SCHEMA_V3,
+                  USER_REVIEW_DECISION_SCHEMA_V4, USER_REVIEW_DECISION_SCHEMA_V5} and not all(
             isinstance(payload[key], str) and SHA256.fullmatch(payload[key])
             for key in ("feedback_sha256", "plan_sha256")):
         raise UserReviewRelayError("owner-local User Review plan/feedback digest is invalid")
-    if schema == USER_REVIEW_DECISION_SCHEMA_V3 and (
+    if schema in {USER_REVIEW_DECISION_SCHEMA_V3, USER_REVIEW_DECISION_SCHEMA_V4,
+                  USER_REVIEW_DECISION_SCHEMA_V5} and (
             not isinstance(payload["approval_scope_sha256"], str)
             or not SHA256.fullmatch(payload["approval_scope_sha256"])):
-        raise UserReviewRelayError("chat-confirmed User Review scope digest is invalid")
+        raise UserReviewRelayError("owner User Review scope digest is invalid")
+    if schema == USER_REVIEW_DECISION_SCHEMA_V5:
+        targets = payload["remediation_targets"]
+        if (payload["issue_number"] in {57, 63}
+                or payload["adc_sha256"] != payload["session_adc_sha256"]
+                or payload["pr_head_sha40"] != payload["session_pr_head_sha40"]
+                or not all(isinstance(payload[key], str) and SHA256.fullmatch(payload[key])
+                           for key in ("session_adc_sha256", "current_adc_sha256",
+                                       "remediation_scope_sha256"))
+                or not _positive(payload["session_adc_comment_id"])
+                or not _positive(payload["current_adc_comment_id"])
+                or not isinstance(payload["session_pr_head_sha40"], str)
+                or not SHA40.fullmatch(payload["session_pr_head_sha40"])
+                or not isinstance(payload["source_head_sha40"], str)
+                or not SHA40.fullmatch(payload["source_head_sha40"])
+                or type(payload["bootstrap"]) is not bool
+                or not isinstance(targets, list) or not targets
+                or any(not isinstance(item, str) or not item for item in targets)
+                or targets != sorted(set(targets))):
+            raise UserReviewRelayError("V5 User Review rework subject is invalid")
     return payload
 
 
@@ -116,6 +168,10 @@ def has_user_review_decision_marker(body: Any) -> bool:
     elsewhere in a comment is not an approval record.
     """
     return _user_review_decision_marker(body) is not None
+
+
+def has_user_review_rework_recovery_marker(body: Any) -> bool:
+    return _user_review_rework_recovery_marker(body) is not None
 
 
 def _user_review_decision_marker(body: Any) -> str | None:
@@ -131,6 +187,282 @@ def _user_review_decision_marker(body: Any) -> str | None:
         return None
     schema = payload.get("schema")
     return schema if isinstance(schema, str) and schema.startswith(USER_REVIEW_SCHEMA_PREFIX) else None
+
+
+def _user_review_rework_recovery_marker(body: Any) -> str | None:
+    if not isinstance(body, str) or not body.lstrip().startswith("{"):
+        return None
+    try:
+        payload = json.loads(body, object_pairs_hook=_unique)
+    except (ValueError, TypeError):
+        return ("PASES_USER_REVIEW_REWORK_RECOVERY_MALFORMED"
+                if USER_REVIEW_RECOVERY_SCHEMA_PREFIX in body else None)
+    if not isinstance(payload, dict):
+        return None
+    schema = payload.get("schema")
+    return schema if isinstance(schema, str) and schema.startswith(USER_REVIEW_RECOVERY_SCHEMA_PREFIX) else None
+
+
+@dataclass(frozen=True)
+class UserReviewReworkRecoveryRecord:
+    comment_id: int
+    body_sha256: str
+    owner_id: int
+    created_at: str
+    predecessor_comment_id: int
+    recovery_plan_sha256: str
+    recovery_scope_sha256: str
+    original_v5_comment_id: int
+
+
+def parse_user_review_rework_recovery(body: Any) -> dict[str, Any]:
+    if not isinstance(body, str):
+        raise UserReviewRelayError("recovery carrier must be text")
+    try:
+        payload = json.loads(body, object_pairs_hook=_unique)
+    except (ValueError, TypeError) as exc:
+        raise UserReviewRelayError("invalid recovery carrier JSON") from exc
+    if (not isinstance(payload, dict) or set(payload) != RECOVERY_FIELDS_V1
+            or payload.get("schema") != USER_REVIEW_REWORK_RECOVERY_SCHEMA_V1
+            or _canonical(payload) != body):
+        raise UserReviewRelayError("recovery carrier fields or canonical bytes differ")
+    paths = payload.get("source_paths")
+    if (payload.get("decision") != "RECOVERY_AUTHORIZED"
+            or payload.get("evidence_channel") != "operator_reported_cli_v1"
+            or payload.get("repository") != "puchinya/ai-agent-workflow"
+            or payload.get("issue_number") != 81 or payload.get("pr_number") != 82
+            or not _positive(payload.get("owner_id"))
+            or not all(isinstance(payload.get(key), str) and SHA256.fullmatch(payload[key])
+                       for key in (
+                           "review_session_sha256", "readiness_sha256", "session_adc_sha256",
+                           "feedback_sha256", "original_plan_sha256", "original_approval_scope_sha256",
+                           "original_v5_body_sha256", "current_adc_sha256", "source_paths_sha256",
+                           "recovery_plan_sha256", "recovery_scope_sha256",
+                       ))
+            or not all(_positive(payload.get(key)) for key in (
+                "session_adc_comment_id", "original_v5_comment_id", "original_v5_owner_id",
+                "current_adc_comment_id", "predecessor_comment_id",
+            ))
+            or not isinstance(payload.get("original_source_head_sha40"), str)
+            or not SHA40.fullmatch(payload["original_source_head_sha40"])
+            or not isinstance(payload.get("session_pr_head_sha40"), str)
+            or not SHA40.fullmatch(payload["session_pr_head_sha40"])
+            or not isinstance(payload.get("remote_pr_head_sha40"), str)
+            or not SHA40.fullmatch(payload["remote_pr_head_sha40"])
+            or not isinstance(payload.get("source_head_sha40"), str)
+            or not SHA40.fullmatch(payload["source_head_sha40"])
+            or not isinstance(paths, list) or not paths
+            or any(not isinstance(path, str) or not path or path.startswith("/")
+                   or ".." in path.split("/") for path in paths)
+            or paths != sorted(set(paths))
+            or not isinstance(payload.get("original_v5_created_at"), str)
+            or not isinstance(payload.get("original_v5_updated_at"), str)
+            or payload["original_v5_created_at"] != payload["original_v5_updated_at"]):
+        raise UserReviewRelayError("recovery carrier subject, owner, scope, or decision is invalid")
+    _timestamp(payload["original_v5_created_at"])
+    return payload
+
+
+def user_review_rework_recovery_body(*, plan: Mapping[str, Any],
+                                     original_v5: UserReviewRelayChangeRequest,
+                                     predecessor_comment_id: int) -> str:
+    details = plan.get("details") if isinstance(plan, Mapping) else None
+    if (not isinstance(details, Mapping) or plan.get("operation") != "USER_REVIEW_REWORK_RECOVERY"
+            or not isinstance(original_v5, UserReviewRelayChangeRequest)
+            or not _positive(predecessor_comment_id)):
+        raise UserReviewRelayError("recovery writer requires one exact recovery plan and original V5")
+    payload = {
+        "schema": USER_REVIEW_REWORK_RECOVERY_SCHEMA_V1,
+        "repository": plan["repository"], "issue_number": plan["issue_number"],
+        "pr_number": plan["pr_number"], "decision": "RECOVERY_AUTHORIZED",
+        "owner_id": plan["owner_id"],
+        "review_session_sha256": details["review_session_sha256"],
+        "readiness_sha256": details["readiness_sha256"],
+        "session_adc_comment_id": details["session_adc_comment_id"],
+        "session_adc_sha256": details["session_adc_sha256"],
+        "session_pr_head_sha40": details["session_pr_head_sha40"],
+        "feedback_sha256": details["feedback_sha256"],
+        "original_plan_sha256": details["original_plan_sha256"],
+        "original_approval_scope_sha256": details["original_approval_scope_sha256"],
+        "original_source_head_sha40": details["original_source_head_sha40"],
+        "original_v5_comment_id": original_v5.comment_id,
+        "original_v5_body_sha256": original_v5.body_sha256,
+        "original_v5_owner_id": original_v5.owner_id,
+        "original_v5_created_at": original_v5.created_at,
+        "original_v5_updated_at": original_v5.created_at,
+        "current_adc_comment_id": details["current_adc_comment_id"],
+        "current_adc_sha256": details["current_adc_sha256"],
+        "remote_pr_head_sha40": details["remote_pr_head_sha40"],
+        "source_head_sha40": details["source_head_sha40"],
+        "source_paths": details["source_paths"],
+        "source_paths_sha256": details["source_paths_sha256"],
+        "recovery_plan_sha256": plan["plan_sha256"],
+        "recovery_scope_sha256": plan["approval_scope_sha256"],
+        "evidence_channel": "operator_reported_cli_v1",
+        "predecessor_comment_id": predecessor_comment_id,
+    }
+    body = _canonical(payload)
+    parse_user_review_rework_recovery(body)
+    return body
+
+
+def verify_user_review_rework_recovery_history(
+    history: UserReviewDecisionHistory, *, plan: Mapping[str, Any],
+    original_plan: Mapping[str, Any], session: Any, readiness: Any,
+    verifier_id: int, original_v5: UserReviewRelayChangeRequest,
+    allow_absent: bool = False,
+) -> UserReviewReworkRecoveryRecord | None:
+    if (not isinstance(history, UserReviewDecisionHistory) or history.pagination_complete is not True
+            or plan.get("operation") != "USER_REVIEW_REWORK_RECOVERY"
+            or original_plan.get("operation") != "USER_REVIEW_REWORK"):
+        raise UserReviewRelayError("complete exact V5 and recovery plans are required")
+    details = plan.get("details")
+    if not isinstance(details, Mapping):
+        raise UserReviewRelayError("recovery plan details are unavailable")
+    old_details = original_plan.get("details")
+    if (not isinstance(old_details, Mapping)
+            or plan.get("repository") != original_plan.get("repository")
+            or plan.get("issue_number") != original_plan.get("issue_number")
+            or plan.get("pr_number") != original_plan.get("pr_number")
+            or details.get("original_plan_sha256") != original_plan.get("plan_sha256")
+            or details.get("original_approval_scope_sha256") != original_plan.get("approval_scope_sha256")
+            or details.get("original_source_head_sha40") != original_plan.get("source_head_sha40")
+            or details.get("review_session_sha256") != session.sha256
+            or details.get("readiness_sha256") != getattr(readiness, "sha256", None)
+            or details.get("session_adc_comment_id") != old_details.get("session_adc_comment_id")
+            or details.get("session_adc_sha256") != old_details.get("session_adc_sha256")
+            or details.get("session_pr_head_sha40") != old_details.get("session_pr_head_sha40")
+            or details.get("feedback_sha256") != old_details.get("feedback_sha256")
+            or original_v5.comment_id != details.get("original_v5_comment_id")
+            or original_v5.body_sha256 != details.get("original_v5_body_sha256")
+            or original_v5.owner_id != details.get("original_v5_owner_id")
+            or original_v5.created_at != details.get("original_v5_created_at")
+            or details.get("original_v5_updated_at") != details.get("original_v5_created_at")
+            or original_v5.review_session_sha256 != details.get("review_session_sha256")
+            or original_v5.feedback_sha256 != details.get("feedback_sha256")
+            or original_v5.plan_sha256 != original_plan.get("plan_sha256")
+            or original_v5.approval_scope_sha256 != original_plan.get("approval_scope_sha256")
+            or original_v5.session_adc_comment_id != details.get("session_adc_comment_id")
+            or original_v5.session_adc_sha256 != details.get("session_adc_sha256")
+            or original_v5.session_pr_head_sha40 != details.get("session_pr_head_sha40")):
+        raise UserReviewRelayError("recovery plan does not bind the exact original plan and V5 identity")
+    # The existing verifier checks the entire V1-V5 chain and proves the
+    # original V5 is the terminal User Review event. Recovery is a separate
+    # marker and is deliberately omitted from that approval/change-request chain.
+    verified_v5 = verify_user_review_rework_history(
+        history, repository=plan["repository"], owner_id=plan["owner_id"],
+        verifier_id=verifier_id, session=session, readiness=readiness, plan=original_plan,
+    )
+    if verified_v5 != original_v5:
+        raise UserReviewRelayError("original V5 changed while verifying recovery")
+    recovery_rows: list[tuple[int, dict[str, Any], tuple[Any, ...]]] = []
+    for row in history.listed_comments:
+        body = _field(row, "body")
+        marker = _user_review_rework_recovery_marker(body)
+        if marker is None:
+            continue
+        if marker != USER_REVIEW_REWORK_RECOVERY_SCHEMA_V1:
+            raise UserReviewRelayError("unknown or malformed User Review recovery marker")
+        payload = parse_user_review_rework_recovery(body)
+        identity = _identity(row, plan["repository"], plan["issue_number"], plan["owner_id"])
+        before = history.direct_before.get(identity[0])
+        after = history.direct_after.get(identity[0])
+        if (before is None or after is None
+                or _identity(before, plan["repository"], plan["issue_number"], plan["owner_id"]) != identity
+                or _identity(after, plan["repository"], plan["issue_number"], plan["owner_id"]) != identity):
+            raise UserReviewRelayError("recovery carrier direct/list/direct readback disagrees")
+        recovery_rows.append((identity[0], payload, identity))
+    if not recovery_rows and allow_absent:
+        return None
+    if len(recovery_rows) != 1:
+        raise UserReviewRelayError("exact recovery carrier is missing, duplicated, or replayed")
+    comment_id, payload, identity = recovery_rows[0]
+    expected_body = user_review_rework_recovery_body(
+        plan=plan, original_v5=verified_v5, predecessor_comment_id=verified_v5.comment_id,
+    )
+    recovery_ids = [
+        _field(row, "id") for row in history.listed_comments
+        if has_user_review_decision_marker(_field(row, "body"))
+        or has_user_review_rework_recovery_marker(_field(row, "body"))
+    ]
+    if (identity[1] != expected_body or comment_id <= verified_v5.comment_id
+            or recovery_ids != sorted(set(recovery_ids)) or recovery_ids[-1] != comment_id
+            or payload.get("predecessor_comment_id") != verified_v5.comment_id
+            or _timestamp(identity[2]) <= _timestamp(verified_v5.created_at)):
+        raise UserReviewRelayError("recovery carrier does not append the exact original V5 and approved plan")
+    return UserReviewReworkRecoveryRecord(
+        comment_id=comment_id, body_sha256=hashlib.sha256(identity[1].encode("utf-8")).hexdigest(),
+        owner_id=plan["owner_id"], created_at=identity[2],
+        predecessor_comment_id=verified_v5.comment_id,
+        recovery_plan_sha256=plan["plan_sha256"],
+        recovery_scope_sha256=plan["approval_scope_sha256"],
+        original_v5_comment_id=verified_v5.comment_id,
+    )
+
+
+def _read_user_review_history(github: Any, issue_number: int) -> UserReviewDecisionHistory:
+    first = github.issue_comments(issue_number)
+    ids = [
+        _field(row, "id") for row in first
+        if has_user_review_decision_marker(_field(row, "body"))
+        or has_user_review_rework_recovery_marker(_field(row, "body"))
+    ]
+    if (any(not _positive(comment_id) for comment_id in ids)
+            or ids != sorted(set(ids))):
+        raise UserReviewRelayError("dedicated User Review carrier IDs are invalid or nonmonotonic")
+    before = {comment_id: github.issue_comment(issue_number, comment_id) for comment_id in ids}
+    listed = github.issue_comments(issue_number)
+    listed_ids = [
+        _field(row, "id") for row in listed
+        if has_user_review_decision_marker(_field(row, "body"))
+        or has_user_review_rework_recovery_marker(_field(row, "body"))
+    ]
+    if listed_ids != ids:
+        raise UserReviewRelayError("complete User Review history changed during direct/list/direct readback")
+    after = {comment_id: github.issue_comment(issue_number, comment_id) for comment_id in ids}
+    return UserReviewDecisionHistory(tuple(listed), before, after, True)
+
+
+def publish_operator_reported_user_review_rework_recovery(
+    github: Any, *, plan: Mapping[str, Any], original_plan: Mapping[str, Any],
+    session: Any, readiness: Any, verifier_id: int,
+    original_v5: UserReviewRelayChangeRequest,
+) -> UserReviewReworkRecoveryRecord:
+    """Append one dedicated recovery carrier; an ambiguous POST is read-only reconciled."""
+    if (not isinstance(plan, Mapping) or plan.get("operation") != "USER_REVIEW_REWORK_RECOVERY"
+            or not isinstance(original_v5, UserReviewRelayChangeRequest)):
+        raise UserReviewRelayError("recovery writer requires one exact approved plan and original V5")
+    history = _read_user_review_history(github, plan["issue_number"])
+    if verify_user_review_rework_recovery_history(
+            history, plan=plan, original_plan=original_plan, session=session,
+            readiness=readiness, verifier_id=verifier_id, original_v5=original_v5,
+            allow_absent=True) is not None:
+        raise UserReviewRelayError("recovery plan already has a decision; no second POST is permitted")
+    rows = _history_rows(
+        history, plan["repository"], plan["issue_number"], plan["pr_number"], plan["owner_id"],
+    )
+    if not rows or rows[-1][0] != original_v5.comment_id:
+        raise UserReviewRelayError("original V5 is no longer the terminal User Review carrier")
+    body = user_review_rework_recovery_body(
+        plan=plan, original_v5=original_v5, predecessor_comment_id=original_v5.comment_id,
+    )
+    write_error: Exception | None = None
+    try:
+        github.create_issue_comment(plan["issue_number"], body)
+    except Exception as exc:
+        write_error = exc
+    try:
+        record = verify_user_review_rework_recovery_history(
+            _read_user_review_history(github, plan["issue_number"]), plan=plan,
+            original_plan=original_plan, session=session, readiness=readiness,
+            verifier_id=verifier_id, original_v5=original_v5,
+        )
+        assert record is not None
+        return record
+    except Exception as read_error:
+        if write_error is not None:
+            raise UserReviewRelayError("recovery POST is ambiguous; no retry was attempted") from read_error
+        raise
 
 
 @dataclass(frozen=True)
@@ -164,12 +496,58 @@ class UserReviewRelayApproval:
             "review_session_sha256": self.review_session_sha256,
             "predecessor_comment_id": self.predecessor_comment_id,
         }
-        if self.evidence_type in {USER_REVIEW_DECISION_SCHEMA_V2, USER_REVIEW_DECISION_SCHEMA_V3}:
+        if self.evidence_type in {USER_REVIEW_DECISION_SCHEMA_V2, USER_REVIEW_DECISION_SCHEMA_V3,
+                                  USER_REVIEW_DECISION_SCHEMA_V4}:
             evidence["feedback_sha256"] = self.feedback_sha256
             evidence["plan_sha256"] = self.plan_sha256
-        if self.evidence_type == USER_REVIEW_DECISION_SCHEMA_V3:
+        if self.evidence_type in {USER_REVIEW_DECISION_SCHEMA_V3, USER_REVIEW_DECISION_SCHEMA_V4}:
             evidence["approval_scope_sha256"] = self.approval_scope_sha256
         return evidence
+
+
+@dataclass(frozen=True)
+class UserReviewRelayChangeRequest:
+    comment_id: int
+    body_sha256: str
+    owner_id: int
+    created_at: str
+    review_session_sha256: str
+    predecessor_comment_id: int | None
+    feedback_sha256: str
+    plan_sha256: str
+    approval_scope_sha256: str
+    session_adc_comment_id: int
+    session_adc_sha256: str
+    session_pr_head_sha40: str
+    current_adc_comment_id: int
+    current_adc_sha256: str
+    source_head_sha40: str
+    remediation_targets: tuple[str, ...]
+    remediation_scope_sha256: str
+    bootstrap: bool
+    evidence_channel: str = "operator_reported_cli_v1"
+    evidence_type: str = USER_REVIEW_DECISION_SCHEMA_V5
+
+    def as_selected_evidence(self) -> dict[str, Any]:
+        return {
+            "evidence_type": self.evidence_type,
+            "evidence_channel": self.evidence_channel,
+            "comment_id": self.comment_id, "body_sha256": self.body_sha256,
+            "owner_id": self.owner_id, "created_at": self.created_at,
+            "review_session_sha256": self.review_session_sha256,
+            "predecessor_comment_id": self.predecessor_comment_id,
+            "feedback_sha256": self.feedback_sha256, "plan_sha256": self.plan_sha256,
+            "approval_scope_sha256": self.approval_scope_sha256,
+            "session_adc_comment_id": self.session_adc_comment_id,
+            "session_adc_sha256": self.session_adc_sha256,
+            "session_pr_head_sha40": self.session_pr_head_sha40,
+            "current_adc_comment_id": self.current_adc_comment_id,
+            "current_adc_sha256": self.current_adc_sha256,
+            "source_head_sha40": self.source_head_sha40,
+            "remediation_targets": list(self.remediation_targets),
+            "remediation_scope_sha256": self.remediation_scope_sha256,
+            "bootstrap": self.bootstrap,
+        }
 
 
 def _identity(comment: Any, repo: str, issue: int, expected_owner_id: int) -> tuple[Any, ...]:
@@ -204,7 +582,7 @@ def verify_user_review_decision_history(
     session: Any, readiness_sha256: str, adc_sha256: str, pr_head_sha40: str,
     feedback_sha256: str | None = None, plan_sha256: str | None = None,
     approval_scope_sha256: str | None = None,
-) -> UserReviewRelayApproval:
+) -> UserReviewRelayApproval | None:
     if (not isinstance(history, UserReviewDecisionHistory)
             or history.pagination_complete is not True
             or not _positive(repository_owner_user_id)
@@ -222,62 +600,32 @@ def verify_user_review_decision_history(
             or subj.pr_head_sha40 != pr_head_sha40
             or session.subject.readiness_sha256 != readiness_sha256):
         raise UserReviewRelayError("session and requested review subject mismatch")
-    matching: list[tuple[int, dict[str, Any], tuple[Any, ...]]] = []
-    for comment in history.listed_comments:
-        body = _field(comment, "body")
-        if not isinstance(body, str):
-            raise UserReviewRelayError("missing GitHub Issue comment body")
-        marker = _user_review_decision_marker(body)
-        if marker is None:
-            continue
-        if marker not in {
-                USER_REVIEW_DECISION_SCHEMA, USER_REVIEW_DECISION_SCHEMA_V2,
-                USER_REVIEW_DECISION_SCHEMA_V3}:
-            raise UserReviewRelayError("unknown or malformed dedicated User Review marker")
-        decision = parse_user_review_decision(body)
-        if (decision["repository"] != repository or decision["issue_number"] != issue_number
-                or decision["pr_number"] != pr_number
-                or decision["owner_id"] != repository_owner_user_id):
-            raise UserReviewRelayError("carrier in this Issue has a different review owner or scope")
-        one = _identity(comment, repository, issue_number, repository_owner_user_id)
-        direct_before = history.direct_before.get(one[0])
-        direct_after = history.direct_after.get(one[0])
-        if (direct_before is None or direct_after is None
-                or _identity(direct_before, repository, issue_number, repository_owner_user_id) != one
-                or _identity(direct_after, repository, issue_number, repository_owner_user_id) != one):
-            raise UserReviewRelayError("dedicated carrier direct/list/direct readback disagrees")
-        matching.append((one[0], decision, one))
-    if not matching:
-        raise UserReviewRelayError("no dedicated carrier in complete Issue history")
-    matching.sort(key=lambda x: x[0])
-    preceding: int | None = None
-    sessions: set[str] = set()
-    current: list[tuple[int, dict[str, Any], tuple[Any, ...]]] = []
-    for comment_id, decision, identity in matching:
-        if decision["predecessor_comment_id"] != preceding:
-            raise UserReviewRelayError("carrier has a missing, skipped or nonmonotonic predecessor")
-        preceding = comment_id
-        if decision["review_session_id"] in sessions:
-            raise UserReviewRelayError("dedicated User Review session has repeated approval")
-        sessions.add(decision["review_session_id"])
-        if decision["review_session_id"] == session.sha256:
-            if (_timestamp(identity[2]) <= _timestamp(session.started_at)
-                    or decision["readiness_sha256"] != readiness_sha256
-                    or decision["adc_sha256"] != adc_sha256
-                    or decision["pr_head_sha40"] != pr_head_sha40):
-                raise UserReviewRelayError("carrier predates session or has stale approval subject")
-            if decision["schema"] in {USER_REVIEW_DECISION_SCHEMA_V2, USER_REVIEW_DECISION_SCHEMA_V3}:
-                if ((feedback_sha256 is not None and decision["feedback_sha256"] != feedback_sha256)
-                        or (plan_sha256 is not None and decision["plan_sha256"] != plan_sha256)):
-                    raise UserReviewRelayError("owner-local User Review feedback or plan digest is stale")
-            if (decision["schema"] == USER_REVIEW_DECISION_SCHEMA_V3
-                    and approval_scope_sha256 is not None
-                    and decision["approval_scope_sha256"] != approval_scope_sha256):
-                raise UserReviewRelayError("chat-confirmed User Review scope is stale")
-            current.append((comment_id, decision, identity))
+    rows = _history_rows(
+        history, repository, issue_number, pr_number, repository_owner_user_id,
+    )
+    current = [row for row in rows if row[1]["review_session_id"] == session.sha256]
+    if any(decision["schema"] == USER_REVIEW_DECISION_SCHEMA_V5
+           for _comment_id, decision, _identity_row in current):
+        raise UserReviewRelayError("V5 CHANGES_REQUESTED cannot satisfy a User Review approval")
+    if not current:
+        return None
     if len(current) != 1:
-        raise UserReviewRelayError("expected exactly one current-session carrier")
+        raise UserReviewRelayError("expected exactly one current-session approval carrier")
     comment_id, decision, identity = current[0]
+    if (_timestamp(identity[2]) <= _timestamp(session.started_at)
+            or decision["readiness_sha256"] != readiness_sha256
+            or decision["adc_sha256"] != adc_sha256
+            or decision["pr_head_sha40"] != pr_head_sha40):
+        raise UserReviewRelayError("carrier predates session or has stale approval subject")
+    if decision["schema"] in {USER_REVIEW_DECISION_SCHEMA_V2, USER_REVIEW_DECISION_SCHEMA_V3,
+                               USER_REVIEW_DECISION_SCHEMA_V4}:
+        if ((feedback_sha256 is not None and decision["feedback_sha256"] != feedback_sha256)
+                or (plan_sha256 is not None and decision["plan_sha256"] != plan_sha256)):
+            raise UserReviewRelayError("owner-local User Review feedback or plan digest is stale")
+    if (decision["schema"] in {USER_REVIEW_DECISION_SCHEMA_V3, USER_REVIEW_DECISION_SCHEMA_V4}
+            and approval_scope_sha256 is not None
+            and decision["approval_scope_sha256"] != approval_scope_sha256):
+        raise UserReviewRelayError("chat-confirmed User Review scope is stale")
     return UserReviewRelayApproval(
         comment_id=comment_id, body_sha256=hashlib.sha256(identity[1].encode("utf-8")).hexdigest(),
         owner_id=repository_owner_user_id, created_at=identity[2],
@@ -300,7 +648,8 @@ def _history_rows(history: UserReviewDecisionHistory, repository: str, issue_num
             continue
         if marker not in {
                 USER_REVIEW_DECISION_SCHEMA, USER_REVIEW_DECISION_SCHEMA_V2,
-                USER_REVIEW_DECISION_SCHEMA_V3}:
+                USER_REVIEW_DECISION_SCHEMA_V3, USER_REVIEW_DECISION_SCHEMA_V4,
+                USER_REVIEW_DECISION_SCHEMA_V5}:
             raise UserReviewRelayError("unknown or malformed dedicated User Review marker")
         decision = parse_user_review_decision(body)
         if (decision["repository"] != repository or decision["issue_number"] != issue_number
@@ -317,16 +666,153 @@ def _history_rows(history: UserReviewDecisionHistory, repository: str, issue_num
     if len({item[0] for item in collected}) != len(collected):
         raise UserReviewRelayError("dedicated carrier comment ID is duplicated")
     predecessor: int | None = None
-    sessions: set[str] = set()
+    session_records: dict[str, dict[str, Any]] = {}
+    previous_session_id: str | None = None
     for comment_id, decision, _identity_row in collected:
         if decision["predecessor_comment_id"] != predecessor:
             raise UserReviewRelayError("dedicated carrier history has a skipped or wrong predecessor")
-        session_id = decision["review_session_id"]
-        if session_id in sessions:
+        session_id, schema = decision["review_session_id"], decision["schema"]
+        prior = session_records.get(session_id)
+        if prior is not None and not (
+                schema == USER_REVIEW_DECISION_SCHEMA_V5
+                and prior["schema"] in {USER_REVIEW_DECISION_SCHEMA_V2, USER_REVIEW_DECISION_SCHEMA_V3,
+                                         USER_REVIEW_DECISION_SCHEMA_V4}
+                and previous_session_id == session_id):
             raise UserReviewRelayError("dedicated User Review session is replayed across evidence versions")
-        sessions.add(session_id)
+        if prior is not None:
+            immutable_fields = (
+                "repository", "issue_number", "pr_number", "owner_id", "review_session_id",
+                "readiness_sha256", "adc_sha256", "pr_head_sha40",
+            )
+            if any(decision.get(key) != prior.get(key) for key in immutable_fields):
+                raise UserReviewRelayError("same-session V5 subject differs from its prior approval")
+        session_records[session_id] = decision
+        previous_session_id = session_id
         predecessor = comment_id
     return tuple(collected)
+
+
+def user_review_decision_v5_body(
+    *, repository: str, issue_number: int, pr_number: int, owner_id: int,
+    review_session_id: str, readiness_sha256: str, session_adc_comment_id: int,
+    session_adc_sha256: str,
+    session_pr_head_sha40: str, feedback_sha256: str, plan_sha256: str,
+    approval_scope_sha256: str, current_adc_comment_id: int,
+    current_adc_sha256: str, source_head_sha40: str,
+    remediation_targets: tuple[str, ...], remediation_scope_sha256: str,
+    bootstrap: bool, predecessor_comment_id: int | None,
+) -> str:
+    payload = {
+        "schema": USER_REVIEW_DECISION_SCHEMA_V5, "repository": repository,
+        "issue_number": issue_number, "pr_number": pr_number,
+        "decision": "CHANGES_REQUESTED", "owner_id": owner_id,
+        "review_session_id": review_session_id, "readiness_sha256": readiness_sha256,
+        "adc_sha256": session_adc_sha256, "pr_head_sha40": session_pr_head_sha40,
+        "feedback_sha256": feedback_sha256, "plan_sha256": plan_sha256,
+        "approval_scope_sha256": approval_scope_sha256,
+        "session_adc_comment_id": session_adc_comment_id,
+        "session_adc_sha256": session_adc_sha256,
+        "session_pr_head_sha40": session_pr_head_sha40,
+        "current_adc_comment_id": current_adc_comment_id,
+        "current_adc_sha256": current_adc_sha256,
+        "source_head_sha40": source_head_sha40,
+        "remediation_targets": list(remediation_targets),
+        "remediation_scope_sha256": remediation_scope_sha256,
+        "bootstrap": bootstrap, "evidence_channel": "operator_reported_cli_v1",
+        "predecessor_comment_id": predecessor_comment_id,
+    }
+    body = _canonical(payload)
+    parse_user_review_decision(body)
+    return body
+
+
+def verify_user_review_rework_history(
+    history: UserReviewDecisionHistory, *, repository: str, owner_id: int,
+    verifier_id: int, session: Any, readiness: Any, plan: Mapping[str, Any],
+) -> UserReviewRelayChangeRequest:
+    if (not _positive(owner_id) or not _positive(verifier_id)
+            or not isinstance(plan, Mapping) or plan.get("operation") != "USER_REVIEW_REWORK"):
+        raise UserReviewRelayError("exact USER_REVIEW_REWORK plan and authenticated owner are required")
+    try:
+        session.validate()
+    except (AttributeError, ValueError, TypeError) as exc:
+        raise UserReviewRelayError("valid immutable UserReviewSession is required") from exc
+    details = plan.get("details")
+    subject = session.subject.verification_subject
+    if (not isinstance(details, Mapping)
+            or session.sha256 != details.get("review_session_sha256")
+            or session.subject.readiness_sha256 != details.get("readiness_sha256")
+            or readiness.status != "PASS" or readiness.sha256 != details.get("readiness_sha256")
+            or readiness.subject != subject
+            or subject.repository != repository or subject.issue_number != plan.get("issue_number")
+            or subject.pr_number != plan.get("pr_number")
+            or subject.adc_sha256 != details.get("session_adc_sha256")
+            or subject.pr_head_sha40 != details.get("session_pr_head_sha40")
+            or plan.get("pr_head_sha40") != details.get("session_pr_head_sha40")
+            or plan.get("subject_sha256") is None
+            or details.get("adc_sha256") != details.get("session_adc_sha256")
+            or details.get("pr_head_sha40") != details.get("session_pr_head_sha40")):
+        raise UserReviewRelayError("rework session, Readiness, or historical PR subject differs from the plan")
+    rows = _history_rows(history, repository, plan["issue_number"], plan["pr_number"], owner_id)
+    selected = [(comment_id, decision, identity) for comment_id, decision, identity in rows
+                if decision["review_session_id"] == session.sha256]
+    prior_approvals = [item for item in selected if item[1]["schema"] in {
+        USER_REVIEW_DECISION_SCHEMA_V2, USER_REVIEW_DECISION_SCHEMA_V3,
+        USER_REVIEW_DECISION_SCHEMA_V4,
+    }]
+    changes = [item for item in selected if item[1]["schema"] == USER_REVIEW_DECISION_SCHEMA_V5]
+    prior_review_id = details.get("prior_review_decision_comment_id")
+    if (len(changes) != 1 or len(prior_approvals) > 1
+            or (prior_review_id is None and prior_approvals)
+            or (prior_review_id is not None
+                and (len(prior_approvals) != 1 or prior_approvals[0][0] != prior_review_id))
+            or changes[0][0] != rows[-1][0]):
+        raise UserReviewRelayError("exact V5 decision or its prior review carrier is missing, duplicated or replayed")
+    comment_id, decision, identity = changes[0]
+    expected = {
+        "schema": USER_REVIEW_DECISION_SCHEMA_V5, "repository": repository,
+        "issue_number": plan["issue_number"], "pr_number": plan["pr_number"],
+        "decision": "CHANGES_REQUESTED", "owner_id": owner_id,
+        "review_session_id": session.sha256,
+        "readiness_sha256": details["readiness_sha256"],
+        "adc_sha256": details["session_adc_sha256"],
+        "pr_head_sha40": details["session_pr_head_sha40"],
+        "feedback_sha256": details["feedback_sha256"],
+        "plan_sha256": plan["plan_sha256"],
+        "approval_scope_sha256": plan["approval_scope_sha256"],
+        "session_adc_comment_id": details["session_adc_comment_id"],
+        "session_adc_sha256": details["session_adc_sha256"],
+        "session_pr_head_sha40": details["session_pr_head_sha40"],
+        "current_adc_comment_id": details["current_adc_comment_id"],
+        "current_adc_sha256": details["current_adc_sha256"],
+        "source_head_sha40": details["source_head_sha40"],
+        "remediation_targets": details["remediation_targets"],
+        "remediation_scope_sha256": details["remediation_scope_sha256"],
+        "bootstrap": details["bootstrap"],
+        "evidence_channel": "operator_reported_cli_v1",
+        "predecessor_comment_id": decision["predecessor_comment_id"],
+    }
+    if (decision != expected or comment_id != rows[-1][0]
+            or (prior_review_id is not None and decision["predecessor_comment_id"] != prior_review_id)
+            or _timestamp(identity[2]) <= _timestamp(session.started_at)
+            or decision["predecessor_comment_id"] != (rows[-2][0] if len(rows) > 1 else None)):
+        raise UserReviewRelayError("V5 decision does not match the exact plan or append-only predecessor")
+    return UserReviewRelayChangeRequest(
+        comment_id=comment_id, body_sha256=hashlib.sha256(identity[1].encode("utf-8")).hexdigest(),
+        owner_id=owner_id, created_at=identity[2], review_session_sha256=session.sha256,
+        predecessor_comment_id=decision["predecessor_comment_id"],
+        feedback_sha256=decision["feedback_sha256"], plan_sha256=decision["plan_sha256"],
+        approval_scope_sha256=decision["approval_scope_sha256"],
+        session_adc_comment_id=decision["session_adc_comment_id"],
+        session_adc_sha256=decision["session_adc_sha256"],
+        session_pr_head_sha40=decision["session_pr_head_sha40"],
+        current_adc_comment_id=decision["current_adc_comment_id"],
+        current_adc_sha256=decision["current_adc_sha256"],
+        source_head_sha40=decision["source_head_sha40"],
+        remediation_targets=tuple(decision["remediation_targets"]),
+        remediation_scope_sha256=decision["remediation_scope_sha256"],
+        bootstrap=decision["bootstrap"],
+    )
 
 
 def user_review_decision_v2_body(
@@ -370,13 +856,39 @@ def user_review_decision_v3_body(
     return body
 
 
+def user_review_decision_v4_body(
+    *, repository: str, issue_number: int, pr_number: int, owner_id: int,
+    review_session_id: str, readiness_sha256: str, adc_sha256: str,
+    pr_head_sha40: str, feedback_sha256: str, plan_sha256: str,
+    approval_scope_sha256: str, predecessor_comment_id: int | None,
+) -> str:
+    payload = {
+        "schema": USER_REVIEW_DECISION_SCHEMA_V4, "repository": repository,
+        "issue_number": issue_number, "pr_number": pr_number, "decision": "APPROVED",
+        "owner_id": owner_id, "review_session_id": review_session_id,
+        "readiness_sha256": readiness_sha256, "adc_sha256": adc_sha256,
+        "pr_head_sha40": pr_head_sha40, "feedback_sha256": feedback_sha256,
+        "plan_sha256": plan_sha256, "approval_scope_sha256": approval_scope_sha256,
+        "evidence_channel": "operator_reported_cli_v1",
+        "predecessor_comment_id": predecessor_comment_id,
+    }
+    body = _canonical(payload)
+    parse_user_review_decision(body)
+    return body
+
+
 def publish_owner_local_user_review_decision(
     github: Any, *, repository: str, issue_number: int, pr_number: int,
     repository_owner_user_id: int, session: Any, readiness_sha256: str,
     adc_sha256: str, pr_head_sha40: str, feedback_sha256: str,
     plan_sha256: str, approval_scope_sha256: str | None = None,
+    operator_reported: bool = False,
 ) -> UserReviewRelayApproval:
-    """Append a legacy V2 or exact V3 carrier after its typed approval gate."""
+    """Append a V2, V3, or operator-reported V4 carrier after its approval gate."""
+    if type(operator_reported) is not bool:
+        raise UserReviewRelayError("operator-reported route selector must be boolean")
+    if operator_reported and (issue_number in {57, 63} or approval_scope_sha256 is None):
+        raise UserReviewRelayError("operator-reported V4 is restricted to ordinary Issues and needs an exact scope")
     session.validate()
 
     def read_history() -> UserReviewDecisionHistory:
@@ -413,7 +925,17 @@ def publish_owner_local_user_review_decision(
     if any(decision["review_session_id"] == session.sha256 for _id, decision, _row in rows):
         raise UserReviewRelayError("this immutable User Review session already has a decision")
     predecessor = rows[-1][0] if rows else None
-    if approval_scope_sha256 is None:
+    if operator_reported:
+        body = user_review_decision_v4_body(
+            repository=repository, issue_number=issue_number, pr_number=pr_number,
+            owner_id=repository_owner_user_id, review_session_id=session.sha256,
+            readiness_sha256=readiness_sha256, adc_sha256=adc_sha256,
+            pr_head_sha40=pr_head_sha40, feedback_sha256=feedback_sha256,
+            plan_sha256=plan_sha256, approval_scope_sha256=approval_scope_sha256,
+            predecessor_comment_id=predecessor,
+        )
+        expected_schema = USER_REVIEW_DECISION_SCHEMA_V4
+    elif approval_scope_sha256 is None:
         body = user_review_decision_v2_body(
             repository=repository, issue_number=issue_number, pr_number=pr_number,
             owner_id=repository_owner_user_id, review_session_id=session.sha256,
@@ -447,6 +969,8 @@ def publish_owner_local_user_review_decision(
             pr_head_sha40=pr_head_sha40, feedback_sha256=feedback_sha256,
             plan_sha256=plan_sha256, approval_scope_sha256=approval_scope_sha256,
         )
+        if approval is None:
+            raise UserReviewRelayError("owner-local User Review carrier is missing after publication")
         if approval.evidence_type != expected_schema:
             raise UserReviewRelayError("readback did not select the requested User Review carrier version")
         return approval
@@ -470,3 +994,111 @@ def publish_chat_confirmed_user_review_decision(
         pr_head_sha40=pr_head_sha40, feedback_sha256=feedback_sha256,
         plan_sha256=plan_sha256, approval_scope_sha256=approval_scope_sha256,
     )
+
+
+def publish_operator_reported_user_review_decision(
+    github: Any, *, repository: str, issue_number: int, pr_number: int,
+    repository_owner_user_id: int, session: Any, readiness_sha256: str,
+    adc_sha256: str, pr_head_sha40: str, feedback_sha256: str,
+    plan_sha256: str, approval_scope_sha256: str,
+) -> UserReviewRelayApproval:
+    """Publish ordinary-Issue V4 evidence after the host reports direct approval."""
+    return publish_owner_local_user_review_decision(
+        github, repository=repository, issue_number=issue_number, pr_number=pr_number,
+        repository_owner_user_id=repository_owner_user_id, session=session,
+        readiness_sha256=readiness_sha256, adc_sha256=adc_sha256,
+        pr_head_sha40=pr_head_sha40, feedback_sha256=feedback_sha256,
+        plan_sha256=plan_sha256, approval_scope_sha256=approval_scope_sha256,
+        operator_reported=True,
+    )
+
+
+def publish_operator_reported_user_review_rework_decision(
+    github: Any, *, repository: str, owner_id: int, verifier_id: int,
+    session: Any, readiness: Any, plan: Mapping[str, Any],
+) -> UserReviewRelayChangeRequest:
+    """Append one V5 change request after the exact operator-reported plan approval."""
+    if (not isinstance(plan, Mapping) or plan.get("operation") != "USER_REVIEW_REWORK"
+            or plan.get("repository") != repository or plan.get("owner_id") != owner_id):
+        raise UserReviewRelayError("V5 writer requires one exact USER_REVIEW_REWORK plan")
+    details = plan.get("details")
+    if not isinstance(details, Mapping):
+        raise UserReviewRelayError("V5 writer plan details are missing")
+    session.validate()
+    if (session.sha256 != details.get("review_session_sha256")
+            or session.subject.readiness_sha256 != details.get("readiness_sha256")
+            or readiness.status != "PASS" or readiness.sha256 != details.get("readiness_sha256")):
+        raise UserReviewRelayError("V5 writer session or Readiness changed after plan creation")
+
+    def read_history() -> UserReviewDecisionHistory:
+        first = github.issue_comments(plan["issue_number"])
+        ids: list[int] = []
+        for row in first:
+            body = _field(row, "body")
+            if has_user_review_decision_marker(body):
+                comment_id = _field(row, "id")
+                if not _positive(comment_id):
+                    raise UserReviewRelayError("dedicated User Review carrier has no valid ID")
+                ids.append(comment_id)
+        if ids != sorted(ids) or len(ids) != len(set(ids)):
+            raise UserReviewRelayError("dedicated User Review history IDs are not append-only")
+        before = {comment_id: github.issue_comment(plan["issue_number"], comment_id) for comment_id in ids}
+        listed = github.issue_comments(plan["issue_number"])
+        second_ids = [_field(row, "id") for row in listed
+                      if has_user_review_decision_marker(_field(row, "body"))]
+        if second_ids != ids:
+            raise UserReviewRelayError("dedicated User Review history changed during readback")
+        after = {comment_id: github.issue_comment(plan["issue_number"], comment_id) for comment_id in ids}
+        history = UserReviewDecisionHistory(tuple(listed), before, after, True)
+        _history_rows(history, repository, plan["issue_number"], plan["pr_number"], owner_id)
+        return history
+
+    history = read_history()
+    rows = _history_rows(history, repository, plan["issue_number"], plan["pr_number"], owner_id)
+    same_session = [(comment_id, decision) for comment_id, decision, _identity_row in rows
+                    if decision["review_session_id"] == session.sha256]
+    prior_review_id = details.get("prior_review_decision_comment_id")
+    prior_approvals = [(comment_id, decision) for comment_id, decision in same_session
+                       if decision["schema"] in {
+                           USER_REVIEW_DECISION_SCHEMA_V2, USER_REVIEW_DECISION_SCHEMA_V3,
+                           USER_REVIEW_DECISION_SCHEMA_V4,
+                       }]
+    if (any(decision["schema"] == USER_REVIEW_DECISION_SCHEMA_V5
+            for _comment_id, decision in same_session)
+            or len(prior_approvals) > 1
+            or (prior_review_id is None and prior_approvals)
+            or (prior_review_id is not None
+                and (len(prior_approvals) != 1 or prior_approvals[0][0] != prior_review_id))
+            or (prior_review_id is not None and (not rows or rows[-1][0] != prior_review_id))):
+        raise UserReviewRelayError("this rework plan does not match the current User Review carrier predecessor")
+    body = user_review_decision_v5_body(
+        repository=repository, issue_number=plan["issue_number"], pr_number=plan["pr_number"],
+        owner_id=owner_id, review_session_id=session.sha256,
+        readiness_sha256=details["readiness_sha256"],
+        session_adc_comment_id=details["session_adc_comment_id"],
+        session_adc_sha256=details["session_adc_sha256"],
+        session_pr_head_sha40=details["session_pr_head_sha40"],
+        feedback_sha256=details["feedback_sha256"], plan_sha256=plan["plan_sha256"],
+        approval_scope_sha256=plan["approval_scope_sha256"],
+        current_adc_comment_id=details["current_adc_comment_id"],
+        current_adc_sha256=details["current_adc_sha256"],
+        source_head_sha40=details["source_head_sha40"],
+        remediation_targets=tuple(details["remediation_targets"]),
+        remediation_scope_sha256=details["remediation_scope_sha256"],
+        bootstrap=details["bootstrap"], predecessor_comment_id=(rows[-1][0] if rows else None),
+    )
+    write_error: Exception | None = None
+    try:
+        github.create_issue_comment(plan["issue_number"], body)
+    except Exception as exc:
+        write_error = exc
+    try:
+        change_request = verify_user_review_rework_history(
+            read_history(), repository=repository, owner_id=owner_id,
+            verifier_id=verifier_id, session=session, readiness=readiness, plan=plan,
+        )
+        return change_request
+    except Exception as read_error:
+        if write_error is not None:
+            raise UserReviewRelayError("V5 decision POST is ambiguous; no retry was attempted") from read_error
+        raise

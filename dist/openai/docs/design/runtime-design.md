@@ -26,6 +26,14 @@
   - [7.6 DES-F01-006 Historical Activation pin](#76-des-f01-006-historical-activation-pin)
   - [7.7 DES-F01-007 Successor Activation](#77-des-f01-007-successor-activation)
 - [8 Alternatives considered](#8-alternatives-considered)
+- [9 Issue #79 — verification correction and merge boundaries](#9-issue-79-verification-correction-and-merge-boundaries)
+- [10 Issue #81 — standard-host Owner authorization runtime](#10-issue-81-standard-host-owner-authorization-runtime)
+  - [10.1 DES-OAC-002 Exact-plan and live-subject gates](#101-des-oac-002-exact-plan-and-live-subject-gates)
+  - [10.2 DES-OAC-003 Versioned and separated decision carriers](#102-des-oac-003-versioned-and-separated-decision-carriers)
+  - [10.3 DES-OAC-004 Single-use write and read-only recovery](#103-des-oac-004-single-use-write-and-read-only-recovery)
+  - [10.4 DES-OAC-006 Compatibility-preserving recovery](#104-des-oac-006-compatibility-preserving-recovery)
+  - [10.5 DES-OAC-007 Self-host bootstrap gate](#105-des-oac-007-self-host-bootstrap-gate)
+  - [10.6 DES-OAC-008 V5 recovery after projection failure](#106-des-oac-008-v5-recovery-after-projection-failure)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -43,6 +51,12 @@
 - [DES-F01-005](#des-f01-005) — 7.5 DES-F01-005 Work eligibility
 - [DES-F01-006](#des-f01-006) — 7.6 DES-F01-006 Historical Activation pin
 - [DES-F01-007](#des-f01-007) — 7.7 DES-F01-007 Successor Activation
+- [DES-OAC-002](#des-oac-002) — 10.1 DES-OAC-002 Exact-plan and live-subject gates
+- [DES-OAC-003](#des-oac-003) — 10.2 DES-OAC-003 Versioned and separated decision carriers
+- [DES-OAC-004](#des-oac-004) — 10.3 DES-OAC-004 Single-use write and read-only recovery
+- [DES-OAC-006](#des-oac-006) — 10.4 DES-OAC-006 Compatibility-preserving recovery
+- [DES-OAC-007](#des-oac-007) — 10.5 DES-OAC-007 Self-host bootstrap gate
+- [DES-OAC-008](#des-oac-008) — 10.6 DES-OAC-008 V5 recovery after projection failure
 <!-- heading-map:end -->
 
 
@@ -193,3 +207,64 @@ The fixed policy names each accepted child base/head pair. Merging an upstream P
 - A general HTTP client would need a new credential boundary. The existing authenticated `gh api` transport is explicit and testable.
 - GitHub mutations carry user data as structured JSON over stdin and never interpolate payloads into a shell command. Explicit local hook strings run in the user's shell because the profile is trusted configuration; child output is suppressed by default, with an opt-in redacted diagnostic tail for failures.
 - Parallel hook execution would destroy declared order and complicate failure evidence. Hooks remain sequential.
+
+<a id="issue-79-verification-correction-and-merge-boundaries"></a>
+## 9 Issue #79 — verification correction and merge boundaries
+
+The sole verification-to-execution correction writer is `runtime/p_ases/verification_rework.py`; it is not a general Phase graph back edge. A frozen current `VerificationPlan`, the ADC, Binding and Phase generation plus an exact failed subject authorize Intent creation; a stable GitHub OWNER/COLLABORATOR association and authenticated actor ID are required for each interpreted journal carrier, including historic participants after handoff. Untrusted marker comments are ignored prior to parsing. Canonical Intent and Applied bodies and predecessor hashes are direct/list/direct readback-checked. The complete label update is attempted once only, and loss of its response cannot cause a second PUT. Any pending Intent prevents ordinary advance; recovery of an after-state must verify the full canonical Plan/Oracle/Test trace and live-recomputed failing mandatory Evidence before appending Applied, with a successor's own authenticated actor ID if the original executor changed. The next verification requires a new descendant commit and fresh evidence.
+
+Ordinary owner merge plans extend `owner_authorization.ordinary_merge_details` without reusing Issue #57/#63's lifecycle. `cli._owner_merge_gate` runs before creating the plan, then again before the single merge request; the plan binds the Final Delivery digest/subject, branch and base SHA, title/body hashes and `merge` method. Before calling GitHub, compare the live base and HEAD against the approved plan. After merge, verify the intended target branch and the exact merged PR. A changed target or ambiguous result fails closed. Authenticated append-only PR_MERGE machine decision comments are excluded from the User Review human-feedback digest only after owner history verification; unrelated human or forged comments are not excluded. The GitHub merge API accepts an expected head SHA but does not provide an atomic expected-base-SHA condition; post-merge base readback detects a target ref mismatch, but changes exactly between the last base read and the merge request cannot be prevented with that API alone.
+
+<a id="issue-81-standard-host-owner-authorization-runtime"></a>
+## 10 Issue #81 — standard-host Owner authorization runtime
+
+Owning Issue: [Issue #81](https://github.com/puchinya/ai-agent-workflow/issues/81)
+Normative behavior: [Runtime specification, Issue #81](../specs/runtime-spec.md#issue-81-standard-host-owner-authorization-runtime)
+Workflow orchestration: [Workflow design, DES-OAC-001](workflow-design.md#des-oac-001)
+Requirement traceability: REQ-OAC-003 maps to DES-OAC-002; REQ-OAC-004 maps to DES-OAC-003; REQ-OAC-005 and REQ-OAC-006 map to DES-OAC-004; REQ-OAC-008 maps to DES-OAC-006; REQ-OAC-009 maps to DES-OAC-007; REQ-OAC-010 maps to DES-OAC-008.
+
+<a id="des-oac-002"></a>
+<a id="des-oac-002-exact-plan-and-live-subject-gates"></a>
+### 10.1 DES-OAC-002 Exact-plan and live-subject gates
+
+`owner_authorization.py` remains the owner of immutable authorization plans and their operation-specific scope digests; `cli.py` only parses the exact plan and subject paths and dispatches the existing operation handler. Commit validation proceeds from local identity to live authority: require a clean source worktree and exact source HEAD; reparse and hash the canonical plan and operation inputs; verify repository and configured owner IDs plus the authenticated GitHub actor; then reconstruct the current Issue, ADC pointer, Phase, PR, User Review, and operation gate relevant to that plan. The plan and its approval-scope digest must match the displayed scope. Any stale or incomplete subject blocks before its dependent write. All GitHub API calls remain in `github.py`, and Git ref/object operations remain in `git.py`.
+
+<a id="des-oac-003"></a>
+<a id="des-oac-003-versioned-and-separated-decision-carriers"></a>
+### 10.2 DES-OAC-003 Versioned and separated decision carriers
+
+Ordinary Issue `ADC_APPROVE`, `ADC_SUPERSEDE`, and `PR_MERGE` decisions use a closed `PASES_OWNER_DECISION_V4` carrier on the target Issue. `USER_REVIEW` uses the distinct `PASES_USER_REVIEW_DECISION_V4` carrier on its target Issue. `USER_REVIEW_REWORK` uses a separate V5 `CHANGES_REQUESTED` carrier bound to the old session/Readiness/ADC/HEAD, current ADC pointer/source HEAD, complete feedback digest, remediation targets, and scope. Remediation targets are only owner-authored feedback created or last edited after the immutable session began; the complete digest still binds older feedback as history, and the exact approval carrier is excluded from targets. Plan creation blocks when this selection is empty. Each reader verifies canonical payload, repository and Issue identity, exact plan/scope, configured owner, `operator_reported_cli_v1` channel, and predecessor identity. `ADC_APPROVE` is valid only with no current ADC pointer; `ADC_SUPERSEDE` pins the exact approved predecessor. User Review binds its exact session, Readiness, ADC, PR HEAD, and feedback snapshot. PR merge binds its exact PR HEAD/base and current Final Delivery evidence. A carrier grants only its named operation.
+
+Version dispatch is additive. V1/V2/V3/V4 schemas, bytes, readers, and specialized #57/#63 histories retain their existing meanings. One complete-history validator owns schema, actor, origin, direct/list/direct, predecessor, replay, and immutable-subject checks for approval and rework readers. It permits only an immediately adjacent same-session APPROVED V2/V3/V4 → V5 pair with identical repository/Issue/PR/owner/Readiness/ADC/HEAD fields; repeated decisions or any subject drift fail closed. A valid history with no current-session carrier yields no approval. The evaluator reports `PENDING` only when every other exact-subject, identity, feedback, and thread check passes, and otherwise remains `BLOCKED`. V5 is accepted only by the explicit rework reader and can never satisfy the User Review approval reader; approval writers, resume, and Final Delivery require an exact current-session V1–V4 approval.
+
+<a id="des-oac-004"></a>
+<a id="des-oac-004-single-use-write-and-read-only-recovery"></a>
+### 10.3 DES-OAC-004 Single-use write and read-only recovery
+
+Each exact plan can authorize one operation at most once. The writer rechecks live state immediately before mutation, performs the existing operation-specific write once, and verifies the decision and resulting operation record through direct/list/direct readback. A timeout or ambiguous response enters read-only reconciliation. For ordinary PR_MERGE, resume may read a closed target Issue only when a canonical durable attempt intent binds the exact plan and owner decision and the exact PR HEAD already reads back as merged by the configured owner; it then validates the full merge result. This permits recovery when GitHub auto-closes the target Issue after a successful merge. Without that intent and merged-PR evidence, a closed Issue remains blocked. If the exact unique result cannot be established, the command blocks; it never repeats a possibly successful comment POST, label PUT, ADC publication, or merge. Duplicate, edited, deleted, gapped, replayed, wrong-actor, and wrong-subject history fails closed.
+
+The data path is the same for standard Codex and Claude Code: host Skills present approval; the CLI supplies a bounded canonical plan and operation files; `github.py` transports GitHub API requests; and existing operation-specific modules own publication or merge. Host smoke evidence remains separate from unit tests, and a missing host observation is recorded as NOT RUN.
+
+<a id="des-oac-006"></a>
+<a id="des-oac-006-compatibility-preserving-recovery"></a>
+### 10.4 DES-OAC-006 Compatibility-preserving recovery
+
+Recovery schema selection is scoped by the old operation subject and live Issue state. `resume_authorization` preserves the target-null #63 `ADC_SUPERSEDE` result path, and it does not force the newer V4 schema on #57/#63 or an open ordinary Issue with a legacy V3 PR_MERGE attempt. Closed ordinary Issue recovery alone selects V4 and asks the existing owner-decision reader to verify the canonical intent, current exact plan/scope, owner-merged PR HEAD, and full direct/list/direct carrier history. Recovery is read-only in every case. A failed or incomplete read returns the existing blocked result and never issues a second write.
+
+<a id="des-oac-007"></a>
+<a id="des-oac-007-self-host-bootstrap-gate"></a>
+### 10.5 DES-OAC-007 Self-host bootstrap gate
+
+For V5 re-evaluation, preserve the directly verified V5 event in the typed feedback snapshot but exclude it from the historical feedback digest. Compare its actor ID/type, body SHA, timestamps, and edit/deletion state with the typed V5 readback. The prior V4 carrier and separate remediation event stay outside that evaluation digest.
+
+The plan reader verifies the existing V4 decision through its exact ID even after V5 is appended, while confirming the complete direct/list/direct carrier IDs. V4 remains the predecessor in the append-only history. The historical feedback digest is immutable; the exact unchanged review event named by both ADC-approved P1 targets has a separate digest included with the predecessor ID in the V2 rework-scope payload.
+
+`owner-authorize-plan USER_REVIEW_REWORK` validates the immutable historical review tuple against the one fixed Issue #81 exception and the live ADC/PR/Phase state. After one local commit exists, it binds that source commit while confirming the remote PR still points to the old session HEAD. The ADC control-comment direct/list/direct reader fingerprints the exact comment identity, body, timestamps, repository URLs, and stable human author ID/login/type; mutable presentation metadata such as `avatar_url` is excluded. `owner-authorize-push` repeats the complete evidence read, verifies the V5 decision and execution Phase, checks a clean branch and single-parent relation, and calls the Git boundary at most once. A successful or recovered result is verified by exact branch and PR-head reads; a lost response receives read-only reconciliation and no retry. If the branch already equals the exact planned child, a later invocation skips the push and confirms both refs. Only deterministic package mirrors of permitted canonical changes may accompany the source files.
+
+<a id="des-oac-008"></a>
+<a id="des-oac-008-v5-recovery-after-projection-failure"></a>
+### 10.6 DES-OAC-008 V5 recovery after projection failure
+
+The recovery path is a separate Issue #81-only operation. Its immutable plan binds the original USER_REVIEW_REWORK plan, the exact unchanged V5 body/owner/timestamps, historical session/Readiness/feedback, current ADC, old remote PR HEAD, and one corrected local direct-child commit plus its exact path digest. Under ADC #7255561938 it also binds exactly one post-V5 PR conversation event (#7253706085) by owner, body digest, timestamps, and URL. The reader compares that event across direct/list/direct reads and rejects edits, deletion, duplicates, or any other feedback drift. The full evaluation snapshot contains the old snapshot, the one original-plan PR review event that carries both named remediation targets, the ADC-bound PR comment, and V5. The remediation review event retains the original plan's separate digest and the added comment is separately bound by the new ADC/recovery plan, so the historical V5 feedback digest remains unchanged. It never writes a second V5. The dedicated recovery carrier has its own schema and `RECOVERY_AUTHORIZED` outcome; the normal V1–V5 approval/change-request chain remains unchanged and the V5 stays the last event in that chain.
+
+The recovery writer verifies the full V1–V5 history and original V5 by direct/list/direct reads, appends one recovery carrier, then verifies that carrier against the same history. An ambiguous POST is reconciled by reads only. `user-review sync --recovery-plan` verifies the recovery carrier before restoring the typed V5 event projection, excludes V5/recovery control comments from historical feedback, separately excludes only the plan-bound remediation events and ADC-bound PR comment from the historical digest, and evaluates only the original CHANGES_REQUESTED evidence. It writes the existing exact `user-review` to `execution` labels only after the result is exact, then confirms every label. Push uses the same plan and carrier only after `phase:execution` reads back, and confirms the branch and PR HEAD after one non-forced Git write. The recovery carrier cannot approve User Review, authorize merge, or alter other Issue paths.

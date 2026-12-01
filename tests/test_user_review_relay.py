@@ -14,13 +14,19 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
 
 from p_ases.delivery import ReadinessResult
 from p_ases.evidence_store import VerificationSubject
-from p_ases.cli import _read_review_record
+from p_ases.cli import (
+    OwnerAuthorizationError, _read_review_record, _verified_rework_feedback_events,
+    _verified_bootstrap_additional_post_v5_feedback_event, _verified_rework_feedback_scope,
+)
+from p_ases.github import ReadOnlyGitHub
+from p_ases.owner_authorization import BOOTSTRAP_REWORK_ADDITIONAL_POST_V5_FEEDBACK
 from p_ases.user_review import (
     FeedbackEvent,
     FeedbackSnapshot,
@@ -30,17 +36,32 @@ from p_ases.user_review import (
     UserReviewSubject,
     evaluate_user_review,
     feedback_digest,
+    _evaluate_typed_rework_review,
 )
 from p_ases.user_review_relay import (
     USER_REVIEW_DECISION_SCHEMA,
     USER_REVIEW_DECISION_SCHEMA_V2,
     USER_REVIEW_DECISION_SCHEMA_V3,
+    USER_REVIEW_DECISION_SCHEMA_V4,
+    USER_REVIEW_DECISION_SCHEMA_V5,
+    USER_REVIEW_REWORK_RECOVERY_SCHEMA_V1,
     UserReviewDecisionHistory,
+    UserReviewRelayChangeRequest,
     UserReviewRelayError,
+    publish_operator_reported_user_review_rework_decision,
     has_user_review_decision_marker,
     parse_user_review_decision,
+    parse_user_review_rework_recovery,
     publish_owner_local_user_review_decision,
+    publish_operator_reported_user_review_decision,
+    user_review_decision_v4_body,
+    user_review_decision_v5_body,
+    user_review_rework_recovery_body,
+    has_user_review_rework_recovery_marker,
+    publish_operator_reported_user_review_rework_recovery,
     verify_user_review_decision_history,
+    verify_user_review_rework_history,
+    verify_user_review_rework_recovery_history,
 )
 
 
@@ -101,6 +122,21 @@ def chat_confirmed_decision_body(*, feedback_sha256: str, plan_sha256: str,
     payload.update({
         "schema": USER_REVIEW_DECISION_SCHEMA_V3,
         "evidence_channel": "chat_confirmed_gh_v1",
+        "feedback_sha256": feedback_sha256,
+        "plan_sha256": plan_sha256,
+        "approval_scope_sha256": approval_scope_sha256,
+    })
+    payload.update(overrides)
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"))
+
+
+def operator_reported_decision_body(*, feedback_sha256: str, plan_sha256: str,
+                                    approval_scope_sha256: str, **overrides: object) -> str:
+    payload = json.loads(decision_body())
+    payload.update({
+        "schema": USER_REVIEW_DECISION_SCHEMA_V4,
+        "issue_number": 82,
+        "evidence_channel": "operator_reported_cli_v1",
         "feedback_sha256": feedback_sha256,
         "plan_sha256": plan_sha256,
         "approval_scope_sha256": approval_scope_sha256,
@@ -192,6 +228,49 @@ def carrier_feedback_event(comment: SimpleNamespace) -> FeedbackEvent:
     ).validate()
 
 
+def rework_fixture():
+    issue_number = 82
+    subject = replace(VERIFICATION_SUBJECT, issue_number=issue_number).validate()
+    readiness = ReadinessResult("PASS", subject, (), ("f" * 64,), "a" * 64).validate()
+    review_subject = UserReviewSubject(subject, readiness.sha256).validate()
+    session = UserReviewSession(review_subject, SESSION_STARTED_AT).validate()
+    owner_feedback = FeedbackEvent(
+        channel="issue-comment", event_id="42", actor_id=OWNER_ID,
+        actor_login="puchinya", actor_type="User", created_at="2026-10-17T08:30:00Z",
+        updated_at="2026-10-17T08:30:00Z", kind="questions", head_sha40=None,
+        body_sha256="1" * 64,
+        source_url=f"https://github.com/{REPOSITORY}/issues/{issue_number}#issuecomment-42",
+    ).validate()
+    feedback_sha = feedback_digest((owner_feedback,))
+    details = {
+        "review_session_sha256": session.sha256,
+        "readiness_sha256": readiness.sha256,
+        "adc_sha256": subject.adc_sha256,
+        "pr_head_sha40": subject.pr_head_sha40,
+        "session_adc_comment_id": subject.adc_comment_id,
+        "session_adc_sha256": subject.adc_sha256,
+        "session_pr_head_sha40": subject.pr_head_sha40,
+        "feedback_sha256": feedback_sha,
+        "current_adc_comment_id": subject.adc_comment_id,
+        "current_adc_sha256": subject.adc_sha256,
+        "source_head_sha40": subject.pr_head_sha40,
+        "prior_review_decision_comment_id": None,
+        "remediation_targets": ["issue-comment:42"],
+        "remediation_feedback_sha256": feedback_digest(()),
+        "remediation_scope_sha256": "9" * 64,
+        "bootstrap": False,
+    }
+    plan = {
+        "operation": "USER_REVIEW_REWORK", "repository": REPOSITORY,
+        "owner_id": OWNER_ID, "issue_number": issue_number, "target_issue_number": issue_number,
+        "pr_number": PR_NUMBER, "pr_head_sha40": subject.pr_head_sha40,
+        "subject_sha256": "8" * 64, "plan_sha256": "7" * 64,
+        "approval_scope_sha256": "6" * 64, "details": details,
+    }
+    snapshot = FeedbackSnapshot(review_subject, (owner_feedback,), (), "2026-10-17T09:02:00Z").validate()
+    return session, readiness, plan, owner_feedback, snapshot
+
+
 class UserReviewRelayTests(unittest.TestCase):
     def test_carrier_detection_ignores_prose_schema_mentions(self) -> None:
         self.assertFalse(has_user_review_decision_marker(
@@ -201,6 +280,162 @@ class UserReviewRelayTests(unittest.TestCase):
         self.assertTrue(has_user_review_decision_marker(
             '{"schema":"PASES_USER_REVIEW_DECISION_V99"}'
         ))
+
+    def test_recovery_carrier_is_separate_canonical_authority(self) -> None:
+        original_plan = {
+            "operation": "USER_REVIEW_REWORK_RECOVERY", "repository": REPOSITORY,
+            "issue_number": 81, "pr_number": 82, "owner_id": OWNER_ID,
+            "plan_sha256": "1" * 64, "approval_scope_sha256": "2" * 64,
+            "details": {
+                "review_session_sha256": "3" * 64, "readiness_sha256": "4" * 64,
+                "session_adc_comment_id": 7249507024, "session_adc_sha256": "5" * 64,
+                "session_pr_head_sha40": "6" * 40, "feedback_sha256": "7" * 64,
+                "original_plan_sha256": "8" * 64, "original_approval_scope_sha256": "9" * 64,
+                "original_source_head_sha40": "a" * 40,
+                "current_adc_comment_id": 7254658105, "current_adc_sha256": "b" * 64,
+                "remote_pr_head_sha40": "6" * 40, "source_head_sha40": "c" * 40,
+                "source_paths": ["runtime/p_ases/cli.py"],
+                "source_paths_sha256": "d" * 64,
+            },
+        }
+        v5 = UserReviewRelayChangeRequest(
+            comment_id=7253466549, body_sha256="e" * 64, owner_id=OWNER_ID,
+            created_at="2026-11-28T20:00:00Z", review_session_sha256="3" * 64,
+            predecessor_comment_id=7250847719, feedback_sha256="7" * 64,
+            plan_sha256="f" * 64, approval_scope_sha256="0" * 64,
+            session_adc_comment_id=7249507024, session_adc_sha256="5" * 64,
+            session_pr_head_sha40="6" * 40, current_adc_comment_id=7251801078,
+            current_adc_sha256="1" * 64, source_head_sha40="a" * 40,
+            remediation_targets=("pr-review:6101461887:item",),
+            remediation_scope_sha256="2" * 64, bootstrap=True,
+        )
+        body = user_review_rework_recovery_body(
+            plan=original_plan, original_v5=v5, predecessor_comment_id=v5.comment_id,
+        )
+        parsed = parse_user_review_rework_recovery(body)
+        self.assertEqual(parsed["schema"], USER_REVIEW_REWORK_RECOVERY_SCHEMA_V1)
+        self.assertEqual(parsed["decision"], "RECOVERY_AUTHORIZED")
+        self.assertEqual(parsed["predecessor_comment_id"], v5.comment_id)
+        self.assertTrue(has_user_review_rework_recovery_marker(body))
+        with self.assertRaises(UserReviewRelayError):
+            parse_user_review_rework_recovery(body + " ")
+        tampered = body.replace('"decision":"RECOVERY_AUTHORIZED"', '"decision":"APPROVED"')
+        with self.assertRaises(UserReviewRelayError):
+            parse_user_review_rework_recovery(tampered)
+
+    def test_recovery_writer_reconciles_ambiguous_post_without_retry(self) -> None:
+        subject = replace(VERIFICATION_SUBJECT, issue_number=81, pr_number=82).validate()
+        readiness = ReadinessResult("PASS", subject, (), ("f" * 64,), "a" * 64).validate()
+        session = UserReviewSession(
+            UserReviewSubject(subject, readiness.sha256).validate(), SESSION_STARTED_AT,
+        ).validate()
+        feedback_sha = feedback_digest(())
+        old_details = {
+            "review_session_sha256": session.sha256, "readiness_sha256": readiness.sha256,
+            "adc_sha256": subject.adc_sha256, "pr_head_sha40": subject.pr_head_sha40,
+            "session_adc_comment_id": subject.adc_comment_id,
+            "session_adc_sha256": subject.adc_sha256,
+            "session_pr_head_sha40": subject.pr_head_sha40,
+            "feedback_sha256": feedback_sha, "current_adc_comment_id": subject.adc_comment_id,
+            "current_adc_sha256": subject.adc_sha256, "source_head_sha40": subject.pr_head_sha40,
+            "prior_review_decision_comment_id": None, "remediation_targets": ["pr-review:1:item"],
+            "remediation_feedback_sha256": feedback_sha, "remediation_scope_sha256": "9" * 64,
+            "bootstrap": False,
+        }
+        old_plan = {
+            "operation": "USER_REVIEW_REWORK", "repository": REPOSITORY,
+            "owner_id": OWNER_ID, "issue_number": 81, "target_issue_number": 81,
+            "pr_number": 82, "pr_head_sha40": subject.pr_head_sha40,
+            "source_head_sha40": subject.pr_head_sha40, "subject_sha256": "8" * 64,
+            "plan_sha256": "7" * 64, "approval_scope_sha256": "6" * 64,
+            "details": old_details,
+        }
+        v5_body = user_review_decision_v5_body(
+            repository=REPOSITORY, issue_number=81, pr_number=82, owner_id=OWNER_ID,
+            review_session_id=session.sha256, readiness_sha256=readiness.sha256,
+            session_adc_comment_id=subject.adc_comment_id, session_adc_sha256=subject.adc_sha256,
+            session_pr_head_sha40=subject.pr_head_sha40, feedback_sha256=feedback_sha,
+            plan_sha256=old_plan["plan_sha256"], approval_scope_sha256=old_plan["approval_scope_sha256"],
+            current_adc_comment_id=subject.adc_comment_id, current_adc_sha256=subject.adc_sha256,
+            source_head_sha40=subject.pr_head_sha40, remediation_targets=("pr-review:1:item",),
+            remediation_scope_sha256="9" * 64, bootstrap=False, predecessor_comment_id=None,
+        )
+        original_v5_row = github_comment(
+            v5_body, comment_id=101, created_at=COMMENT_CREATED_AT,
+            source_issue=81, html_url_issue=81,
+        )
+        original_v5 = verify_user_review_rework_history(
+            decision_history(original_v5_row), repository=REPOSITORY, owner_id=OWNER_ID,
+            verifier_id=READ_ONLY_VERIFIER_ID, session=session, readiness=readiness, plan=old_plan,
+        )
+        recovery_plan = {
+            "operation": "USER_REVIEW_REWORK_RECOVERY", "repository": REPOSITORY,
+            "owner_id": OWNER_ID, "issue_number": 81, "pr_number": 82,
+            "plan_sha256": "e" * 64, "approval_scope_sha256": "f" * 64,
+            "details": {
+                "review_session_sha256": session.sha256, "readiness_sha256": readiness.sha256,
+                "session_adc_comment_id": subject.adc_comment_id,
+                "session_adc_sha256": subject.adc_sha256,
+                "session_pr_head_sha40": subject.pr_head_sha40, "feedback_sha256": feedback_sha,
+                "original_plan_sha256": old_plan["plan_sha256"],
+                "original_approval_scope_sha256": old_plan["approval_scope_sha256"],
+                "original_source_head_sha40": old_plan["source_head_sha40"],
+                "original_v5_comment_id": original_v5.comment_id,
+                "original_v5_body_sha256": original_v5.body_sha256,
+                "original_v5_owner_id": original_v5.owner_id,
+                "original_v5_created_at": original_v5.created_at,
+                "original_v5_updated_at": original_v5.created_at,
+                "current_adc_comment_id": 7254658105, "current_adc_sha256": "5" * 64,
+                "remote_pr_head_sha40": subject.pr_head_sha40, "source_head_sha40": "c" * 40,
+                "source_paths": ["runtime/p_ases/cli.py"], "source_paths_sha256": "d" * 64,
+            },
+        }
+
+        class FakeGitHub:
+            repo = REPOSITORY
+
+            def __init__(self, *, omit_post: bool):
+                self.comments = [original_v5_row]
+                self.omit_post = omit_post
+                self.writes = 0
+
+            def issue_comments(self, issue_number):
+                if issue_number != 81:
+                    raise AssertionError("wrong Issue")
+                return list(self.comments)
+
+            def issue_comment(self, issue_number, comment_id):
+                if issue_number != 81:
+                    raise AssertionError("wrong Issue")
+                return next((row for row in self.comments if row.id == comment_id), None)
+
+            def create_issue_comment(self, issue_number, body):
+                if issue_number != 81:
+                    raise AssertionError("wrong Issue")
+                self.writes += 1
+                if not self.omit_post:
+                    self.comments.append(github_comment(
+                        body, comment_id=102, created_at="2026-10-17T09:02:00Z",
+                        source_issue=81, html_url_issue=81,
+                    ))
+                raise RuntimeError("simulated lost POST response")
+
+        posted = FakeGitHub(omit_post=False)
+        record = publish_operator_reported_user_review_rework_recovery(
+            posted, plan=recovery_plan, original_plan=old_plan, session=session,
+            readiness=readiness, verifier_id=READ_ONLY_VERIFIER_ID, original_v5=original_v5,
+        )
+        self.assertEqual(record.comment_id, 102)
+        self.assertEqual(record.original_v5_comment_id, 101)
+        self.assertEqual(posted.writes, 1)
+
+        missing = FakeGitHub(omit_post=True)
+        with self.assertRaisesRegex(UserReviewRelayError, "no retry was attempted"):
+            publish_operator_reported_user_review_rework_recovery(
+                missing, plan=recovery_plan, original_plan=old_plan, session=session,
+                readiness=readiness, verifier_id=READ_ONLY_VERIFIER_ID, original_v5=original_v5,
+            )
+        self.assertEqual(missing.writes, 1)
 
     def test_parses_only_canonical_dedicated_schema(self) -> None:
         body = decision_body()
@@ -214,6 +449,20 @@ class UserReviewRelayTests(unittest.TestCase):
         ):
             with self.subTest(body=invalid), self.assertRaises(UserReviewRelayError):
                 parse_user_review_decision(invalid)
+
+    def test_operator_reported_v4_is_ordinary_issue_only(self) -> None:
+        baseline = feedback_digest(())
+        scope_sha = "9" * 64
+        record = parse_user_review_decision(operator_reported_decision_body(
+            feedback_sha256=baseline, plan_sha256="f" * 64, approval_scope_sha256=scope_sha,
+        ))
+        self.assertEqual(record["schema"], USER_REVIEW_DECISION_SCHEMA_V4)
+        self.assertEqual(record["evidence_channel"], "operator_reported_cli_v1")
+        with self.assertRaisesRegex(UserReviewRelayError, "restricted to ordinary Issues"):
+            parse_user_review_decision(operator_reported_decision_body(
+                feedback_sha256=baseline, plan_sha256="f" * 64,
+                approval_scope_sha256=scope_sha, issue_number=63,
+            ))
 
     def test_verifies_genesis_for_the_actual_session_and_returns_typed_evidence(self) -> None:
         comment = github_comment(decision_body())
@@ -322,6 +571,78 @@ class UserReviewRelayTests(unittest.TestCase):
             )
         self.assertEqual(github.writes, 1)
 
+    def test_operator_reported_v4_publisher_writes_ordinary_issue_once(self) -> None:
+        issue_number = 82
+        verification_subject = replace(VERIFICATION_SUBJECT, issue_number=issue_number).validate()
+        readiness = ReadinessResult("PASS", verification_subject, (), ("f" * 64,), "a" * 64).validate()
+        review_subject = UserReviewSubject(verification_subject, readiness.sha256).validate()
+        session = UserReviewSession(review_subject, SESSION_STARTED_AT).validate()
+
+        class FakeGitHub:
+            repo = REPOSITORY
+
+            def __init__(self):
+                self.comments = []
+                self.writes = 0
+
+            def issue_comments(self, number):
+                if number != issue_number:
+                    raise AssertionError("unexpected Issue")
+                return list(self.comments)
+
+            def issue_comment(self, number, comment_id):
+                if number != issue_number:
+                    raise AssertionError("unexpected Issue")
+                return next((row for row in self.comments if row["id"] == comment_id), None)
+
+            def create_issue_comment(self, number, body):
+                if number != issue_number:
+                    raise AssertionError("unexpected Issue")
+                self.writes += 1
+                row = vars(github_comment(body, comment_id=101, source_issue=issue_number,
+                                          html_url_issue=issue_number))
+                self.comments.append(row)
+                return {"id": row["id"]}
+
+        github = FakeGitHub()
+        baseline_feedback = feedback_digest(())
+        approval = publish_operator_reported_user_review_decision(
+            github, repository=REPOSITORY, issue_number=issue_number, pr_number=PR_NUMBER,
+            repository_owner_user_id=OWNER_ID, session=session,
+            readiness_sha256=readiness.sha256, adc_sha256=ADC_SHA256,
+            pr_head_sha40=PR_HEAD_SHA40, feedback_sha256=baseline_feedback,
+            plan_sha256="f" * 64, approval_scope_sha256="9" * 64,
+        )
+        self.assertEqual(approval.evidence_type, USER_REVIEW_DECISION_SCHEMA_V4)
+        self.assertEqual(approval.evidence_channel, "operator_reported_cli_v1")
+        self.assertEqual(approval.approval_scope_sha256, "9" * 64)
+        self.assertEqual(github.writes, 1)
+        carrier = SimpleNamespace(**github.comments[0])
+        snapshot = FeedbackSnapshot(
+            review_subject, (carrier_feedback_event(carrier),), (), "2026-10-17T09:02:00Z",
+        ).validate()
+        result = evaluate_user_review(
+            session, readiness, PR_HEAD_SHA40, snapshot,
+            review_mode="solo_owner", pr_author_user_id=OWNER_ID,
+            repository_owner_user_id=OWNER_ID,
+            authenticated_verifier_user_id=READ_ONLY_VERIFIER_ID,
+            allowed_human_user_ids=(OWNER_ID,), relay_approval=approval,
+        )
+        self.assertEqual(result.status, "APPROVED")
+        self.assertEqual(result.selected_approval_evidence["evidence_type"], USER_REVIEW_DECISION_SCHEMA_V4)
+
+        stale_digest = replace(approval, feedback_sha256="d" * 64)
+        blocked = evaluate_user_review(
+            session, readiness, PR_HEAD_SHA40, snapshot,
+            review_mode="solo_owner", pr_author_user_id=OWNER_ID,
+            repository_owner_user_id=OWNER_ID,
+            authenticated_verifier_user_id=READ_ONLY_VERIFIER_ID,
+            allowed_human_user_ids=(OWNER_ID,), relay_approval=stale_digest,
+        )
+        self.assertEqual(blocked.status, "BLOCKED")
+        self.assertIn("owner-local User Review approval is bound to a different prior feedback snapshot",
+                      blocked.reasons)
+
     def test_chain_requires_null_genesis_and_immediate_predecessors(self) -> None:
         previous = github_comment(
             decision_body(review_session_id="e" * 64), comment_id=100,
@@ -364,7 +685,6 @@ class UserReviewRelayTests(unittest.TestCase):
             github_comment(current_body, updated_at="2026-10-17T09:02:00Z"),
             github_comment(current_body, actor_id=OWNER_ID + 1),
             github_comment(current_body, actor_id=READ_ONLY_VERIFIER_ID),
-            github_comment(decision_body(review_session_id="e" * 64)),
             github_comment(decision_body(readiness_sha256="e" * 64)),
             github_comment(decision_body(adc_sha256="e" * 64)),
             github_comment(decision_body(pr_head_sha40="e" * 40)),
@@ -372,18 +692,19 @@ class UserReviewRelayTests(unittest.TestCase):
         for comment in invalid_comments:
             with self.subTest(comment=comment), self.assertRaises(UserReviewRelayError):
                 verify(decision_history(comment))
+        self.assertIsNone(verify(decision_history(
+            github_comment(decision_body(review_session_id="e" * 64)),
+        )))
 
         next_session = UserReviewSession(REVIEW_SUBJECT, "2026-10-17T09:02:00Z").validate()
-        with self.assertRaises(UserReviewRelayError):
-            verify(decision_history(github_comment(current_body)), session=next_session)
+        self.assertIsNone(verify(decision_history(github_comment(current_body)), session=next_session))
 
     def test_rejects_incomplete_pagination_and_direct_list_direct_disagreement(self) -> None:
         comment = github_comment(decision_body())
         with self.assertRaises(UserReviewRelayError):
             verify(decision_history(comment, complete=False))
 
-        with self.assertRaises(UserReviewRelayError):
-            verify(decision_history())
+        self.assertIsNone(verify(decision_history()))
 
         edited = github_comment(decision_body(decision="APPROVED"), updated_at="2026-10-17T09:02:00Z")
         cases = (
@@ -632,6 +953,512 @@ class UserReviewRelayTests(unittest.TestCase):
         self.assertEqual(saved_subject, REVIEW_SUBJECT)
         self.assertEqual(saved_result, result)
         self.assertEqual(saved_snapshot_sha256, snapshot.sha256)
+
+    def test_v5_rework_is_one_exact_changes_requested_carrier_and_never_an_approval(self) -> None:
+        session, readiness, plan, owner_feedback, before_snapshot = rework_fixture()
+
+        class FakeGitHub:
+            repo = REPOSITORY
+
+            def __init__(self):
+                self.comments = []
+                self.writes = 0
+                self.lose_response = True
+
+            def issue_comments(self, number):
+                if number != plan["issue_number"]:
+                    raise AssertionError("wrong Issue")
+                return list(self.comments)
+
+            def issue_comment(self, number, comment_id):
+                if number != plan["issue_number"]:
+                    raise AssertionError("wrong Issue")
+                return next((row for row in self.comments if row["id"] == comment_id), None)
+
+            def create_issue_comment(self, number, body):
+                self.writes += 1
+                row = vars(github_comment(
+                    body, comment_id=101, created_at=COMMENT_CREATED_AT,
+                    source_issue=number, html_url_issue=number,
+                ))
+                self.comments.append(row)
+                if self.lose_response:
+                    raise RuntimeError("simulated lost POST response")
+                return {"id": row["id"]}
+
+        github = FakeGitHub()
+        change_request = publish_operator_reported_user_review_rework_decision(
+            github, repository=REPOSITORY, owner_id=OWNER_ID,
+            verifier_id=READ_ONLY_VERIFIER_ID, session=session, readiness=readiness, plan=plan,
+        )
+        self.assertEqual(change_request.evidence_type, USER_REVIEW_DECISION_SCHEMA_V5)
+        self.assertEqual(change_request.evidence_channel, "operator_reported_cli_v1")
+        self.assertEqual(github.writes, 1)
+
+        carrier = SimpleNamespace(**github.comments[0])
+        current = FeedbackSnapshot(
+            session.subject,
+            tuple(sorted((owner_feedback, carrier_feedback_event(carrier)),
+                         key=lambda row: (row.channel, row.event_id))),
+            (), "2026-10-17T09:02:00Z",
+        ).validate()
+        rework_events = _verified_rework_feedback_events(
+            (owner_feedback,), current, change_request,
+        )
+        snapshot = FeedbackSnapshot(
+            session.subject, rework_events, (), current.observed_at,
+        ).validate()
+        result = evaluate_user_review(
+            session, readiness, PR_HEAD_SHA40, snapshot,
+            review_mode="solo_owner", pr_author_user_id=OWNER_ID,
+            repository_owner_user_id=OWNER_ID,
+            authenticated_verifier_user_id=READ_ONLY_VERIFIER_ID,
+            allowed_human_user_ids=(OWNER_ID,), relay_approval=change_request,
+            previous_feedback_sha256=plan["details"]["feedback_sha256"],
+            all_feedback_surfaces_read=True,
+        )
+        self.assertEqual(result.status, "CHANGES_REQUESTED")
+        self.assertEqual(result.next_phase, "execution")
+        self.assertEqual(result.feedback_sha256, plan["details"]["feedback_sha256"])
+        self.assertIsNone(result.selected_approval_evidence)
+        self.assertEqual(result.selected_change_request_evidence["evidence_type"],
+                         USER_REVIEW_DECISION_SCHEMA_V5)
+        self.assertEqual(snapshot.events, tuple(sorted(
+            (owner_feedback, carrier_feedback_event(carrier)),
+            key=lambda row: (row.channel, row.event_id),
+        )))
+        separately_bound = (
+            FeedbackEvent(
+                channel="pr-review", event_id="review-rework", actor_id=OWNER_ID,
+                actor_login="puchinya", actor_type="User", created_at=COMMENT_CREATED_AT,
+                updated_at=COMMENT_CREATED_AT, kind="questions", head_sha40=PR_HEAD_SHA40,
+                body_sha256="2" * 64,
+                source_url=f"https://github.com/{REPOSITORY}/pull/{PR_NUMBER}#pullrequestreview-review-rework",
+            ).validate(),
+            FeedbackEvent(
+                channel="pr-comment", event_id="followup-comment", actor_id=OWNER_ID,
+                actor_login="puchinya", actor_type="User", created_at="2026-10-17T09:03:00Z",
+                updated_at="2026-10-17T09:03:00Z", kind="questions", head_sha40=None,
+                body_sha256="3" * 64,
+                source_url=f"https://github.com/{REPOSITORY}/pull/{PR_NUMBER}#issuecomment-followup-comment",
+            ).validate(),
+        )
+        full_snapshot = FeedbackSnapshot(
+            session.subject,
+            tuple(sorted((*snapshot.events, *separately_bound), key=lambda row: (row.channel, row.event_id))),
+            (), current.observed_at,
+        ).validate()
+        without_binding = _evaluate_typed_rework_review(
+            session, readiness, PR_HEAD_SHA40, full_snapshot,
+            review_mode="solo_owner", pr_author_user_id=OWNER_ID,
+            repository_owner_user_id=OWNER_ID,
+            authenticated_verifier_user_id=READ_ONLY_VERIFIER_ID,
+            allowed_human_user_ids=(OWNER_ID,), change_request=change_request,
+            previous_feedback_sha256=plan["details"]["feedback_sha256"],
+            all_feedback_surfaces_read=True,
+            new_scope_requested=False,
+        )
+        self.assertEqual(without_binding.status, "BLOCKED")
+        with_binding = _evaluate_typed_rework_review(
+            session, readiness, PR_HEAD_SHA40, full_snapshot,
+            review_mode="solo_owner", pr_author_user_id=OWNER_ID,
+            repository_owner_user_id=OWNER_ID,
+            authenticated_verifier_user_id=READ_ONLY_VERIFIER_ID,
+            allowed_human_user_ids=(OWNER_ID,), change_request=change_request,
+            previous_feedback_sha256=plan["details"]["feedback_sha256"],
+            all_feedback_surfaces_read=True,
+            new_scope_requested=False,
+            separately_bound_feedback_events=separately_bound,
+        )
+        self.assertEqual(with_binding.status, "CHANGES_REQUESTED")
+        self.assertEqual(with_binding.feedback_sha256, plan["details"]["feedback_sha256"])
+        changed_carrier = replace(carrier_feedback_event(carrier), body_sha256="0" * 64)
+        changed_current = FeedbackSnapshot(
+            session.subject, tuple(sorted((owner_feedback, changed_carrier),
+                                          key=lambda row: (row.channel, row.event_id))),
+            (), current.observed_at,
+        ).validate()
+        with self.assertRaisesRegex(OwnerAuthorizationError, "V5 carrier differs"):
+            _verified_rework_feedback_events((owner_feedback,), changed_current, change_request)
+        restored = UserReviewResult.from_dict(json.loads(json.dumps(result.as_dict())))
+        self.assertEqual(restored, result)
+        self.assertEqual(before_snapshot.events, (owner_feedback,))
+
+        with self.assertRaisesRegex(UserReviewRelayError, "cannot satisfy a User Review approval"):
+            verify_user_review_decision_history(
+                decision_history(carrier), repository=REPOSITORY, issue_number=82,
+                pr_number=PR_NUMBER, repository_owner_user_id=OWNER_ID,
+                authenticated_verifier_user_id=READ_ONLY_VERIFIER_ID, session=session,
+                readiness_sha256=readiness.sha256, adc_sha256=ADC_SHA256,
+                pr_head_sha40=PR_HEAD_SHA40,
+            )
+
+    def test_v5_rework_follows_same_session_v4_and_preserves_predecessor(self) -> None:
+        session, readiness, plan, owner_feedback, _before_snapshot = rework_fixture()
+        v4_body = user_review_decision_v4_body(
+            repository=REPOSITORY, issue_number=82, pr_number=PR_NUMBER, owner_id=OWNER_ID,
+            review_session_id=session.sha256, readiness_sha256=readiness.sha256,
+            adc_sha256=session.subject.verification_subject.adc_sha256,
+            pr_head_sha40=PR_HEAD_SHA40, feedback_sha256=plan["details"]["feedback_sha256"],
+            plan_sha256="5" * 64, approval_scope_sha256="4" * 64,
+            predecessor_comment_id=None,
+        )
+
+        class FakeGitHub:
+            repo = REPOSITORY
+
+            def __init__(self):
+                self.comments = [vars(github_comment(
+                    v4_body, comment_id=100, source_issue=82, html_url_issue=82,
+                ))]
+                self.writes = 0
+
+            def issue_comments(self, number):
+                self.assert_issue(number)
+                return list(self.comments)
+
+            def issue_comment(self, number, comment_id):
+                self.assert_issue(number)
+                return next((row for row in self.comments if row["id"] == comment_id), None)
+
+            def create_issue_comment(self, number, body):
+                self.assert_issue(number)
+                self.writes += 1
+                self.comments.append(vars(github_comment(
+                    body, comment_id=101, source_issue=number, html_url_issue=number,
+                )))
+
+            @staticmethod
+            def assert_issue(number):
+                if number != 82:
+                    raise AssertionError("wrong Issue")
+
+        github = FakeGitHub()
+        plan["details"]["prior_review_decision_comment_id"] = 100
+        change_request = publish_operator_reported_user_review_rework_decision(
+            github, repository=REPOSITORY, owner_id=OWNER_ID,
+            verifier_id=READ_ONLY_VERIFIER_ID, session=session, readiness=readiness, plan=plan,
+        )
+        self.assertEqual(github.writes, 1)
+        self.assertEqual(change_request.comment_id, 101)
+        self.assertEqual(change_request.predecessor_comment_id, 100)
+
+        history = decision_history(
+            SimpleNamespace(**github.comments[0]), SimpleNamespace(**github.comments[1]),
+        )
+        verified = verify_user_review_rework_history(
+            history, repository=REPOSITORY, owner_id=OWNER_ID,
+            verifier_id=READ_ONLY_VERIFIER_ID, session=session, readiness=readiness, plan=plan,
+        )
+        self.assertEqual(verified, change_request)
+        with self.assertRaisesRegex(UserReviewRelayError, "cannot satisfy a User Review approval"):
+            verify_user_review_decision_history(
+                history, repository=REPOSITORY, issue_number=82, pr_number=PR_NUMBER,
+                repository_owner_user_id=OWNER_ID,
+                authenticated_verifier_user_id=READ_ONLY_VERIFIER_ID, session=session,
+                readiness_sha256=readiness.sha256,
+                adc_sha256=session.subject.verification_subject.adc_sha256,
+                pr_head_sha40=PR_HEAD_SHA40,
+                feedback_sha256=plan["details"]["feedback_sha256"],
+            )
+
+        next_session = UserReviewSession(
+            session.subject, "2026-10-18T09:00:00Z",
+        ).validate()
+        self.assertIsNone(verify_user_review_decision_history(
+            history, repository=REPOSITORY, issue_number=82, pr_number=PR_NUMBER,
+            repository_owner_user_id=OWNER_ID,
+            authenticated_verifier_user_id=READ_ONLY_VERIFIER_ID, session=next_session,
+            readiness_sha256=readiness.sha256,
+            adc_sha256=session.subject.verification_subject.adc_sha256,
+            pr_head_sha40=PR_HEAD_SHA40,
+        ))
+
+        prior_v5 = history.listed_comments[1]
+        mutated_v5_payload = json.loads(prior_v5.body)
+        mutated_v5_payload["pr_head_sha40"] = "f" * 40
+        mutated_v5_payload["session_pr_head_sha40"] = "f" * 40
+        mutated_v5 = github_comment(
+            json.dumps(mutated_v5_payload, sort_keys=True, separators=(",", ":")),
+            comment_id=prior_v5.id, source_issue=82, html_url_issue=82,
+            created_at=prior_v5.created_at,
+        )
+        with self.assertRaisesRegex(UserReviewRelayError, "same-session V5 subject differs"):
+            verify_user_review_decision_history(
+                decision_history(history.listed_comments[0], mutated_v5),
+                repository=REPOSITORY, issue_number=82, pr_number=PR_NUMBER,
+                repository_owner_user_id=OWNER_ID,
+                authenticated_verifier_user_id=READ_ONLY_VERIFIER_ID, session=next_session,
+                readiness_sha256=readiness.sha256,
+                adc_sha256=session.subject.verification_subject.adc_sha256,
+                pr_head_sha40=PR_HEAD_SHA40,
+            )
+
+        current_v4_body = user_review_decision_v4_body(
+            repository=REPOSITORY, issue_number=82, pr_number=PR_NUMBER, owner_id=OWNER_ID,
+            review_session_id=next_session.sha256, readiness_sha256=readiness.sha256,
+            adc_sha256=session.subject.verification_subject.adc_sha256,
+            pr_head_sha40=PR_HEAD_SHA40, feedback_sha256=plan["details"]["feedback_sha256"],
+            plan_sha256="5" * 64, approval_scope_sha256="4" * 64,
+            predecessor_comment_id=101,
+        )
+        current_v4 = github_comment(
+            current_v4_body, comment_id=102, source_issue=82, html_url_issue=82,
+            created_at="2026-10-18T09:01:00Z",
+        )
+        current_approval = verify_user_review_decision_history(
+            decision_history(*history.listed_comments, current_v4),
+            repository=REPOSITORY, issue_number=82, pr_number=PR_NUMBER,
+            repository_owner_user_id=OWNER_ID,
+            authenticated_verifier_user_id=READ_ONLY_VERIFIER_ID, session=next_session,
+            readiness_sha256=readiness.sha256,
+            adc_sha256=session.subject.verification_subject.adc_sha256,
+            pr_head_sha40=PR_HEAD_SHA40,
+            feedback_sha256=plan["details"]["feedback_sha256"],
+            plan_sha256="5" * 64, approval_scope_sha256="4" * 64,
+        )
+        self.assertEqual(current_approval.comment_id, 102)
+        self.assertEqual(current_approval.review_session_sha256, next_session.sha256)
+
+    def test_solo_owner_without_current_decision_is_pending_but_stale_inputs_block(self) -> None:
+        session, readiness, _plan, _owner_feedback, _snapshot = rework_fixture()
+        snapshot = FeedbackSnapshot(
+            session.subject, (), (), "2026-10-17T09:02:00Z",
+        ).validate()
+        result = evaluate_user_review(
+            session, readiness, PR_HEAD_SHA40, snapshot,
+            review_mode="solo_owner", pr_author_user_id=OWNER_ID,
+            repository_owner_user_id=OWNER_ID,
+            authenticated_verifier_user_id=READ_ONLY_VERIFIER_ID,
+            allowed_human_user_ids=(OWNER_ID,), relay_approval=None,
+            all_feedback_surfaces_read=True,
+        )
+        self.assertEqual(result.status, "PENDING")
+        self.assertEqual(result.next_phase, "user-review")
+        self.assertIsNone(result.selected_approval_event)
+
+        for changed in (
+                {"current_pr_head_sha40": "f" * 40},
+                {"all_feedback_surfaces_read": False},
+                {"snapshot": replace(snapshot, unresolved_thread_ids=("thread-1",)).validate()},
+                {"repository_owner_user_id": OWNER_ID + 1},
+        ):
+            values = {
+                "session": session, "readiness": readiness,
+                "current_pr_head_sha40": PR_HEAD_SHA40, "snapshot": snapshot,
+                "review_mode": "solo_owner", "pr_author_user_id": OWNER_ID,
+                "repository_owner_user_id": OWNER_ID,
+                "authenticated_verifier_user_id": READ_ONLY_VERIFIER_ID,
+                "allowed_human_user_ids": (OWNER_ID,),
+                "all_feedback_surfaces_read": True,
+                "previous_feedback_sha256": None, "new_scope_requested": False,
+                "relay_approval": None,
+            }
+            values.update(changed)
+            blocked = evaluate_user_review(
+                values.pop("session"), values.pop("readiness"),
+                values.pop("current_pr_head_sha40"), values.pop("snapshot"),
+                review_mode=values.pop("review_mode"),
+                pr_author_user_id=values.pop("pr_author_user_id"),
+                repository_owner_user_id=values.pop("repository_owner_user_id"),
+                authenticated_verifier_user_id=values.pop("authenticated_verifier_user_id"),
+                allowed_human_user_ids=values.pop("allowed_human_user_ids"),
+                all_feedback_surfaces_read=values.pop("all_feedback_surfaces_read"),
+                previous_feedback_sha256=values.pop("previous_feedback_sha256"),
+                new_scope_requested=values.pop("new_scope_requested"),
+                relay_approval=values.pop("relay_approval"),
+            )
+            self.assertEqual(blocked.status, "BLOCKED")
+
+        edited = replace(
+            _owner_feedback, edited=True, updated_at="2026-10-17T09:03:00Z",
+        ).validate()
+        edited_snapshot = FeedbackSnapshot(
+            session.subject, (edited,), (), "2026-10-17T09:04:00Z",
+        ).validate()
+        edited_result = evaluate_user_review(
+            session, readiness, PR_HEAD_SHA40, edited_snapshot,
+            review_mode="solo_owner", pr_author_user_id=OWNER_ID,
+            repository_owner_user_id=OWNER_ID,
+            authenticated_verifier_user_id=READ_ONLY_VERIFIER_ID,
+            allowed_human_user_ids=(OWNER_ID,), relay_approval=None,
+            all_feedback_surfaces_read=True,
+        )
+        self.assertEqual(edited_result.status, "BLOCKED")
+
+        deleted = replace(
+            _owner_feedback, deleted=True, deleted_at="2026-10-17T09:03:00Z",
+        ).validate()
+        deleted_snapshot = FeedbackSnapshot(
+            session.subject, (deleted,), (), "2026-10-17T09:04:00Z",
+        ).validate()
+        deleted_result = evaluate_user_review(
+            session, readiness, PR_HEAD_SHA40, deleted_snapshot,
+            review_mode="solo_owner", pr_author_user_id=OWNER_ID,
+            repository_owner_user_id=OWNER_ID,
+            authenticated_verifier_user_id=READ_ONLY_VERIFIER_ID,
+            allowed_human_user_ids=(OWNER_ID,), relay_approval=None,
+            all_feedback_surfaces_read=True,
+        )
+        self.assertEqual(deleted_result.status, "BLOCKED")
+
+    def test_bootstrap_rework_feedback_scope_binds_only_exact_named_remediation(self) -> None:
+        session, _readiness, _plan, owner_feedback, snapshot = rework_fixture()
+        prior_v4 = github_comment("verified V4 control", comment_id=100, source_issue=82)
+        remediation = FeedbackEvent(
+            channel="pr-review", event_id="6101461887", actor_id=OWNER_ID,
+            actor_login="puchinya", actor_type="User", created_at=COMMENT_CREATED_AT,
+            updated_at=COMMENT_CREATED_AT, kind="questions", head_sha40=PR_HEAD_SHA40,
+            body_sha256="2" * 64,
+            source_url=f"https://github.com/{REPOSITORY}/pull/82#pullrequestreview-6101461887",
+        ).validate()
+        control = carrier_feedback_event(prior_v4)
+        descriptor = BOOTSTRAP_REWORK_ADDITIONAL_POST_V5_FEEDBACK
+        additional = FeedbackEvent(
+            channel=descriptor["channel"], event_id=descriptor["event_id"],
+            actor_id=descriptor["actor_id"], actor_login="puchinya",
+            actor_type=descriptor["actor_type"], created_at=descriptor["created_at"],
+            updated_at=descriptor["updated_at"], kind="questions", head_sha40=None,
+            body_sha256=descriptor["body_sha256"], source_url=descriptor["source_url"],
+        ).validate()
+        current = FeedbackSnapshot(
+            session.subject, tuple(sorted((owner_feedback, remediation, additional, control),
+                                          key=lambda row: (row.channel, row.event_id))),
+            (), "2026-11-29T09:22:00Z",
+        ).validate()
+        targets = (
+            "pr-review:6101461887:P1-legacy-issue63-adc-supersede-resume",
+            "pr-review:6101461887:P1-pr-merge-recovery-v3-compatibility",
+        )
+        baseline, remediation_sha = _verified_rework_feedback_scope(
+            snapshot, current, control_comment_ids={100}, bootstrap=True,
+            owner_id=OWNER_ID, pr_head_sha40=PR_HEAD_SHA40, remediation_targets=targets,
+            additional_events=(additional,),
+        )
+        self.assertEqual(baseline, snapshot.events)
+        self.assertEqual(remediation_sha, feedback_digest((remediation,)))
+        with self.assertRaisesRegex(OwnerAuthorizationError, "bootstrap feedback"):
+            _verified_rework_feedback_scope(
+                snapshot, current, control_comment_ids={100}, bootstrap=True,
+                owner_id=OWNER_ID, pr_head_sha40=PR_HEAD_SHA40, remediation_targets=targets,
+            )
+
+        unknown = FeedbackEvent(
+            channel="pr-comment", event_id="900", actor_id=OWNER_ID,
+            actor_login="puchinya", actor_type="User", created_at=COMMENT_CREATED_AT,
+            updated_at=COMMENT_CREATED_AT, kind="questions", head_sha40=None,
+            body_sha256="3" * 64, source_url=f"https://github.com/{REPOSITORY}/pull/82#issuecomment-900",
+        ).validate()
+        for bad_event in (
+                replace(remediation, edited=True),
+                replace(remediation, deleted=True, deleted_at="2026-10-17T09:01:30Z"),
+                replace(remediation, actor_id=OWNER_ID + 1),
+                replace(remediation, head_sha40="e" * 40),
+                unknown,
+        ):
+            with self.subTest(bad_event=bad_event.channel, event_id=bad_event.event_id):
+                bad_events = ((owner_feedback, control, remediation, bad_event)
+                              if bad_event.channel == "pr-comment"
+                              else (owner_feedback, control, bad_event))
+                bad_current = FeedbackSnapshot(
+                    session.subject, tuple(sorted(bad_events, key=lambda row: (row.channel, row.event_id))),
+                    (), "2026-10-17T09:02:00Z",
+                ).validate()
+                with self.assertRaisesRegex(OwnerAuthorizationError, "bootstrap feedback"):
+                    _verified_rework_feedback_scope(
+                        snapshot, bad_current, control_comment_ids={100}, bootstrap=True,
+                        owner_id=OWNER_ID, pr_head_sha40=PR_HEAD_SHA40, remediation_targets=targets,
+                    )
+
+    def test_recovery_followup_comment_requires_exact_direct_list_direct_identity(self) -> None:
+        descriptor = BOOTSTRAP_REWORK_ADDITIONAL_POST_V5_FEEDBACK
+        event = FeedbackEvent(
+            channel=descriptor["channel"], event_id=descriptor["event_id"],
+            actor_id=descriptor["actor_id"], actor_login="puchinya",
+            actor_type=descriptor["actor_type"], created_at=descriptor["created_at"],
+            updated_at=descriptor["updated_at"], kind="questions", head_sha40=None,
+            body_sha256=descriptor["body_sha256"], source_url=descriptor["source_url"],
+        ).validate()
+        current = FeedbackSnapshot(SESSION.subject, (event,), (), "2026-11-29T09:22:00Z").validate()
+        rows = [{"id": int(descriptor["event_id"])}]
+        github = ReadOnlyGitHub(REPOSITORY)
+        github.issue_comment = lambda issue, comment_id: rows[0]  # type: ignore[method-assign]
+        github.pull_conversation_comments = lambda pr: rows  # type: ignore[method-assign]
+        original_v5 = SimpleNamespace(created_at="2026-11-29T09:20:00Z")
+        with patch("p_ases.cli.normalize_github_feedback", return_value=(event,)) as normalize:
+            self.assertEqual(
+                _verified_bootstrap_additional_post_v5_feedback_event(github, current, original_v5), event,
+            )
+        self.assertEqual(normalize.call_count, 3)
+
+        changes = (
+            replace(event, actor_id=OWNER_ID + 1).validate(),
+            replace(event, actor_type="Bot").validate(),
+            replace(event, created_at="2026-11-29T09:21:13Z",
+                    updated_at="2026-11-29T09:21:13Z").validate(),
+            replace(event, updated_at="2026-11-29T09:22:14Z", edited=True).validate(),
+            replace(event, body_sha256="0" * 64).validate(),
+            replace(event, source_url=event.source_url + "-changed").validate(),
+            replace(event, deleted=True, deleted_at="2026-11-29T09:22:14Z").validate(),
+        )
+        for changed in changes:
+            with self.subTest(changed=changed):
+                with patch("p_ases.cli.normalize_github_feedback",
+                           side_effect=((changed,), (changed,), (changed,))):
+                    with self.assertRaisesRegex(OwnerAuthorizationError, "exact owner/body/time/URL"):
+                        _verified_bootstrap_additional_post_v5_feedback_event(github, current, original_v5)
+
+        with patch("p_ases.cli.normalize_github_feedback", side_effect=((event,), (event,), (changes[4],))):
+            with self.assertRaisesRegex(OwnerAuthorizationError, "exact owner/body/time/URL"):
+                _verified_bootstrap_additional_post_v5_feedback_event(github, current, original_v5)
+
+        github.pull_conversation_comments = lambda pr: [*rows, *rows]  # type: ignore[method-assign]
+        with self.assertRaisesRegex(OwnerAuthorizationError, "direct/list/direct"):
+            _verified_bootstrap_additional_post_v5_feedback_event(github, current, original_v5)
+
+        github.pull_conversation_comments = lambda pr: rows  # type: ignore[method-assign]
+        with patch("p_ases.cli.normalize_github_feedback", return_value=(event,)):
+            with self.assertRaisesRegex(OwnerAuthorizationError, "exact owner/body/time/URL"):
+                _verified_bootstrap_additional_post_v5_feedback_event(
+                    github, current, SimpleNamespace(created_at="2026-11-29T09:22:00Z"),
+                )
+
+    def test_v5_rework_rejects_stale_feedback_and_unresolved_threads(self) -> None:
+        session, readiness, plan, _owner_feedback, _before_snapshot = rework_fixture()
+        wrong_readiness = replace(readiness, subject=replace(
+            readiness.subject, pr_head_sha40="f" * 40,
+        ).validate()).validate()
+        row = github_comment(
+            "not a decision", comment_id=101, source_issue=plan["issue_number"],
+            html_url_issue=plan["issue_number"],
+        )
+        # The route rejects a stale Readiness before inspecting any carrier history.
+        with self.assertRaisesRegex(UserReviewRelayError, "session, Readiness"):
+            verify_user_review_rework_history(
+                decision_history(row), repository=REPOSITORY, owner_id=OWNER_ID,
+                verifier_id=READ_ONLY_VERIFIER_ID, session=session,
+                readiness=wrong_readiness, plan=plan,
+            )
+
+        change_request = SimpleNamespace(
+            comment_id=101, owner_id=OWNER_ID, review_session_sha256=session.sha256,
+            feedback_sha256=plan["details"]["feedback_sha256"], body_sha256="1" * 64,
+            created_at=COMMENT_CREATED_AT,
+        )
+        snapshot = FeedbackSnapshot(
+            session.subject, (), ("thread-1",), "2026-10-17T09:02:00Z",
+        ).validate()
+        result = evaluate_user_review(
+            session, readiness, PR_HEAD_SHA40, snapshot,
+            review_mode="solo_owner", pr_author_user_id=OWNER_ID,
+            repository_owner_user_id=OWNER_ID,
+            authenticated_verifier_user_id=READ_ONLY_VERIFIER_ID,
+            allowed_human_user_ids=(OWNER_ID,), relay_approval=change_request,
+            previous_feedback_sha256=plan["details"]["feedback_sha256"],
+            all_feedback_surfaces_read=True,
+        )
+        self.assertEqual(result.status, "BLOCKED")
+        self.assertIn("unresolved GitHub review threads remain", result.reasons)
 
 
 if __name__ == "__main__":

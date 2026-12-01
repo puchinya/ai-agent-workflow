@@ -172,6 +172,35 @@ class FinalDeliveryTests(unittest.TestCase):
                                separators=(",", ":")).encode("utf-8")
         self.assertEqual(result.sha256, hashlib.sha256(canonical).hexdigest())
 
+    def test_solo_owner_accepts_exact_v4_operator_reported_user_review(self):
+        v4_review = UserReviewResult(
+            "APPROVED", UserReviewSubject(SUBJECT, READINESS.sha256), "f" * 64, (),
+            "user-review", "user-review-relay:55", (),
+            {
+                "evidence_type": "PASES_USER_REVIEW_DECISION_V4",
+                "evidence_channel": "operator_reported_cli_v1",
+                "comment_id": 55,
+                "body_sha256": "1" * 64,
+                "owner_id": 3744776,
+                "created_at": "2026-10-18T00:00:00Z",
+                "review_session_sha256": "2" * 64,
+                "predecessor_comment_id": None,
+                "feedback_sha256": "3" * 64,
+                "plan_sha256": "4" * 64,
+                "approval_scope_sha256": "5" * 64,
+            },
+        ).validate()
+        result = evaluate_final_delivery(
+            subject=SUBJECT, user_review=v4_review, verification=VERIFICATION,
+            current_pr_head_sha40=HEAD, current_pr_state="open", current_pr_draft=False,
+            github_review_decision=None, github_review_head_sha40=None,
+            branch_protection=None, required_check_names=("ci",), mergeable=True,
+            review_mode="solo_owner",
+        )
+        self.assertEqual(result.status, "READY_FOR_EXPLICIT_MERGE_AUTHORIZATION")
+        self.assertEqual(result.as_dict()["schema"], "PASES_FINAL_DELIVERY_V3")
+        self.assertFalse(result.as_dict()["merge_authorized"])
+
     def test_solo_owner_still_requires_all_pases_gates_and_exact_current_head(self):
         base = dict(
             subject=SOLO_SUBJECT, user_review=SOLO_USER_REVIEW, verification=SOLO_VERIFICATION,

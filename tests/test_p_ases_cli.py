@@ -19,17 +19,22 @@ sys.path.insert(0, str(ROOT / "runtime"))
 from p_ases.adc import publish_adc
 from p_ases.cli import (
     CLI_ADVANCE_TARGETS, CLIError, OwnerAuthorizationError, _activation_v2_proof,
-    _audit_independent, _delivery_final,
-    _owner_merge_gate, _parser, _work_command, main,
+    _audit_independent, _delivery_final, _owner_merge_gate, _parser, _work_command, main,
+    _read_user_review_relay_approval, _verify_adc_control_comment_readback,
+    _user_review_rework_targets, _validate_owner_authorization_source,
+    _owner_authorization_commit_command, _require_current_user_review_authority,
 )
 from p_ases.delivery import ReadinessResult
 from p_ases.audits import AuditError, IndependentReviewV3, read_independent_review
 from p_ases.evidence_store import VerificationSubject
 from p_ases.github import GitHubError, ReadOnlyGitHub
+from p_ases.git import GitError, push_bootstrap_commit_exact
 from p_ases.owner_consent import OwnerDecisionError
 from p_ases.phase_evidence import PhaseEvidenceError, VerifiedOrdinaryIssueContext
 from p_ases.phases import IssueKind
-from p_ases.user_review import UserReviewResult, UserReviewSubject
+from p_ases.user_review import (
+    FeedbackEvent, FeedbackSnapshot, UserReviewResult, UserReviewSession, UserReviewSubject,
+)
 from p_ases.verification import VerificationResult
 from test_adc_intake import FakeGitHub, adc_bytes
 
@@ -65,6 +70,185 @@ def child_review_context(root, subject, provenance=""):
 
 
 class PasesCLITests(unittest.TestCase):
+    def test_user_review_rework_targets_exclude_pre_session_history_and_control_carriers(self):
+        verification_subject = VerificationSubject(
+            "puchinya/ai-agent-workflow", 81, 82, 7255561938,
+            "a" * 64, "b" * 64, "c" * 40,
+        ).validate()
+        review_subject = UserReviewSubject(verification_subject, "d" * 64).validate()
+        started_at = "2026-11-29T16:34:50.317996Z"
+
+        def event(channel, event_id, created_at, *, actor_id=3744776):
+            if channel == "issue-comment":
+                source_url = (f"https://github.com/puchinya/ai-agent-workflow/issues/81"
+                              f"#issuecomment-{event_id}")
+            elif channel == "pr-comment":
+                source_url = (f"https://github.com/puchinya/ai-agent-workflow/pull/82"
+                              f"#issuecomment-{event_id}")
+            else:
+                source_url = (f"https://github.com/puchinya/ai-agent-workflow/pull/82"
+                              f"#pullrequestreview-{event_id}")
+            return FeedbackEvent(
+                channel=channel, event_id=str(event_id), actor_id=actor_id,
+                actor_login="puchinya" if actor_id == 3744776 else "other",
+                actor_type="User", created_at=created_at, updated_at=created_at,
+                kind="questions", head_sha40=None, body_sha256="e" * 64,
+                source_url=source_url,
+            ).validate()
+
+        events = tuple(sorted((
+            event("issue-comment", 100, "2026-11-29T12:00:00Z"),
+            event("pr-review", 200, "2026-11-29T13:00:00Z"),
+            event("pr-comment", 300, "2026-11-30T14:50:17Z"),
+            event("issue-comment", 400, "2026-11-30T15:00:00Z"),
+            event("pr-comment", 500, "2026-11-30T15:05:00Z", actor_id=99),
+        ), key=lambda row: (row.channel, row.event_id)))
+        snapshot = FeedbackSnapshot(
+            review_subject, events, (), "2026-11-30T15:10:00Z",
+        ).validate()
+
+        self.assertEqual(
+            _user_review_rework_targets(
+                snapshot, owner_id=3744776, session_started_at=started_at,
+                control_comment_ids={400},
+            ),
+            ("pr-comment:300",),
+        )
+        historical_only_events = tuple(row for row in events if row.event_id in {"100", "200"})
+        historical_only = FeedbackSnapshot(
+            review_subject, historical_only_events, (), "2026-11-30T15:10:00Z",
+        ).validate()
+        with self.assertRaisesRegex(OwnerAuthorizationError, "after the exact User Review session began"):
+            _user_review_rework_targets(
+                historical_only, owner_id=3744776, session_started_at=started_at,
+                control_comment_ids=set(),
+            )
+
+    def test_adc_control_comment_readback_ignores_avatar_url_but_checks_stable_identity(self):
+        github = ReadOnlyGitHub("puchinya/ai-agent-workflow")
+        issue_number, comment_id = 81, 7251801614
+        body = "<!-- PASES_ADC_POINTER_V1\nexact carrier\n-->"
+        created = "2026-11-29T06:21:05Z"
+
+        def comment(*, avatar: str, actor_id: int = 3744776, updated: str = created):
+            return {
+                "id": comment_id, "body": body, "created_at": created, "updated_at": updated,
+                "user": {"id": actor_id, "login": "puchinya", "type": "User", "avatar_url": avatar},
+                "url": f"https://api.github.com/repos/puchinya/ai-agent-workflow/issues/comments/{comment_id}",
+                "issue_url": f"https://api.github.com/repos/puchinya/ai-agent-workflow/issues/{issue_number}",
+                "html_url": f"https://github.com/puchinya/ai-agent-workflow/issues/{issue_number}#issuecomment-{comment_id}",
+            }
+
+        with patch.object(github, "issue_comment", side_effect=[
+                comment(avatar="https://avatars.example/old"),
+                comment(avatar="https://avatars.example/new"),
+        ]), patch.object(github, "issue_comments", return_value=[comment(avatar="https://avatars.example/list")]):
+            _verify_adc_control_comment_readback(github, issue_number, comment_id, body)
+
+        for direct_after, expected_error in (
+            (comment(avatar="https://avatars.example/new", actor_id=99), "direct/list/direct"),
+            (comment(avatar="https://avatars.example/new", updated="2026-11-29T06:22:05Z"), "direct/list/direct"),
+        ):
+            with self.subTest(expected_error=expected_error):
+                with patch.object(github, "issue_comment", side_effect=[
+                        comment(avatar="https://avatars.example/old"), direct_after,
+                ]), patch.object(github, "issue_comments", return_value=[
+                    comment(avatar="https://avatars.example/list"),
+                ]):
+                    with self.assertRaisesRegex(OwnerAuthorizationError, expected_error):
+                        _verify_adc_control_comment_readback(github, issue_number, comment_id, body)
+
+    def test_historical_user_review_approval_reader_accepts_exact_v4_prefix_before_v5(self):
+        subject = VerificationSubject(
+            "puchinya/ai-agent-workflow", 81, 82, 7249507024,
+            "b" * 64, "c" * 64, "33496f67d9dad7734d0c5d514dc5f67c854c0aa8",
+        ).validate()
+        readiness = ReadinessResult("PASS", subject, (), ("f" * 64,), "a" * 64).validate()
+        session = UserReviewSession(
+            UserReviewSubject(subject, readiness.sha256).validate(), "2026-11-29T04:00:00Z",
+        ).validate()
+        v4 = {"id": 7250847719, "body": '{"schema":"PASES_USER_REVIEW_DECISION_V4"}'}
+        v5 = {"id": 7251900000, "body": '{"schema":"PASES_USER_REVIEW_DECISION_V5"}'}
+        github = ReadOnlyGitHub("puchinya/ai-agent-workflow")
+        direct_rows = [copy.deepcopy(v4), copy.deepcopy(v5), copy.deepcopy(v4), copy.deepcopy(v5)]
+        approval = SimpleNamespace(comment_id=7250847719)
+        with patch.object(github, "verify_read_only_scope", return_value=None), \
+                patch.object(github, "issue_comments", side_effect=[[v4, v5], [v4, v5]]), \
+                patch.object(github, "issue_comment", side_effect=direct_rows), \
+                patch("p_ases.cli.verify_user_review_decision_history", return_value=approval) as verify:
+            result = _read_user_review_relay_approval(
+                github, session=session, readiness=readiness, owner_id=3744776,
+                verifier_id=3744776, feedback_sha256="d" * 64,
+                through_comment_id=7250847719,
+            )
+        self.assertIs(result, approval)
+        history = verify.call_args.args[0]
+        self.assertEqual([row["id"] for row in history.listed_comments], [7250847719])
+        self.assertEqual(set(history.direct_before), {7250847719})
+        self.assertEqual(set(history.direct_after), {7250847719})
+
+    def test_user_review_reader_allows_valid_history_without_current_session_approval(self):
+        subject = VerificationSubject(
+            "puchinya/ai-agent-workflow", 81, 82, 7249507024,
+            "b" * 64, "c" * 64, "33496f67d9dad7734d0c5d514dc5f67c854c0aa8",
+        ).validate()
+        readiness = ReadinessResult("PASS", subject, (), ("f" * 64,), "a" * 64).validate()
+        session = UserReviewSession(
+            UserReviewSubject(subject, readiness.sha256).validate(), "2026-11-30T04:00:00Z",
+        ).validate()
+        v4 = {"id": 7250847719, "body": '{"schema":"PASES_USER_REVIEW_DECISION_V4"}'}
+        v5 = {"id": 7251900000, "body": '{"schema":"PASES_USER_REVIEW_DECISION_V5"}'}
+        github = ReadOnlyGitHub("puchinya/ai-agent-workflow")
+        direct_rows = [copy.deepcopy(v4), copy.deepcopy(v5), copy.deepcopy(v4), copy.deepcopy(v5)]
+        with patch.object(github, "verify_read_only_scope", return_value=None), \
+                patch.object(github, "issue_comments", side_effect=[[v4, v5], [v4, v5]]), \
+                patch.object(github, "issue_comment", side_effect=direct_rows), \
+                patch("p_ases.cli.verify_user_review_decision_history", return_value=None) as verify:
+            result = _read_user_review_relay_approval(
+                github, session=session, readiness=readiness, owner_id=3744776,
+                verifier_id=3744776,
+            )
+        self.assertIsNone(result)
+        self.assertNotIn("allow_missing_current_approval", verify.call_args.kwargs)
+        history = verify.call_args.args[0]
+        self.assertEqual([row["id"] for row in history.listed_comments], [7250847719, 7251900000])
+
+    def test_user_review_owner_authority_rechecks_live_phase_attention_and_adc_pointer(self):
+        issue = {
+            "number": 82, "state": "open", "pull_request": None,
+            "labels": [{"name": "kind:single"}, {"name": "phase:user-review"}],
+        }
+        subject = SimpleNamespace(adc_comment_id=101, adc_sha256="a" * 64)
+        pointer = SimpleNamespace(state="approved", comment_id=101, sha256="a" * 64)
+        github = SimpleNamespace(issue=Mock(return_value=issue))
+
+        with patch("p_ases.cli.verify_adc", return_value=SimpleNamespace(pointer=pointer)) as verify:
+            _require_current_user_review_authority(github, 82, subject)
+        verify.assert_called_once_with(github, 82)
+
+        for labels, reason in (
+            ([{"name": "kind:single"}, {"name": "phase:execution"}], "phase changed"),
+            ([{"name": "kind:single"}, {"name": "phase:user-review"},
+              {"name": "attention:blocked"}], "attention state"),
+        ):
+            with self.subTest(reason=reason):
+                github.issue.return_value = {**issue, "labels": labels}
+                with patch("p_ases.cli.verify_adc") as verify:
+                    with self.assertRaisesRegex(OwnerAuthorizationError, reason):
+                        _require_current_user_review_authority(github, 82, subject)
+                verify.assert_not_called()
+
+        github.issue.return_value = issue
+        for stale_pointer in (
+            SimpleNamespace(state="approved", comment_id=102, sha256="a" * 64),
+            SimpleNamespace(state="approved", comment_id=101, sha256="b" * 64),
+            SimpleNamespace(state="pending", comment_id=101, sha256="a" * 64),
+        ):
+            with self.subTest(pointer=stale_pointer):
+                with patch("p_ases.cli.verify_adc", return_value=SimpleNamespace(pointer=stale_pointer)):
+                    with self.assertRaisesRegex(OwnerAuthorizationError, "ADC pointer differs"):
+                        _require_current_user_review_authority(github, 82, subject)
+
     def test_independent_audit_accepts_real_child_result_with_missing_host_ids_as_limited(self):
         subject = VerificationSubject("octo/repo", 30, 55, 123, "a" * 64, "b" * 64, "c" * 40)
         with tempfile.TemporaryDirectory() as temporary:
@@ -370,6 +554,48 @@ class PasesCLITests(unittest.TestCase):
         github.repository_rulesets.assert_not_called()
         github.effective_branch_rules.assert_not_called()
 
+        ordinary_subject = VerificationSubject(
+            repository, 82, 90, 701, "b" * 64, "c" * 64, head,
+        ).validate()
+        ordinary_readiness = ReadinessResult("PASS", ordinary_subject, (), ("d" * 64,), "e" * 64).validate()
+        ordinary_user_subject = UserReviewSubject(ordinary_subject, ordinary_readiness.sha256).validate()
+        ordinary_review = UserReviewResult(
+            "APPROVED", ordinary_user_subject, "f" * 64, (), "user-review", "user-review-relay:555", (),
+            {
+                "evidence_type": "PASES_USER_REVIEW_DECISION_V4",
+                "evidence_channel": "operator_reported_cli_v1", "comment_id": 555,
+                "body_sha256": "1" * 64, "owner_id": 3744776,
+                "created_at": "2026-10-18T00:00:00Z", "review_session_sha256": "2" * 64,
+                "predecessor_comment_id": None, "feedback_sha256": "f" * 64,
+                "plan_sha256": "4" * 64, "approval_scope_sha256": "5" * 64,
+            },
+        ).validate()
+        ordinary_verification = VerificationResult(
+            "PASS", ordinary_subject, (), "6" * 64, "7" * 64, ("8" * 64,), (),
+        ).validate()
+        session.subject = ordinary_user_subject
+        snapshot.subject = ordinary_user_subject
+        args.issue, args.pr = 82, 90
+        profile.final_delivery_review_mode = "solo_owner"
+        patch_values["_approved_issue_adc"]["return_value"] = ({"number": 82}, adc)
+        patch_values["_subject"]["return_value"] = ordinary_subject
+        patch_values["_readback_current_pr"]["return_value"] = {
+            "number": 90, "state": "open", "head_sha": head,
+            "base_ref": "main", "base_sha": "9" * 40,
+        }
+        patch_values["read_readiness"]["return_value"] = ordinary_readiness
+        patch_values["_read_review_record"]["return_value"] = (
+            ordinary_user_subject, ordinary_review, snapshot_sha,
+        )
+        patch_values["evaluate_user_review"]["return_value"] = ordinary_review
+        patch_values["read_verification_result"]["return_value"] = ordinary_verification
+        patch_values["_calculate_verification"]["return_value"] = (ordinary_verification, ())
+        exit_code, v4_result, v4_patched = run_delivery()
+        self.assertEqual(exit_code, 0, v4_result)
+        self.assertEqual(v4_result["status"], "READY_FOR_EXPLICIT_MERGE_AUTHORIZATION")
+        self.assertEqual(v4_result["schema"], "PASES_FINAL_DELIVERY_V3")
+        self.assertEqual(v4_patched["_read_user_review_relay_approval"].call_count, 2)
+
     def test_adoption_refresh_cli_is_exact_issue_scoped(self):
         args = _parser().parse_args([
             "work", "adoption-refresh", "63", "--repo", "puchinya/ai-agent-workflow",
@@ -575,7 +801,7 @@ class PasesCLITests(unittest.TestCase):
         self.assertEqual(emit.call_args.args[0]["status"], "PENDING_APPROVAL")
         apply_plan.assert_not_called()
 
-    def test_owner_authorize_commit_cli_fails_closed_without_reading_stdin_or_writing(self):
+    def test_owner_authorize_commit_requires_a_plan_without_reading_stdin_or_writing(self):
         fake_github = SimpleNamespace(repo="puchinya/ai-agent-workflow", writes=0)
         stdin = Mock()
         output = io.StringIO()
@@ -590,9 +816,177 @@ class PasesCLITests(unittest.TestCase):
                 "--repo", "puchinya/ai-agent-workflow", "--root", temp_dir,
             ])
         self.assertEqual(status, 2)
-        self.assertIn("CHAT_CONFIRMATION_REQUIRED", output.getvalue())
+        self.assertIn("authorization plan", output.getvalue())
         stdin.read.assert_not_called()
         self.assertEqual(fake_github.writes, 0)
+
+    def test_owner_authorize_commit_dispatches_ordinary_adc_via_v4_path(self):
+        plan = {
+            "operation": "ADC_APPROVE", "issue_number": 82, "target_issue_number": 82,
+            "subject_sha256": "a" * 64, "plan_sha256": "b" * 64,
+            "approval_scope_sha256": "c" * 64,
+        }
+        decision = {
+            "status": "AUTHORIZED", "operation": "ADC_APPROVE",
+            "evidence_type": "PASES_OWNER_DECISION_V4",
+            "evidence_channel": "operator_reported_cli_v1", "owner_decision_comment_id": 101,
+        }
+        published = {"status": "PUBLISHED", "operation": "ADC_APPROVE", "adc_comment_id": 102}
+        fake_github = SimpleNamespace(repo="puchinya/ai-agent-workflow")
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            subject = Path(temp_dir) / "adc.md"
+            subject.write_bytes(b"exact ADC bytes")
+            plan_path = Path(temp_dir) / "plan.json"
+            with patch("p_ases.cli._runtime_root", return_value=Path(temp_dir)), \
+                    patch("p_ases.cli.discover_repository", return_value="puchinya/ai-agent-workflow"), \
+                    patch("p_ases.cli.GitHub", return_value=fake_github), \
+                    patch("p_ases.cli.read_authorization_plan", return_value=plan), \
+                    patch("p_ases.cli._validate_owner_authorization_source", return_value=None), \
+                    patch("p_ases.cli.authorize_operator_reported_plan", return_value=decision) as authorize, \
+                    patch("p_ases.cli._publish_owner_approved_ordinary_adc", return_value=published) as publish, \
+                    contextlib.redirect_stdout(output):
+                status = main([
+                    "delivery", "owner-authorize-commit", "--plan", str(plan_path),
+                    "--subject-file", str(subject), "--repo", "puchinya/ai-agent-workflow",
+                    "--root", temp_dir,
+                ])
+        self.assertEqual(status, 0)
+        self.assertEqual(json.loads(output.getvalue()), published)
+        authorize.assert_called_once()
+        self.assertEqual(authorize.call_args.kwargs["subject_bytes"], b"exact ADC bytes")
+        publish.assert_called_once()
+
+    def test_user_review_rework_commit_uses_the_operator_reported_v5_route(self):
+        plan = {
+            "operation": "USER_REVIEW_REWORK", "issue_number": 81,
+            "target_issue_number": 81, "pr_number": 82,
+            "pr_head_sha40": "a" * 40, "plan_sha256": "b" * 64,
+        }
+        decision = {
+            "status": "AUTHORIZED", "operation": "USER_REVIEW_REWORK",
+            "plan_sha256": plan["plan_sha256"], "decision": "CHANGES_REQUESTED",
+            "evidence_type": "PASES_USER_REVIEW_DECISION_V5",
+            "evidence_channel": "operator_reported_cli_v1",
+        }
+        args = SimpleNamespace(
+            plan=Path("plan.json"), subject_file=None, ruleset_plan=None,
+            session=Path("session.json"), readiness=Path("readiness.json"),
+            feedback_snapshot=Path("feedback.json"), root=ROOT,
+        )
+        output = io.StringIO()
+        def authorize_after_preflight(*_args, **kwargs):
+            kwargs["source_validator"]()
+            return decision
+
+        with patch("p_ases.cli.read_authorization_plan", return_value=plan), \
+                patch("p_ases.cli._validate_owner_authorization_source", return_value={}) as validate, \
+                patch("p_ases.cli.authorize_operator_reported_plan",
+                      side_effect=authorize_after_preflight) as authorize, \
+                contextlib.redirect_stdout(output):
+            status = _owner_authorization_commit_command(
+                args, "puchinya/ai-agent-workflow", ROOT, SimpleNamespace(),
+            )
+        self.assertEqual(status, 0)
+        self.assertEqual(json.loads(output.getvalue()), decision)
+        validate.assert_called_once()
+        self.assertTrue(callable(authorize.call_args.kwargs["source_validator"]))
+
+    def test_owner_authorize_push_parser_requires_exact_rework_evidence(self):
+        parsed = _parser().parse_args([
+            "delivery", "owner-authorize-push", "--plan", "plan.json",
+            "--session", "session.json", "--readiness", "readiness.json",
+            "--feedback-snapshot", "feedback.json", "--repo", "puchinya/ai-agent-workflow",
+            "--root", str(ROOT),
+        ])
+        self.assertEqual(parsed.verb, "owner-authorize-push")
+        self.assertEqual(parsed.plan, Path("plan.json"))
+        self.assertEqual(parsed.session, Path("session.json"))
+
+    def test_bootstrap_push_is_one_exact_push_with_remote_readback(self):
+        branch = "pases/issue-81-owner-authorization-cli"
+        old_head, new_head = "a" * 40, "b" * 40
+        with patch("p_ases.git.current_branch", return_value=branch), \
+                patch("p_ases.git.head_sha40", return_value=new_head), \
+                patch("p_ases.git.worktree_clean", return_value=True), \
+                patch("p_ases.git.commit_parents_sha40", return_value=(old_head,)), \
+                patch("p_ases.git.commit_parent_sha40", return_value=old_head), \
+                patch("p_ases.git.is_ancestor", return_value=True), \
+                patch("p_ases.git.remote_branch_sha", side_effect=(old_head, new_head)), \
+                patch("p_ases.git.run_git") as run_git:
+            performed = push_bootstrap_commit_exact(ROOT, branch, old_head, new_head)
+        self.assertTrue(performed)
+        run_git.assert_called_once_with(
+            ROOT, "push", "origin", f"{new_head}:refs/heads/{branch}",
+        )
+
+    def test_bootstrap_push_ambiguous_response_is_read_only_after_one_push(self):
+        branch = "pases/issue-81-owner-authorization-cli"
+        old_head, new_head = "a" * 40, "b" * 40
+        remote_read = Mock(side_effect=(old_head, GitError("readback unavailable")))
+        push = Mock(side_effect=GitError("push response unavailable"))
+        with patch("p_ases.git.current_branch", return_value=branch), \
+                patch("p_ases.git.head_sha40", return_value=new_head), \
+                patch("p_ases.git.worktree_clean", return_value=True), \
+                patch("p_ases.git.commit_parents_sha40", return_value=(old_head,)), \
+                patch("p_ases.git.commit_parent_sha40", return_value=old_head), \
+                patch("p_ases.git.is_ancestor", return_value=True), \
+                patch("p_ases.git.remote_branch_sha", remote_read), \
+                patch("p_ases.git.run_git", push):
+            with self.assertRaisesRegex(GitError, "no retry was attempted"):
+                push_bootstrap_commit_exact(ROOT, branch, old_head, new_head)
+        push.assert_called_once()
+        self.assertEqual(remote_read.call_count, 2)
+
+    def test_bootstrap_push_recovers_existing_exact_child_without_a_second_push(self):
+        branch = "pases/issue-81-owner-authorization-cli"
+        old_head, new_head = "a" * 40, "b" * 40
+        with patch("p_ases.git.current_branch", return_value=branch), \
+                patch("p_ases.git.head_sha40", return_value=new_head), \
+                patch("p_ases.git.worktree_clean", return_value=True), \
+                patch("p_ases.git.commit_parents_sha40", return_value=(old_head,)), \
+                patch("p_ases.git.commit_parent_sha40", return_value=old_head), \
+                patch("p_ases.git.is_ancestor", return_value=True), \
+                patch("p_ases.git.remote_branch_sha", return_value=new_head), \
+                patch("p_ases.git.run_git") as push:
+            performed = push_bootstrap_commit_exact(ROOT, branch, old_head, new_head)
+        self.assertFalse(performed)
+        push.assert_not_called()
+
+    def test_bootstrap_push_rejects_changed_remote_before_push(self):
+        branch = "pases/issue-81-owner-authorization-cli"
+        old_head, new_head = "a" * 40, "b" * 40
+        with patch("p_ases.git.current_branch", return_value=branch), \
+                patch("p_ases.git.head_sha40", return_value=new_head), \
+                patch("p_ases.git.worktree_clean", return_value=True), \
+                patch("p_ases.git.commit_parents_sha40", return_value=(old_head,)), \
+                patch("p_ases.git.commit_parent_sha40", return_value=old_head), \
+                patch("p_ases.git.is_ancestor", return_value=True), \
+                patch("p_ases.git.remote_branch_sha", return_value="c" * 40), \
+                patch("p_ases.git.run_git") as push:
+            with self.assertRaisesRegex(GitError, "remote bootstrap branch changed"):
+                push_bootstrap_commit_exact(ROOT, branch, old_head, new_head)
+        push.assert_not_called()
+
+    def test_owner_authorize_supersede_source_revalidates_ordinary_adc(self):
+        raw = b"exact ADC bytes"
+        plan = {
+            "operation": "ADC_SUPERSEDE", "issue_number": 81, "target_issue_number": 81,
+            "subject_sha256": hashlib.sha256(raw).hexdigest(),
+            "details": {"predecessor_comment_id": 7240361510},
+        }
+        github = SimpleNamespace(repo="puchinya/ai-agent-workflow")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            subject = Path(temp_dir) / "adc.md"
+            subject.write_bytes(raw)
+            args = SimpleNamespace(subject_file=subject)
+            parsed = SimpleNamespace(issue_number=81)
+            with patch("p_ases.cli.parse_adc", return_value=parsed), \
+                    patch("p_ases.cli._validate_ordinary_adc_authorization_subject") as validate:
+                _validate_owner_authorization_source(
+                    args, plan, "puchinya/ai-agent-workflow", github,
+                )
+        validate.assert_called_once_with(github, plan, raw)
 
     def test_activation_setup_pending_stage_is_not_a_success_exit_code(self):
         fake_github = SimpleNamespace(repo="puchinya/ai-agent-workflow")
@@ -1058,6 +1452,9 @@ class PasesCLITests(unittest.TestCase):
             def issue(self, _number):
                 return copy.deepcopy(self.record)
 
+            def issue_comments(self, _number):
+                return []
+
             def replace_issue_labels(self, _number, labels):
                 self.writes += 1
                 self.record["labels"] = [{"name": label} for label in labels]
@@ -1093,6 +1490,9 @@ class PasesCLITests(unittest.TestCase):
 
                 def issue(self, _number):
                     return copy.deepcopy(self.record)
+
+                def issue_comments(self, _number):
+                    return []
 
                 def replace_issue_labels(self, _number, labels):
                     self.writes += 1
@@ -1131,6 +1531,9 @@ class PasesCLITests(unittest.TestCase):
             def issue(self, _number):
                 return copy.deepcopy(self.record)
 
+            def issue_comments(self, _number):
+                return []
+
             def replace_issue_labels(self, _number, labels):
                 self.writes += 1
                 self.record["labels"] = [{"name": label} for label in labels]
@@ -1163,6 +1566,9 @@ class PasesCLITests(unittest.TestCase):
 
             def issue(self, _number):
                 return copy.deepcopy(self.record)
+
+            def issue_comments(self, _number):
+                return []
 
             def replace_issue_labels(self, _number, labels):
                 self.record["labels"] = [{"name": label} for label in labels]

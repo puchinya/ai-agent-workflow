@@ -188,10 +188,18 @@ class GenericDeferredDeliveryTests(unittest.TestCase):
     def test_generic_pr_merge_plan_is_exactly_bound_to_issue_and_head(self):
         github = FakeDeferredGitHub()
         github.pr_row.update({"state": "open", "merged": False, "draft": False})
+        github.pr_row["body"] = "Implementation complete.\n\nCloses #91"
         github.pr_row["head"]["repo"] = {"full_name": github.repo}
-        github.pr_row["base"] = {"repo": {"full_name": github.repo}}
-        details = owner.deferred_merge_details(
+        github.pr_row["base"] = {
+            "ref": "main", "sha": "2" * 40, "repo": {"full_name": github.repo},
+        }
+        github.pull_request_closing_issues = lambda number: [
+            {"number": 91, "repository": github.repo}
+        ] if number == github.pr_number else []
+        details = owner.ordinary_merge_details(
             github, issue_number=91, pr_number=120, pr_head_sha40=github.head,
+            final_delivery_sha256="e" * 64,
+            final_delivery_subject_sha256="f" * 64,
         )
         with tempfile.TemporaryDirectory() as temp, \
                 patch.object(owner, "worktree_clean", return_value=True), \
@@ -205,7 +213,7 @@ class GenericDeferredDeliveryTests(unittest.TestCase):
             )
             self.assertEqual(owner._validate_plan(plan), plan)
             self.assertEqual(identity.call_args.args[1:3], (91, 91))
-            with self.assertRaisesRegex(owner.OwnerAuthorizationError, "exact target Issue"):
+            with self.assertRaisesRegex(owner.OwnerAuthorizationError, "invalid exact subject"):
                 owner.create_authorization_plan(
                     github, Path(temp), operation="PR_MERGE",
                     subject_sha256="d" * 64, issue_number=63,
@@ -219,7 +227,7 @@ class GenericDeferredDeliveryTests(unittest.TestCase):
                                          if key != "plan_sha256"}
             mismatched["plan_sha256"] = hashlib.sha256(
                 owner._canonical(mismatched_without_digest)).hexdigest()
-            with self.assertRaisesRegex(owner.OwnerAuthorizationError, "carrier"):
+            with self.assertRaisesRegex(owner.OwnerAuthorizationError, "digest or subject is invalid"):
                 owner._validate_plan(mismatched)
             broken = copy.deepcopy(plan)
             broken["details"]["merge_commit_message"] = "Closes #91"
