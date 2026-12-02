@@ -438,7 +438,7 @@ def _direct_list_direct(github: GitHub, issue_number: int, comment_id: int,
 def _matching_evidence_comments(github: GitHub, issue_number: int) -> tuple[dict[str, Any], ...]:
     _issue, rows = _list_comments(github, issue_number)
     return tuple(row for row in rows
-                 if isinstance(row.get("body"), str) and EVIDENCE_SCHEMA in row["body"])
+                 if isinstance(row.get("body"), str) and row["body"].startswith(EVIDENCE_PREFIX))
 
 
 def _read_evidence_comment(github: GitHub, issue_number: int) -> MainIntegrationEvidence:
@@ -969,4 +969,4 @@ def ensure_main_integration(
 def _comment_candidates(github: GitHub, issue_number: int) -> tuple[dict[str, Any], ...]:
     _issue, rows = _list_comments(github, issue_number)
     return tuple(row for row in rows
-                 if isinstance(row.get("body"), str) and EVIDENCE_SCHEMA in row["body"])
+                 if isinstance(row.get("body"), str) and row["body"].startswith(EVIDENCE_PREFIX))

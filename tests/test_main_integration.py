@@ -16,9 +16,9 @@ from p_ases.checkpoint import PRBinding, WorkCheckpoint, checkpoint_path, write_
 from p_ases.cli import CLIError, _current_base_evidence_for_pr
 from p_ases.current_epoch import ActiveExecutionEpoch
 from p_ases.main_integration import (
-    AUTH_FIELDS, EVIDENCE_PREFIX, MainIntegrationError, MainIntegrationEvidence,
-    _auth_marker, _build_expected_payload, _canonical, _path_digest,
-    _read_evidence_comment, ensure_main_integration,
+    AUTH_FIELDS, EVIDENCE_PREFIX, EVIDENCE_SCHEMA, MainIntegrationError, MainIntegrationEvidence,
+    _auth_marker, _build_expected_payload, _canonical, _comment_candidates, _matching_evidence_comments,
+    _path_digest, _read_evidence_comment, ensure_main_integration,
 )
 from p_ases.work import _pr_binding_version_path, _verify_pr_binding_successor
 
@@ -355,6 +355,15 @@ class MainIntegrationTests(unittest.TestCase):
         with self.assertRaisesRegex(MainIntegrationError, "allowlist"):
             from p_ases.main_integration import _authorized_edit_paths
             _authorized_edit_paths(verified, marker)
+
+    def test_evidence_candidate_scan_requires_exact_schema_framing(self):
+        adc_body = f"Approved ADC prose mentions {EVIDENCE_SCHEMA} as the evidence schema."
+        adc_row = {"id": 900, "body": adc_body}
+        evidence_row = {"id": 901, "body": EVIDENCE_PREFIX + "{}\n-->"}
+        with patch("p_ases.main_integration._list_comments",
+                   return_value=({"comments": 2}, [adc_row, evidence_row])):
+            self.assertEqual(_matching_evidence_comments(SimpleNamespace(), ISSUE), (evidence_row,))
+            self.assertEqual(_comment_candidates(SimpleNamespace(), ISSUE), (evidence_row,))
 
     def test_duplicate_evidence_comments_fail_closed(self):
         row = {"id": 901, "body": _evidence().to_comment()}
