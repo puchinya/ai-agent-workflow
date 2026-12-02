@@ -15,11 +15,15 @@ sys.path.insert(0, str(ROOT / "runtime"))
 from p_ases.checkpoint import PRBinding, WorkCheckpoint, checkpoint_path, write_checkpoint, write_pr_binding
 from p_ases.cli import CLIError, _current_base_evidence_for_pr
 from p_ases.current_epoch import ActiveExecutionEpoch
+from p_ases.delivery import ReadinessResult, evaluate_final_delivery
+from p_ases.evidence_store import VerificationSubject
 from p_ases.main_integration import (
     AUTH_FIELDS, EVIDENCE_PREFIX, EVIDENCE_SCHEMA, MainIntegrationError, MainIntegrationEvidence,
     _auth_marker, _build_expected_payload, _canonical, _comment_candidates, _matching_evidence_comments,
     _path_digest, _read_evidence_comment, ensure_main_integration,
 )
+from p_ases.user_review import UserReviewResult, UserReviewSubject
+from p_ases.verification import VerificationResult
 from p_ases.work import _pr_binding_version_path, _verify_pr_binding_successor
 
 
@@ -164,7 +168,13 @@ class FakeWriteGitHub(FakeGitHub):
         return {"id": identifier}
 
 
-def _marker(prior: PRBinding, allowed: tuple[str, ...], predecessor_body: str) -> dict:
+def _marker(
+    prior: PRBinding,
+    allowed: tuple[str, ...],
+    predecessor_body: str,
+    *,
+    predecessor_comment_id: int | None = None,
+) -> dict:
     upstream = _paths("upstream", 103)
     integrated = _paths("integrated", 109)
     frozen_to_merge = _paths("frozen-to-merge", 206)
@@ -197,8 +207,10 @@ def _marker(prior: PRBinding, allowed: tuple[str, ...], predecessor_body: str) -
         },
         "pr_database_id": 5315430905, "pr_number": 75,
         "predecessor_adc_byte_length": len(predecessor_body.encode()),
-        "predecessor_adc_comment_id": prior.adc_comment_id,
-        "predecessor_adc_sha256": prior.adc_sha256,
+        "predecessor_adc_comment_id": (
+            prior.adc_comment_id if predecessor_comment_id is None else predecessor_comment_id
+        ),
+        "predecessor_adc_sha256": hashlib.sha256(predecessor_body.encode()).hexdigest(),
         "prior_pr_binding_head_sha40": P,
         "prior_pr_binding_sha256": prior.sha256,
         "repository_full_name": REPOSITORY, "repository_id": 1401910271,
@@ -208,8 +220,17 @@ def _marker(prior: PRBinding, allowed: tuple[str, ...], predecessor_body: str) -
     }
 
 
-def _verified_adc(prior: PRBinding, predecessor_body: str, allowed: tuple[str, ...]):
-    marker = _marker(prior, allowed, predecessor_body)
+def _verified_adc(
+    prior: PRBinding,
+    predecessor_body: str,
+    allowed: tuple[str, ...],
+    *,
+    predecessor_comment_id: int | None = None,
+):
+    marker = _marker(
+        prior, allowed, predecessor_body,
+        predecessor_comment_id=predecessor_comment_id,
+    )
     raw = _canonical(marker).decode()
     content = f"<!-- PASES_MAIN_INTEGRATION_AUTH_V1\n{raw}\n-->\n".encode()
     section = "\n".join((
@@ -264,8 +285,9 @@ class MainIntegrationTests(unittest.TestCase):
     def test_exact_a_to_b_marker_and_path_sets_validate_read_only(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            predecessor_body = "approved predecessor ADC"
-            prior = _prior_binding(predecessor_body)
+            prior_binding_adc_body = "approved ADC pinned by the prior Binding"
+            predecessor_body = "approved direct predecessor of the current ADC"
+            prior = _prior_binding(prior_binding_adc_body)
             path = _pr_binding_version_path(root, ISSUE, 1)
             path.parent.mkdir(parents=True)
             write_pr_binding(path, prior)
@@ -274,7 +296,9 @@ class MainIntegrationTests(unittest.TestCase):
                 "runtime/p_ases/work.py", "runtime/p_ases/checkpoint.py",
                 "runtime/p_ases/delivery.py",
             )))
-            verified = _verified_adc(prior, predecessor_body, allowed)
+            verified = _verified_adc(
+                prior, predecessor_body, allowed, predecessor_comment_id=850,
+            )
             pr = {
                 "id": 5315430905, "number": 75, "state": "open", "draft": False,
                 "body": "Implementation\n\nRefs #71\n",
@@ -308,13 +332,27 @@ class MainIntegrationTests(unittest.TestCase):
                 payload, checked_adc, live_pr = _build_expected_payload(
                     root, github, REPOSITORY, ISSUE, _epoch(), prior, pr,
                 )
-            self.assertEqual(payload["merge_head_sha40"], M)
-            self.assertEqual(payload["new_effective_base_sha40"], B)
-            self.assertEqual(payload["integrated_result_paths_count"], 109)
-            self.assertEqual(payload["upstream_paths_count"], 103)
-            self.assertEqual(checked_adc, verified)
-            self.assertEqual(live_pr["head"]["sha"], H)
-            self.assertEqual(github.comments_created, 0)
+                self.assertEqual(payload["merge_head_sha40"], M)
+                self.assertEqual(payload["new_effective_base_sha40"], B)
+                self.assertEqual(payload["integrated_result_paths_count"], 109)
+                self.assertEqual(payload["upstream_paths_count"], 103)
+                self.assertEqual(checked_adc, verified)
+                self.assertEqual(live_pr["head"]["sha"], H)
+                self.assertEqual(github.comments_created, 0)
+
+                wrong_prior = __import__("dataclasses").replace(prior, pr_head_sha40="f" * 40).validate()
+                with self.assertRaisesRegex(
+                    MainIntegrationError, "does not authorize this exact epoch and prior PRBinding",
+                ):
+                    _build_expected_payload(root, github, REPOSITORY, ISSUE, _epoch(), wrong_prior, pr)
+                with patch.object(github, "issue_comment", return_value={
+                    "id": 850, "body": "tampered current ADC predecessor",
+                }):
+                    with self.assertRaisesRegex(
+                        MainIntegrationError, "differs from the approved marker bytes",
+                    ):
+                        _build_expected_payload(root, github, REPOSITORY, ISSUE, _epoch(), prior, pr)
+                self.assertEqual(github.comments_created, 0)
 
     def test_wrong_merge_parent_order_blocks_before_any_github_write(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -406,8 +444,9 @@ class MainIntegrationTests(unittest.TestCase):
     def test_writer_appends_evidence_binding_and_checkpoint_once_with_readback(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            predecessor_body = "approved predecessor ADC"
-            prior = _prior_binding(predecessor_body)
+            prior_binding_adc_body = "approved ADC pinned by the prior Binding"
+            predecessor_body = "approved direct predecessor of the current ADC"
+            prior = _prior_binding(prior_binding_adc_body)
             binding_path = _pr_binding_version_path(root, ISSUE, 1)
             binding_path.parent.mkdir(parents=True)
             write_pr_binding(binding_path, prior)
@@ -419,12 +458,16 @@ class MainIntegrationTests(unittest.TestCase):
             checkpoint_file = checkpoint_path(root, ISSUE, 39)
             write_checkpoint(checkpoint_file, checkpoint)
             allowed = tuple(sorted(("runtime/p_ases/main_integration.py",)))
-            verified = _verified_adc(prior, predecessor_body, allowed)
+            verified = _verified_adc(
+                prior, predecessor_body, allowed, predecessor_comment_id=850,
+            )
             evidence = _evidence()
+            marker_sha = _auth_marker(verified)[1]
             evidence = __import__("dataclasses").replace(
                 evidence, prior_pr_binding_sha256=prior.sha256,
                 prior_pr_binding_head_sha40=prior.pr_head_sha40,
                 adc_comment_id=verified.pointer.comment_id, adc_sha256=verified.pointer.sha256,
+                marker_sha256=marker_sha,
             ).validate()
             pr = {
                 "id": evidence.pr_database_id, "number": evidence.pr_number,
@@ -517,6 +560,59 @@ class MainIntegrationTests(unittest.TestCase):
                 {"base": {"ref": "main", "sha": "0" * 40},
                  "head": {"ref": BRANCH, "sha": H}},
             )
+
+    def test_final_delivery_v4_binds_typed_main_integration_without_reusing_activation_field(self):
+        head, frozen, current = "a" * 40, "4" * 40, "5" * 40
+        subject = VerificationSubject(
+            "octo/repo", 31, 37, 123, "b" * 64, "c" * 64, head,
+        ).validate()
+        readiness = ReadinessResult("PASS", subject, (), ("d" * 64,), "e" * 64).validate()
+        user_subject = UserReviewSubject(subject, readiness.sha256).validate()
+        user_review = UserReviewResult(
+            "APPROVED", user_subject, "f" * 64, (), "user-review", "pr-review:5",
+        ).validate()
+        verification = VerificationResult(
+            "PASS", subject, (), "1" * 64, "2" * 64, ("3" * 64,), (),
+        ).validate()
+        upstream, integrated = ("a.txt",), ("b.txt",)
+        proof = MainIntegrationEvidence(
+            repository_full_name=subject.repository, repository_id=55,
+            issue_number=subject.issue_number, execution_epoch_id="6" * 64,
+            execution_epoch_sha256="7" * 64, base_ref="main", frozen_base_sha40=frozen,
+            old_effective_base_sha40=frozen, new_effective_base_sha40=current,
+            pr_number=subject.pr_number, pr_database_id=99, branch_ref="pases/work",
+            prior_pr_binding_sha256="8" * 64, prior_pr_binding_head_sha40="9" * 40,
+            merge_pre_head_sha40="9" * 40, merge_head_sha40="a" * 40,
+            merge_tree_sha40="b" * 40, ordered_merge_parents_sha40=("9" * 40, "c" * 40),
+            upstream_paths=upstream, upstream_paths_count=1, upstream_paths_sha256=_path_digest(upstream),
+            integrated_result_paths=integrated, integrated_result_paths_count=1,
+            integrated_result_paths_sha256=_path_digest(integrated),
+            adc_comment_id=subject.adc_comment_id, adc_sha256=subject.adc_sha256,
+            marker_sha256="d" * 64, comment_id=1234,
+        ).validate()
+        protection = {
+            "required_status_checks": {"contexts": ["ci"]},
+            "required_pull_request_reviews": {"required_approving_review_count": 1},
+        }
+
+        def evaluate(base: str):
+            return evaluate_final_delivery(
+                subject=subject, user_review=user_review, verification=verification,
+                current_pr_head_sha40=head, current_pr_state="open", current_pr_draft=False,
+                github_review_decision="APPROVED", github_review_head_sha40=head,
+                branch_protection=protection, required_check_names=("ci",), mergeable=True,
+                current_pr_base_sha40=base, frozen_base_sha40=frozen, main_integration=proof,
+            )
+
+        result = evaluate(current)
+        value = result.as_dict()
+        self.assertEqual(result.status, "READY_FOR_EXPLICIT_MERGE_AUTHORIZATION")
+        self.assertEqual(value["schema"], "PASES_FINAL_DELIVERY_V4")
+        self.assertEqual(value["current_base_sha40"], current)
+        self.assertEqual(value["main_integration_sha256"], proof.sha256)
+        self.assertNotIn("current_base_advance_sha256", value)
+        self.assertFalse(value["merge_authorized"])
+        self.assertEqual(evaluate("e" * 40).status, "BLOCKED")
 
 
 if __name__ == "__main__":

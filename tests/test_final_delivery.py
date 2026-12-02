@@ -10,7 +10,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
 
 from p_ases.current_base import CurrentBaseAdvanceEvidence
-from p_ases.main_integration import MainIntegrationEvidence, _path_digest
 from p_ases.delivery import FinalDeliveryResult, ReadinessResult, evaluate_final_delivery
 from p_ases.evidence_store import VerificationSubject
 from p_ases.user_review import UserReviewResult, UserReviewSubject
@@ -146,39 +145,6 @@ class FinalDeliveryTests(unittest.TestCase):
         canonical_v2 = json.dumps(expected_v2, ensure_ascii=False, sort_keys=True,
                                   separators=(",", ":")).encode("utf-8")
         self.assertEqual(result.sha256, hashlib.sha256(canonical_v2).hexdigest())
-
-    def test_final_delivery_v4_binds_typed_main_integration_without_reusing_activation_field(self):
-        frozen, current = "4" * 40, "5" * 40
-        upstream, integrated = ("a.txt",), ("b.txt",)
-        proof = MainIntegrationEvidence(
-            repository_full_name=SUBJECT.repository, repository_id=55,
-            issue_number=SUBJECT.issue_number, execution_epoch_id="6" * 64,
-            execution_epoch_sha256="7" * 64, base_ref="main", frozen_base_sha40=frozen,
-            old_effective_base_sha40=frozen, new_effective_base_sha40=current,
-            pr_number=SUBJECT.pr_number, pr_database_id=99, branch_ref="pases/work",
-            prior_pr_binding_sha256="8" * 64, prior_pr_binding_head_sha40="9" * 40,
-            merge_pre_head_sha40="9" * 40, merge_head_sha40="a" * 40,
-            merge_tree_sha40="b" * 40, ordered_merge_parents_sha40=("9" * 40, "c" * 40),
-            upstream_paths=upstream, upstream_paths_count=1, upstream_paths_sha256=_path_digest(upstream),
-            integrated_result_paths=integrated, integrated_result_paths_count=1,
-            integrated_result_paths_sha256=_path_digest(integrated),
-            adc_comment_id=SUBJECT.adc_comment_id, adc_sha256=SUBJECT.adc_sha256,
-            marker_sha256="d" * 64, comment_id=1234,
-        ).validate()
-        result = evaluate(
-            current_pr_base_sha40=current, frozen_base_sha40=frozen, main_integration=proof,
-        )
-        value = result.as_dict()
-        self.assertEqual(result.status, "READY_FOR_EXPLICIT_MERGE_AUTHORIZATION")
-        self.assertEqual(value["schema"], "PASES_FINAL_DELIVERY_V4")
-        self.assertEqual(value["current_base_sha40"], current)
-        self.assertEqual(value["main_integration_sha256"], proof.sha256)
-        self.assertNotIn("current_base_advance_sha256", value)
-        self.assertFalse(value["merge_authorized"])
-        stale = evaluate(
-            current_pr_base_sha40="e" * 40, frozen_base_sha40=frozen, main_integration=proof,
-        )
-        self.assertEqual(stale.status, "BLOCKED")
 
     def test_solo_owner_uses_v3_without_reading_or_claiming_ruleset_policy(self):
         result = evaluate_final_delivery(

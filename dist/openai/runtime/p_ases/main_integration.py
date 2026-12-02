@@ -519,9 +519,6 @@ def _build_expected_payload(
     )
     if not expected_marker_identity:
         raise MainIntegrationError("current ADC marker does not authorize this exact epoch and prior PRBinding")
-    if (marker["predecessor_adc_comment_id"] != prior_binding.adc_comment_id
-            or marker["predecessor_adc_sha256"] != prior_binding.adc_sha256):
-        raise MainIntegrationError("current ADC predecessor differs from the exact immutable PRBinding ADC")
     try:
         predecessor_comment = github.issue_comment(issue_number, marker["predecessor_adc_comment_id"])
     except GitHubError as exc:
@@ -836,11 +833,11 @@ def ensure_main_integration(
             root, github, repository, issue_number, execution_epoch, latest, current_pr,
             require_writer_phase=True,
         )
-        marker, _marker_sha = _auth_marker(verify_adc(github, issue_number))
-        if (marker["predecessor_adc_comment_id"] != latest.adc_comment_id
-                or marker["predecessor_adc_sha256"] != latest.adc_sha256
-                or marker["predecessor_adc_byte_length"] <= 0):
-            raise MainIntegrationError("current ADC predecessor does not match the immutable PRBinding generation")
+        current_adc = verify_adc(github, issue_number)
+        marker, marker_sha = _auth_marker(current_adc)
+        if (current_adc.pointer != _verified.pointer
+                or marker_sha != payload.get("marker_sha256")):
+            raise MainIntegrationError("current ADC changed after main-integration subject validation")
         if _comment_candidates(github, issue_number):
             evidence = _read_evidence_comment(github, issue_number)
             if evidence.payload() != payload:
