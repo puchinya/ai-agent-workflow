@@ -48,6 +48,26 @@ class CheckpointSchemaTests(unittest.TestCase):
             with self.assertRaises(CheckpointError):
                 write_pr_binding(path, replace(binding, pr_number=56))
 
+    def test_pr_binding_v5_round_trips_epoch_main_integration_without_changing_v4(self):
+        epoch_sha = "e" * 64
+        v5 = PRBinding(
+            repository="puchinya/ai-agent-workflow", issue_number=71, adc_comment_id=900,
+            adc_sha256="a" * 64, base_sha40="b" * 40, branch_ref="pases/work",
+            pr_number=75, pr_head_sha40="c" * 40, current_base_sha40="d" * 40,
+            execution_epoch_sha256=epoch_sha, main_integration_sha256="f" * 64,
+        ).validate()
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "pr-binding-000002.json"
+            write_pr_binding(path, v5)
+            self.assertEqual(read_pr_binding(path), v5)
+            self.assertEqual(path.read_bytes(), v5.to_bytes())
+            self.assertIn(b'"schema":"PASES_PR_BINDING_V5"', path.read_bytes())
+            self.assertIn(b'"main_integration_sha256"', path.read_bytes())
+        with self.assertRaises(CheckpointError):
+            replace(v5, current_base_advance_sha256="1" * 64).validate()
+        with self.assertRaises(CheckpointError):
+            replace(v5, execution_epoch_sha256=None).validate()
+
     def test_checkpoint_create_only_retry_and_conflict(self):
         with tempfile.TemporaryDirectory() as root:
             path = checkpoint_path(Path(root), 30, 1)

@@ -182,7 +182,7 @@ def ensure_pull_request(repository_root: Path, github: GitHub, *, repository: st
             if prior_binding is not None:
                 _verify_pr_binding_successor(github, issue_number, prior_binding, item,
                                              current_base_evidence=current_base_evidence,
-                                             allow_historical_adc_target=True)
+                                             allow_historical_adc_target=True, repository_root=root)
             prior_head = item.pr_head_sha40
             prior_binding = item
     stored_binding = binding_history[-1][1] if binding_history else None
@@ -196,7 +196,7 @@ def ensure_pull_request(repository_root: Path, github: GitHub, *, repository: st
         if not _same_pr_execution_identity(stored_binding, current_identity):
             raise WorkError("current ExecutionBinding changes the immutable PR execution identity")
         _verify_pr_binding_successor(github, issue_number, stored_binding, current_identity,
-                                     current_base_evidence=current_base_evidence)
+                                     current_base_evidence=current_base_evidence, repository_root=root)
     try:
         candidates = github.pull_requests_for_refs(base_ref=base_ref, head_ref=branch_ref)
     except GitHubError as exc:
@@ -259,7 +259,7 @@ def ensure_pull_request(repository_root: Path, github: GitHub, *, repository: st
         if not _same_pr_execution_identity(stored_binding, pr_binding):
             raise WorkError("existing immutable PRBinding history conflicts with the current PR identity")
         _verify_pr_binding_successor(github, issue_number, stored_binding, pr_binding,
-                                     current_base_evidence=current_base_evidence)
+                                     current_base_evidence=current_base_evidence, repository_root=root)
         if not is_ancestor(root, stored_binding.pr_head_sha40, local_head):
             raise WorkError("new PRBinding HEAD does not descend from the latest immutable PRBinding")
         version = len(binding_history) + 1
@@ -302,15 +302,18 @@ def ensure_epoch_pull_request(repository_root: Path, github: GitHub, *, reposito
         raise WorkError("execution epoch PR HEAD does not descend from the epoch base")
     remote_head = remote_branch_sha(root, branch_ref)
     remote_base = remote_branch_sha(root, base_ref)
-    if remote_head != local_head or remote_base != execution_epoch.base_sha40:
-        raise WorkError("execution epoch PR branch or authorized base differs from the exact remote SHA")
+    if remote_head != local_head:
+        raise WorkError("execution epoch PR branch differs from the exact remote SHA")
 
     history = read_pr_binding_history(root, issue_number, github=github)
     if any(row.execution_epoch_sha256 != execution_epoch.sha256 for _path, row in history):
-        raise WorkError("execution epoch PRBinding history is missing or mixes the active epoch-3 identity")
+        raise WorkError("execution epoch PRBinding history is missing or mixes the active epoch identity")
+    base_is_frozen = remote_base == execution_epoch.base_sha40
+    if not base_is_frozen and not history:
+        raise WorkError("a changed execution-epoch base requires its exact existing PRBinding and approved integration evidence")
     candidates = github.pull_requests_for_refs(base_ref=base_ref, head_ref=branch_ref)
     if len(candidates) > 1:
-        raise WorkError("multiple exact branch/base PRs match the active execution epoch epoch")
+        raise WorkError("multiple exact branch/base PRs match the active execution epoch")
     reused = bool(candidates)
     if candidates:
         pull = _readback_pull(github, candidates[0], repository=repository, issue_number=issue_number,
@@ -319,8 +322,8 @@ def ensure_epoch_pull_request(repository_root: Path, github: GitHub, *, reposito
         if pull.get("title") != title or pull.get("body") != body:
             raise WorkError("existing execution epoch PR title/body differs from the authorized handoff")
     else:
-        if history:
-            raise WorkError("active execution epoch epoch already has a PRBinding but no exact PR was found")
+        if history or not base_is_frozen:
+            raise WorkError("active execution epoch already has a PRBinding or changed base but no exact PR was found")
         try:
             created = github.create_pull_request(title=title, body=body,
                                                  head_ref=branch_ref, base_ref=base_ref)
@@ -342,11 +345,26 @@ def ensure_epoch_pull_request(repository_root: Path, github: GitHub, *, reposito
 
     if (not worktree_clean(root) or current_branch(root) != branch_ref or head_sha40(root) != local_head
             or remote_branch_sha(root, branch_ref) != local_head
-            or remote_branch_sha(root, base_ref) != execution_epoch.base_sha40):
-        raise WorkError("execution epoch epoch, local worktree, or remote refs changed during PR readback")
+            or remote_branch_sha(root, base_ref) != remote_base):
+        raise WorkError("execution epoch, local worktree, or remote refs changed during PR readback")
     pr_number = pull.get("number")
     if type(pr_number) is not int or pr_number < 1:
         raise WorkError("execution epoch PR readback has no valid number")
+
+    if not base_is_frozen:
+        from .main_integration import MainIntegrationError, ensure_main_integration
+        try:
+            integration = ensure_main_integration(
+                root, github, repository=repository, issue_number=issue_number,
+                execution_epoch=execution_epoch, current_pr=pull,
+            )
+        except (MainIntegrationError, CheckpointError, GitError, GitHubError, OSError, ValueError) as exc:
+            raise WorkError(f"approved main-integration evidence/binding could not be read or written: {exc}") from exc
+        return PREnsureResult(
+            pull, integration.binding, integration.checkpoint_path,
+            integration.checkpoint_sha256, True,
+        )
+
     pr_binding = PRBinding(
         repository, issue_number, execution_epoch.adc_comment_id, execution_epoch.adc_sha256,
         execution_epoch.base_sha40, branch_ref, pr_number, local_head,
@@ -354,7 +372,7 @@ def ensure_epoch_pull_request(repository_root: Path, github: GitHub, *, reposito
     ).validate()
     previous = latest_checkpoint(root, issue_number)
     if previous is not None and previous[1].execution_epoch_sha256 != execution_epoch.sha256:
-        raise WorkError("execution epoch checkpoint history does not belong to the active epoch-3 identity")
+        raise WorkError("execution epoch checkpoint history does not belong to the active epoch identity")
     checkpoint_artifacts = tuple(sorted((
         ("execution-epoch", execution_epoch.sha256), ("pr-binding", pr_binding.sha256),
     )))
@@ -362,9 +380,6 @@ def ensure_epoch_pull_request(repository_root: Path, github: GitHub, *, reposito
     reuse_checkpoint = False
     same_head_history = [row for _path, row in history if row.pr_head_sha40 == local_head]
     if same_head_history:
-        # A same-HEAD binding is a retry/ADC-pointer successor, not a new PR
-        # head.  Validate the complete immutable record chain before either
-        # append below so a stale or non-PR checkpoint cannot be bypassed.
         if history[-1][1].pr_head_sha40 != local_head or previous is None:
             raise WorkError("execution epoch same-HEAD PR history conflicts with its latest checkpoint")
         previous_checkpoint = previous[1]
@@ -385,6 +400,7 @@ def ensure_epoch_pull_request(repository_root: Path, github: GitHub, *, reposito
                 or latest_binding.pr_head_sha40 != pr_binding.pr_head_sha40
                 or latest_binding.current_base_sha40 != pr_binding.current_base_sha40
                 or latest_binding.current_base_advance_sha256 != pr_binding.current_base_advance_sha256
+                or latest_binding.main_integration_sha256 != pr_binding.main_integration_sha256
                 or latest_binding.adoption_id != pr_binding.adoption_id
                 or latest_binding.execution_epoch_sha256 != pr_binding.execution_epoch_sha256):
             raise WorkError("execution epoch same-HEAD PRBinding successor changes its immutable execution identity")
@@ -414,7 +430,6 @@ def ensure_epoch_pull_request(repository_root: Path, github: GitHub, *, reposito
         checkpoint_file = checkpoint_path(root, issue_number, checkpoint_step)
         write_checkpoint(checkpoint_file, checkpoint)
     return PREnsureResult(pull, pr_binding, checkpoint_file, checkpoint.sha256, reused)
-
 
 def execution_binding_path(work_directory: Path, issue_number: int) -> Path:
     if type(issue_number) is not int or issue_number < 1:
@@ -449,12 +464,45 @@ def _same_pr_execution_identity(left: PRBinding, right: PRBinding) -> bool:
 def _verify_pr_binding_successor(github: GitHub, issue_number: int,
                                  old: PRBinding, new: PRBinding, *,
                                  current_base_evidence: CurrentBaseAdvanceEvidence | None = None,
-                                 allow_historical_adc_target: bool = False) -> None:
+                                 allow_historical_adc_target: bool = False,
+                                 repository_root: Path | None = None) -> None:
     if not _same_pr_execution_identity(old, new):
         raise WorkError("PRBinding successor changes its frozen PR execution identity")
     if (old.adoption_id is not None or new.adoption_id is not None) and old.adoption_id != new.adoption_id:
         raise WorkError("PRBinding successor changes its immutable adopted-epoch identity")
-    if old.current_base_sha40 is None and new.current_base_sha40 is not None:
+    if new.main_integration_sha256 is not None:
+        if current_base_evidence is not None or old.current_base_advance_sha256 is not None:
+            raise WorkError("main-integration proof cannot reuse Activation current-base evidence")
+        if (new.current_base_sha40 is None
+                or (old.current_base_sha40 is not None
+                    and (old.current_base_sha40 != new.current_base_sha40
+                         or old.main_integration_sha256 != new.main_integration_sha256))):
+            raise WorkError("PRBinding successor changes or drops its verified main-integration evidence")
+        if old.main_integration_sha256 is None and old.current_base_sha40 is not None:
+            raise WorkError("main-integration cannot succeed an Activation base advance")
+        if github is None:
+            raise WorkError("main-integration PRBinding history requires live GitHub verification")
+        from .current_epoch import read_current_epoch
+        from .main_integration import MainIntegrationError, verify_main_integration_evidence
+        root = Path(repository_root or Path.cwd()).resolve()
+        try:
+            epoch = read_current_epoch(github, root, issue_number)
+            proof = verify_main_integration_evidence(
+                root, github, repository=new.repository, issue_number=issue_number,
+                execution_epoch=epoch, pr_binding=new, allow_forward_binding_head=True,
+            )
+        except (MainIntegrationError, GitError, GitHubError, OSError, ValueError) as exc:
+            raise WorkError(f"PRBinding main-integration evidence is invalid: {exc}") from exc
+        if (proof.sha256 != new.main_integration_sha256
+                or proof.new_effective_base_sha40 != new.current_base_sha40):
+            raise WorkError("PRBinding current base differs from its verified main-integration evidence")
+        if old.main_integration_sha256 is None and (
+                proof.prior_pr_binding_sha256 != old.sha256
+                or proof.prior_pr_binding_head_sha40 != old.pr_head_sha40):
+            raise WorkError("PRBinding V5 does not directly succeed the exact authorized V4 predecessor")
+    elif old.main_integration_sha256 is not None:
+        raise WorkError("PRBinding successor drops its immutable main-integration evidence")
+    elif old.current_base_sha40 is None and new.current_base_sha40 is not None:
         if (current_base_evidence is None
                 or current_base_evidence.current_base_sha40 != new.current_base_sha40
                 or current_base_evidence.sha256 != new.current_base_advance_sha256
@@ -468,8 +516,6 @@ def _verify_pr_binding_successor(github: GitHub, issue_number: int,
             raise WorkError("PRBinding successor changes its verified Activation base evidence")
     if (old.adc_comment_id, old.adc_sha256) == (new.adc_comment_id, new.adc_sha256):
         return
-    # Historical generations are immutable local records. Only the newest
-    # successor requires a live current-approved ADC check.
     if new.adc_comment_id <= old.adc_comment_id:
         raise WorkError("PRBinding ADC comment IDs must increase monotonically")
     if allow_historical_adc_target:
@@ -484,7 +530,6 @@ def _verify_pr_binding_successor(github: GitHub, issue_number: int,
             or current.pointer.comment_id != new.adc_comment_id
             or current.pointer.sha256 != new.adc_sha256):
         raise WorkError("PRBinding successor does not match the current approved ADC")
-
 
 def read_pr_binding_history(work_directory: Path, issue_number: int, *,
                             github: GitHub | None = None) -> list[tuple[Path, PRBinding]]:
@@ -515,18 +560,35 @@ def read_pr_binding_history(work_directory: Path, issue_number: int, *,
         raise WorkError("PRBinding versions must be contiguous and monotonic")
     rows = [(legacy, read_pr_binding(legacy))] if legacy.exists() else []
     rows.extend((numbered[version], read_pr_binding(numbered[version])) for version in sorted(numbered))
+    activation_rows = [(path, item) for path, item in rows if item.current_base_advance_sha256 is not None]
     current_base_evidence = None
-    if any(item.current_base_sha40 is not None for _path, item in rows):
+    if activation_rows:
         try:
             current_base_evidence = read_current_base_advance(
                 current_base_advance_path(Path(work_directory).resolve(), issue_number))
         except CurrentBaseError as exc:
-            raise WorkError(f"PRBinding history current-base evidence is missing or invalid: {exc}") from exc
-        for _path, item in rows:
-            if (item.current_base_sha40 is not None
-                    and (item.current_base_sha40 != current_base_evidence.current_base_sha40
-                         or item.current_base_advance_sha256 != current_base_evidence.sha256)):
-                raise WorkError("PRBinding current-base reference differs from its immutable evidence")
+            raise WorkError(f"PRBinding Activation current-base evidence is missing or invalid: {exc}") from exc
+        for _path, item in activation_rows:
+            if (item.current_base_sha40 != current_base_evidence.current_base_sha40
+                    or item.current_base_advance_sha256 != current_base_evidence.sha256):
+                raise WorkError("PRBinding Activation current-base reference differs from its immutable evidence")
+    main_rows = [(path, item) for path, item in rows if item.main_integration_sha256 is not None]
+    if main_rows:
+        if github is None:
+            raise WorkError("PRBinding main-integration history requires a GitHub client for exact readback")
+        from .current_epoch import read_current_epoch
+        from .main_integration import MainIntegrationError, verify_main_integration_evidence
+        root = Path(work_directory).resolve()
+        try:
+            epoch = read_current_epoch(github, root, issue_number)
+            for _path, item in main_rows:
+                verify_main_integration_evidence(
+                    root, github, repository=item.repository,
+                    issue_number=issue_number, execution_epoch=epoch, pr_binding=item,
+                    allow_forward_binding_head=True,
+                )
+        except (MainIntegrationError, GitError, GitHubError, OSError, ValueError) as exc:
+            raise WorkError(f"PRBinding main-integration evidence is missing or invalid: {exc}") from exc
     prior: PRBinding | None = None
     for _path, current in rows:
         try:
@@ -542,6 +604,7 @@ def read_pr_binding_history(work_directory: Path, issue_number: int, *,
             github, issue_number, previous, current,
             current_base_evidence=current_base_evidence,
             allow_historical_adc_target=True,
+            repository_root=Path(work_directory).resolve(),
         )
     return rows
 

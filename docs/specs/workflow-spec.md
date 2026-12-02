@@ -144,13 +144,24 @@
   - [9.116 REQ-F01-178 Parse the current continuation marker by schema](#9116-req-f01-178-parse-the-current-continuation-marker-by-schema)
   - [9.117 REQ-F01-179 Share history validation across nested lifecycle readers](#9117-req-f01-179-share-history-validation-across-nested-lifecycle-readers)
 - [10 Issue #79 — bounded verification correction requirements](#10-issue-79-bounded-verification-correction-requirements)
-  - [10.1 REQ-F79-001 Bounded phase correction](#101-req-f79-001-bounded-phase-correction)
-  - [10.2 REQ-F79-002 Immutable correction history](#102-req-f79-002-immutable-correction-history)
-  - [10.3 REQ-F79-003 Current-HEAD progress and evidence](#103-req-f79-003-current-head-progress-and-evidence)
-  - [10.4 REQ-F79-004 Review triage](#104-req-f79-004-review-triage)
-  - [10.5 REQ-F79-005 User Review boundary](#105-req-f79-005-user-review-boundary)
-  - [10.6 REQ-F79-006 Explicit ordinary merge authority](#106-req-f79-006-explicit-ordinary-merge-authority)
-  - [10.7 REQ-F79-007 Contract and distribution synchronization](#107-req-f79-007-contract-and-distribution-synchronization)
+  - [10.1 9.118 REQ-F01-180 Keep the frozen origin and effective base distinct](#101-9118-req-f01-180-keep-the-frozen-origin-and-effective-base-distinct)
+  - [10.2 9.119 REQ-F01-181 Bind one exact main integration authorization](#102-9119-req-f01-181-bind-one-exact-main-integration-authorization)
+  - [10.3 9.120 REQ-F01-182 Validate integration evidence read-only](#103-9120-req-f01-182-validate-integration-evidence-read-only)
+  - [10.4 9.121 REQ-F01-183 Write main integration records once](#104-9121-req-f01-183-write-main-integration-records-once)
+  - [10.5 9.122 REQ-F01-184 Share one verified effective-base resolver](#105-9122-req-f01-184-share-one-verified-effective-base-resolver)
+  - [10.6 9.123 REQ-F01-185 Bind checkpoints, Verification, and delivery](#106-9123-req-f01-185-bind-checkpoints-verification-and-delivery)
+  - [10.7 9.124 REQ-F01-186 Require separate authorization for later base changes](#107-9124-req-f01-186-require-separate-authorization-for-later-base-changes)
+  - [10.8 9.125 REQ-F01-187 Resolve the effective base without changing Activation](#108-9125-req-f01-187-resolve-the-effective-base-without-changing-activation)
+  - [10.9 9.126 REQ-F01-188 Block invalid integration before writing](#109-9126-req-f01-188-block-invalid-integration-before-writing)
+  - [10.10 9.127 REQ-F01-189 Enforce the exact edit allowlist](#1010-9127-req-f01-189-enforce-the-exact-edit-allowlist)
+  - [10.11 9.128 REQ-F01-190 Test the complete integration lifecycle](#1011-9128-req-f01-190-test-the-complete-integration-lifecycle)
+  - [10.12 10.1 REQ-F79-001 Bounded phase correction](#1012-101-req-f79-001-bounded-phase-correction)
+  - [10.13 10.2 REQ-F79-002 Immutable correction history](#1013-102-req-f79-002-immutable-correction-history)
+  - [10.14 10.3 REQ-F79-003 Current-HEAD progress and evidence](#1014-103-req-f79-003-current-head-progress-and-evidence)
+  - [10.15 10.4 REQ-F79-004 Review triage](#1015-104-req-f79-004-review-triage)
+  - [10.16 10.5 REQ-F79-005 User Review boundary](#1016-105-req-f79-005-user-review-boundary)
+  - [10.17 10.6 REQ-F79-006 Explicit ordinary merge authority](#1017-106-req-f79-006-explicit-ordinary-merge-authority)
+  - [10.18 10.7 REQ-F79-007 Contract and distribution synchronization](#1018-107-req-f79-007-contract-and-distribution-synchronization)
 - [11 Issue #81 — standard-host Owner authorization](#11-issue-81-standard-host-owner-authorization)
   - [11.1 REQ-OAC-001 Direct same-conversation approval](#111-req-oac-001-direct-same-conversation-approval)
   - [11.2 REQ-OAC-002 Operator-reported evidence boundary](#112-req-oac-002-operator-reported-evidence-boundary)
@@ -293,13 +304,24 @@
 - [REQ-F01-177](#req-f01-177) — 9.115 REQ-F01-177 Bound GitHub API child execution
 - [REQ-F01-178](#req-f01-178) — 9.116 REQ-F01-178 Parse the current continuation marker by schema
 - [REQ-F01-179](#req-f01-179) — 9.117 REQ-F01-179 Share history validation across nested lifecycle readers
-- [REQ-F79-001](#req-f79-001) — 10.1 REQ-F79-001 Bounded phase correction
-- [REQ-F79-002](#req-f79-002) — 10.2 REQ-F79-002 Immutable correction history
-- [REQ-F79-003](#req-f79-003) — 10.3 REQ-F79-003 Current-HEAD progress and evidence
-- [REQ-F79-004](#req-f79-004) — 10.4 REQ-F79-004 Review triage
-- [REQ-F79-005](#req-f79-005) — 10.5 REQ-F79-005 User Review boundary
-- [REQ-F79-006](#req-f79-006) — 10.6 REQ-F79-006 Explicit ordinary merge authority
-- [REQ-F79-007](#req-f79-007) — 10.7 REQ-F79-007 Contract and distribution synchronization
+- [REQ-F01-180](#req-f01-180) — 10.1 9.118 REQ-F01-180 Keep the frozen origin and effective base distinct
+- [REQ-F01-181](#req-f01-181) — 10.2 9.119 REQ-F01-181 Bind one exact main integration authorization
+- [REQ-F01-182](#req-f01-182) — 10.3 9.120 REQ-F01-182 Validate integration evidence read-only
+- [REQ-F01-183](#req-f01-183) — 10.4 9.121 REQ-F01-183 Write main integration records once
+- [REQ-F01-184](#req-f01-184) — 10.5 9.122 REQ-F01-184 Share one verified effective-base resolver
+- [REQ-F01-185](#req-f01-185) — 10.6 9.123 REQ-F01-185 Bind checkpoints, Verification, and delivery
+- [REQ-F01-186](#req-f01-186) — 10.7 9.124 REQ-F01-186 Require separate authorization for later base changes
+- [REQ-F01-187](#req-f01-187) — 10.8 9.125 REQ-F01-187 Resolve the effective base without changing Activation
+- [REQ-F01-188](#req-f01-188) — 10.9 9.126 REQ-F01-188 Block invalid integration before writing
+- [REQ-F01-189](#req-f01-189) — 10.10 9.127 REQ-F01-189 Enforce the exact edit allowlist
+- [REQ-F01-190](#req-f01-190) — 10.11 9.128 REQ-F01-190 Test the complete integration lifecycle
+- [REQ-F79-001](#req-f79-001) — 10.12 10.1 REQ-F79-001 Bounded phase correction
+- [REQ-F79-002](#req-f79-002) — 10.13 10.2 REQ-F79-002 Immutable correction history
+- [REQ-F79-003](#req-f79-003) — 10.14 10.3 REQ-F79-003 Current-HEAD progress and evidence
+- [REQ-F79-004](#req-f79-004) — 10.15 10.4 REQ-F79-004 Review triage
+- [REQ-F79-005](#req-f79-005) — 10.16 10.5 REQ-F79-005 User Review boundary
+- [REQ-F79-006](#req-f79-006) — 10.17 10.6 REQ-F79-006 Explicit ordinary merge authority
+- [REQ-F79-007](#req-f79-007) — 10.18 10.7 REQ-F79-007 Contract and distribution synchronization
 - [REQ-OAC-001](#req-oac-001) — 11.1 REQ-OAC-001 Direct same-conversation approval
 - [REQ-OAC-002](#req-oac-002) — 11.2 REQ-OAC-002 Operator-reported evidence boundary
 - [REQ-OAC-003](#req-oac-003) — 11.3 REQ-OAC-003 Exact plan and live subject validation
@@ -1196,39 +1218,123 @@ Active issue advancement, Phase evidence, current epoch, phase rework, PRBinding
 <a id="issue-79-bounded-verification-correction-requirements"></a>
 ## 10 Issue #79 — bounded verification correction requirements
 
+<a id="req-f01-180"></a>
+<a id="req-f01-180-frozen-origin-and-effective-base"></a>
+<a id="9118-req-f01-180-keep-the-frozen-origin-and-effective-base-distinct"></a>
+### 10.1 9.118 REQ-F01-180 Keep the frozen origin and effective base distinct
+
+The execution epoch keeps its frozen origin A unchanged when the PR targets a later effective base B. PRBinding V5 records A, the validated current base, the main-integration evidence digest, and the epoch digest. Existing V1–V4 canonical bytes remain unchanged. Main integration evidence is a distinct typed proof and MUST NOT be interpreted as Activation current-base evidence.
+
+<a id="req-f01-181"></a>
+<a id="req-f01-181-exact-main-integration-authorization"></a>
+<a id="9119-req-f01-181-bind-one-exact-main-integration-authorization"></a>
+### 10.2 9.119 REQ-F01-181 Bind one exact main integration authorization
+
+The current approved ADC contains exactly one canonical PASES_MAIN_INTEGRATION_AUTH_V1 marker. It authorizes only the exact repository, Issue, epoch, A/B bases, PR, branch, prior Binding, merge commit, ordered parents, tree, path sets, and edit allowlist declared in that marker. The evidence binds the directly verified current ADC comment ID and SHA-256 and the marker digest.
+
+<a id="req-f01-182"></a>
+<a id="req-f01-182-validate-integration-evidence-read-only"></a>
+<a id="9120-req-f01-182-validate-integration-evidence-read-only"></a>
+### 10.3 9.120 REQ-F01-182 Validate integration evidence read-only
+
+The evidence reader verifies the directly addressed current ADC and marker, repository, Issue, active epoch, branch, PR association, Git ancestry, ordered merge parents, merge tree, and upstream and integrated path arrays. It recomputes the canonical sorted-unique path counts and SHA-256 digests. Any mismatch, ambiguity, duplicate, or competing evidence fails closed without mutation.
+
+<a id="req-f01-183"></a>
+<a id="req-f01-183-write-main-integration-once"></a>
+<a id="9121-req-f01-183-write-main-integration-records-once"></a>
+### 10.4 9.121 REQ-F01-183 Write main integration records once
+
+The writer requires a generic active epoch, one OPEN non-draft same-repository PR, execution or verification Phase, no active User Review, and a clean worktree. It creates the Issue evidence comment, then appends PRBinding V5, then WorkCheckpoint V3. Each write uses create-only or append-only semantics and is followed by direct/list/direct readback. A complete retry writes nothing; partial recovery may add only a missing record after exact same-subject readback.
+
+<a id="req-f01-184"></a>
+<a id="req-f01-184-share-the-effective-base-resolver"></a>
+<a id="9122-req-f01-184-share-one-verified-effective-base-resolver"></a>
+### 10.5 9.122 REQ-F01-184 Share one verified effective-base resolver
+
+PR ensure, PRBinding history and successor validation, Verification, Acceptance, Readiness, Final Delivery, merge preflight, and User Review start use the same validated effective-base proof. An unapproved PR base change or missing proof blocks each path.
+
+<a id="req-f01-185"></a>
+<a id="req-f01-185-bind-checkpoints-verification-and-delivery"></a>
+<a id="9123-req-f01-185-bind-checkpoints-verification-and-delivery"></a>
+### 10.6 9.123 REQ-F01-185 Bind checkpoints, Verification, and delivery
+
+WorkCheckpoint V3 includes the main-integration evidence and PRBinding V5 digests in its generic artifact list. Verification and Readiness bind the exact proof digest in their generic evidence digest fields. If needed to represent the proof without reusing Activation-specific fields, Final Delivery adds PASES_FINAL_DELIVERY_V4 with the effective base and integration digest. Existing Final Delivery V1–V3 canonical bytes and behavior remain unchanged.
+
+<a id="req-f01-186"></a>
+<a id="req-f01-186-require-separate-authorization-for-future-base-changes"></a>
+<a id="9124-req-f01-186-require-separate-authorization-for-later-base-changes"></a>
+### 10.7 9.124 REQ-F01-186 Require separate authorization for later base changes
+
+The authorized initial transition is A→B only. A later B→C base transition requires a separate exact typed marker and approval in the then-current ADC. The A→B marker does not authorize another merge, PR-base mutation, Phase mutation, or future transition.
+
+<a id="req-f01-187"></a>
+<a id="req-f01-187-resolve-current-base-without-changing-activation"></a>
+<a id="9125-req-f01-187-resolve-the-effective-base-without-changing-activation"></a>
+### 10.8 9.125 REQ-F01-187 Resolve the effective base without changing Activation
+
+Effective-base resolution combines the live PR base ref, the approved evidence chain, current PRBinding, and current HEAD ancestry. The frozen origin A remains immutable; the effective base is derived from the verified integration records. The Activation-specific current_base.py contract is unchanged.
+
+<a id="req-f01-188"></a>
+<a id="req-f01-188-block-invalid-integration-before-writing"></a>
+<a id="9126-req-f01-188-block-invalid-integration-before-writing"></a>
+### 10.9 9.126 REQ-F01-188 Block invalid integration before writing
+
+The operation is Issue-neutral and contains no Issue-number special case. Wrong repository, PR, branch, base, competing or duplicate evidence, broken predecessor Binding, dirty worktree, wrong merge parent/tree/path set, or active User Review blocks before the first write.
+
+<a id="req-f01-189"></a>
+<a id="req-f01-189-enforce-the-exact-edit-allowlist"></a>
+<a id="9127-req-f01-189-enforce-the-exact-edit-allowlist"></a>
+### 10.10 9.127 REQ-F01-189 Enforce the exact edit allowlist
+
+Only the 48 post-HEAD paths in the approved ADC may change. They add five new paths and yield the declared 211-path frozen-base diff and 162-path PR-base diff. Any other changed, renamed, or deleted path is outside the authorized scope and blocks publication.
+
+<a id="req-f01-190"></a>
+<a id="req-f01-190-test-the-complete-integration-lifecycle"></a>
+<a id="9128-req-f01-190-test-the-complete-integration-lifecycle"></a>
+### 10.11 9.128 REQ-F01-190 Test the complete integration lifecycle
+
+Focused tests cover the exact authorization marker, existing A→B proof, PRBinding V5 chain, B→C denial, current-base drift across every caller, create-only interruption and retry, invalid or duplicate references, Final Delivery and Readiness binding, and User Review start. All requirements have current REQ/DES/ORA/TST traceability.
+
 <a id="req-f79-001"></a>
 <a id="req-f79-001-bounded-phase-correction"></a>
-### 10.1 REQ-F79-001 Bounded phase correction
+<a id="101-req-f79-001-bounded-phase-correction"></a>
+### 10.12 10.1 REQ-F79-001 Bounded phase correction
 Normal `advance` never accepts an unconditional backward edge. Only `issue verification-rework` may take an ordinary Issue from verification to execution using current in-scope blocking category-A or a live-recomputed failed mandatory Verification result, never an uncorroborated synthetic FAIL receipt, before User Review starts. B/C/D alone are not correction authority.
 
 <a id="req-f79-002"></a>
 <a id="req-f79-002-immutable-correction-history"></a>
-### 10.2 REQ-F79-002 Immutable correction history
+<a id="102-req-f79-002-immutable-correction-history"></a>
+### 10.13 10.2 REQ-F79-002 Immutable correction history
 A GitHub-authenticated owner/collaborator's canonical Intent and Applied records bind Issue, approved ADC, frozen Binding, PR/head/base, active Phase receipt, current Verification Plan, exact evidence, and complete label sets. Public outsider comments are not state. Historical trusted authors are checked against their GitHub-recorded author association, not the current caller token, so executor handoff preserves all cycles; a collaborator may recover a predecessor's pending Intent with its own authenticated Applied author identity. An unknown GitHub response permits only verified, write-free readback/recovery, never blind replay.
 
 <a id="req-f79-003"></a>
 <a id="req-f79-003-current-head-progress-and-evidence"></a>
-### 10.3 REQ-F79-003 Current-HEAD progress and evidence
+<a id="103-req-f79-003-current-head-progress-and-evidence"></a>
+### 10.14 10.3 REQ-F79-003 Current-HEAD progress and evidence
 At most three completed corrections per ADC generation. Pending Intent blocks ordinary execution-to-verification, and a completed correction requires a new descendant HEAD before re-verification. Verification, Acceptance, Self-Audit, independent review, CI, Readiness and User Review must all be regenerated for that HEAD; no cross-HEAD PASS cache.
 
 <a id="req-f79-004"></a>
 <a id="req-f79-004-review-triage"></a>
-### 10.4 REQ-F79-004 Review triage
+<a id="104-req-f79-004-review-triage"></a>
+### 10.15 10.4 REQ-F79-004 Review triage
 A is an explicit ADC violation, B a material ADC ambiguity, C a new requirement, and D optional improvement. Unresolved A/B block, a C blocks only when its current acceptance/security impact is specifically designated, and D never blocks. If every required review unit passes and no unresolved blocking A/B/triaged C exists, a V3 FAIL or CONCERNS verdict is inconsistent and MUST be rejected rather than used to block Readiness; reviewers must correct the raw result without fabricating a PASS. Findings cite a relevant obligation, reachable failure or observation; legacy review schemas remain byte-compatible.
 
 <a id="req-f79-005"></a>
 <a id="req-f79-005-user-review-boundary"></a>
-### 10.5 REQ-F79-005 User Review boundary
+<a id="105-req-f79-005-user-review-boundary"></a>
+### 10.16 10.5 REQ-F79-005 User Review boundary
 A started User Review session, including interrupted startup, prohibits verification rework; outsider Issue comments imitating reserved User Review schema markers are ignored, while only authenticated canonical owner carriers bind remote decisions; generic continuation or APPROVED is not edit/push permission. Only exact authenticated CHANGES_REQUESTED enters the existing User Review rework route. Previous review evidence is not reused after HEAD change.
 
 <a id="req-f79-006"></a>
 <a id="req-f79-006-explicit-ordinary-merge-authority"></a>
-### 10.6 REQ-F79-006 Explicit ordinary merge authority
+<a id="106-req-f79-006-explicit-ordinary-merge-authority"></a>
+### 10.17 10.6 REQ-F79-006 Explicit ordinary merge authority
 A normal PR_MERGE plan requires verified current Final Delivery, a distinct exact-HEAD owner grant, approved PR head/base (ref and SHA), merge method, closure association, and exact final-delivery subject/digest. Only the repository default branch is an eligible ordinary auto-close merge target. At planning and immediately before the one merge attempt, check PR title, all PR commit messages, GitHub computed closing-Issue references and target cross-reference metadata: unknown or foreign closing targets MUST block; commit-list identity is frozen in the owner plan. After merge, the exact target Issue MUST read back CLOSED; an OPEN Issue is incomplete and must not be reported as MERGED, with only read-only recovery allowed. Reject base or gate drift before the single merge attempt and in post-merge readback. Verified owner PR_MERGE carrier comments are technical authorization evidence rather than new human User Review questions; user-authored normal comments and outsider forgeries remain in the complete feedback surface. Do not combine User Review with merge approval or involve #57/#63 Activation-specific completion.
 
 <a id="req-f79-007"></a>
 <a id="req-f79-007-contract-and-distribution-synchronization"></a>
-### 10.7 REQ-F79-007 Contract and distribution synchronization
+<a id="107-req-f79-007-contract-and-distribution-synchronization"></a>
+### 10.18 10.7 REQ-F79-007 Contract and distribution synchronization
 The current implementation authority is the approved ADC, not a separate Implementation Contract approval. Runtime CLI/Skills, normative specification/design, independent Oracles and generated OpenAI/Claude/Antigravity distributions must agree; historical evidence remains immutable.
 
 <a id="issue-81-standard-host-owner-authorization"></a>

@@ -72,6 +72,7 @@ from .current_base import (
     CurrentBaseAdvanceEvidence, CurrentBaseError, current_base_advance_path,
     verify_current_base_advance,
 )
+from .main_integration import MainIntegrationError, MainIntegrationEvidence, verify_main_integration_evidence
 from .context import WorkContext
 from .profile import ProfileError, canonical_project_profile_sha256, load_profile
 from .gate_policy import (
@@ -700,6 +701,15 @@ def _calculate_verification(args: argparse.Namespace, repository: str, root: Pat
     plan, _required, _oracles, _tests = _load_plan(root, repository, args.issue, args.plan, verified_adc)
     subject = _subject(repository, args.issue, args.pr, args.head, verified_adc, plan)
     pr_readback = _readback_current_pr(github, subject)
+    execution_identity = _read_execution_identity(github, root, repository, args.issue, verified_adc)
+    binding_path = pr_binding_path(root, args.issue, github=github)
+    pr_binding = read_pr_binding(binding_path)
+    if pr_binding.pr_head_sha40 != args.head:
+        raise CLIError("PRBinding HEAD differs from the exact Verification subject")
+    raw_pr = github.pull_request(args.pr)
+    current_base_evidence = _current_base_evidence_for_pr(
+        root, github, repository, args.issue, execution_identity, pr_binding, raw_pr,
+    )
     records = read_evidence_set(root / ".p_ases" / "evidence", subject)
     try:
         config_value = _read_json(root / ".agent" / "project.json", "project Required Check configuration", root=root)
@@ -719,9 +729,27 @@ def _calculate_verification(args: argparse.Namespace, repository: str, root: Pat
     # Detect source edits that raced the GitHub read before freezing the result.
     verify_plan_sources(root, plan)
     result = build_verification_result(plan, subject, records, check_result, policy)
+    if isinstance(current_base_evidence, MainIntegrationEvidence):
+        result = replace(
+            result,
+            evidence_sha256s=tuple(sorted(set((*result.evidence_sha256s, current_base_evidence.sha256)))),
+        ).validate()
     _require_same_pr_readback(github, subject, pr_readback)
+    final_execution_identity = _read_execution_identity(github, root, repository, args.issue, verified_adc)
+    final_pr_binding = read_pr_binding(pr_binding_path(root, args.issue, github=github))
+    final_base_evidence = _current_base_evidence_for_pr(
+        root, github, repository, args.issue, final_execution_identity, final_pr_binding,
+        github.pull_request(args.pr),
+    )
+    if (final_execution_identity != execution_identity or final_pr_binding != pr_binding
+            or final_base_evidence != current_base_evidence):
+        raise CLIError("execution identity, PRBinding, or current-base evidence changed during Verification")
     evidence_root = root / ".p_ases" / "evidence"
     evidence_refs = [str(evidence_path(evidence_root, record)) for record in records]
+    if isinstance(current_base_evidence, MainIntegrationEvidence) and current_base_evidence.comment_id is not None:
+        evidence_refs.append(f"issue-comment:{current_base_evidence.comment_id}")
+    elif isinstance(current_base_evidence, CurrentBaseAdvanceEvidence):
+        evidence_refs.append(str(current_base_advance_path(root, args.issue)))
     return result, evidence_refs
 
 
@@ -1574,10 +1602,13 @@ def _pr_ensure_with_history_session(
                "base_sha40": pull.get("base", {}).get("sha"), "frozen_base_sha40": epoch.base_sha40,
                "head_ref": args.branch_ref, "head_sha40": result.binding.pr_head_sha40,
                "execution_epoch_sha256": epoch.sha256, "pr_binding_sha256": result.binding.sha256,
+               "main_integration_sha256": result.binding.main_integration_sha256,
                "checkpoint_path": str(result.checkpoint_path), "checkpoint_sha256": result.checkpoint_sha256,
                "reused": result.reused, "reasons": [],
                "evidence_refs": [*(str(path) for path in current_epoch_paths(root, args.issue)),
-                                 str(binding_history_path), str(result.checkpoint_path)]})
+                                 str(binding_history_path), str(result.checkpoint_path),
+                                 *([f"issue-comment:{result.binding.main_integration_sha256}"]
+                                   if result.binding.main_integration_sha256 else [])]})
         return 0
     if (args.issue == 63 and repository.casefold() == "puchinya/ai-agent-workflow"
             and not binding_path.exists()
@@ -1843,19 +1874,39 @@ def _readback_readiness_pr(github: GitHub, repository: str, issue_number: int,
 def _current_base_evidence_for_pr(root: Path, github: GitHub, repository: str,
                                   issue_number: int, execution_binding: Any,
                                   pr_binding: PRBinding, raw_pr: dict[str, Any]
-                                  ) -> CurrentBaseAdvanceEvidence | None:
-    _base_ref, frozen_base_sha = execution_identity_base(execution_binding)
+                                  ) -> CurrentBaseAdvanceEvidence | MainIntegrationEvidence | None:
+    base_ref, frozen_base_sha = execution_identity_base(execution_binding)
     base = raw_pr.get("base") if isinstance(raw_pr, dict) else None
     current_base = base.get("sha") if isinstance(base, dict) else None
+    current_base_ref = base.get("ref") if isinstance(base, dict) else None
     if is_execution_epoch(execution_binding):
         if (pr_binding.execution_epoch_sha256 != execution_binding.sha256
-                or pr_binding.base_sha40 != frozen_base_sha or current_base != frozen_base_sha
-                or pr_binding.current_base_sha40 is not None
+                or pr_binding.base_sha40 != frozen_base_sha or current_base_ref != base_ref):
+            raise CLIError("PR is not anchored to its active execution epoch and base ref")
+        if current_base == frozen_base_sha:
+            if (pr_binding.current_base_sha40 is not None
+                    or pr_binding.current_base_advance_sha256 is not None
+                    or pr_binding.main_integration_sha256 is not None):
+                raise CLIError("frozen-base PRBinding contains stale current-base proof fields")
+            return None
+        if (not isinstance(current_base, str) or pr_binding.current_base_sha40 != current_base
+                or pr_binding.main_integration_sha256 is None
                 or pr_binding.current_base_advance_sha256 is not None):
-            raise CLIError("PR is not anchored to its active execution epoch and exact frozen base")
-        return None
+            raise CLIError("changed execution-epoch base lacks its exact typed main-integration proof")
+        try:
+            proof = verify_main_integration_evidence(
+                root, github, repository=repository, issue_number=issue_number,
+                execution_epoch=execution_binding, pr_binding=pr_binding,
+                current_pr=raw_pr,
+            )
+        except (MainIntegrationError, GitHubError, OSError, ValueError) as exc:
+            raise CLIError(f"execution-epoch main-integration evidence is invalid: {exc}") from exc
+        if proof.new_effective_base_sha40 != current_base:
+            raise CLIError("main-integration effective base differs from the live PR base")
+        return proof
     if (current_base == frozen_base_sha and pr_binding.current_base_sha40 is None
-            and pr_binding.current_base_advance_sha256 is None):
+            and pr_binding.current_base_advance_sha256 is None
+            and pr_binding.main_integration_sha256 is None):
         return None
     profile = load_profile(root)
     if profile.activation_issue_number is None:
@@ -2274,8 +2325,8 @@ def _delivery_readiness(args: argparse.Namespace, repository: str, root: Path, g
             current_base_evidence = _current_base_evidence_for_pr(
                 root, github, repository, args.issue, binding, pr_binding, github.pull_request(args.pr),
             )
-        except (CLIError, CurrentBaseError, ProfileError, GitHubError, OSError, ValueError) as exc:
-            blockers.append(f"current Activation base transition readback failed: {exc}")
+        except (CLIError, CurrentBaseError, MainIntegrationError, ProfileError, GitHubError, OSError, ValueError) as exc:
+            blockers.append(f"current-base transition readback failed: {exc}")
 
     work_context = None
     if binding is not None:
@@ -2307,7 +2358,7 @@ def _delivery_readiness(args: argparse.Namespace, repository: str, root: Path, g
             else:
                 published_refs.append(f"issue-comment:{comment_id}")
     except (VerificationError, ADCError, PlanError, OracleTraceError, EvidenceError,
-            GitHubError, CLIError, OSError) as exc:
+            MainIntegrationError, GitHubError, CLIError, OSError, ValueError) as exc:
         blockers.append(f"#29 Verification readback/recomputation failed: {exc}")
 
     acceptance = None
@@ -2416,10 +2467,10 @@ def _delivery_readiness(args: argparse.Namespace, repository: str, root: Path, g
                     root, github, repository, args.issue, binding, final_pr_binding, github.pull_request(args.pr),
                 )
                 if final_base_evidence != current_base_evidence:
-                    blockers.append("Activation current-base evidence changed before Readiness persistence")
-            except (CheckpointError, CLIError, CurrentBaseError, ProfileError,
+                    blockers.append("current-base evidence changed before Readiness persistence")
+            except (CheckpointError, CLIError, CurrentBaseError, MainIntegrationError, ProfileError,
                     GitHubError, OSError, ValueError) as exc:
-                blockers.append(f"Activation current-base final readback failed before Readiness persistence: {exc}")
+                blockers.append(f"current-base final readback failed before Readiness persistence: {exc}")
         try:
             if (current_branch(root) != (None if pr_readback is None else pr_readback.head_ref)
                     or head_sha40(root) != subject.pr_head_sha40 or not worktree_clean(root)
@@ -2448,7 +2499,7 @@ def _delivery_readiness(args: argparse.Namespace, repository: str, root: Path, g
                 if last_acceptance != acceptance:
                     blockers.append("#29 Acceptance changed before Readiness persistence")
             except (AcceptanceError, ADCError, PlanError, OracleTraceError, EvidenceError,
-                    VerificationError, GitHubError, CLIError, OSError) as exc:
+                    VerificationError, MainIntegrationError, GitHubError, CLIError, OSError, ValueError) as exc:
                 blockers.append(f"#29 final Acceptance readback failed: {exc}")
         if binding is not None:
             try:
@@ -2509,7 +2560,10 @@ def _delivery_readiness(args: argparse.Namespace, repository: str, root: Path, g
         verification=verification, acceptance=acceptance, self_audit=self_audit,
         required_item_ids=required_item_ids, independent_review=independent_review,
         required_checks_sha256=check_sha, blocker_reasons=blockers,
-        current_base_advance=current_base_evidence,
+        current_base_advance=(current_base_evidence
+                              if isinstance(current_base_evidence, CurrentBaseAdvanceEvidence) else None),
+        main_integration=(current_base_evidence
+                          if isinstance(current_base_evidence, MainIntegrationEvidence) else None),
     )
     if issue_kind is not None and issue_phase is not None:
         phase_blocker = _readiness_phase_blocker(
@@ -2522,7 +2576,10 @@ def _delivery_readiness(args: argparse.Namespace, repository: str, root: Path, g
                 verification=verification, acceptance=acceptance, self_audit=self_audit,
                 required_item_ids=required_item_ids, independent_review=independent_review,
                 required_checks_sha256=check_sha, blocker_reasons=blockers,
-                current_base_advance=current_base_evidence,
+                current_base_advance=(current_base_evidence
+                                      if isinstance(current_base_evidence, CurrentBaseAdvanceEvidence) else None),
+                main_integration=(current_base_evidence
+                                  if isinstance(current_base_evidence, MainIntegrationEvidence) else None),
             )
     path = readiness_path(root, result)
     write_readiness(path, result)
@@ -2551,7 +2608,10 @@ def _delivery_readiness(args: argparse.Namespace, repository: str, root: Path, g
                              *(str(identity_path) for identity_path in identity_evidence_paths),
                              str(pr_binding_path(root, args.issue, github=github)),
                              *([str(current_base_advance_path(root, args.issue))]
-                               if current_base_evidence is not None else []), *published_refs]})
+                               if isinstance(current_base_evidence, CurrentBaseAdvanceEvidence) else []),
+                             *([f"issue-comment:{current_base_evidence.comment_id}"]
+                               if isinstance(current_base_evidence, MainIntegrationEvidence)
+                               and current_base_evidence.comment_id is not None else []), *published_refs]})
     return 0 if result.status == "PASS" else 2
 
 
@@ -4090,6 +4150,25 @@ def _owner_merge_gate(args: argparse.Namespace, root: Path, github: GitHub,
                 and re.fullmatch(r"[0-9a-f]{64}", str(final.get("user_review_sha256", ""))) is not None
                 and re.fullmatch(r"[0-9a-f]{64}", str(final.get("required_check_result_sha256", ""))) is not None
             )
+        elif final_schema == "PASES_FINAL_DELIVERY_V4":
+            common_ok = (
+                re.fullmatch(r"[0-9a-f]{40}", str(final.get("current_base_sha40", ""))) is not None
+                and re.fullmatch(r"[0-9a-f]{64}", str(final.get("main_integration_sha256", ""))) is not None
+                and "current_base_advance_sha256" not in final
+            )
+            if final.get("review_mode") == "solo_owner":
+                final_policy_shape_ok = (
+                    common_ok and final.get("branch_protection_sha256") is None
+                    and re.fullmatch(r"[0-9a-f]{64}", str(final.get("user_review_sha256", ""))) is not None
+                    and re.fullmatch(r"[0-9a-f]{64}", str(final.get("required_check_result_sha256", ""))) is not None
+                )
+            else:
+                protection_sha = final.get("branch_protection_sha256")
+                final_policy_shape_ok = (
+                    common_ok and "review_mode" not in final
+                    and isinstance(protection_sha, str)
+                    and re.fullmatch(r"[0-9a-f]{64}", protection_sha) is not None
+                )
         elif final_schema in {"PASES_FINAL_DELIVERY_V1", "PASES_FINAL_DELIVERY_V2"}:
             protection_sha = final.get("branch_protection_sha256")
             final_policy_shape_ok = (
@@ -5045,6 +5124,11 @@ def _user_review_run(args: argparse.Namespace, repository: str, root: Path, gith
             raise CLIError("requested HEAD differs from the current GitHub PR HEAD")
         subject = _subject(repository, args.issue, args.pr, args.head, verified_adc, plan)
         pr_identity = _readback_current_pr(github, subject)
+        review_execution_identity = _read_execution_identity(github, root, repository, args.issue, verified_adc)
+        review_pr_binding = read_pr_binding(pr_binding_path(root, args.issue, github=github))
+        review_base_evidence = _current_base_evidence_for_pr(
+            root, github, repository, args.issue, review_execution_identity, review_pr_binding, pr,
+        )
         readiness = read_readiness(args.readiness)
         if (readiness.status != "PASS" or readiness.subject != subject):
             raise CLIError("User Review cannot start without current exact-subject Review Readiness PASS")
@@ -5128,6 +5212,12 @@ def _user_review_run(args: argparse.Namespace, repository: str, root: Path, gith
             raise CLIError("Issue attention changed during User Review; refusing to persist review evidence")
         current_adc = verify_adc(github, args.issue)
         current_pr_identity = _readback_current_pr(github, subject)
+        current_execution_identity = _read_execution_identity(github, root, repository, args.issue, current_adc)
+        current_pr_binding = read_pr_binding(pr_binding_path(root, args.issue, github=github))
+        current_base_proof = _current_base_evidence_for_pr(
+            root, github, repository, args.issue, current_execution_identity, current_pr_binding,
+            github.pull_request(args.pr),
+        )
         current_readiness = read_readiness(args.readiness)
         if review_mode == "solo_owner":
             current_owner_id, current_author_id, current_verifier_id = _solo_owner_identity(
@@ -5148,8 +5238,10 @@ def _user_review_run(args: argparse.Namespace, repository: str, root: Path, gith
         second = merge_feedback_history(previous, second)
         if (current_issue.get("state") != "open" or current_adc.pointer != verified_adc.pointer
                 or current_pr_identity != pr_identity or current_readiness != readiness
+                or current_execution_identity != review_execution_identity
+                or current_pr_binding != review_pr_binding or current_base_proof != review_base_evidence
                 or not identity_unchanged or not _same_snapshot_payload(snapshot, second)):
-            raise CLIError("Issue, ADC, PR, Readiness, identity, or feedback changed during User Review readback")
+            raise CLIError("Issue, ADC, PR, base proof, Readiness, identity, or feedback changed during User Review readback")
         if args.verb != "status":
             persistence_issue = github.issue(args.issue)
             persistence_kind, persistence_phase, persistence_attention = _issue_kind_phase(
@@ -5161,6 +5253,16 @@ def _user_review_run(args: argparse.Namespace, repository: str, root: Path, gith
                 raise CLIError("Issue kind/phase/attention changed immediately before User Review evidence persistence")
             if persistence_attention:
                 raise CLIError("Issue attention is present immediately before User Review evidence persistence")
+            persist_adc = verify_adc(github, args.issue)
+            persist_identity = _read_execution_identity(github, root, repository, args.issue, persist_adc)
+            persist_binding = read_pr_binding(pr_binding_path(root, args.issue, github=github))
+            persist_proof = _current_base_evidence_for_pr(
+                root, github, repository, args.issue, persist_identity, persist_binding,
+                github.pull_request(args.pr),
+            )
+            if (persist_adc.pointer != verified_adc.pointer or persist_identity != review_execution_identity
+                    or persist_binding != review_pr_binding or persist_proof != review_base_evidence):
+                raise CLIError("ADC, execution identity, PRBinding, or current-base evidence changed immediately before User Review persistence")
         if args.verb != "status":
             snapshot_path = feedback_snapshot_path(root, snapshot)
             write_feedback_snapshot(snapshot_path, snapshot)
@@ -5323,7 +5425,10 @@ def _delivery_final(args: argparse.Namespace, repository: str, root: Path, githu
             github_review_head_sha40=aggregate.get("headRefOid"), branch_protection=protection,
             required_check_names=required_names, mergeable=raw_pr.get("mergeable"),
             review_mode=review_mode,
-            current_base_advance=current_base_evidence,
+            current_base_advance=(current_base_evidence
+                                  if isinstance(current_base_evidence, CurrentBaseAdvanceEvidence) else None),
+            main_integration=(current_base_evidence
+                              if isinstance(current_base_evidence, MainIntegrationEvidence) else None),
             current_pr_base_sha40=pr["base_sha"],
             frozen_base_sha40=frozen_base_sha,
         )
@@ -5340,7 +5445,7 @@ def _delivery_final(args: argparse.Namespace, repository: str, root: Path, githu
             github.pull_request(args.pr),
         )
         if final_base_evidence != current_base_evidence:
-            blockers.append("Activation current-base evidence changed during Final Delivery")
+            blockers.append("current-base evidence changed during Final Delivery")
         if github.pull_review_decision(args.pr) != aggregate:
             blockers.append("GitHub formal review decision or PR HEAD changed during Final Delivery")
         if review_mode == "external_reviewer" and github.branch_protection(pr["base_ref"]) != protection:
@@ -5392,7 +5497,9 @@ def _delivery_final(args: argparse.Namespace, repository: str, root: Path, githu
                                          result.branch_protection_sha256,
                                          tuple((*result.reasons, *blockers)),
                                          result.current_base_advance_sha256,
-                                         result.review_mode).validate()
+                                         result.review_mode,
+                                         result.current_base_sha40,
+                                         result.main_integration_sha256).validate()
         path = root / ".p_ases" / "final-delivery" / str(args.issue) / f"{result.sha256}.json"
         _write_immutable(path, _canonical(result.as_dict()) + b"\n", root=root)
         _json({**result.as_dict(), "subject_sha256": subject.sha256, "path": str(path),
@@ -5405,7 +5512,10 @@ def _delivery_final(args: argparse.Namespace, repository: str, root: Path, githu
                "evidence_refs": [str(session_path), str(args.readiness), str(args.user_review_record), str(args.verification),
                                  str(args.acceptance), str(args.self_audit), str(args.independent_review),
                                  *([str(current_base_advance_path(root, args.issue))]
-                                   if current_base_evidence is not None else []), str(path)]})
+                                   if isinstance(current_base_evidence, CurrentBaseAdvanceEvidence) else []),
+                                 *([f"issue-comment:{current_base_evidence.comment_id}"]
+                                   if isinstance(current_base_evidence, MainIntegrationEvidence)
+                                   and current_base_evidence.comment_id is not None else []), str(path)]})
         return 0 if result.status == "READY_FOR_EXPLICIT_MERGE_AUTHORIZATION" else 2
     except (ADCError, PlanError, OracleTraceError, EvidenceError, ReadinessError, VerificationError,
             UserReviewError, UserReviewRelayError, OwnerDecisionError, ProfileError,

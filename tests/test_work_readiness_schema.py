@@ -16,6 +16,7 @@ from p_ases.audits import (
 from p_ases.checkpoint import PRBinding
 from p_ases.context import WorkContext
 from p_ases.current_base import CurrentBaseAdvanceEvidence
+from p_ases.main_integration import MainIntegrationEvidence, _path_digest
 from p_ases.delivery import (
     PRReadback, ReadinessResult, _identity_adc_matches_subject, evaluate_readiness,
     read_readiness, readiness_path, write_readiness,
@@ -376,6 +377,79 @@ class WorkReadinessSchemaTests(unittest.TestCase):
         )
         self.assertEqual(result.status, "PASS")
         self.assertIn(proof.sha256, result.evidence_sha256s)
+
+    def test_readiness_binds_main_integration_to_epoch_v5_binding_and_current_base(self):
+        epoch = epoch3_identity()
+        subject = VerificationSubject(
+            epoch.repository, epoch.issue_number, 75, epoch.adc_comment_id,
+            epoch.adc_sha256, PLAN_SHA, HEAD,
+        ).validate()
+        paths = ("docs/specs/runtime-spec.md",)
+        proof = MainIntegrationEvidence(
+            repository_full_name=epoch.repository, repository_id=1401910271,
+            issue_number=epoch.issue_number, execution_epoch_id=epoch.epoch_id,
+            execution_epoch_sha256=epoch.sha256, base_ref=epoch.base_ref,
+            frozen_base_sha40=epoch.base_sha40, old_effective_base_sha40=epoch.base_sha40,
+            new_effective_base_sha40="f" * 40, pr_number=75, pr_database_id=5315430905,
+            branch_ref=epoch.branch_ref, prior_pr_binding_sha256="5" * 64,
+            prior_pr_binding_head_sha40="6" * 40, merge_pre_head_sha40="6" * 40,
+            merge_head_sha40="7" * 40, merge_tree_sha40="8" * 40,
+            ordered_merge_parents_sha40=("6" * 40, "9" * 40),
+            upstream_paths=paths, upstream_paths_count=1,
+            upstream_paths_sha256=_path_digest(paths), integrated_result_paths=paths,
+            integrated_result_paths_count=1, integrated_result_paths_sha256=_path_digest(paths),
+            adc_comment_id=epoch.adc_comment_id, adc_sha256=epoch.adc_sha256,
+            marker_sha256="a" * 64, comment_id=9001,
+        ).validate()
+        binding = PRBinding(
+            epoch.repository, epoch.issue_number, epoch.adc_comment_id, epoch.adc_sha256,
+            epoch.base_sha40, epoch.branch_ref, 75, HEAD,
+            current_base_sha40=proof.new_effective_base_sha40,
+            execution_epoch_sha256=epoch.sha256, main_integration_sha256=proof.sha256,
+        ).validate()
+        pr = PRReadback(
+            repository=epoch.repository, issue_number=epoch.issue_number, pr_number=75,
+            state="open", draft=False, base_ref=epoch.base_ref,
+            base_sha40=proof.new_effective_base_sha40, head_ref=epoch.branch_ref,
+            head_sha40=HEAD, head_repository=epoch.repository,
+            closing_issue_number=epoch.issue_number, close_on_merge=False,
+        )
+        context = WorkContext(epoch, HEAD, epoch.branch_ref, True, epoch.sha256).validate()
+        check_policy = RequiredCheckPolicy((("required-ci", 789),))
+        verification = VerificationResult(
+            "PASS", subject, (), check_policy.sha256, "b" * 64,
+            tuple(sorted(("c" * 64, proof.sha256))), (),
+        ).validate()
+        acceptance = evaluate_acceptance(
+            artifact_type="feature_manual", subject=subject,
+            required_req_ids=("REQ-08", "REQ-09"), mapped_req_ids=("REQ-08", "REQ-09"),
+            verification=GateResult("PASS", (), subject),
+            oracle_trace=GateResult("PASS", (), subject),
+            observations=(AcceptanceObservation(
+                "manual_verification", subject, HEAD, "PASS", "d" * 64, "manual.json",
+            ),), verification_result_sha256=verification.sha256,
+        )
+        required = ("REQ-08", "REQ-09", "checklist:exact-head")
+        audit = SelfAudit(subject, tuple(sorted((
+            AuditItem("REQ-08", "PASS", ("a.json#1",)),
+            AuditItem("REQ-09", "PASS", ("a.json#2",)),
+            AuditItem("checklist:exact-head", "PASS", ("a.json#3",)),
+        ), key=lambda row: row.item_id))).validate(required)
+        review = IndependentReviewV3(
+            subject, "fresh-child", "implementation-session", "context.json", "e" * 64,
+            tuple(ReviewUnitResult(item, "PASS", (f"review.json#{item}",)) for item in required),
+            (), "PASS", "LIMITED", None, None, None,
+        ).validate(required)
+        result = evaluate_readiness(
+            subject=subject, pr=pr, pr_binding=binding, work_context=context,
+            verification=verification, acceptance=acceptance, self_audit=audit,
+            required_item_ids=required, independent_review=review,
+            required_checks_sha256=verification.check_result_sha256,
+            main_integration=proof,
+        )
+        self.assertEqual(result.status, "PASS", result.reasons)
+        self.assertIn(proof.sha256, result.evidence_sha256s)
+        self.assertIn(binding.sha256, result.evidence_sha256s)
 
     def test_independent_review_requires_a_distinct_context_and_no_unresolved_ab(self):
         subject, *_ = setup()

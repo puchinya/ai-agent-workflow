@@ -16,6 +16,9 @@ sys.path.insert(0, str(ROOT / "runtime"))
 from p_ases import cli
 from p_ases.adc import ADCPointer
 from p_ases.evidence_store import VerificationSubject
+from p_ases.execution import ExecutionBinding, write_binding
+from p_ases.checkpoint import PRBinding, write_pr_binding
+from p_ases.work import execution_binding_path, _pr_binding_version_path
 
 
 class FakePullRequestGitHub:
@@ -166,6 +169,9 @@ class VerificationCLITests(unittest.TestCase):
         self.assertIn("WAITING_DEPENDENCY #52", result[1])
 
     def test_plan_collect_validate_uses_external_evidence_and_reports_missing_trust_policy(self):
+        ancestry_patch = patch("p_ases.work.is_ancestor", return_value=True)
+        ancestry_patch.start()
+        self.addCleanup(ancestry_patch.stop)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / ".agent").mkdir()
@@ -206,6 +212,19 @@ class VerificationCLITests(unittest.TestCase):
             input_path = root / "plan-input.json"
             input_path.write_text(json.dumps(plan_input), encoding="utf-8")
             pointer = ADCPointer(501, "a" * 64, 1234, "approved")
+            execution_binding = ExecutionBinding(
+                repository="owner/repo", issue_number=29, adc_comment_id=pointer.comment_id,
+                adc_sha256=pointer.sha256, base_ref="pases/adc-core", base_sha="c" * 40,
+                branch_ref="pases/verification", work_directory=str(root),
+                initial_head_sha="c" * 40,
+            ).validate()
+            write_binding(execution_binding_path(root, 29), execution_binding)
+            pr_binding_path = _pr_binding_version_path(root, 29, 1)
+            pr_binding_path.parent.mkdir(parents=True, exist_ok=True)
+            write_pr_binding(pr_binding_path, PRBinding(
+                "owner/repo", 29, pointer.comment_id, pointer.sha256, "c" * 40,
+                "pases/verification", 83, "b" * 40,
+            ).validate())
             verified = SimpleNamespace(pointer=pointer, contract=SimpleNamespace(requirement_ids=("REQ-01",)))
             fake_github = FakePullRequestGitHub()
             with patch.object(cli, "GitHub", return_value=fake_github), patch.object(cli, "verify_adc", return_value=verified):

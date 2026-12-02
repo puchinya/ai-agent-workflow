@@ -70,13 +70,14 @@
 - [10 Migration gate routing](#10-migration-gate-routing)
 - [11 DES-WF-006 Human review and final delivery](#11-des-wf-006-human-review-and-final-delivery)
 - [12 Issue #79 — design decisions and ownership](#12-issue-79-design-decisions-and-ownership)
-  - [12.1 DES-F79-001 Dedicated rework transition](#121-des-f79-001-dedicated-rework-transition)
-  - [12.2 DES-F79-002 Trusted journal and recovery](#122-des-f79-002-trusted-journal-and-recovery)
-  - [12.3 DES-F79-003 Head and generation gate](#123-des-f79-003-head-and-generation-gate)
-  - [12.4 DES-F79-004 Review classification compatibility](#124-des-f79-004-review-classification-compatibility)
-  - [12.5 DES-F79-005 Session boundary](#125-des-f79-005-session-boundary)
-  - [12.6 DES-F79-006 Exact merge approval](#126-des-f79-006-exact-merge-approval)
-  - [12.7 DES-F79-007 Stable document and package boundary](#127-des-f79-007-stable-document-and-package-boundary)
+  - [12.1 6.14 DES-F01-110 Issue #71 main integration gate flow](#121-614-des-f01-110-issue-71-main-integration-gate-flow)
+  - [12.2 12.1 DES-F79-001 Dedicated rework transition](#122-121-des-f79-001-dedicated-rework-transition)
+  - [12.3 12.2 DES-F79-002 Trusted journal and recovery](#123-122-des-f79-002-trusted-journal-and-recovery)
+  - [12.4 12.3 DES-F79-003 Head and generation gate](#124-123-des-f79-003-head-and-generation-gate)
+  - [12.5 12.4 DES-F79-004 Review classification compatibility](#125-124-des-f79-004-review-classification-compatibility)
+  - [12.6 12.5 DES-F79-005 Session boundary](#126-125-des-f79-005-session-boundary)
+  - [12.7 12.6 DES-F79-006 Exact merge approval](#127-126-des-f79-006-exact-merge-approval)
+  - [12.8 12.7 DES-F79-007 Stable document and package boundary](#128-127-des-f79-007-stable-document-and-package-boundary)
 - [13 Issue #81 — standard-host Owner authorization](#13-issue-81-standard-host-owner-authorization)
   - [13.1 DES-OAC-001 Host-mediated explicit authorization](#131-des-oac-001-host-mediated-explicit-authorization)
   - [13.2 DES-OAC-005 User Review rework orchestration](#132-des-oac-005-user-review-rework-orchestration)
@@ -141,13 +142,14 @@
 - [DES-WF-004](#des-wf-004) — 7 DES-WF-004 Failure handling
 - [DES-WF-005](#des-wf-005) — 8 DES-WF-005 Authorization boundary and PR handoff
 - [DES-WF-006](#des-wf-006) — 11 DES-WF-006 Human review and final delivery
-- [DES-F79-001](#des-f79-001) — 12.1 DES-F79-001 Dedicated rework transition
-- [DES-F79-002](#des-f79-002) — 12.2 DES-F79-002 Trusted journal and recovery
-- [DES-F79-003](#des-f79-003) — 12.3 DES-F79-003 Head and generation gate
-- [DES-F79-004](#des-f79-004) — 12.4 DES-F79-004 Review classification compatibility
-- [DES-F79-005](#des-f79-005) — 12.5 DES-F79-005 Session boundary
-- [DES-F79-006](#des-f79-006) — 12.6 DES-F79-006 Exact merge approval
-- [DES-F79-007](#des-f79-007) — 12.7 DES-F79-007 Stable document and package boundary
+- [DES-F01-110](#des-f01-110) — 12.1 6.14 DES-F01-110 Issue #71 main integration gate flow
+- [DES-F79-001](#des-f79-001) — 12.2 12.1 DES-F79-001 Dedicated rework transition
+- [DES-F79-002](#des-f79-002) — 12.3 12.2 DES-F79-002 Trusted journal and recovery
+- [DES-F79-003](#des-f79-003) — 12.4 12.3 DES-F79-003 Head and generation gate
+- [DES-F79-004](#des-f79-004) — 12.5 12.4 DES-F79-004 Review classification compatibility
+- [DES-F79-005](#des-f79-005) — 12.6 12.5 DES-F79-005 Session boundary
+- [DES-F79-006](#des-f79-006) — 12.7 12.6 DES-F79-006 Exact merge approval
+- [DES-F79-007](#des-f79-007) — 12.8 12.7 DES-F79-007 Stable document and package boundary
 - [DES-OAC-001](#des-oac-001) — 13.1 DES-OAC-001 Host-mediated explicit authorization
 - [DES-OAC-005](#des-oac-005) — 13.2 DES-OAC-005 User Review rework orchestration
 <!-- heading-map:end -->
@@ -651,39 +653,53 @@ The CLI performs phase transitions only after re-reading the Issue and confirmin
 <a id="issue-79-design-decisions-and-ownership"></a>
 ## 12 Issue #79 — design decisions and ownership
 
+<a id="des-f01-110"></a>
+<a id="des-f01-110-issue-71-main-integration-gate-flow"></a>
+<a id="614-des-f01-110-issue-71-main-integration-gate-flow"></a>
+### 12.1 6.14 DES-F01-110 Issue #71 main integration gate flow
+
+The execution epoch keeps its original frozen base A while PRBinding V5 separately records the validated effective base B, the main-integration evidence digest, and the epoch digest. Existing PRBinding V1–V4 canonical bytes remain unchanged, and the main-integration proof is not an Activation current-base proof. The operation records one authorized A→B transition as an evidence comment, PRBinding V5, then WorkCheckpoint V3. Every consumer reads the same typed proof before it evaluates the current PR subject. Verification and later gates use the exact proof digest; the operation does not alter Phase records or grant merge, Ruleset, Admin, Activation, or Issue-close authority.
+
 <a id="des-f79-001"></a>
 <a id="des-f79-001-dedicated-rework-transition"></a>
-### 12.1 DES-F79-001 Dedicated rework transition
+<a id="121-des-f79-001-dedicated-rework-transition"></a>
+### 12.2 12.1 DES-F79-001 Dedicated rework transition
 `verification_rework.verification_rework` owns the only typed backwards label replacement. The pure Phase graph remains conservative, and `phase_restart` continues to own the unrelated ADC-authorized execution-to-requirements path.
 
 <a id="des-f79-002"></a>
 <a id="des-f79-002-trusted-journal-and-recovery"></a>
-### 12.2 DES-F79-002 Trusted journal and recovery
+<a id="122-des-f79-002-trusted-journal-and-recovery"></a>
+### 12.3 12.2 DES-F79-002 Trusted journal and recovery
 `read_rework_history` filters Issue comments by stable GitHub OWNER/COLLABORATOR author associations before treating markers as records; the current caller identity does not erase past executor history. Interrupted Intent recovery by an authorized successor records the successor's actual Applied author without rewriting the predecessor's Intent. Accepted entries require exact direct/list/direct readback and predecessor SHA. A pending Intent cannot be replaced; after an uncertain PUT the writer reads labels once, and only the identical after-state permits Applied recovery with no second PUT.
 
 <a id="des-f79-003"></a>
 <a id="des-f79-003-head-and-generation-gate"></a>
-### 12.3 DES-F79-003 Head and generation gate
+<a id="123-des-f79-003-head-and-generation-gate"></a>
+### 12.4 12.3 DES-F79-003 Head and generation gate
 `require_rework_progress`, invoked by ordinary execution-to-verification `advance`, rejects a pending current-ADC Intent and enforces descendant HEAD progress since the latest Applied. Every new HEAD must rebuild all mandatory checks and fresh native independent review. A generation has a maximum of three completed corrections.
 
 <a id="des-f79-004"></a>
 <a id="des-f79-004-review-classification-compatibility"></a>
-### 12.4 DES-F79-004 Review classification compatibility
+<a id="124-des-f79-004-review-classification-compatibility"></a>
+### 12.5 12.4 DES-F79-004 Review classification compatibility
 Only V3 `ReviewFindingV3` accepts category D; it may not set `blocks_readiness`. A and B remain blocking and C is explicitly triaged. When all V3 units PASS and there are no blocking findings, a non-PASS verdict is invalid evidence (not a reason to block on D); the child must provide a consistent artifact. V1/V2 schema and serializer behavior are unchanged.
 
 <a id="des-f79-005"></a>
 <a id="des-f79-005-session-boundary"></a>
-### 12.5 DES-F79-005 Session boundary
+<a id="125-des-f79-005-session-boundary"></a>
+### 12.6 12.5 DES-F79-005 Session boundary
 The local immutable User Review session and canonical authenticated owner decision carriers block the verification correction; untrusted third-party reserved-marker text has no authority. Post-start edits remain governed by the separate CHANGES_REQUESTED path, never by an ordinary continuation or merged approval.
 
 <a id="des-f79-006"></a>
 <a id="des-f79-006-exact-merge-approval"></a>
-### 12.6 DES-F79-006 Exact merge approval
+<a id="126-des-f79-006-exact-merge-approval"></a>
+### 12.7 12.6 DES-F79-006 Exact merge approval
 `ordinary_merge_details` captures the PR's target base ref/SHA, method `merge`, head, closure association, title/body digests, and complete PR commit-list digest. The normal path requires the repository default branch; it validates every PR-title/commit closer against its sole Issue and checks GitHub's computed closing set plus target cross-references at planning and again before merge. Mismatched or unavailable closure evidence blocks rather than selecting another issue. Post-merge readback requires that Issue to be CLOSED, otherwise completion is blocked pending read-only recovery. At plan creation `_owner_merge_gate` must pass Final Delivery and freeze its result and subject hashes. Authorization stays Issue-local. Machine PR_MERGE decisions are filtered from User Review feedback only after verified immutable owner decision history readback, while genuine feedback still invalidates a stale approval; before the one merge call the same gate, head and base are rechecked, with no blind retry on an uncertain response. Only #57/#63 retain specialized paths.
 
 <a id="des-f79-007"></a>
 <a id="des-f79-007-stable-document-and-package-boundary"></a>
-### 12.7 DES-F79-007 Stable document and package boundary
+<a id="127-des-f79-007-stable-document-and-package-boundary"></a>
+### 12.8 12.7 DES-F79-007 Stable document and package boundary
 `runtime/p_ases` owns authority; Skills orchestrate; three `dist/` packages are generated and checked. No new process engine, historical metadata rewrite or Activation dependency is introduced.
 
 <a id="issue-81-standard-host-owner-authorization-design"></a>

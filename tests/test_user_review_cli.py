@@ -173,6 +173,9 @@ class UserReviewCliRegressionTests(unittest.TestCase):
                 subject_patch, pr_patch, \
                 patch("p_ases.cli.load_profile", return_value=SimpleNamespace(
                     final_delivery_review_mode=review_mode)), \
+                patch("p_ases.cli._read_execution_identity", return_value=object()), \
+                patch("p_ases.cli.read_pr_binding", return_value=object()), \
+                patch("p_ases.cli._current_base_evidence_for_pr", return_value=None), \
                 patch("p_ases.cli.read_readiness", return_value=readiness), \
                 feedback_patch, \
                 patch("p_ases.cli._review_phase_transition", wraps=_review_phase_transition) as transition, \

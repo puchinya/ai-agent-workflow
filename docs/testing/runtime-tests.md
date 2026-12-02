@@ -90,6 +90,7 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
   - [3.5 TST-OAC-008 Legacy recovery compatibility](#35-tst-oac-008-legacy-recovery-compatibility)
     - [3.5.1 ORA-OAC-008 Expected result](#351-ora-oac-008-expected-result)
   - [3.6 V5 recovery runtime coverage](#36-v5-recovery-runtime-coverage)
+- [4 Issue #71 main integration runtime coverage](#4-issue-71-main-integration-runtime-coverage)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -638,3 +639,7 @@ The #63 null-target ADC plan remains V3 `AUTHORIZED` with its historical CLI res
 REQ-OAC-010 runtime implementation coverage is exercised through `tests/test_owner_authorization.py`, `tests/test_user_review_relay.py`, `tests/test_user_review_cli.py`, and `tests/test_p_ases_cli.py`. The stable lifecycle oracle and end-to-end recovery sequence are defined in [TST-OAC-010](pases-lifecycle-tests.md#tst-oac-010) and [ORA-OAC-010](pases-lifecycle-tests.md#ora-oac-010).
 
 The Issue #81 recovery regression also proves that the full snapshot retains the original named PR review remediations and the single ADC-bound post-V5 PR comment while the V5 evaluator keeps the original historical feedback digest. The post-V5 comment is accepted only after direct/list/direct identity equality and exact plan binding; altered fields, duplicates, or an unbound event block.
+
+## 4 Issue #71 main integration runtime coverage
+
+The lifecycle oracles TST-F01-112 through TST-F01-122 define the contract-level test cases. The component suite uses tests/test_main_integration.py for canonical proof parsing, current-marker binding, exact merge ancestry/path digests, unique evidence selection, create-only writes, exact retry, and zero-write failure. tests/test_checkpoint_schema.py checks Binding V5 and checkpoint compatibility. tests/test_work_execution.py and tests/test_pr_ensure.py check the shared base resolver at work and PR establishment. tests/test_verification_cli.py, tests/test_work_readiness_schema.py, tests/test_final_delivery.py, and tests/test_user_review_cli.py check that current lifecycle gates bind the same proof. Existing tests/test_current_base_advance.py continue to cover Activation behavior and its separate evidence schema.

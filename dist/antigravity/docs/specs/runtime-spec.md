@@ -36,6 +36,7 @@
 - [12 Issue #71 epoch-2 predecessor execution records](#12-issue-71-epoch-2-predecessor-execution-records)
 - [13 Issue #71 epoch-3 Phase generation and rebaseline](#13-issue-71-epoch-3-phase-generation-and-rebaseline)
 - [14 Issue #71 successor-ADC Phase rework](#14-issue-71-successor-adc-phase-rework)
+- [15 Issue #71 main integration and effective-base evidence](#15-issue-71-main-integration-and-effective-base-evidence)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -436,3 +437,12 @@ For Issue #71, phase-evidence, current phase-generation lookup, and restart read
 ## 14 Issue #71 successor-ADC Phase rework
 
 `issue phase-rework 71 --root PATH` applies or recovers the one approved verification-to-requirements transition. First application requires the five current-subject Verification Plan, Verification, Acceptance, Self-Audit, and Independent Review inputs; the command recomputes Review Readiness at the exact local/remote PR #75 HEAD before writing. It requires a clean descendant bootstrap of the fixed baseline and exact allowlist. The append-only Intent binds current ADC, Readiness, Issue, PR, epoch-origin and Phase identities. The command performs at most one complete-label replacement and appends Applied only after exact readback. Recovery never resends an ambiguous write. The Applied comment becomes the active Phase generation; the epoch-3 digest and attachment remain rooted at their original ADC. No other Issue can use this route.
+
+<a id="issue-71-main-integration-current-base"></a>
+## 15 Issue #71 main integration and effective-base evidence
+
+The Issue #71 execution epoch retains its original frozen origin A. The one ADC-authorized A→B main integration is represented by a separate immutable evidence comment and PRBinding V5; it does not rewrite the epoch, predecessor Binding, or Phase history. The evidence reader recomputes the exact current ADC marker, PR subject, ordered merge ancestry, tree, and canonical path-set digests.
+
+The writer first validates all local and live preconditions, creates the evidence comment once, reads it back directly and through the Issue comment list, appends the V5 Binding, then appends WorkCheckpoint V3. Each append is read back before the next step. Exact completed retries are read-only. Ambiguous writes are never repeated.
+
+PR ensure, Verification, Acceptance, Readiness, Final Delivery, merge preflight, and User Review start share the same effective-base resolver. A base change beyond B is rejected unless a later current ADC separately authorizes it. Activation current-base evidence remains a separate schema and route. Final Delivery V4 is additive; V1–V3 retain their prior canonical forms. The operation leaves Issue #71 at verification and does not create Phase receipts.

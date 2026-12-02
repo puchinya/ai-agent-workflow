@@ -185,6 +185,28 @@
     - [4.4.1 ORA-OAC-009 Expected result](#441-ora-oac-009-expected-result)
   - [4.5 TST-OAC-010 Recovery after a recorded V5 decision](#45-tst-oac-010-recovery-after-a-recorded-v5-decision)
     - [4.5.1 ORA-OAC-010 Expected result](#451-ora-oac-010-expected-result)
+  - [4.6 2.76 TST-F01-112 PRBinding V5 and checkpoint compatibility](#46-276-tst-f01-112-prbinding-v5-and-checkpoint-compatibility)
+    - [4.6.1 2.76.1 ORA-F01-112 Expected result](#461-2761-ora-f01-112-expected-result)
+  - [4.7 2.77 TST-F01-113 Exact current authorization marker](#47-277-tst-f01-113-exact-current-authorization-marker)
+    - [4.7.1 2.77.1 ORA-F01-113 Expected result](#471-2771-ora-f01-113-expected-result)
+  - [4.8 2.78 TST-F01-114 Read-only A-to-B evidence validation](#48-278-tst-f01-114-read-only-a-to-b-evidence-validation)
+    - [4.8.1 2.78.1 ORA-F01-114 Expected result](#481-2781-ora-f01-114-expected-result)
+  - [4.9 2.79 TST-F01-115 Create-only writer recovery](#49-279-tst-f01-115-create-only-writer-recovery)
+    - [4.9.1 2.79.1 ORA-F01-115 Expected result](#491-2791-ora-f01-115-expected-result)
+  - [4.10 2.80 TST-F01-116 Effective-base resolver at every lifecycle caller](#410-280-tst-f01-116-effective-base-resolver-at-every-lifecycle-caller)
+    - [4.10.1 2.80.1 ORA-F01-116 Expected result](#4101-2801-ora-f01-116-expected-result)
+  - [4.11 2.81 TST-F01-117 Generic Verification and delivery evidence](#411-281-tst-f01-117-generic-verification-and-delivery-evidence)
+    - [4.11.1 2.81.1 ORA-F01-117 Expected result](#4111-2811-ora-f01-117-expected-result)
+  - [4.12 2.82 TST-F01-118 Reject unauthorized forward base movement](#412-282-tst-f01-118-reject-unauthorized-forward-base-movement)
+    - [4.12.1 2.82.1 ORA-F01-118 Expected result](#4121-2821-ora-f01-118-expected-result)
+  - [4.13 2.83 TST-F01-119 Effective-base readback and Activation separation](#413-283-tst-f01-119-effective-base-readback-and-activation-separation)
+    - [4.13.1 2.83.1 ORA-F01-119 Expected result](#4131-2831-ora-f01-119-expected-result)
+  - [4.14 2.84 TST-F01-120 Issue-neutral preflight and zero-write failures](#414-284-tst-f01-120-issue-neutral-preflight-and-zero-write-failures)
+    - [4.14.1 2.84.1 ORA-F01-120 Expected result](#4141-2841-ora-f01-120-expected-result)
+  - [4.15 2.85 TST-F01-121 Exact path allowlist and final diff counts](#415-285-tst-f01-121-exact-path-allowlist-and-final-diff-counts)
+    - [4.15.1 2.85.1 ORA-F01-121 Expected result](#4151-2851-ora-f01-121-expected-result)
+  - [4.16 2.86 TST-F01-122 Exact-head gate order through pending User Review](#416-286-tst-f01-122-exact-head-gate-order-through-pending-user-review)
+    - [4.16.1 2.86.1 ORA-F01-122 Expected result](#4161-2861-ora-f01-122-expected-result)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -363,6 +385,28 @@
 - [ORA-OAC-009](#ora-oac-009) — 4.4.1 ORA-OAC-009 Expected result
 - [TST-OAC-010](#tst-oac-010) — 4.5 TST-OAC-010 Recovery after a recorded V5 decision
 - [ORA-OAC-010](#ora-oac-010) — 4.5.1 ORA-OAC-010 Expected result
+- [TST-F01-112](#tst-f01-112) — 4.6 2.76 TST-F01-112 PRBinding V5 and checkpoint compatibility
+- [ORA-F01-112](#ora-f01-112) — 4.6.1 2.76.1 ORA-F01-112 Expected result
+- [TST-F01-113](#tst-f01-113) — 4.7 2.77 TST-F01-113 Exact current authorization marker
+- [ORA-F01-113](#ora-f01-113) — 4.7.1 2.77.1 ORA-F01-113 Expected result
+- [TST-F01-114](#tst-f01-114) — 4.8 2.78 TST-F01-114 Read-only A-to-B evidence validation
+- [ORA-F01-114](#ora-f01-114) — 4.8.1 2.78.1 ORA-F01-114 Expected result
+- [TST-F01-115](#tst-f01-115) — 4.9 2.79 TST-F01-115 Create-only writer recovery
+- [ORA-F01-115](#ora-f01-115) — 4.9.1 2.79.1 ORA-F01-115 Expected result
+- [TST-F01-116](#tst-f01-116) — 4.10 2.80 TST-F01-116 Effective-base resolver at every lifecycle caller
+- [ORA-F01-116](#ora-f01-116) — 4.10.1 2.80.1 ORA-F01-116 Expected result
+- [TST-F01-117](#tst-f01-117) — 4.11 2.81 TST-F01-117 Generic Verification and delivery evidence
+- [ORA-F01-117](#ora-f01-117) — 4.11.1 2.81.1 ORA-F01-117 Expected result
+- [TST-F01-118](#tst-f01-118) — 4.12 2.82 TST-F01-118 Reject unauthorized forward base movement
+- [ORA-F01-118](#ora-f01-118) — 4.12.1 2.82.1 ORA-F01-118 Expected result
+- [TST-F01-119](#tst-f01-119) — 4.13 2.83 TST-F01-119 Effective-base readback and Activation separation
+- [ORA-F01-119](#ora-f01-119) — 4.13.1 2.83.1 ORA-F01-119 Expected result
+- [TST-F01-120](#tst-f01-120) — 4.14 2.84 TST-F01-120 Issue-neutral preflight and zero-write failures
+- [ORA-F01-120](#ora-f01-120) — 4.14.1 2.84.1 ORA-F01-120 Expected result
+- [TST-F01-121](#tst-f01-121) — 4.15 2.85 TST-F01-121 Exact path allowlist and final diff counts
+- [ORA-F01-121](#ora-f01-121) — 4.15.1 2.85.1 ORA-F01-121 Expected result
+- [TST-F01-122](#tst-f01-122) — 4.16 2.86 TST-F01-122 Exact-head gate order through pending User Review
+- [ORA-F01-122](#ora-f01-122) — 4.16.1 2.86.1 ORA-F01-122 Expected result
 <!-- heading-map:end -->
 
 
@@ -1314,3 +1358,157 @@ Requirement: [REQ-OAC-010](../specs/workflow-spec.md#req-oac-010). Design: [DES-
 #### 4.5.1 ORA-OAC-010 Expected result
 
 The old V5 and its plan remain byte-for-byte unchanged. Only the explicitly ADC-bound PR comment #7253706085 may be added after V5; the single PR review event carrying both named remediation targets remains bound by the original plan, and both it and the added comment appear with the old snapshot and V5 in the full evaluation snapshot without changing the old digest. Any other drift or incomplete history blocks before a dependent write. An ambiguous recovery POST gets only read reconciliation and never a second POST. Only the exact recovery carrier plus exact original V5 evaluation permits the one `user-review` to `execution` transition. Push is unavailable before that Phase readback and is limited to the approved direct-child source. No User Review approval, merge, Issue close, release, or tag push is implied.
+
+<a id="tst-f01-112"></a>
+<a id="276-tst-f01-112-prbinding-v5-and-checkpoint-compatibility"></a>
+### 4.6 2.76 TST-F01-112 PRBinding V5 and checkpoint compatibility
+
+Requirement: [REQ-F01-180](../specs/workflow-spec.md#req-f01-180). Design: [DES-F01-111](../design/runtime-design.md#des-f01-111).
+
+**Setup and action:** Use tests/test_checkpoint_schema.py and tests/test_main_integration.py. Load canonical PRBinding V1–V4 fixtures and compare bytes and digests, then round-trip V5 with frozen base A, effective base B, epoch digest, and exactly one main-integration proof. Mutate or omit each new proof field; compare WorkCheckpoint V3 generic artifact lists across the exact Binding and proof digests.
+
+<a id="ora-f01-112"></a>
+<a id="2761-ora-f01-112-expected-result"></a>
+#### 4.6.1 2.76.1 ORA-F01-112 Expected result
+
+Legacy Binding bytes remain unchanged. V5 accepts only the exact epoch-bound effective base and one typed proof; malformed, missing, mixed Activation/main, or mismatched proof data is rejected. Checkpoint V3 references the exact evidence and Binding digests.
+
+<a id="tst-f01-113"></a>
+<a id="277-tst-f01-113-exact-current-authorization-marker"></a>
+### 4.7 2.77 TST-F01-113 Exact current authorization marker
+
+Requirement: [REQ-F01-181](../specs/workflow-spec.md#req-f01-181). Design: [DES-F01-112](../design/runtime-design.md#des-f01-112).
+
+**Setup and action:** Use tests/test_main_integration.py with the exact current ADC and its marker. Vary marker count, JSON key order/encoding, unknown and missing fields, ADC pointer/body/SHA, Issue, repository, epoch, PR, branch, base, predecessor Binding, and marker digest.
+
+<a id="ora-f01-113"></a>
+<a id="2771-ora-f01-113-expected-result"></a>
+#### 4.7.1 2.77.1 ORA-F01-113 Expected result
+
+Only one canonical marker from the directly verified current ADC with every exact authorized value passes. Historical or duplicate markers never grant current authority, and mismatches cause no write.
+
+<a id="tst-f01-114"></a>
+<a id="278-tst-f01-114-read-only-a-to-b-evidence-validation"></a>
+### 4.8 2.78 TST-F01-114 Read-only A-to-B evidence validation
+
+Requirement: [REQ-F01-182](../specs/workflow-spec.md#req-f01-182). Design: [DES-F01-113](../design/runtime-design.md#des-f01-113).
+
+**Setup and action:** Use tests/test_main_integration.py and tests/test_current_base_advance.py. Validate the exact A→B merge and vary parent order, ancestry, tree, live PR base/branch/association, ADC pointer, prior Binding, duplicate evidence, path arrays, counts, and canonical digest. Track fake GitHub writes around every failure.
+
+<a id="ora-f01-114"></a>
+<a id="2781-ora-f01-114-expected-result"></a>
+#### 4.8.1 2.78.1 ORA-F01-114 Expected result
+
+The exact proof validates using recomputed live facts. Any stale, competing, ambiguous, or malformed subject fails read-only before evidence, Binding, or checkpoint writes.
+
+<a id="tst-f01-115"></a>
+<a id="279-tst-f01-115-create-only-writer-recovery"></a>
+### 4.9 2.79 TST-F01-115 Create-only writer recovery
+
+Requirement: [REQ-F01-183](../specs/workflow-spec.md#req-f01-183). Design: [DES-F01-114](../design/runtime-design.md#des-f01-114).
+
+**Setup and action:** Use tests/test_main_integration.py to inject failure after evidence comment creation, after PRBinding V5 append, and after WorkCheckpoint V3 append. Exercise direct/list/direct readback, complete exact retry, exact partial recovery, competing comment, stale local record, and lost POST response while counting every write.
+
+<a id="ora-f01-115"></a>
+<a id="2791-ora-f01-115-expected-result"></a>
+#### 4.9.1 2.79.1 ORA-F01-115 Expected result
+
+A complete retry is read-only. Only a confirmed exact partial result may continue with the next missing append. Ambiguous, duplicated, or changed evidence blocks and never repeats a possibly successful write.
+
+<a id="tst-f01-116"></a>
+<a id="280-tst-f01-116-effective-base-resolver-at-every-lifecycle-caller"></a>
+### 4.10 2.80 TST-F01-116 Effective-base resolver at every lifecycle caller
+
+Requirement: [REQ-F01-184](../specs/workflow-spec.md#req-f01-184). Design: [DES-F01-115](../design/runtime-design.md#des-f01-115).
+
+**Setup and action:** Use tests/test_work_execution.py, tests/test_pr_ensure.py, tests/test_verification_cli.py, tests/test_work_readiness_schema.py, tests/test_final_delivery.py, and tests/test_user_review_cli.py. For each caller, vary current PR base, branch/HEAD, V5 proof, current ADC, and checkpoint/Binding references; verify each uses the common resolver.
+
+<a id="ora-f01-116"></a>
+<a id="2801-ora-f01-116-expected-result"></a>
+#### 4.10.1 2.80.1 ORA-F01-116 Expected result
+
+Every caller accepts the same exact effective base and proof digest. Missing, stale, wrong-subject, or inconsistent proof blocks that caller before its dependent operation.
+
+<a id="tst-f01-117"></a>
+<a id="281-tst-f01-117-generic-verification-and-delivery-evidence"></a>
+### 4.11 2.81 TST-F01-117 Generic Verification and delivery evidence
+
+Requirement: [REQ-F01-185](../specs/workflow-spec.md#req-f01-185). Design: [DES-F01-116](../design/runtime-design.md#des-f01-116).
+
+**Setup and action:** Use tests/test_checkpoint_schema.py, tests/test_verification_cli.py, tests/test_work_readiness_schema.py, and tests/test_final_delivery.py. Assert Verification and Readiness use the generic evidence digest. Assert Final Delivery V4 binds B and the exact proof digest, and re-run V1–V3 fixtures to compare their canonical serialized bytes.
+
+<a id="ora-f01-117"></a>
+<a id="2811-ora-f01-117-expected-result"></a>
+#### 4.11.1 2.81.1 ORA-F01-117 Expected result
+
+Current gates include the exact main proof and effective base. V1–V3 Final Delivery records remain byte-compatible and Activation proof fields are not reused for main integration.
+
+<a id="tst-f01-118"></a>
+<a id="282-tst-f01-118-reject-unauthorized-forward-base-movement"></a>
+### 4.12 2.82 TST-F01-118 Reject unauthorized forward base movement
+
+Requirement: [REQ-F01-186](../specs/workflow-spec.md#req-f01-186). Design: [DES-F01-117](../design/runtime-design.md#des-f01-117).
+
+**Setup and action:** Use tests/test_main_integration.py and tests/test_current_base_advance.py. Accept only the approved A→B transition. Change the live base to C or provide a distinct second merge without a current marker, then test the explicitly typed next-transition path with its own exact approval fixture.
+
+<a id="ora-f01-118"></a>
+<a id="2821-ora-f01-118-expected-result"></a>
+#### 4.12.1 2.82.1 ORA-F01-118 Expected result
+
+The existing A→B marker never authorizes B→C. B→C is accepted only with a distinct exact current marker and proof; all other attempts stop before writes.
+
+<a id="tst-f01-119"></a>
+<a id="283-tst-f01-119-effective-base-readback-and-activation-separation"></a>
+### 4.13 2.83 TST-F01-119 Effective-base readback and Activation separation
+
+Requirement: [REQ-F01-187](../specs/workflow-spec.md#req-f01-187). Design: [DES-F01-118](../design/runtime-design.md#des-f01-118).
+
+**Setup and action:** Use tests/test_main_integration.py, tests/test_current_base_advance.py, and tests/test_work_execution.py. Vary PR base-ref readback, evidence history, current Binding, and HEAD ancestry. Verify the Activation-only current_base.py route and its existing evidence fixture remain unchanged.
+
+<a id="ora-f01-119"></a>
+<a id="2831-ora-f01-119-expected-result"></a>
+#### 4.13.1 2.83.1 ORA-F01-119 Expected result
+
+The effective base is derived from the live PR subject and exact main-integration chain while frozen A remains unchanged. Stale ancestry or missing proof blocks. Activation behavior and schema are unchanged.
+
+<a id="tst-f01-120"></a>
+<a id="284-tst-f01-120-issue-neutral-preflight-and-zero-write-failures"></a>
+### 4.14 2.84 TST-F01-120 Issue-neutral preflight and zero-write failures
+
+Requirement: [REQ-F01-188](../specs/workflow-spec.md#req-f01-188). Design: [DES-F01-119](../design/runtime-design.md#des-f01-119).
+
+**Setup and action:** Use tests/test_main_integration.py and tests/test_pr_ensure.py. Run the same operation through generic Issue numbers. Vary repository, PR, branch, base, parent order, tree, path set, prior Binding, duplicate proof, dirty worktree, and active User Review; count comment, Binding, and checkpoint writes.
+
+<a id="ora-f01-120"></a>
+<a id="2841-ora-f01-120-expected-result"></a>
+#### 4.14.1 2.84.1 ORA-F01-120 Expected result
+
+No Issue number is specially authorized. Every invalid or ambiguous subject blocks before the first write. The exact active generic subject proceeds through the common implementation.
+
+<a id="tst-f01-121"></a>
+<a id="285-tst-f01-121-exact-path-allowlist-and-final-diff-counts"></a>
+### 4.15 2.85 TST-F01-121 Exact path allowlist and final diff counts
+
+Requirement: [REQ-F01-189](../specs/workflow-spec.md#req-f01-189). Design: [DES-F01-119](../design/runtime-design.md#des-f01-119).
+
+**Setup and action:** Parse the approved marker's exact 48 paths and compare the final Git name-status lists against it. Verify five new paths and recompute sorted-unique path-set counts and digests for 211 frozen-base paths and 162 PR-base paths. Run the distribution builder in check mode after generated mirrors are produced.
+
+<a id="ora-f01-121"></a>
+<a id="2851-ora-f01-121-expected-result"></a>
+#### 4.15.1 2.85.1 ORA-F01-121 Expected result
+
+Only the 48 approved paths are changed, with exactly five new paths. The declared frozen-base and PR-base path-set counts and digests match; unapproved rename, delete, or addition blocks delivery.
+
+<a id="tst-f01-122"></a>
+<a id="286-tst-f01-122-exact-head-gate-order-through-pending-user-review"></a>
+### 4.16 2.86 TST-F01-122 Exact-head gate order through pending User Review
+
+Requirement: [REQ-F01-190](../specs/workflow-spec.md#req-f01-190). Design: [DES-F01-120](../design/runtime-design.md#des-f01-120).
+
+**Setup and action:** Use the current approved ADC, epoch, PR HEAD, fresh Verification, Acceptance, Self-Audit, independent review, and Readiness. Reject old HEAD evidence. Start User Review only after all current-head gates pass and inspect the new session and Issue phase.
+
+<a id="ora-f01-122"></a>
+<a id="2861-ora-f01-122-expected-result"></a>
+#### 4.16.1 2.86.1 ORA-F01-122 Expected result
+
+All successful gate subjects identify one current ADC, epoch, and exact PR HEAD. User Review starts PENDING only after Readiness and independent review pass; it does not imply approval or merge.

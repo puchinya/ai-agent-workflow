@@ -34,6 +34,17 @@
   - [10.4 DES-OAC-006 Compatibility-preserving recovery](#104-des-oac-006-compatibility-preserving-recovery)
   - [10.5 DES-OAC-007 Self-host bootstrap gate](#105-des-oac-007-self-host-bootstrap-gate)
   - [10.6 DES-OAC-008 V5 recovery after projection failure](#106-des-oac-008-v5-recovery-after-projection-failure)
+- [11 Issue #71 main integration runtime](#11-issue-71-main-integration-runtime)
+  - [11.1 DES-F01-111 Current ADC marker validation](#111-des-f01-111-current-adc-marker-validation)
+  - [11.2 DES-F01-112 Read-only integration evidence validation](#112-des-f01-112-read-only-integration-evidence-validation)
+  - [11.3 DES-F01-113 Create-only evidence writer](#113-des-f01-113-create-only-evidence-writer)
+  - [11.4 DES-F01-114 Shared effective-base consumers](#114-des-f01-114-shared-effective-base-consumers)
+  - [11.5 DES-F01-115 Checkpoint, Verification, and delivery binding](#115-des-f01-115-checkpoint-verification-and-delivery-binding)
+  - [11.6 DES-F01-116 Forward base-advance boundary](#116-des-f01-116-forward-base-advance-boundary)
+  - [11.7 DES-F01-117 Current-base resolution](#117-des-f01-117-current-base-resolution)
+  - [11.8 DES-F01-118 Write boundary and Issue neutrality](#118-des-f01-118-write-boundary-and-issue-neutrality)
+  - [11.9 DES-F01-119 Path scope and final diff counts](#119-des-f01-119-path-scope-and-final-diff-counts)
+  - [11.10 DES-F01-120 Lifecycle order](#1110-des-f01-120-lifecycle-order)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -57,6 +68,16 @@
 - [DES-OAC-006](#des-oac-006) — 10.4 DES-OAC-006 Compatibility-preserving recovery
 - [DES-OAC-007](#des-oac-007) — 10.5 DES-OAC-007 Self-host bootstrap gate
 - [DES-OAC-008](#des-oac-008) — 10.6 DES-OAC-008 V5 recovery after projection failure
+- [DES-F01-111](#des-f01-111) — 11.1 DES-F01-111 Current ADC marker validation
+- [DES-F01-112](#des-f01-112) — 11.2 DES-F01-112 Read-only integration evidence validation
+- [DES-F01-113](#des-f01-113) — 11.3 DES-F01-113 Create-only evidence writer
+- [DES-F01-114](#des-f01-114) — 11.4 DES-F01-114 Shared effective-base consumers
+- [DES-F01-115](#des-f01-115) — 11.5 DES-F01-115 Checkpoint, Verification, and delivery binding
+- [DES-F01-116](#des-f01-116) — 11.6 DES-F01-116 Forward base-advance boundary
+- [DES-F01-117](#des-f01-117) — 11.7 DES-F01-117 Current-base resolution
+- [DES-F01-118](#des-f01-118) — 11.8 DES-F01-118 Write boundary and Issue neutrality
+- [DES-F01-119](#des-f01-119) — 11.9 DES-F01-119 Path scope and final diff counts
+- [DES-F01-120](#des-f01-120) — 11.10 DES-F01-120 Lifecycle order
 <!-- heading-map:end -->
 
 
@@ -268,3 +289,68 @@ The plan reader verifies the existing V4 decision through its exact ID even afte
 The recovery path is a separate Issue #81-only operation. Its immutable plan binds the original USER_REVIEW_REWORK plan, the exact unchanged V5 body/owner/timestamps, historical session/Readiness/feedback, current ADC, old remote PR HEAD, and one corrected local direct-child commit plus its exact path digest. Under ADC #7255561938 it also binds exactly one post-V5 PR conversation event (#7253706085) by owner, body digest, timestamps, and URL. The reader compares that event across direct/list/direct reads and rejects edits, deletion, duplicates, or any other feedback drift. The full evaluation snapshot contains the old snapshot, the one original-plan PR review event that carries both named remediation targets, the ADC-bound PR comment, and V5. The remediation review event retains the original plan's separate digest and the added comment is separately bound by the new ADC/recovery plan, so the historical V5 feedback digest remains unchanged. It never writes a second V5. The dedicated recovery carrier has its own schema and `RECOVERY_AUTHORIZED` outcome; the normal V1–V5 approval/change-request chain remains unchanged and the V5 stays the last event in that chain.
 
 The recovery writer verifies the full V1–V5 history and original V5 by direct/list/direct reads, appends one recovery carrier, then verifies that carrier against the same history. An ambiguous POST is reconciled by reads only. `user-review sync --recovery-plan` verifies the recovery carrier before restoring the typed V5 event projection, excludes V5/recovery control comments from historical feedback, separately excludes only the plan-bound remediation events and ADC-bound PR comment from the historical digest, and evaluates only the original CHANGES_REQUESTED evidence. It writes the existing exact `user-review` to `execution` labels only after the result is exact, then confirms every label. Push uses the same plan and carrier only after `phase:execution` reads back, and confirms the branch and PR HEAD after one non-forced Git write. The recovery carrier cannot approve User Review, authorize merge, or alter other Issue paths.
+
+<a id="issue-71-main-integration-runtime"></a>
+## 11 Issue #71 main integration runtime
+
+The main integration implementation is a generic epoch operation. It keeps the frozen origin separate from the current PR base, validates one exact current ADC marker, records the A→B merge once, and exposes a shared read-only effective-base resolver to the existing lifecycle gates.
+
+<a id="des-f01-111"></a>
+<a id="des-f01-111-current-adc-marker-validation"></a>
+### 11.1 DES-F01-111 Current ADC marker validation
+
+Read only the directly verified current approved ADC. Require one PASES_MAIN_INTEGRATION_AUTH_V1 marker with canonical JSON, exact keys, exact repository/Issue/epoch/base/PR/branch/predecessor/merge/tree/path-set values, and the declared edit allowlist. Bind the current ADC comment ID and SHA and the marker digest into evidence; reject missing, duplicate, stale, or unknown fields.
+
+<a id="des-f01-112"></a>
+<a id="des-f01-112-read-only-integration-evidence-validation"></a>
+### 11.2 DES-F01-112 Read-only integration evidence validation
+
+The validator reconstructs live GitHub, Git, epoch, PRBinding, and worktree facts. It checks ordered parents and ancestry, tree identity, PR association, base and branch refs, current ADC marker, predecessor continuity, and both sorted-unique path arrays. Counts and JSON digests are recomputed from source facts. It performs no writes.
+
+<a id="des-f01-113"></a>
+<a id="des-f01-113-create-only-evidence-writer"></a>
+### 11.3 DES-F01-113 Create-only evidence writer
+
+Before writing, require an active generic epoch, the existing unique OPEN non-draft same-repository PR, execution or verification Phase, no active User Review, and a clean worktree. Create the Issue evidence comment once and verify direct/list/direct equality. Only then append and read back PRBinding V5, followed by WorkCheckpoint V3. A full retry is read-only. Partial recovery can append only the exact missing successor after the earlier subject is independently confirmed; uncertainty never causes a repeated POST.
+
+<a id="des-f01-114"></a>
+<a id="des-f01-114-shared-effective-base-consumers"></a>
+### 11.4 DES-F01-114 Shared effective-base consumers
+
+One validator resolves the effective base for PR ensure, PRBinding history and successor checks, Verification, Acceptance, Readiness, Final Delivery, merge preflight, and User Review start. It compares the live PR base and current HEAD ancestry with the append-only evidence chain. A caller cannot independently infer or cache a different base.
+
+<a id="des-f01-115"></a>
+<a id="des-f01-115-checkpoint-verification-and-delivery-binding"></a>
+### 11.5 DES-F01-115 Checkpoint, Verification, and delivery binding
+
+WorkCheckpoint V3 records both the proof and Binding digests in its generic artifact list. Verification and Readiness use existing generic evidence digest fields. Final Delivery V4 is added only for the typed main proof and binds effective base plus proof digest; prior V1–V3 serializer output and Activation-specific fields are preserved.
+
+<a id="des-f01-116"></a>
+<a id="des-f01-116-forward-base-advance-boundary"></a>
+### 11.6 DES-F01-116 Forward base-advance boundary
+
+The current marker authorizes only the stated A→B transition. B→C requires a distinct marker in a later current ADC and a newly validated evidence chain. A changed main ref, PR base, Phase, or merge result does not broaden the existing marker.
+
+<a id="des-f01-117"></a>
+<a id="des-f01-117-current-base-resolution"></a>
+### 11.7 DES-F01-117 Current-base resolution
+
+Keep the frozen epoch origin as A. Derive the effective PR base from the live PR base ref, current PRBinding, verified main-integration evidence, and current HEAD ancestry. Do not change the Activation-only current_base.py implementation or use its evidence schema for this transition.
+
+<a id="des-f01-118"></a>
+<a id="des-f01-118-write-boundary-and-issue-neutrality"></a>
+### 11.8 DES-F01-118 Write boundary and Issue neutrality
+
+The shared implementation has no Issue-number special case. All identity, ancestry, worktree, User Review, evidence uniqueness, and allowlist checks complete before the first write. A wrong subject or ambiguous state blocks without POST, label update, or Binding/Checkpoint append.
+
+<a id="des-f01-119"></a>
+<a id="des-f01-119-path-scope-and-final-diff-counts"></a>
+### 11.9 DES-F01-119 Path scope and final diff counts
+
+Only the current ADC's exact 48 edit targets are accepted. New generated mirrors are created only by the distribution builder. The final path sets are 211 frozen-base paths and 162 PR-base paths; a changed, renamed, or deleted unapproved path blocks delivery.
+
+<a id="des-f01-120"></a>
+<a id="des-f01-120-path-scope-and-lifecycle-order"></a>
+### 11.10 DES-F01-120 Lifecycle order
+
+Preserve Phase verification and existing epoch records; run current-HEAD Verification, Acceptance, Self-Audit, independent review, and Readiness in the prescribed order, then start User Review as PENDING. No merge or privileged operation is part of the integration.
