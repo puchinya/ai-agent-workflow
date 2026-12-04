@@ -1558,7 +1558,7 @@ Only the exact direct V4 decision for the canonical plan and unchanged live subj
 
 Requirement: [REQ-F01-193](../specs/workflow-spec.md#req-f01-193). Design: [DES-F01-123](../design/runtime-design.md#des-f01-123).
 
-**Setup and action:** Use `tests/test_owner_recovery.py` with exact Intent/Applied fixtures and local attempt state. Cover a successful operation, exact completed retry, Intent-only resume, label-after partial resume through real `apply_recovery` and `read_current_epoch` FakeGitHub reads, lost response before/after persistence for each POST/PUT, duplicate or conflicting records, changed operation plan, and retry after each durable attempted-stage marker. Hold one operation lock and attempt a second same-operation lock; count remote calls on all runs.
+**Setup and action:** Use `tests/test_owner_recovery.py` with exact Intent/Applied fixtures and local attempt state. Cover a successful operation, exact completed retry, Intent-only resume, label-after partial resume through real `apply_recovery` and `read_current_epoch` FakeGitHub reads, lost response before/after persistence for each POST/PUT, duplicate or conflicting records, changed operation plan, and retry after each durable attempted-stage marker. Hold one operation lock and attempt a second same-operation lock; count remote calls on all runs. Run the state-writing cases on Windows as well as POSIX to exercise platform-specific durable replacement.
 
 <a id="ora-f01-125"></a>
 #### 4.19.1 ORA-F01-125 Expected result

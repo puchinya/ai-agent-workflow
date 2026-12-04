@@ -388,7 +388,7 @@ The generic `recovery plan` command collects the current available Issue, PR, re
 <a id="des-f01-123-append-only-recovery-journal"></a>
 ### 11.13 DES-F01-123 Append-only Recovery journal
 
-Each operation derives a stable ID from its exact plan and scope and writes one Intent followed by at most one authorized label transition and one Applied record. Before each remote write, local state records that the attempt is being made. Direct/list/direct readback confirms every remote record and the complete label set. A complete operation is a read-only NOOP; a confirmed partial operation advances only its missing step. Ambiguous writes never repeat, and the attempt journal is retained.
+Each operation derives a stable ID from its exact plan and scope and writes one Intent followed by at most one authorized label transition and one Applied record. Before each remote write, local state records that the attempt is being made. The state bytes are flushed before replacement; POSIX flushes the parent directory after rename, while Windows uses `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH` because directory handles cannot be opened through the POSIX fsync path there. Direct/list/direct readback confirms every remote record and the complete label set. A complete operation is a read-only NOOP; a confirmed partial operation advances only its missing step. Ambiguous writes never repeat, and the attempt journal is retained.
 
 <a id="des-f01-124"></a>
 <a id="des-f01-124-recovery-root-and-quality-separation"></a>

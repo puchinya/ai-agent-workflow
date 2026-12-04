@@ -416,6 +416,29 @@ def _read_state(path: Path, operation_id: str, *, root: Path) -> dict[str, Any] 
     return value
 
 
+def _replace_state_file(temp_name: str, destination: Path) -> None:
+    if os.name == "nt":
+        # Windows cannot open a directory with os.open for POSIX-style fsync.
+        # Flush the state file first, then make the replacement write-through.
+        import ctypes
+
+        move_file_ex = ctypes.WinDLL("kernel32", use_last_error=True).MoveFileExW
+        move_file_ex.argtypes = (ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32)
+        move_file_ex.restype = ctypes.c_int
+        flags = 0x00000001 | 0x00000008  # MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH
+        if not move_file_ex(temp_name, str(destination), flags):
+            error = ctypes.get_last_error()
+            raise OSError(error, ctypes.FormatError(error), str(destination))
+        return
+
+    os.replace(temp_name, destination)
+    directory_fd = os.open(destination.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        os.fsync(directory_fd)
+    finally:
+        os.close(directory_fd)
+
+
 def _write_state(path: Path, value: dict[str, Any], *, root: Path) -> None:
     path, workspace = _state_path_within_root(path, root)
     if path_has_symlink(path, root=workspace) or path.is_symlink():
@@ -431,12 +454,7 @@ def _write_state(path: Path, value: dict[str, Any], *, root: Path) -> None:
             stream.write(raw)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temp_name, path)
-        directory_fd = os.open(path.parent, os.O_RDONLY)
-        try:
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
+        _replace_state_file(temp_name, path)
     except Exception:
         try:
             os.unlink(temp_name)
