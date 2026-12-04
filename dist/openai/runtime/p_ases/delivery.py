@@ -16,8 +16,10 @@ from .audits import AuditError, IndependentReview, IndependentReviewV2, Independ
 from .checkpoint import CheckpointError, PRBinding
 from .context import WorkContext, WorkContextError
 from .current_base import CurrentBaseAdvanceEvidence
+from .main_integration import MainIntegrationEvidence
 from .evidence_store import VerificationSubject
-from .execution import AdoptedExecutionEpoch, ExecutionBinding, execution_identity_base
+from .execution import (AdoptedExecutionEpoch, ExecutionBinding, execution_identity_base,
+                        is_execution_epoch)
 from .path_safety import path_has_symlink
 from .verification import VerificationResult, VERDICTS
 
@@ -31,11 +33,22 @@ SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 
 def _identity_adc_matches_subject(identity: Any, pr_binding: Any, subject: VerificationSubject) -> bool:
-    """Use the PRBinding generation bridge for adopted epochs; V1 stays directly bound."""
+    """Require a typed generation bridge where an execution identity is epoch-scoped."""
     if isinstance(identity, AdoptedExecutionEpoch):
         return (
             isinstance(pr_binding, PRBinding)
             and pr_binding.adoption_id == identity.adoption_id
+            and pr_binding.repository == subject.repository
+            and pr_binding.issue_number == subject.issue_number
+            and pr_binding.pr_number == subject.pr_number
+            and pr_binding.adc_comment_id == subject.adc_comment_id
+            and pr_binding.adc_sha256 == subject.adc_sha256
+        )
+    if is_execution_epoch(identity):
+        return (
+            isinstance(pr_binding, PRBinding)
+            and pr_binding.execution_epoch_sha256 == identity.sha256
+            and pr_binding.adoption_id is None
             and pr_binding.repository == subject.repository
             and pr_binding.issue_number == subject.issue_number
             and pr_binding.pr_number == subject.pr_number
@@ -195,6 +208,8 @@ class FinalDeliveryResult:
     reasons: tuple[str, ...]
     current_base_advance_sha256: str | None = None
     review_mode: str | None = None
+    current_base_sha40: str | None = None
+    main_integration_sha256: str | None = None
 
     def validate(self) -> "FinalDeliveryResult":
         self.subject.validate()
@@ -208,6 +223,15 @@ class FinalDeliveryResult:
                 and (not isinstance(self.current_base_advance_sha256, str)
                      or not SHA256.fullmatch(self.current_base_advance_sha256))):
             raise ReadinessError("Final Delivery current-base evidence digest is invalid")
+        if (self.current_base_sha40 is None) != (self.main_integration_sha256 is None):
+            raise ReadinessError("Final Delivery main-integration fields must be present together")
+        if self.current_base_sha40 is not None:
+            if not SHA40.fullmatch(self.current_base_sha40):
+                raise ReadinessError("Final Delivery current base SHA is invalid")
+            if (not isinstance(self.main_integration_sha256, str)
+                    or not SHA256.fullmatch(self.main_integration_sha256)
+                    or self.current_base_advance_sha256 is not None):
+                raise ReadinessError("Final Delivery main-integration evidence digest is invalid")
         if self.review_mode not in {None, "solo_owner"}:
             raise ReadinessError("Final Delivery review mode is invalid")
         if self.review_mode == "solo_owner" and self.branch_protection_sha256 is not None:
@@ -223,6 +247,8 @@ class FinalDeliveryResult:
 
     @property
     def schema(self) -> str:
+        if self.main_integration_sha256 is not None:
+            return "PASES_FINAL_DELIVERY_V4"
         if self.review_mode == "solo_owner":
             return "PASES_FINAL_DELIVERY_V3"
         return "PASES_FINAL_DELIVERY_V2" if self.current_base_advance_sha256 else "PASES_FINAL_DELIVERY_V1"
@@ -239,6 +265,9 @@ class FinalDeliveryResult:
                  "merge_authorized": False}
         if self.current_base_advance_sha256 is not None:
             value["current_base_advance_sha256"] = self.current_base_advance_sha256
+        if self.main_integration_sha256 is not None:
+            value["current_base_sha40"] = self.current_base_sha40
+            value["main_integration_sha256"] = self.main_integration_sha256
         if self.review_mode == "solo_owner":
             value["review_mode"] = self.review_mode
         return hashlib.sha256(_canonical(value)).hexdigest()
@@ -255,6 +284,9 @@ class FinalDeliveryResult:
                 "user_review_sha256": self.user_review_sha256}
         if self.current_base_advance_sha256 is not None:
             value["current_base_advance_sha256"] = self.current_base_advance_sha256
+        if self.main_integration_sha256 is not None:
+            value["current_base_sha40"] = self.current_base_sha40
+            value["main_integration_sha256"] = self.main_integration_sha256
         if self.review_mode == "solo_owner":
             value["review_mode"] = self.review_mode
         return value
@@ -275,6 +307,7 @@ def evaluate_final_delivery(
     mergeable: bool | None,
     review_mode: str = "external_reviewer",
     current_base_advance: CurrentBaseAdvanceEvidence | None = None,
+    main_integration: MainIntegrationEvidence | None = None,
     current_pr_base_sha40: str | None = None,
     frozen_base_sha40: str | None = None,
 ) -> FinalDeliveryResult:
@@ -283,13 +316,29 @@ def evaluate_final_delivery(
     reasons: list[str] = []
     user_review_sha: str | None = None
     current_base_advance_sha: str | None = None
+    main_integration_sha: str | None = None
+    if current_base_advance is not None and main_integration is not None:
+        reasons.append("Final Delivery cannot combine Activation and main-integration base proofs")
     if current_pr_base_sha40 is not None or frozen_base_sha40 is not None:
         if (not isinstance(current_pr_base_sha40, str) or not SHA40.fullmatch(current_pr_base_sha40)
                 or not isinstance(frozen_base_sha40, str) or not SHA40.fullmatch(frozen_base_sha40)):
             reasons.append("PR frozen/current base SHA readback is malformed")
         elif current_pr_base_sha40 != frozen_base_sha40:
-            if current_base_advance is None:
-                reasons.append("verified Activation current-base evidence is missing from Final Delivery")
+            if main_integration is not None:
+                try:
+                    main_integration.validate()
+                    if (main_integration.repository_full_name.casefold() != subject.repository.casefold()
+                            or main_integration.issue_number != subject.issue_number
+                            or main_integration.pr_number != subject.pr_number
+                            or main_integration.frozen_base_sha40 != frozen_base_sha40
+                            or main_integration.new_effective_base_sha40 != current_pr_base_sha40):
+                        reasons.append("main-integration evidence differs from the exact Final Delivery subject")
+                    else:
+                        main_integration_sha = main_integration.sha256
+                except ValueError:
+                    reasons.append("main-integration evidence is malformed")
+            elif current_base_advance is None:
+                reasons.append("typed current-base evidence is missing from Final Delivery")
             else:
                 try:
                     current_base_advance.validate()
@@ -303,10 +352,10 @@ def evaluate_final_delivery(
                         current_base_advance_sha = current_base_advance.sha256
                 except ValueError:
                     reasons.append("Activation current-base evidence is malformed")
-        elif current_base_advance is not None:
-            reasons.append("Activation current-base evidence is stale for the frozen-base PR")
-    elif current_base_advance is not None:
-        reasons.append("PR base readback is missing for supplied Activation current-base evidence")
+        elif current_base_advance is not None or main_integration is not None:
+            reasons.append("current-base evidence is stale for the frozen-base PR")
+    elif current_base_advance is not None or main_integration is not None:
+        reasons.append("PR base readback is missing for supplied current-base evidence")
     check_names = tuple(required_check_names)
     if review_mode not in {"external_reviewer", "solo_owner"}:
         reasons.append("final-delivery review mode is unknown")
@@ -374,10 +423,13 @@ def evaluate_final_delivery(
     if mergeable is not True:
         reasons.append("GitHub has not confirmed the PR as mergeable")
     status = "BLOCKED" if reasons else "READY_FOR_EXPLICIT_MERGE_AUTHORIZATION"
-    return FinalDeliveryResult(status, subject, user_review_sha, check_result_sha,
-                               protection_sha, tuple(dict.fromkeys(reasons)),
-                               current_base_advance_sha,
-                               "solo_owner" if review_mode == "solo_owner" else None).validate()
+    return FinalDeliveryResult(
+        status, subject, user_review_sha, check_result_sha, protection_sha,
+        tuple(dict.fromkeys(reasons)), current_base_advance_sha,
+        "solo_owner" if review_mode == "solo_owner" else None,
+        current_pr_base_sha40 if main_integration_sha is not None else None,
+        main_integration_sha,
+    ).validate()
 
 
 def evaluate_readiness(
@@ -394,6 +446,7 @@ def evaluate_readiness(
     required_checks_sha256: str | None,
     blocker_reasons: Iterable[str] = (),
     current_base_advance: CurrentBaseAdvanceEvidence | None = None,
+    main_integration: MainIntegrationEvidence | None = None,
 ) -> ReadinessResult:
     """Pass only when every exact-subject proof and the open PR read back agree."""
     if not isinstance(subject, VerificationSubject):
@@ -407,7 +460,6 @@ def evaluate_readiness(
         if not isinstance(reason, str) or not reason.strip():
             raise ReadinessError("Readiness blocker reasons must be non-empty text")
         reasons.append(reason.strip())
-
     pr_readback_valid = False
     if not isinstance(pr, PRReadback):
         reasons.append("GitHub PR readback is missing")
@@ -420,8 +472,6 @@ def evaluate_readiness(
                     or pr.head_sha40 != subject.pr_head_sha40 or pr.head_repository != subject.repository
                     or pr.closing_issue_number != subject.issue_number):
                 reasons.append("GitHub PR readback is not the same open, non-draft, non-fork exact subject")
-            if subject.issue_number == 63 and pr.close_on_merge:
-                reasons.append("Issue #63 requires its deferred-close Refs association")
             digest_refs.add(hashlib.sha256(_canonical({
                 "close_on_merge": pr.close_on_merge,
                 "closing_issue_number": pr.closing_issue_number,
@@ -433,6 +483,9 @@ def evaluate_readiness(
             reasons.append(f"PR readback is invalid: {exc}")
 
     base_advance_valid = False
+    main_integration_valid = False
+    if current_base_advance is not None and main_integration is not None:
+        reasons.append("Readiness cannot combine Activation and main-integration base proofs")
     if current_base_advance is not None:
         try:
             current_base_advance.validate()
@@ -445,30 +498,58 @@ def evaluate_readiness(
                 reasons.append("Activation current-base evidence belongs to a different repository, Issue, or PR")
         except ValueError as exc:
             reasons.append(f"Activation current-base evidence is invalid: {exc}")
+    if main_integration is not None:
+        try:
+            main_integration.validate()
+            main_integration_valid = (
+                main_integration.repository_full_name.casefold() == subject.repository.casefold()
+                and main_integration.issue_number == subject.issue_number
+                and main_integration.pr_number == subject.pr_number
+            )
+            if not main_integration_valid:
+                reasons.append("main-integration evidence belongs to a different repository, Issue, or PR")
+        except ValueError as exc:
+            reasons.append(f"main-integration evidence is invalid: {exc}")
 
     if not isinstance(pr_binding, PRBinding):
         reasons.append("PRBinding is missing")
     else:
         try:
             pr_binding.validate()
+            base_proof_matches = False
+            if (base_advance_valid and current_base_advance is not None
+                    and pr_binding.current_base_sha40 == current_base_advance.current_base_sha40
+                    and pr_binding.current_base_advance_sha256 == current_base_advance.sha256
+                    and pr_binding.main_integration_sha256 is None
+                    and current_base_advance.frozen_base_sha40 == pr_binding.base_sha40):
+                base_proof_matches = True
+            if (main_integration_valid and main_integration is not None
+                    and pr_binding.current_base_sha40 == main_integration.new_effective_base_sha40
+                    and pr_binding.main_integration_sha256 == main_integration.sha256
+                    and pr_binding.current_base_advance_sha256 is None
+                    and main_integration.frozen_base_sha40 == pr_binding.base_sha40
+                    and pr_binding.execution_epoch_sha256 == main_integration.execution_epoch_sha256):
+                base_proof_matches = True
+            proof_fields_present = (pr_binding.current_base_sha40 is not None
+                                    or pr_binding.current_base_advance_sha256 is not None
+                                    or pr_binding.main_integration_sha256 is not None)
+            base_binding_matches = (
+                pr_binding.base_sha40 == pr.base_sha40
+                or (base_proof_matches and pr_binding.current_base_sha40 == pr.base_sha40)
+            ) if pr_readback_valid else True
+            current_proof_matches = (not proof_fields_present or base_proof_matches)
             if (pr_binding.repository != subject.repository or pr_binding.issue_number != subject.issue_number
                     or pr_binding.pr_number != subject.pr_number or pr_binding.adc_comment_id != subject.adc_comment_id
                     or pr_binding.adc_sha256 != subject.adc_sha256 or pr_binding.pr_head_sha40 != subject.pr_head_sha40
                     or (pr_readback_valid and (pr_binding.branch_ref != pr.head_ref
-                        or (pr_binding.base_sha40 != pr.base_sha40
-                            and not (base_advance_valid and current_base_advance is not None
-                                     and current_base_advance.frozen_base_sha40 == pr_binding.base_sha40
-                                     and current_base_advance.current_base_sha40 == pr.base_sha40
-                                     and pr_binding.current_base_sha40 == pr.base_sha40
-                                     and pr_binding.current_base_advance_sha256 == current_base_advance.sha256))
-                        or (pr_binding.current_base_sha40 is not None
-                            and (not base_advance_valid or current_base_advance is None
-                                 or pr_binding.current_base_sha40 != current_base_advance.current_base_sha40
-                                 or pr_binding.current_base_advance_sha256 != current_base_advance.sha256))))):
+                        or not base_binding_matches
+                        or not current_proof_matches))):
                 reasons.append("PRBinding does not match the exact Verification subject")
             digest_refs.add(pr_binding.sha256)
-            if pr_binding.current_base_advance_sha256 is not None:
-                digest_refs.add(pr_binding.current_base_advance_sha256)
+            if base_advance_valid and current_base_advance is not None and base_proof_matches:
+                digest_refs.add(current_base_advance.sha256)
+            if main_integration_valid and main_integration is not None and base_proof_matches:
+                digest_refs.add(main_integration.sha256)
         except CheckpointError as exc:
             reasons.append(f"PRBinding is invalid: {exc}")
 
@@ -488,17 +569,25 @@ def evaluate_readiness(
                         and base_sha != pr_binding.base_sha40)
                     or (isinstance(identity, AdoptedExecutionEpoch)
                         and pr_binding.adoption_id != identity.adoption_id)
+                    or (is_execution_epoch(identity)
+                        and pr_binding.execution_epoch_sha256 != identity.sha256)
                     or (isinstance(identity, ExecutionBinding) and pr_binding.adoption_id is not None)
+                    or (isinstance(identity, ExecutionBinding) and pr_binding.execution_epoch_sha256 is not None)
                     or (pr_readback_valid and ((base_sha != pr.base_sha40
-                                               and not (base_advance_valid and current_base_advance is not None
-                                                        and current_base_advance.frozen_base_sha40 == base_sha
-                                                        and current_base_advance.current_base_sha40 == pr.base_sha40))
+                                               and not ((base_advance_valid and current_base_advance is not None
+                                                         and current_base_advance.frozen_base_sha40 == base_sha
+                                                         and current_base_advance.current_base_sha40 == pr.base_sha40)
+                                                        or (main_integration_valid and main_integration is not None
+                                                            and main_integration.frozen_base_sha40 == base_sha
+                                                            and main_integration.new_effective_base_sha40 == pr.base_sha40)))
                                                or base_ref != pr.base_ref
                                                or work_context.branch_ref != pr.head_ref))):
                 reasons.append("work context is stale, dirty, or bound to a different exact subject")
             digest_refs.add(work_context.execution_identity_sha256)
             if base_advance_valid and current_base_advance is not None:
                 digest_refs.add(current_base_advance.sha256)
+            if main_integration_valid and main_integration is not None:
+                digest_refs.add(main_integration.sha256)
         except WorkContextError as exc:
             reasons.append(f"work context is invalid: {exc}")
 
