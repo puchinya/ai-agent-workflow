@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -17,12 +19,16 @@ from p_ases.cli import CLIError, _current_base_evidence_for_pr
 from p_ases.current_epoch import ActiveExecutionEpoch
 from p_ases.delivery import ReadinessResult, evaluate_final_delivery
 from p_ases.evidence_store import VerificationSubject
+from p_ases.git import commit_parents_sha40, run_git
 from p_ases.main_integration import (
-    AUTH_FIELDS, EVIDENCE_PREFIX, EVIDENCE_SCHEMA, MainIntegrationError, MainIntegrationEvidence,
+    AUTH_FIELDS, AUTH_SCHEMA, EVIDENCE_PREFIX, EVIDENCE_SCHEMA, MainIntegrationError, MainIntegrationEvidence,
     _auth_marker, _build_expected_payload, _canonical, _comment_candidates, _matching_evidence_comments,
-    _path_digest, _read_evidence_comment, ensure_main_integration,
+    _path_digest, _path_set, _read_evidence_comment, _tree_sha40, ensure_main_integration,
+    resolve_main_integration, validate_main_integration_history,
 )
-from p_ases.user_review import UserReviewResult, UserReviewSubject
+from p_ases.user_review import (
+    UserReviewResult, UserReviewSession, UserReviewSubject, review_session_path, write_review_session,
+)
 from p_ases.verification import VerificationResult
 from p_ases.work import _pr_binding_version_path, _verify_pr_binding_successor
 
@@ -60,7 +66,9 @@ def _evidence() -> MainIntegrationEvidence:
         integrated_result_paths=integrated, integrated_result_paths_count=len(integrated),
         integrated_result_paths_sha256=_path_digest(integrated),
         adc_comment_id=900, adc_sha256=ADC_SHA, marker_sha256="5" * 64,
-        comment_id=901,
+        comment_id=901, operation_id="8" * 64,
+        predecessor_main_integration_comment_id=None,
+        predecessor_main_integration_sha256=None,
     ).validate()
 
 
@@ -184,9 +192,14 @@ def _marker(
     return {
         "authorized_edit_paths_count": len(allowed),
         "authorized_edit_paths_sha256": _path_digest(allowed),
+        "authorized_path_policy": "changed_paths_subset_exact_adc_allowlist; no_rename_or_delete",
+        "authorized_start_pr_head_sha40": P,
         "base_ref": "main", "branch_ref": BRANCH,
+        "binding_schema": "PASES_PR_BINDING_V6",
         "current_pr_base_to_merge_paths_count": len(current_to_merge),
         "current_pr_base_to_merge_paths_sha256": _path_digest(current_to_merge),
+        "descendant_commit_policy": "first_parent_chain_from_authorized_start_only",
+        "evidence_schema": EVIDENCE_SCHEMA,
         "execution_epoch_id": "6" * 64, "execution_epoch_sha256": EPOCH_SHA,
         "expected_final_frozen_base_paths_count": len(final_frozen),
         "expected_final_frozen_base_paths_sha256": _path_digest(final_frozen),
@@ -200,6 +213,7 @@ def _marker(
         "issue_number": ISSUE, "merge_head_sha40": M,
         "merge_pre_head_sha40": P, "merge_tree_sha40": TREE,
         "new_effective_base_sha40": B, "old_effective_base_sha40": A,
+        "operation_id": "8" * 64,
         "ordered_merge_parents_sha40": [P, B],
         "pr_association": {
             "closing_references_count": 0, "deferred_close": "Refs #71",
@@ -211,10 +225,12 @@ def _marker(
             prior.adc_comment_id if predecessor_comment_id is None else predecessor_comment_id
         ),
         "predecessor_adc_sha256": hashlib.sha256(predecessor_body.encode()).hexdigest(),
+        "predecessor_main_integration_comment_id": None,
+        "predecessor_main_integration_sha256": None,
         "prior_pr_binding_head_sha40": P,
         "prior_pr_binding_sha256": prior.sha256,
         "repository_full_name": REPOSITORY, "repository_id": 1401910271,
-        "schema": "PASES_MAIN_INTEGRATION_AUTH_V1",
+        "schema": AUTH_SCHEMA,
         "upstream_paths_count": len(upstream),
         "upstream_paths_sha256": _path_digest(upstream),
     }
@@ -232,7 +248,7 @@ def _verified_adc(
         predecessor_comment_id=predecessor_comment_id,
     )
     raw = _canonical(marker).decode()
-    content = f"<!-- PASES_MAIN_INTEGRATION_AUTH_V1\n{raw}\n-->\n".encode()
+    content = f"<!-- {AUTH_SCHEMA}\n{raw}\n-->\n".encode()
     section = "\n".join((
         "- Exact post-HEAD edit target paths (5):",
         *(f"  - `{path}`" for path in allowed),
@@ -312,6 +328,7 @@ class MainIntegrationTests(unittest.TestCase):
                 (A, M): _paths("frozen-to-merge", 206),
                 (B, M): _paths("current-to-merge", 157),
                 (M, H): tuple(sorted(allowed)),
+                (P, H): tuple(sorted(allowed)),
                 (A, H): _paths("final-frozen", 211),
                 (B, H): _paths("final-pr", 162),
             }
@@ -319,7 +336,8 @@ class MainIntegrationTests(unittest.TestCase):
                 patch("p_ases.main_integration.verify_remote_repository"),
                 patch("p_ases.main_integration.verify_adc", return_value=verified),
                 patch("p_ases.main_integration.read_current_epoch", return_value=_epoch()),
-                patch("p_ases.main_integration.commit_parents_sha40", return_value=(P, B)),
+                patch("p_ases.main_integration.commit_parents_sha40",
+                      side_effect=lambda _root, commit: (P, B) if commit == M else (P,)),
                 patch("p_ases.main_integration._tree_sha40", return_value=TREE),
                 patch("p_ases.main_integration._path_set", side_effect=lambda _root, left, right: path_map[(left, right)]),
                 patch("p_ases.main_integration.remote_branch_sha", side_effect=lambda _root, ref: H if ref == BRANCH else B),
@@ -327,7 +345,8 @@ class MainIntegrationTests(unittest.TestCase):
                 patch("p_ases.main_integration.head_sha40", return_value=H),
                 patch("p_ases.main_integration.worktree_clean", return_value=True),
                 patch("p_ases.main_integration.is_ancestor", return_value=True),
-                patch("p_ases.main_integration.run_git", return_value="blob"),
+                patch("p_ases.main_integration.run_git",
+                      side_effect=lambda _root, *args: H if args[0] == "rev-list" else "blob"),
             ):
                 payload, checked_adc, live_pr = _build_expected_payload(
                     root, github, REPOSITORY, ISSUE, _epoch(), prior, pr,
@@ -338,6 +357,24 @@ class MainIntegrationTests(unittest.TestCase):
                 self.assertEqual(payload["upstream_paths_count"], 103)
                 self.assertEqual(checked_adc, verified)
                 self.assertEqual(live_pr["head"]["sha"], H)
+                self.assertEqual(github.comments_created, 0)
+
+                review_subject = UserReviewSubject(
+                    VerificationSubject(
+                        REPOSITORY, ISSUE, 75, verified.pointer.comment_id,
+                        verified.pointer.sha256, "b" * 64, H,
+                    ),
+                    "c" * 64,
+                ).validate()
+                active_session = UserReviewSession(
+                    review_subject, "2026-12-04T00:00:00Z",
+                ).validate()
+                write_review_session(review_session_path(root, active_session), active_session)
+                with self.assertRaisesRegex(MainIntegrationError, "active User Review session"):
+                    _build_expected_payload(
+                        root, github, REPOSITORY, ISSUE, _epoch(), prior, pr,
+                        require_writer_phase=True,
+                    )
                 self.assertEqual(github.comments_created, 0)
 
                 wrong_prior = __import__("dataclasses").replace(prior, pr_head_sha40="f" * 40).validate()
@@ -368,7 +405,11 @@ class MainIntegrationTests(unittest.TestCase):
             ).validate()
             write_checkpoint(checkpoint_path(root, ISSUE, 1), checkpoint)
             github = FakeGitHub(pr={}, predecessor_body="approved predecessor ADC")
+            verified = _verified_adc(
+                prior, "approved predecessor ADC", ("runtime/p_ases/main_integration.py",),
+            )
             with patch("p_ases.work.read_pr_binding_history", return_value=[(binding_path, prior)]), \
+                 patch("p_ases.main_integration.verify_adc", return_value=verified), \
                  patch("p_ases.main_integration._build_expected_payload", side_effect=MainIntegrationError("wrong ordered parents")):
                 with self.assertRaisesRegex(MainIntegrationError, "wrong ordered parents"):
                     ensure_main_integration(
@@ -423,7 +464,7 @@ class MainIntegrationTests(unittest.TestCase):
             main_integration_sha256=proof.sha256,
         ).validate()
         with patch("p_ases.current_epoch.read_current_epoch", return_value=_epoch()), \
-             patch("p_ases.main_integration.verify_main_integration_evidence", return_value=proof):
+             patch("p_ases.main_integration.validate_main_integration_history", return_value=proof):
             _verify_pr_binding_successor(
                 SimpleNamespace(), ISSUE, old, new, allow_historical_adc_target=True,
                 repository_root=Path("."),
@@ -434,10 +475,51 @@ class MainIntegrationTests(unittest.TestCase):
             wrong_new = __import__("dataclasses").replace(
                 new, main_integration_sha256=wrong_proof.sha256,
             ).validate()
-            with patch("p_ases.main_integration.verify_main_integration_evidence", return_value=wrong_proof):
+            with patch("p_ases.main_integration.validate_main_integration_history", return_value=wrong_proof):
                 with self.assertRaisesRegex(Exception, "directly succeed"):
                     _verify_pr_binding_successor(
                         SimpleNamespace(), ISSUE, old, wrong_new, allow_historical_adc_target=True,
+                        repository_root=Path("."),
+                    )
+
+    def test_v6_binding_successor_must_name_the_exact_prior_integration_edge(self):
+        import dataclasses
+
+        proof_ab = _evidence()
+        old_v6 = PRBinding(
+            REPOSITORY, ISSUE, 900, ADC_SHA, A, BRANCH, 75, H,
+            current_base_sha40=B, execution_epoch_sha256=EPOCH_SHA,
+            main_integration_sha256=proof_ab.sha256, main_integration_comment_id=901,
+        ).validate()
+        proof_bc = dataclasses.replace(
+            proof_ab,
+            old_effective_base_sha40=B,
+            new_effective_base_sha40="9" * 40,
+            prior_pr_binding_sha256=old_v6.sha256,
+            prior_pr_binding_head_sha40=old_v6.pr_head_sha40,
+            operation_id="a" * 64,
+            predecessor_main_integration_comment_id=901,
+            predecessor_main_integration_sha256=proof_ab.sha256,
+            comment_id=902,
+        ).validate()
+        new_v6 = PRBinding(
+            REPOSITORY, ISSUE, 902, "3" * 64, A, BRANCH, 75, H,
+            current_base_sha40=proof_bc.new_effective_base_sha40,
+            execution_epoch_sha256=EPOCH_SHA,
+            main_integration_sha256=proof_bc.sha256, main_integration_comment_id=902,
+        ).validate()
+        with patch("p_ases.current_epoch.read_current_epoch", return_value=_epoch()), \
+             patch("p_ases.main_integration.validate_main_integration_history", return_value=proof_bc):
+            _verify_pr_binding_successor(
+                SimpleNamespace(), ISSUE, old_v6, new_v6, allow_historical_adc_target=True,
+                repository_root=Path("."),
+            )
+            wrong = dataclasses.replace(proof_bc, predecessor_main_integration_sha256="0" * 64).validate()
+            wrong_v6 = dataclasses.replace(new_v6, main_integration_sha256=wrong.sha256).validate()
+            with patch("p_ases.main_integration.validate_main_integration_history", return_value=wrong):
+                with self.assertRaisesRegex(Exception, "directly succeed the exact prior V6 Binding"):
+                    _verify_pr_binding_successor(
+                        SimpleNamespace(), ISSUE, old_v6, wrong_v6, allow_historical_adc_target=True,
                         repository_root=Path("."),
                     )
 
@@ -483,7 +565,7 @@ class MainIntegrationTests(unittest.TestCase):
                 patch("p_ases.main_integration.verify_adc", return_value=verified),
                 patch("p_ases.main_integration._build_expected_payload",
                       return_value=(evidence.payload(), verified, pr)),
-                patch("p_ases.main_integration.verify_main_integration_evidence", return_value=evidence),
+                patch("p_ases.main_integration.resolve_main_integration", return_value=evidence),
                 patch("p_ases.main_integration.head_sha40", return_value=H),
                 patch("p_ases.main_integration.is_ancestor", return_value=True),
             ):
@@ -515,9 +597,10 @@ class MainIntegrationTests(unittest.TestCase):
                       return_value=[(binding_path, prior), (v5_path, v5_binding)]),
                 patch("p_ases.work.latest_checkpoint", return_value=(result.checkpoint_path, final_checkpoint)),
                 patch("p_ases.main_integration.verify_adc", return_value=verified),
+                patch("p_ases.main_integration.validate_main_integration_history", return_value=result.evidence),
                 patch("p_ases.main_integration._build_expected_payload",
                       return_value=(evidence.payload(), verified, pr)),
-                patch("p_ases.main_integration.verify_main_integration_evidence", return_value=result.evidence),
+                patch("p_ases.main_integration.resolve_main_integration", return_value=result.evidence),
                 patch("p_ases.main_integration.head_sha40", return_value=H),
                 patch("p_ases.main_integration.is_ancestor", return_value=True),
             ):
@@ -529,6 +612,334 @@ class MainIntegrationTests(unittest.TestCase):
             self.assertTrue(retry.reused_binding)
             self.assertTrue(retry.reused_checkpoint)
             self.assertEqual(github.comments_created, 1)
+
+    def test_real_git_a_to_b_to_c_history_resolves_v4_v6_v6_chain(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+
+            def git(*args: str) -> str:
+                result = subprocess.run(
+                    ["git", "-C", str(root), *args], text=True, capture_output=True, check=True,
+                )
+                return result.stdout.strip()
+
+            git("init", "-q", "-b", "main")
+            git("config", "user.name", "P-ASES Test")
+            git("config", "user.email", "pases@example.invalid")
+            (root / ".gitignore").write_text(".p_ases/\n", encoding="utf-8")
+            git("add", ".gitignore")
+
+            def commit_file(name: str, content: str, message: str) -> str:
+                (root / name).write_text(content, encoding="utf-8")
+                git("add", name)
+                git("commit", "--quiet", "-m", message)
+                return git("rev-parse", "HEAD")
+
+            frozen = commit_file("origin.txt", "origin\n", "frozen origin A")
+            git("checkout", "-q", "-b", BRANCH)
+            pre_a = commit_file("pr.txt", "feature A\n", "PR before integration A")
+            git("checkout", "-q", "main")
+            base_b = commit_file("upstream-b.txt", "base B\n", "effective base B")
+            git("checkout", "-q", BRANCH)
+            git("merge", "--no-ff", "--no-edit", "main")
+            merge_ab = git("rev-parse", "HEAD")
+            git("commit", "--allow-empty", "--quiet", "-m", "authorized A to B start")
+            start_ab = git("rev-parse", "HEAD")
+            git("checkout", "-q", "main")
+            base_c = commit_file("upstream-c.txt", "base C\n", "effective base C")
+            git("checkout", "-q", BRANCH)
+            git("merge", "--no-ff", "--no-edit", "main")
+            merge_bc = git("rev-parse", "HEAD")
+
+            epoch_template = _epoch()
+            epoch_origin = {**epoch_template.origin, "base_sha40": frozen}
+            epoch = ActiveExecutionEpoch(
+                epoch_origin, epoch_template.adc_comment_id, epoch_template.adc_sha256,
+                epoch_template.applied_comment_id, epoch_template.applied_body_sha256,
+            ).validate()
+            prior_adc_body = "approved initial ADC predecessor"
+            prior_v4 = PRBinding(
+                REPOSITORY, ISSUE, 800, hashlib.sha256(prior_adc_body.encode()).hexdigest(),
+                frozen, BRANCH, 75, pre_a, execution_epoch_sha256=epoch.sha256,
+            ).validate()
+            state_directory = root / ".p_ases" / "state" / str(ISSUE)
+            state_directory.mkdir(parents=True)
+            write_pr_binding(state_directory / "pr-binding-000001.json", prior_v4)
+
+            def make_marker(
+                prior: PRBinding, *, old_base: str, new_base: str, merge_pre: str,
+                merge_head: str, authorized_start: str, writer_head: str,
+                predecessor_adc_id: int, predecessor_adc_body: str,
+                predecessor_proof: MainIntegrationEvidence | None, operation_id: str,
+                allowed_paths: tuple[str, ...],
+            ) -> tuple[dict, SimpleNamespace]:
+                upstream = _path_set(root, old_base, new_base)
+                integrated = _path_set(root, merge_pre, merge_head)
+                frozen_to_merge = _path_set(root, frozen, merge_head)
+                current_to_merge = _path_set(root, new_base, merge_head)
+                final_frozen = _path_set(root, frozen, writer_head)
+                final_pr = _path_set(root, new_base, writer_head)
+                marker = _marker(
+                    prior, allowed_paths, predecessor_adc_body,
+                    predecessor_comment_id=predecessor_adc_id,
+                )
+                marker.update({
+                    "authorized_start_pr_head_sha40": authorized_start,
+                    "current_pr_base_to_merge_paths_count": len(current_to_merge),
+                    "current_pr_base_to_merge_paths_sha256": _path_digest(current_to_merge),
+                    "expected_final_frozen_base_paths_count": len(final_frozen),
+                    "expected_final_frozen_base_paths_sha256": _path_digest(final_frozen),
+                    "expected_final_pr_base_paths_count": len(final_pr),
+                    "expected_final_pr_base_paths_sha256": _path_digest(final_pr),
+                    "frozen_base_sha40": frozen,
+                    "frozen_base_to_merge_paths_count": len(frozen_to_merge),
+                    "frozen_base_to_merge_paths_sha256": _path_digest(frozen_to_merge),
+                    "integrated_result_paths_count": len(integrated),
+                    "integrated_result_paths_sha256": _path_digest(integrated),
+                    "merge_head_sha40": merge_head,
+                    "merge_pre_head_sha40": merge_pre,
+                    "merge_tree_sha40": _tree_sha40(root, merge_head),
+                    "new_effective_base_sha40": new_base,
+                    "old_effective_base_sha40": old_base,
+                    "operation_id": operation_id,
+                    "ordered_merge_parents_sha40": list(commit_parents_sha40(root, merge_head)),
+                    "predecessor_main_integration_comment_id": (
+                        None if predecessor_proof is None else predecessor_proof.comment_id
+                    ),
+                    "predecessor_main_integration_sha256": (
+                        None if predecessor_proof is None else predecessor_proof.sha256
+                    ),
+                    "prior_pr_binding_head_sha40": prior.pr_head_sha40,
+                    "prior_pr_binding_sha256": prior.sha256,
+                    "upstream_paths_count": len(upstream),
+                    "upstream_paths_sha256": _path_digest(upstream),
+                })
+                content = f"<!-- {AUTH_SCHEMA}\n{_canonical(marker).decode()}\n-->\n".encode()
+                pointer_sha = hashlib.sha256(content).hexdigest()
+                section = "\n".join((
+                    f"- Exact post-HEAD edit target paths ({len(allowed_paths)}):",
+                    *(f"  - `{path}`" for path in allowed_paths),
+                ))
+                verified = SimpleNamespace(
+                    pointer=SimpleNamespace(comment_id=predecessor_adc_id + 100,
+                                             sha256=pointer_sha, state="approved"),
+                    contract=FakeContract(content, section),
+                )
+                return marker, verified
+
+            allowed_ab = ("runtime/p_ases/main_integration.py",)
+            marker_ab, adc_ab = make_marker(
+                prior_v4, old_base=frozen, new_base=base_b, merge_pre=pre_a,
+                merge_head=merge_ab, authorized_start=start_ab, writer_head=start_ab,
+                predecessor_adc_id=800, predecessor_adc_body=prior_adc_body,
+                predecessor_proof=None, operation_id="1" * 64, allowed_paths=allowed_ab,
+            )
+
+            def make_evidence(marker: dict, adc: SimpleNamespace, prior: PRBinding,
+                              comment_id: int) -> MainIntegrationEvidence:
+                old_base = marker["old_effective_base_sha40"]
+                new_base = marker["new_effective_base_sha40"]
+                upstream = _path_set(root, old_base, new_base)
+                integrated = _path_set(root, marker["merge_pre_head_sha40"], marker["merge_head_sha40"])
+                return MainIntegrationEvidence(
+                    repository_full_name=REPOSITORY, repository_id=1401910271,
+                    issue_number=ISSUE, execution_epoch_id=epoch.epoch_id,
+                    execution_epoch_sha256=epoch.sha256, base_ref="main",
+                    frozen_base_sha40=frozen, old_effective_base_sha40=old_base,
+                    new_effective_base_sha40=new_base, pr_number=75, pr_database_id=5315430905,
+                    branch_ref=BRANCH, prior_pr_binding_sha256=prior.sha256,
+                    prior_pr_binding_head_sha40=prior.pr_head_sha40,
+                    merge_pre_head_sha40=marker["merge_pre_head_sha40"],
+                    merge_head_sha40=marker["merge_head_sha40"],
+                    merge_tree_sha40=marker["merge_tree_sha40"],
+                    ordered_merge_parents_sha40=tuple(marker["ordered_merge_parents_sha40"]),
+                    upstream_paths=upstream, upstream_paths_count=len(upstream),
+                    upstream_paths_sha256=_path_digest(upstream),
+                    integrated_result_paths=integrated, integrated_result_paths_count=len(integrated),
+                    integrated_result_paths_sha256=_path_digest(integrated),
+                    adc_comment_id=adc.pointer.comment_id, adc_sha256=adc.pointer.sha256,
+                    marker_sha256=hashlib.sha256(_canonical(marker)).hexdigest(),
+                    comment_id=comment_id, operation_id=marker["operation_id"],
+                    predecessor_main_integration_comment_id=marker["predecessor_main_integration_comment_id"],
+                    predecessor_main_integration_sha256=marker["predecessor_main_integration_sha256"],
+                ).validate()
+
+            proof_ab = make_evidence(marker_ab, adc_ab, prior_v4, 901)
+            binding_ab = PRBinding(
+                REPOSITORY, ISSUE, adc_ab.pointer.comment_id, adc_ab.pointer.sha256,
+                frozen, BRANCH, 75, start_ab, current_base_sha40=base_b,
+                execution_epoch_sha256=epoch.sha256, main_integration_sha256=proof_ab.sha256,
+                main_integration_comment_id=proof_ab.comment_id,
+            ).validate()
+            write_pr_binding(state_directory / "pr-binding-000002.json", binding_ab)
+
+            allowed_bc = _path_set(root, start_ab, merge_bc)
+            marker_bc, adc_bc = make_marker(
+                binding_ab, old_base=base_b, new_base=base_c, merge_pre=start_ab,
+                merge_head=merge_bc, authorized_start=start_ab, writer_head=merge_bc,
+                predecessor_adc_id=adc_ab.pointer.comment_id, predecessor_adc_body=adc_ab.contract.content.decode(),
+                predecessor_proof=proof_ab, operation_id="2" * 64, allowed_paths=allowed_bc,
+            )
+            proof_bc = make_evidence(marker_bc, adc_bc, binding_ab, 902)
+            binding_bc = PRBinding(
+                REPOSITORY, ISSUE, adc_bc.pointer.comment_id, adc_bc.pointer.sha256,
+                frozen, BRANCH, 75, merge_bc, current_base_sha40=base_c,
+                execution_epoch_sha256=epoch.sha256, main_integration_sha256=proof_bc.sha256,
+                main_integration_comment_id=proof_bc.comment_id,
+            ).validate()
+            write_pr_binding(state_directory / "pr-binding-000003.json", binding_bc)
+
+            def comment_row(identifier: int, body: str) -> dict:
+                timestamp = f"2026-12-04T00:00:{identifier % 60:02d}Z"
+                return {
+                    "id": identifier, "body": body, "created_at": timestamp, "updated_at": timestamp,
+                    "user": {"id": 7, "login": "owner", "type": "User"},
+                    "issue_url": f"https://api.github.com/repos/{REPOSITORY}/issues/{ISSUE}",
+                    "html_url": f"https://github.com/{REPOSITORY}/issues/{ISSUE}#issuecomment-{identifier}",
+                    "url": f"https://api.github.com/repos/{REPOSITORY}/issues/comments/{identifier}",
+                }
+
+            rows = [
+                comment_row(adc_ab.pointer.comment_id, adc_ab.contract.content.decode()),
+                comment_row(proof_ab.comment_id, proof_ab.to_comment()),
+                comment_row(proof_bc.comment_id, proof_bc.to_comment()),
+            ]
+
+            class HistoryGitHub:
+                repo = REPOSITORY
+                live_pr = {
+                    "id": 5315430905, "number": 75, "state": "open", "draft": False,
+                    "body": "Implementation\n\nRefs #71\n",
+                    "base": {"ref": "main", "sha": base_c, "repo": {"full_name": REPOSITORY}},
+                    "head": {"ref": BRANCH, "sha": merge_bc, "repo": {"full_name": REPOSITORY}},
+                }
+
+                def issue(self, number: int):
+                    return {
+                        "number": number, "state": "open", "comments": len(rows), "body": "contract",
+                        "labels": [{"name": "kind:single"}, {"name": "phase:verification"}],
+                    }
+
+                def repository_metadata(self):
+                    return {"full_name": REPOSITORY, "id": 1401910271}
+
+                def issue_comments(self, number: int):
+                    return list(rows)
+
+                def issue_comment(self, number: int, comment_id: int):
+                    return next((row for row in rows if row["id"] == comment_id), None)
+
+                def pull_request(self, number: int):
+                    return dict(self.live_pr)
+
+            adc_by_id = {adc_ab.pointer.comment_id: adc_ab, adc_bc.pointer.comment_id: adc_bc}
+
+            def read_adc(_github, _issue, comment_id, sha256, *, state):
+                adc = adc_by_id[comment_id]
+                if adc.pointer.sha256 != sha256 or state != "approved":
+                    raise AssertionError("unexpected historical ADC readback")
+                return adc
+
+            with tempfile.TemporaryDirectory() as pre_bc_temporary:
+                pre_bc_root = Path(pre_bc_temporary)
+                shutil.copytree(root, pre_bc_root, dirs_exist_ok=True)
+                (pre_bc_root / ".p_ases" / "state" / str(ISSUE) / "pr-binding-000003.json").unlink()
+                checkpoint = WorkCheckpoint(
+                    None, start_ab, True, "pr",
+                    tuple(sorted((
+                        ("execution-epoch", epoch.sha256),
+                        ("main-integration", proof_ab.sha256),
+                        ("pr-binding", binding_ab.sha256),
+                    ))),
+                    1, execution_epoch_sha256=epoch.sha256,
+                ).validate()
+                write_checkpoint(checkpoint_path(pre_bc_root, ISSUE, 1), checkpoint)
+                with (
+                    patch("p_ases.current_epoch.read_current_epoch", return_value=epoch),
+                    patch("p_ases.main_integration.read_current_epoch", return_value=epoch),
+                    patch("p_ases.main_integration.verify_adc", return_value=adc_bc),
+                    patch("p_ases.main_integration.verify_adc_generation", side_effect=read_adc),
+                    patch("p_ases.main_integration.verify_remote_repository"),
+                    patch("p_ases.main_integration.remote_branch_sha",
+                          side_effect=lambda _root, ref: base_c if ref == "main" else merge_bc),
+                ):
+                    from p_ases.work import read_pr_binding_history
+
+                    historical_rows = read_pr_binding_history(pre_bc_root, ISSUE, github=HistoryGitHub())
+                    payload_bc, _checked_adc, _checked_pr = _build_expected_payload(
+                        pre_bc_root, HistoryGitHub(), REPOSITORY, ISSUE, epoch,
+                        binding_ab, HistoryGitHub.live_pr, require_writer_phase=True,
+                    )
+                    self.assertEqual(payload_bc, proof_bc.payload(), {
+                        key: (payload_bc.get(key), proof_bc.payload().get(key))
+                        for key in sorted(set(payload_bc) | set(proof_bc.payload()))
+                        if payload_bc.get(key) != proof_bc.payload().get(key)
+                    })
+                    result_bc = ensure_main_integration(
+                        pre_bc_root, HistoryGitHub(), repository=REPOSITORY,
+                        issue_number=ISSUE, execution_epoch=epoch,
+                        current_pr=HistoryGitHub.live_pr,
+                    )
+            self.assertEqual([binding for _path, binding in historical_rows], [prior_v4, binding_ab])
+            self.assertEqual(result_bc.evidence, proof_bc)
+            self.assertEqual(result_bc.binding, binding_bc)
+            self.assertTrue(result_bc.reused_evidence)
+            self.assertFalse(result_bc.reused_binding)
+            self.assertEqual(result_bc.checkpoint_path.name, "checkpoint-000002.json")
+
+            with patch("p_ases.main_integration.verify_adc_generation", side_effect=read_adc):
+                resolved = validate_main_integration_history(
+                    root, HistoryGitHub(), repository=REPOSITORY, issue_number=ISSUE,
+                    execution_epoch=epoch, pr_binding=binding_bc,
+                )
+            live_github = HistoryGitHub()
+            with (
+                patch("p_ases.main_integration.verify_adc_generation", side_effect=read_adc),
+                patch("p_ases.main_integration.verify_remote_repository"),
+                patch("p_ases.main_integration.remote_branch_sha",
+                      side_effect=lambda _root, ref: base_c if ref == "main" else merge_bc),
+            ):
+                live = resolve_main_integration(
+                    root, live_github, repository=REPOSITORY, issue_number=ISSUE,
+                    execution_epoch=epoch, pr_binding=binding_bc,
+                )
+                live_github.live_pr["base"]["sha"] = "0" * 40
+                with self.assertRaisesRegex(MainIntegrationError, "live clean PR base and HEAD"):
+                    resolve_main_integration(
+                        root, live_github, repository=REPOSITORY, issue_number=ISSUE,
+                        execution_epoch=epoch, pr_binding=binding_bc,
+                    )
+            live_github.live_pr["base"]["sha"] = base_c
+            with (
+                patch("p_ases.main_integration.verify_remote_repository"),
+                patch("p_ases.main_integration.verify_adc", return_value=adc_bc),
+                patch("p_ases.main_integration.read_current_epoch", return_value=epoch),
+                patch("p_ases.main_integration.verify_adc_generation", side_effect=read_adc),
+                patch("p_ases.main_integration.remote_branch_sha",
+                      side_effect=lambda _root, ref: base_c if ref == "main" else merge_bc),
+            ):
+                payload, checked_adc, _live_pr = _build_expected_payload(
+                    root, live_github, REPOSITORY, ISSUE, epoch, binding_ab, live_github.live_pr,
+                )
+            self.assertEqual(payload["old_effective_base_sha40"], base_b)
+            self.assertEqual(payload["new_effective_base_sha40"], base_c)
+            self.assertEqual(payload["predecessor_main_integration_sha256"], proof_ab.sha256)
+            self.assertEqual(checked_adc, adc_bc)
+            with (
+                patch("p_ases.current_epoch.read_current_epoch", return_value=epoch),
+                patch("p_ases.main_integration.verify_adc_generation", side_effect=read_adc),
+            ):
+                _verify_pr_binding_successor(
+                    live_github, ISSUE, binding_ab, binding_bc,
+                    allow_historical_adc_target=True, repository_root=root,
+                )
+            self.assertEqual(resolved.sha256, proof_bc.sha256)
+            self.assertEqual(live.sha256, proof_bc.sha256)
+            self.assertEqual(resolved.old_effective_base_sha40, base_b)
+            self.assertEqual(resolved.new_effective_base_sha40, base_c)
+            self.assertEqual(resolved.predecessor_main_integration_comment_id, proof_ab.comment_id)
+            self.assertEqual(binding_ab.payload()["schema"], "PASES_PR_BINDING_V6")
+            self.assertEqual(binding_bc.payload()["schema"], "PASES_PR_BINDING_V6")
 
     def test_current_base_resolver_requires_v5_proof_for_epoch_base_drift(self):
         evidence = _evidence()
@@ -542,7 +953,7 @@ class MainIntegrationTests(unittest.TestCase):
             "base": {"ref": "main", "sha": B},
             "head": {"ref": BRANCH, "sha": H},
         }
-        with patch("p_ases.cli.verify_main_integration_evidence", return_value=evidence) as verify:
+        with patch("p_ases.cli.resolve_main_integration", return_value=evidence) as verify:
             result = _current_base_evidence_for_pr(
                 Path("."), SimpleNamespace(), REPOSITORY, ISSUE, epoch, binding, raw_pr,
             )
@@ -588,7 +999,9 @@ class MainIntegrationTests(unittest.TestCase):
             integrated_result_paths=integrated, integrated_result_paths_count=1,
             integrated_result_paths_sha256=_path_digest(integrated),
             adc_comment_id=subject.adc_comment_id, adc_sha256=subject.adc_sha256,
-            marker_sha256="d" * 64, comment_id=1234,
+            marker_sha256="d" * 64, comment_id=1234, operation_id="e" * 64,
+            predecessor_main_integration_comment_id=None,
+            predecessor_main_integration_sha256=None,
         ).validate()
         protection = {
             "required_status_checks": {"contexts": ["ci"]},

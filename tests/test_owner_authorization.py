@@ -27,6 +27,7 @@ from p_ases.owner_authorization import (
     write_authorization_plan,
 )
 from p_ases import owner_authorization as owner_module
+from p_ases.owner_consent import SCHEMA_V4, parse_owner_decision
 from p_ases.admin_auth import AdminAuthError
 from p_ases.github import GitHubError
 from p_ases.adc import ADCError
@@ -162,6 +163,20 @@ class FakeGitHub:
         comments.append(row)
         self.writes.append((number, body))
         return row
+
+
+def owner_recovery_plan() -> dict[str, object]:
+    payload: dict[str, object] = {
+        "schema": owner_module.PLAN_SCHEMA,
+        "repository": REPOSITORY, "repository_id": REPOSITORY_ID, "owner_id": OWNER_ID,
+        "issue_number": 71, "operation": "OWNER_RECOVERY", "subject_sha256": "7" * 64,
+        "pr_number": 75, "pr_head_sha40": PLAN_HEAD,
+        "target_issue_number": 71, "source_head_sha40": "2" * 40,
+        "details": {"scope_sha256": "8" * 64},
+    }
+    payload["approval_scope_sha256"] = owner_module._approval_scope_sha256(payload)
+    payload["plan_sha256"] = hashlib.sha256(owner_module._canonical(payload)).hexdigest()
+    return owner_module._validate_plan(payload)
 
 
 class FakeMergeGitHub:
@@ -420,6 +435,65 @@ class OwnerAuthorizationTests(unittest.TestCase):
             body = github.writes[0][1]
             self.assertIn("PASES_OWNER_DECISION_V3", body)
             self.assertIn(plan["approval_scope_sha256"], body)
+
+    def test_owner_recovery_chat_approval_publishes_exact_v4_and_never_reposts(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            github = FakeGitHub()
+            github.prs[75] = {
+                "number": 75, "state": "open", "draft": False,
+                "head": {"sha": PLAN_HEAD, "repo": {"full_name": REPOSITORY}},
+                "base": {"sha": "c" * 40, "ref": "main", "repo": {"full_name": REPOSITORY}},
+            }
+            plan = owner_recovery_plan()
+            grant = capture_direct_chat_confirmation(
+                plan, response="このSHAを承認する", user_role="user", same_conversation=True,
+            )
+            source = lambda: plan["details"]
+            with patch("p_ases.owner_authorization.worktree_clean", return_value=True), \
+                 patch("p_ases.owner_authorization.head_sha40", return_value=plan["source_head_sha40"]), \
+                 patch("p_ases.owner_authorization.create_authorization_plan", return_value=plan):
+                result = authorize_chat_confirmed_plan(
+                    github, root, plan, grant, source_validator=source,
+                )
+                with self.assertRaisesRegex(OwnerAuthorizationError, "already has a decision"):
+                    authorize_chat_confirmed_plan(
+                        github, root, plan, grant, source_validator=source,
+                    )
+            self.assertEqual(result["evidence_type"], SCHEMA_V4)
+            self.assertEqual(result["evidence_channel"], "operator_reported_chat_v1")
+            self.assertFalse(result["chat_signature"])
+            self.assertEqual(len(github.writes), 1)
+            self.assertEqual(github.writes[0][0], 71)
+            decision = parse_owner_decision(github.writes[0][1])
+            self.assertEqual(decision.operation, "OWNER_RECOVERY")
+            self.assertEqual(decision.schema, SCHEMA_V4)
+            self.assertEqual(decision.evidence_channel, "operator_reported_chat_v1")
+            self.assertEqual(decision.plan_sha256, plan["plan_sha256"])
+            self.assertEqual(decision.approval_scope_sha256, plan["approval_scope_sha256"])
+
+    def test_owner_recovery_operator_reported_cli_path_publishes_v4(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            github = FakeGitHub()
+            github.prs[75] = {
+                "number": 75, "state": "open", "draft": False,
+                "head": {"sha": PLAN_HEAD, "repo": {"full_name": REPOSITORY}},
+                "base": {"sha": "c" * 40, "ref": "main", "repo": {"full_name": REPOSITORY}},
+            }
+            plan = owner_recovery_plan()
+            with patch("p_ases.owner_authorization.worktree_clean", return_value=True), \
+                 patch("p_ases.owner_authorization.head_sha40", return_value=plan["source_head_sha40"]), \
+                 patch("p_ases.owner_authorization.create_authorization_plan", return_value=plan):
+                result = authorize_operator_reported_plan(
+                    github, root, plan, source_validator=lambda: plan["details"],
+                )
+            self.assertEqual(result["operation"], "OWNER_RECOVERY")
+            self.assertEqual(result["evidence_type"], SCHEMA_V4)
+            self.assertEqual(result["evidence_channel"], "operator_reported_cli_v1")
+            self.assertEqual(len(github.writes), 1)
+            self.assertEqual(parse_owner_decision(github.writes[0][1]).evidence_channel,
+                             "operator_reported_cli_v1")
 
     def test_execution_adoption_requires_direct_chat_grant_and_publishes_exact_v3_scope(self):
         with tempfile.TemporaryDirectory() as temporary:

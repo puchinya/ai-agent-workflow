@@ -22,7 +22,7 @@ SCHEMA_V3 = "PASES_OWNER_DECISION_V3"
 SCHEMA_V4 = "PASES_OWNER_DECISION_V4"
 SCHEMAS = frozenset({SCHEMA, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4})
 OPERATIONS = frozenset({"ADC_SUPERSEDE", "RULESET_PLAN_APPLY", "PR_MERGE", "EXECUTION_ADOPTION"})
-OPERATIONS_V4 = OPERATIONS | {"ADC_APPROVE"}
+OPERATIONS_V4 = OPERATIONS | {"ADC_APPROVE", "OWNER_RECOVERY"}
 FIELDS = frozenset({
     "schema", "repository", "issue_number", "operation", "subject_sha256",
     "pr_number", "pr_head_sha40", "owner_id", "evidence_channel",
@@ -115,7 +115,7 @@ def parse_owner_decision(body: str) -> OwnerDecision:
     elif body.startswith(START_V3):
         schema, start, expected_fields, channel = SCHEMA_V3, START_V3, FIELDS_V3, "chat_confirmed_gh_v1"
     elif body.startswith(START_V4):
-        schema, start, expected_fields, channel = SCHEMA_V4, START_V4, FIELDS_V4, "operator_reported_cli_v1"
+        schema, start, expected_fields, channel = SCHEMA_V4, START_V4, FIELDS_V4, None
     else:
         raise OwnerDecisionError("owner decision marker is missing")
     raw = body[len(start):-len(END)]
@@ -125,11 +125,16 @@ def parse_owner_decision(body: str) -> OwnerDecision:
         raise OwnerDecisionError("invalid owner decision JSON") from exc
     if not isinstance(data, dict) or set(data) != expected_fields:
         raise OwnerDecisionError("unexpected owner decision fields")
+    valid_channel = (data.get("evidence_channel") == "operator_reported_cli_v1"
+                     or (data.get("evidence_channel") == "operator_reported_chat_v1"
+                         and data.get("operation") == "OWNER_RECOVERY")) if schema == SCHEMA_V4 else (
+                             data.get("evidence_channel") == channel)
     if (json.dumps(data, sort_keys=True, ensure_ascii=True, separators=(",", ":")) != raw
             or data["schema"] != schema
             or data["operation"] not in (OPERATIONS_V4 if schema == SCHEMA_V4 else OPERATIONS)
-            or data["evidence_channel"] != channel):
+            or not valid_channel):
         raise OwnerDecisionError("noncanonical or unsupported owner decision")
+    channel = data["evidence_channel"]
     if (not isinstance(data["repository"], str) or REPOSITORY.fullmatch(data["repository"]) is None
             or not _positive(data["issue_number"]) or not _positive(data["owner_id"])
             or not isinstance(data["subject_sha256"], str)
@@ -247,8 +252,8 @@ def read_verified_owner_decision(
                 or not isinstance(expected_pr_head_sha40, str)
                 or SHA40.fullmatch(expected_pr_head_sha40) is None))):
         raise OwnerDecisionError("expected PR identity must contain both number and HEAD")
-    if (operation in {"PR_MERGE", "EXECUTION_ADOPTION"}) != (expected_pr_number is not None):
-        raise OwnerDecisionError("PR merge/adoption operations require an exact PR number and HEAD")
+    if (operation in {"PR_MERGE", "EXECUTION_ADOPTION", "OWNER_RECOVERY"}) != (expected_pr_number is not None):
+        raise OwnerDecisionError("PR merge/adoption/recovery operations require an exact PR number and HEAD")
     if operation == "EXECUTION_ADOPTION" and (issue_number != 63 or expected_pr_number != 64):
         raise OwnerDecisionError("execution adoption is restricted to Issue #63 / PR #64")
     if repository_id is not None and not _positive(repository_id):

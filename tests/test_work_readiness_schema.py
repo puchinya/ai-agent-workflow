@@ -399,7 +399,7 @@ class WorkReadinessSchemaTests(unittest.TestCase):
             upstream_paths_sha256=_path_digest(paths), integrated_result_paths=paths,
             integrated_result_paths_count=1, integrated_result_paths_sha256=_path_digest(paths),
             adc_comment_id=epoch.adc_comment_id, adc_sha256=epoch.adc_sha256,
-            marker_sha256="a" * 64, comment_id=9001,
+            marker_sha256="a" * 64, comment_id=9001, schema="PASES_MAIN_INTEGRATION_EVIDENCE_V1",
         ).validate()
         binding = PRBinding(
             epoch.repository, epoch.issue_number, epoch.adc_comment_id, epoch.adc_sha256,

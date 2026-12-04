@@ -16,7 +16,8 @@ sys.path.insert(0, str(ROOT / "runtime"))
 from p_ases.current_epoch import (
     ATTACHMENT_SCHEMA, ORIGIN_APPLIED, ORIGIN_INTENT, ORIGIN_SCHEMA, REWORK_APPLIED, REWORK_INTENT,
     CurrentEpochError, REWORK_TIMESTAMP_MARKER, epoch_paths, read_current_epoch,
-    validate_rework_publication_window, _validate_pinned_rework_timestamps,
+    RECOVERY_APPLIED, RECOVERY_INTENT, validate_rework_publication_window,
+    _validate_pinned_rework_timestamps,
 )
 
 
@@ -49,6 +50,11 @@ class FakeGitHub:
         self.comment_pages = None
         self.extra_comments = {}
         self.write_calls = 0
+        self.pr = {
+            "id": 987, "number": 75, "state": "open",
+            "head": {"sha": "c" * 40, "repo": {"full_name": self.repo}},
+            "base": {"ref": "main", "sha": "b" * 40, "repo": {"full_name": self.repo}},
+        }
 
     def repository_metadata(self):
         return {"id": 8, "full_name": self.repo,
@@ -78,8 +84,8 @@ class FakeGitHub:
         assert number == 24 and total_comments == 1000000
         rows = self.comment_pages
         if rows is None:
-            comments = [item for item in (self.origin, self.phase_intent, self.latest)
-                        if item is not None]
+            comments = [item for item in (self.origin, self.phase_intent, self.latest,
+                                           *self.extra_comments.values()) if item is not None]
             rows = [sorted(comments, key=lambda item: item["id"])]
         for page in rows:
             self.pages += 1
@@ -87,6 +93,10 @@ class FakeGitHub:
 
     def issue_comments(self, number):
         raise AssertionError("full Issue history must not be read")
+
+    def pull_request(self, number):
+        assert number == 75
+        return self.pr
 
 
 class CurrentEpochTests(unittest.TestCase):
@@ -147,13 +157,51 @@ class CurrentEpochTests(unittest.TestCase):
         epoch.write_bytes(canonical(self.epoch))
         attachment.write_bytes(canonical(self.attachment))
 
-    def read(self, github, refreshed_adc=None):
+    def read(self, github, refreshed_adc=None, **kwargs):
         fresh = self.current_adc if refreshed_adc is None else refreshed_adc
         with patch("p_ases.current_epoch.current_branch", return_value=self.epoch["branch_ref"]), \
                 patch("p_ases.current_epoch.head_sha40", return_value="c" * 40), \
                 patch("p_ases.current_epoch.is_ancestor", return_value=True), \
                 patch("p_ases.current_epoch.verify_adc", return_value=fresh):
-            return read_current_epoch(github, self.root, self.issue, self.current_adc)
+            return read_current_epoch(github, self.root, self.issue, self.current_adc, **kwargs)
+
+    def recovery_pair(self):
+        common = {
+            "operation": "phase-reentry",
+            "operation_id": hashlib.sha256(json.dumps({
+                "schema": "PASES_OWNER_RECOVERY_OPERATION_V1",
+                "plan_sha256": "3" * 64, "scope_sha256": "4" * 64,
+                "issue_number": self.issue, "operation": "phase-reentry",
+            }, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode()).hexdigest(),
+            "plan_sha256": "3" * 64, "scope_sha256": "4" * 64,
+            "approval_scope_sha256": "5" * 64,
+            "repository": "demo/project", "repository_id": 8,
+            "issue_number": self.issue, "issue_id": 2000 + self.issue,
+            "pr_number": 75, "pr_database_id": 987,
+            "pr_base_ref": "main", "pr_base_sha40": "b" * 40,
+            "pr_association": "deferred_close",
+            "pr_head_sha40": "c" * 40, "branch_ref": self.epoch["branch_ref"],
+            "active_epoch_id": self.epoch["epoch_id"],
+            "active_epoch_sha256": self.epoch["sha256"],
+            "adc_comment_id": 76, "adc_sha256": "6" * 64,
+            "from_phase": "requirements", "to_phase": "specification",
+            "labels_before": ["kind:single", "phase:requirements"],
+            "labels_after": ["kind:single", "phase:specification"],
+            "owner_decision_comment_id": 900,
+        }
+        intent = carrier(RECOVERY_INTENT, {
+            **common, "allowed_paths": ["runtime/p_ases/owner_recovery.py"],
+            "blockers": ["a recorded recovery finding"],
+            "prohibited_operations": ["PR_MERGE", "RULESET_PLAN_APPLY"],
+            "quality_status": "NOT_RUN", "created_at": "2026-11-18T12:00:00Z",
+        }, self.issue, 50)
+        intent_sha = hashlib.sha256(intent["body"].encode()).hexdigest()
+        applied = carrier(RECOVERY_APPLIED, {
+            **common, "intent_comment_id": 50, "intent_body_sha256": intent_sha,
+            "recovery_status": "RECOVERY_AUTHORIZED", "verification_status": "NOT_RUN",
+            "created_at": "2026-11-18T12:00:00Z", "applied_at": "2026-11-18T12:00:00Z",
+        }, self.issue, 51)
+        return intent, applied
 
     def _reseal_local_epoch(self):
         payload = dict(self.epoch)
@@ -569,6 +617,42 @@ class CurrentEpochTests(unittest.TestCase):
         self.current_adc.pointer.state = "draft"
         with self.assertRaisesRegex(CurrentEpochError, "approved"):
             self.read(github)
+
+    def test_owner_recovery_applied_becomes_active_root_without_quality_pass(self):
+        intent, applied = self.recovery_pair()
+        github = FakeGitHub(self.origin, self.intent)
+        github.extra_comments = {50: intent, 51: applied}
+        with patch("p_ases.current_epoch.verify_adc_generation",
+                   return_value=SimpleNamespace(pointer=SimpleNamespace(byte_length=100))), \
+             patch("p_ases.current_epoch._verify_recovery_owner_decision"):
+            active = self.read(github)
+        self.assertEqual(active.epoch_id, self.epoch["epoch_id"])
+        self.assertEqual(active.applied_comment_id, 51)
+        self.assertEqual(active.applied_body_sha256,
+                         hashlib.sha256(applied["body"].encode()).hexdigest())
+
+    def test_owner_recovery_unmatched_intent_blocks_epoch_read(self):
+        intent, _applied = self.recovery_pair()
+        github = FakeGitHub(self.origin, self.intent)
+        github.extra_comments = {50: intent}
+        with patch("p_ases.current_epoch.verify_adc_generation",
+                   return_value=SimpleNamespace(pointer=SimpleNamespace(byte_length=100))), \
+             patch("p_ases.current_epoch._verify_recovery_owner_decision"):
+            with self.assertRaisesRegex(CurrentEpochError, "unmatched Intent or Applied"):
+                self.read(github)
+
+    def test_owner_recovery_pending_intent_requires_the_exact_operation_id(self):
+        intent, _applied = self.recovery_pair()
+        operation_id = json.loads(intent["body"].splitlines()[1])["operation_id"]
+        github = FakeGitHub(self.origin, self.intent)
+        github.extra_comments = {50: intent}
+        with patch("p_ases.current_epoch.verify_adc_generation",
+                   return_value=SimpleNamespace(pointer=SimpleNamespace(byte_length=100))), \
+             patch("p_ases.current_epoch._verify_recovery_owner_decision"):
+            active = self.read(github, allow_pending_recovery_operation_id=operation_id)
+            self.assertEqual(active.applied_comment_id, self.epoch["applied_comment_id"])
+            with self.assertRaisesRegex(CurrentEpochError, "not this exact pending operation"):
+                self.read(github, allow_pending_recovery_operation_id="f" * 64)
 
 
 if __name__ == "__main__":

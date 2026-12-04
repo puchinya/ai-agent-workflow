@@ -72,7 +72,7 @@ from .current_base import (
     CurrentBaseAdvanceEvidence, CurrentBaseError, current_base_advance_path,
     verify_current_base_advance,
 )
-from .main_integration import MainIntegrationError, MainIntegrationEvidence, verify_main_integration_evidence
+from .main_integration import MainIntegrationError, MainIntegrationEvidence, resolve_main_integration
 from .context import WorkContext
 from .profile import ProfileError, canonical_project_profile_sha256, load_profile
 from .gate_policy import (
@@ -1894,7 +1894,7 @@ def _current_base_evidence_for_pr(root: Path, github: GitHub, repository: str,
                 or pr_binding.current_base_advance_sha256 is not None):
             raise CLIError("changed execution-epoch base lacks its exact typed main-integration proof")
         try:
-            proof = verify_main_integration_evidence(
+            proof = resolve_main_integration(
                 root, github, repository=repository, issue_number=issue_number,
                 execution_epoch=execution_binding, pr_binding=pr_binding,
                 current_pr=raw_pr,
@@ -3697,6 +3697,11 @@ def _validate_owner_authorization_source(args: argparse.Namespace, plan: dict[st
         return _user_review_rework_recovery_context(
             args, repository, github, _runtime_root(args), expected_plan=plan,
         )
+    elif plan["operation"] == "OWNER_RECOVERY":
+        from .owner_recovery import validate_recovery_details
+        return validate_recovery_details(
+            github, _runtime_root(args), plan["details"],
+        )
     elif plan["operation"] == "EXECUTION_ADOPTION":
         path = getattr(args, "adoption_plan", None)
         if path is None:
@@ -3718,7 +3723,7 @@ def _owner_authorization_commit_command(args: argparse.Namespace, repository: st
     plan = read_authorization_plan(args.plan)
     operation = plan["operation"]
     if (operation not in {"ADC_APPROVE", "ADC_SUPERSEDE", "USER_REVIEW", "USER_REVIEW_REWORK",
-                          "USER_REVIEW_REWORK_RECOVERY", "PR_MERGE"}
+                          "USER_REVIEW_REWORK_RECOVERY", "PR_MERGE", "OWNER_RECOVERY"}
             or plan["target_issue_number"] in {None, 57, 63}
             or plan["issue_number"] != plan["target_issue_number"]):
         raise OwnerAuthorizationError(
@@ -6800,6 +6805,27 @@ def _parser() -> argparse.ArgumentParser:
     record_chat.add_argument("--repo", help="repository owner/name; defaults to origin")
     record_chat.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
 
+    recovery = namespaces.add_parser("recovery", help="plan or apply a separately owner-authorized recovery")
+    recovery_commands = recovery.add_subparsers(dest="verb", required=True)
+    recovery_plan = recovery_commands.add_parser("plan", help="create a read-only exact-subject Recovery authorization plan")
+    recovery_plan.add_argument("issue", type=_positive_number)
+    recovery_plan.add_argument("pr", type=_positive_number)
+    recovery_plan.add_argument("target_phase", choices=tuple(phase.value for phase in Phase if phase is not Phase.CLOSED))
+    recovery_plan.add_argument("--allowed-path", action="append", default=[],
+                               help="one repository-relative path permitted by the owner scope")
+    recovery_plan.add_argument("--blocker", action="append", required=True,
+                               help="observed blocker; repeat for each independently recorded fact")
+    recovery_plan.add_argument("--expires-at", required=True, help="canonical UTC expiry timestamp")
+    recovery_plan.add_argument("--output", required=True, type=Path, help="create-only canonical owner plan")
+    recovery_plan.add_argument("--repo", help="repository owner/name; defaults to origin")
+    recovery_plan.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
+    recovery_apply = recovery_commands.add_parser("apply", help="apply one exact OWNER_RECOVERY decision")
+    recovery_apply.add_argument("--plan", required=True, type=Path, help="exact canonical OWNER_RECOVERY plan")
+    recovery_apply.add_argument("--approval-comment-id", required=True, type=_positive_number,
+                                help="directly read-back Owner Decision comment ID")
+    recovery_apply.add_argument("--repo", help="repository owner/name; defaults to origin")
+    recovery_apply.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
+
     docs = namespaces.add_parser("docs", help="validate and deterministically format canonical Markdown docs")
     docs_commands = docs.add_subparsers(dest="verb", required=True)
     docs_validate = docs_commands.add_parser("validate", help="validate document structure, links, and traceability")
@@ -6822,10 +6848,39 @@ def main(argv: list[str] | None = None) -> int:
             repository = args.repo or discover_repository(root)
             return _context_show(args.issue, repository, root, GitHub(repository))
 
-        if args.namespace in {"work", "pr", "audit", "delivery", "user-review"}:
+        if args.namespace in {"work", "pr", "audit", "delivery", "user-review", "recovery"}:
             root = _runtime_root(args)
             repository = args.repo or discover_repository(root)
             github = GitHub(repository)
+            if args.namespace == "recovery":
+                from .owner_recovery import apply_recovery, plan_recovery
+                if args.verb == "plan":
+                    plan = plan_recovery(
+                        github, root, issue_number=args.issue, pr_number=args.pr,
+                        target_phase=args.target_phase, allowed_paths=args.allowed_path,
+                        blockers=args.blocker, expires_at=args.expires_at, output=args.output,
+                    )
+                    details = plan["details"]
+                    _json({"status": "PLANNED", "operation": "OWNER_RECOVERY",
+                           "output": str(args.output), "repository": repository,
+                           "issue": args.issue, "pr": args.pr,
+                           "head": plan["pr_head_sha40"], "plan_sha256": plan["plan_sha256"],
+                           "subject_sha256": plan["subject_sha256"],
+                           "approval_scope_sha256": plan["approval_scope_sha256"],
+                           "target_phase": details["target_phase"],
+                           "allowed_paths": details["allowed_paths"],
+                           "blockers": details["blockers"],
+                           "quality_status": "NOT_RUN", "prohibited_operations": details["prohibited_operations"]})
+                    return 0
+                plan = read_authorization_plan(args.plan)
+                result = apply_recovery(
+                    github, root, plan, approval_comment_id=args.approval_comment_id,
+                )
+                _json({"issue": plan["target_issue_number"], "pr": plan["pr_number"],
+                       "head": plan["pr_head_sha40"], **result,
+                       "merge_authorized": False, "issue_close_authorized": False,
+                       "activation_authorized": False})
+                return 0 if result["status"] in {"RECOVERY_AUTHORIZED", "NOOP"} else 2
             if args.namespace == "work":
                 return _work_command(args, repository, root, github)
             if args.namespace == "pr":
@@ -7367,7 +7422,7 @@ def main(argv: list[str] | None = None) -> int:
             IntegrationError, IssueGraphError, OracleTraceError, PhaseError, PlanError, ProfileError,
             PhaseEvidenceError, ReadinessError, UserReviewError, VerificationError,
             PhaseRestartError, WorkError, CLIError, OSError, UnicodeError, ValueError) as exc:
-        if args.namespace in {"verification", "acceptance", "work", "pr", "audit", "delivery", "user-review"}:
+        if args.namespace in {"verification", "acceptance", "work", "pr", "audit", "delivery", "user-review", "recovery"}:
             return _blocked_result((str(exc),))
         print(f"p-ases: {exc}", file=sys.stderr)
         return 2

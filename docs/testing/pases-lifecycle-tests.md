@@ -185,7 +185,7 @@
     - [4.4.1 ORA-OAC-009 Expected result](#441-ora-oac-009-expected-result)
   - [4.5 TST-OAC-010 Recovery after a recorded V5 decision](#45-tst-oac-010-recovery-after-a-recorded-v5-decision)
     - [4.5.1 ORA-OAC-010 Expected result](#451-ora-oac-010-expected-result)
-  - [4.6 2.76 TST-F01-112 PRBinding V5 and checkpoint compatibility](#46-276-tst-f01-112-prbinding-v5-and-checkpoint-compatibility)
+  - [4.6 2.76 TST-F01-112 PRBinding V4–V6 and checkpoint compatibility](#46-276-tst-f01-112-prbinding-v4v6-and-checkpoint-compatibility)
     - [4.6.1 2.76.1 ORA-F01-112 Expected result](#461-2761-ora-f01-112-expected-result)
   - [4.7 2.77 TST-F01-113 Exact current authorization marker](#47-277-tst-f01-113-exact-current-authorization-marker)
     - [4.7.1 2.77.1 ORA-F01-113 Expected result](#471-2771-ora-f01-113-expected-result)
@@ -203,10 +203,18 @@
     - [4.13.1 2.83.1 ORA-F01-119 Expected result](#4131-2831-ora-f01-119-expected-result)
   - [4.14 2.84 TST-F01-120 Issue-neutral preflight and zero-write failures](#414-284-tst-f01-120-issue-neutral-preflight-and-zero-write-failures)
     - [4.14.1 2.84.1 ORA-F01-120 Expected result](#4141-2841-ora-f01-120-expected-result)
-  - [4.15 2.85 TST-F01-121 Exact path allowlist and final diff counts](#415-285-tst-f01-121-exact-path-allowlist-and-final-diff-counts)
+  - [4.15 2.85 TST-F01-121 Marker-derived path allowlist and final diff arrays](#415-285-tst-f01-121-marker-derived-path-allowlist-and-final-diff-arrays)
     - [4.15.1 2.85.1 ORA-F01-121 Expected result](#4151-2851-ora-f01-121-expected-result)
   - [4.16 2.86 TST-F01-122 Exact-head gate order through pending User Review](#416-286-tst-f01-122-exact-head-gate-order-through-pending-user-review)
     - [4.16.1 2.86.1 ORA-F01-122 Expected result](#4161-2861-ora-f01-122-expected-result)
+  - [4.17 TST-F01-123 Read-only generic Recovery planning](#417-tst-f01-123-read-only-generic-recovery-planning)
+    - [4.17.1 ORA-F01-123 Expected result](#4171-ora-f01-123-expected-result)
+  - [4.18 TST-F01-124 Exact Recovery approval and drift rejection](#418-tst-f01-124-exact-recovery-approval-and-drift-rejection)
+    - [4.18.1 ORA-F01-124 Expected result](#4181-ora-f01-124-expected-result)
+  - [4.19 TST-F01-125 At-most-once Recovery journal and resume](#419-tst-f01-125-at-most-once-recovery-journal-and-resume)
+    - [4.19.1 ORA-F01-125 Expected result](#4191-ora-f01-125-expected-result)
+  - [4.20 TST-F01-126 Recovery root and quality-gate separation](#420-tst-f01-126-recovery-root-and-quality-gate-separation)
+    - [4.20.1 ORA-F01-126 Expected result](#4201-ora-f01-126-expected-result)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -385,7 +393,7 @@
 - [ORA-OAC-009](#ora-oac-009) — 4.4.1 ORA-OAC-009 Expected result
 - [TST-OAC-010](#tst-oac-010) — 4.5 TST-OAC-010 Recovery after a recorded V5 decision
 - [ORA-OAC-010](#ora-oac-010) — 4.5.1 ORA-OAC-010 Expected result
-- [TST-F01-112](#tst-f01-112) — 4.6 2.76 TST-F01-112 PRBinding V5 and checkpoint compatibility
+- [TST-F01-112](#tst-f01-112) — 4.6 2.76 TST-F01-112 PRBinding V4–V6 and checkpoint compatibility
 - [ORA-F01-112](#ora-f01-112) — 4.6.1 2.76.1 ORA-F01-112 Expected result
 - [TST-F01-113](#tst-f01-113) — 4.7 2.77 TST-F01-113 Exact current authorization marker
 - [ORA-F01-113](#ora-f01-113) — 4.7.1 2.77.1 ORA-F01-113 Expected result
@@ -403,10 +411,18 @@
 - [ORA-F01-119](#ora-f01-119) — 4.13.1 2.83.1 ORA-F01-119 Expected result
 - [TST-F01-120](#tst-f01-120) — 4.14 2.84 TST-F01-120 Issue-neutral preflight and zero-write failures
 - [ORA-F01-120](#ora-f01-120) — 4.14.1 2.84.1 ORA-F01-120 Expected result
-- [TST-F01-121](#tst-f01-121) — 4.15 2.85 TST-F01-121 Exact path allowlist and final diff counts
+- [TST-F01-121](#tst-f01-121) — 4.15 2.85 TST-F01-121 Marker-derived path allowlist and final diff arrays
 - [ORA-F01-121](#ora-f01-121) — 4.15.1 2.85.1 ORA-F01-121 Expected result
 - [TST-F01-122](#tst-f01-122) — 4.16 2.86 TST-F01-122 Exact-head gate order through pending User Review
 - [ORA-F01-122](#ora-f01-122) — 4.16.1 2.86.1 ORA-F01-122 Expected result
+- [TST-F01-123](#tst-f01-123) — 4.17 TST-F01-123 Read-only generic Recovery planning
+- [ORA-F01-123](#ora-f01-123) — 4.17.1 ORA-F01-123 Expected result
+- [TST-F01-124](#tst-f01-124) — 4.18 TST-F01-124 Exact Recovery approval and drift rejection
+- [ORA-F01-124](#ora-f01-124) — 4.18.1 ORA-F01-124 Expected result
+- [TST-F01-125](#tst-f01-125) — 4.19 TST-F01-125 At-most-once Recovery journal and resume
+- [ORA-F01-125](#ora-f01-125) — 4.19.1 ORA-F01-125 Expected result
+- [TST-F01-126](#tst-f01-126) — 4.20 TST-F01-126 Recovery root and quality-gate separation
+- [ORA-F01-126](#ora-f01-126) — 4.20.1 ORA-F01-126 Expected result
 <!-- heading-map:end -->
 
 
@@ -1361,17 +1377,17 @@ The old V5 and its plan remain byte-for-byte unchanged. Only the explicitly ADC-
 
 <a id="tst-f01-112"></a>
 <a id="276-tst-f01-112-prbinding-v5-and-checkpoint-compatibility"></a>
-### 4.6 2.76 TST-F01-112 PRBinding V5 and checkpoint compatibility
+### 4.6 2.76 TST-F01-112 PRBinding V4–V6 and checkpoint compatibility
 
 Requirement: [REQ-F01-180](../specs/workflow-spec.md#req-f01-180). Design: [DES-F01-111](../design/runtime-design.md#des-f01-111).
 
-**Setup and action:** Use tests/test_checkpoint_schema.py and tests/test_main_integration.py. Load canonical PRBinding V1–V4 fixtures and compare bytes and digests, then round-trip V5 with frozen base A, effective base B, epoch digest, and exactly one main-integration proof. Mutate or omit each new proof field; compare WorkCheckpoint V3 generic artifact lists across the exact Binding and proof digests.
+**Setup and action:** Use tests/test_checkpoint_schema.py and tests/test_main_integration.py. Load canonical PRBinding V1–V5 fixtures and compare bytes and digests, then round-trip V6 with frozen base A, effective base B, epoch digest, and exactly one main-integration proof. Mutate or omit each new proof field; compare WorkCheckpoint V3 generic artifact lists across the exact Binding and proof digests.
 
 <a id="ora-f01-112"></a>
 <a id="2761-ora-f01-112-expected-result"></a>
 #### 4.6.1 2.76.1 ORA-F01-112 Expected result
 
-Legacy Binding bytes remain unchanged. V5 accepts only the exact epoch-bound effective base and one typed proof; malformed, missing, mixed Activation/main, or mismatched proof data is rejected. Checkpoint V3 references the exact evidence and Binding digests.
+Legacy Binding bytes remain unchanged. V6 accepts only the exact epoch-bound effective base and one typed proof; malformed, missing, mixed Activation/main, or mismatched proof data is rejected. Checkpoint V3 references the exact evidence and Binding digests.
 
 <a id="tst-f01-113"></a>
 <a id="277-tst-f01-113-exact-current-authorization-marker"></a>
@@ -1421,7 +1437,7 @@ A complete retry is read-only. Only a confirmed exact partial result may continu
 
 Requirement: [REQ-F01-184](../specs/workflow-spec.md#req-f01-184). Design: [DES-F01-115](../design/runtime-design.md#des-f01-115).
 
-**Setup and action:** Use tests/test_work_execution.py, tests/test_pr_ensure.py, tests/test_verification_cli.py, tests/test_work_readiness_schema.py, tests/test_final_delivery.py, and tests/test_user_review_cli.py. For each caller, vary current PR base, branch/HEAD, V5 proof, current ADC, and checkpoint/Binding references; verify each uses the common resolver.
+**Setup and action:** Use tests/test_work_execution.py, tests/test_pr_ensure.py, tests/test_verification_cli.py, tests/test_work_readiness_schema.py, tests/test_final_delivery.py, and tests/test_user_review_cli.py. For each caller, vary current PR base, branch/HEAD, latest V6 proof, current ADC, and checkpoint/Binding references; verify each uses the common resolver.
 
 <a id="ora-f01-116"></a>
 <a id="2801-ora-f01-116-expected-result"></a>
@@ -1487,17 +1503,17 @@ No Issue number is specially authorized. Every invalid or ambiguous subject bloc
 
 <a id="tst-f01-121"></a>
 <a id="285-tst-f01-121-exact-path-allowlist-and-final-diff-counts"></a>
-### 4.15 2.85 TST-F01-121 Exact path allowlist and final diff counts
+### 4.15 2.85 TST-F01-121 Marker-derived path allowlist and final diff arrays
 
 Requirement: [REQ-F01-189](../specs/workflow-spec.md#req-f01-189). Design: [DES-F01-119](../design/runtime-design.md#des-f01-119).
 
-**Setup and action:** Parse the approved marker's exact 48 paths and compare the final Git name-status lists against it. Verify five new paths and recompute sorted-unique path-set counts and digests for 211 frozen-base paths and 162 PR-base paths. Run the distribution builder in check mode after generated mirrors are produced.
+**Setup and action:** Parse the current marker's exact path allowlist and compare Git name-status lists against it. Verify sorted-unique paths and recomputed digests for each current and final base-to-PR diff against the count/digest values in that marker, without embedding fixed counts in runtime or test logic. Run the distribution builder in check mode after generated mirrors are produced.
 
 <a id="ora-f01-121"></a>
 <a id="2851-ora-f01-121-expected-result"></a>
 #### 4.15.1 2.85.1 ORA-F01-121 Expected result
 
-Only the 48 approved paths are changed, with exactly five new paths. The declared frozen-base and PR-base path-set counts and digests match; unapproved rename, delete, or addition blocks delivery.
+Every changed path is inside the exact current ADC allowlist. The path arrays and digests are recomputed from current marker and Git facts and match its expected final arrays; implementation and tests do not hard-code those counts. A renamed or deleted path outside policy and any outside-allowlist change blocks before delivery.
 
 <a id="tst-f01-122"></a>
 <a id="286-tst-f01-122-exact-head-gate-order-through-pending-user-review"></a>
@@ -1512,3 +1528,51 @@ Requirement: [REQ-F01-190](../specs/workflow-spec.md#req-f01-190). Design: [DES-
 #### 4.16.1 2.86.1 ORA-F01-122 Expected result
 
 All successful gate subjects identify one current ADC, epoch, and exact PR HEAD. User Review starts PENDING only after Readiness and independent review pass; it does not imply approval or merge.
+
+<a id="tst-f01-123"></a>
+### 4.17 TST-F01-123 Read-only generic Recovery planning
+
+Requirement: [REQ-F01-191](../specs/workflow-spec.md#req-f01-191). Design: [DES-F01-121](../design/runtime-design.md#des-f01-121).
+
+**Setup and action:** Use `tests/test_owner_recovery.py` and the `recovery plan` CLI route. Supply a live single/child Issue and same-repository open non-draft PR with a deferred-close association. Include unavailable optional facts and failing/missing normal quality gates. Inspect the canonical plan for exact available repository/Issue/PR/branch/HEAD/base/epoch/Phase/labels/ADC facts, blockers, path scope, target, expiry, use count, prohibited operations, and `NOT_RUN` quality state. Count GitHub writes and inspect whether any Verification/Acceptance/Review/Readiness evaluator was called.
+
+<a id="ora-f01-123"></a>
+#### 4.17.1 ORA-F01-123 Expected result
+
+Planning performs zero GitHub writes and does not call quality evaluators. Available identities and blockers are captured exactly, unavailable facts are explicit, paths are canonical, and an unstable target cannot produce a usable write plan.
+
+<a id="tst-f01-124"></a>
+### 4.18 TST-F01-124 Exact Recovery approval and drift rejection
+
+Requirement: [REQ-F01-192](../specs/workflow-spec.md#req-f01-192). Design: [DES-F01-122](../design/runtime-design.md#des-f01-122).
+
+**Setup and action:** Use `tests/test_owner_recovery.py`, `tests/test_owner_authorization.py`, and `tests/test_owner_consent.py`. Apply plans with missing, indirect, stale, wrong-subject, wrong-scope, expired, or wrong-actor Owner Decisions. Then change each live Issue/PR/ADC/epoch/branch/HEAD/base/Phase/label field and the target phase/path scope before applying an otherwise exact plan. Count every POST and label PUT.
+
+<a id="ora-f01-124"></a>
+#### 4.18.1 ORA-F01-124 Expected result
+
+Only the exact direct V4 decision for the canonical plan and unchanged live subject reaches its one authorized operation. Every mismatch blocks before comments or label changes; no plan authorizes a prohibited operation or GitHub permission bypass.
+
+<a id="tst-f01-125"></a>
+### 4.19 TST-F01-125 At-most-once Recovery journal and resume
+
+Requirement: [REQ-F01-193](../specs/workflow-spec.md#req-f01-193). Design: [DES-F01-123](../design/runtime-design.md#des-f01-123).
+
+**Setup and action:** Use `tests/test_owner_recovery.py` with exact Intent/Applied fixtures and local attempt state. Cover a successful operation, exact completed retry, Intent-only resume, label-after partial resume through real `apply_recovery` and `read_current_epoch` FakeGitHub reads, lost response before/after persistence for each POST/PUT, duplicate or conflicting records, changed operation plan, and retry after each durable attempted-stage marker. Hold one operation lock and attempt a second same-operation lock; count remote calls on all runs.
+
+<a id="ora-f01-125"></a>
+#### 4.19.1 ORA-F01-125 Expected result
+
+One exact operation creates at most one Intent, one label PUT, and one Applied. A same-operation concurrent caller fails before GitHub writes. Exact completed state is read-only NOOP. A proven partial state advances only the missing step, and the new Applied is accepted by the ordinary current-epoch reader as the active root. Ambiguous or previously attempted writes are never repeated; duplicate/conflicting history blocks.
+
+<a id="tst-f01-126"></a>
+### 4.20 TST-F01-126 Recovery root and quality-gate separation
+
+Requirement: [REQ-F01-194](../specs/workflow-spec.md#req-f01-194), [REQ-F01-195](../specs/workflow-spec.md#req-f01-195), and [REQ-F01-196](../specs/workflow-spec.md#req-f01-196). Design: [DES-F01-124](../design/runtime-design.md#des-f01-124).
+
+**Setup and action:** Use `tests/test_current_epoch.py`, `tests/test_owner_recovery.py`, and `tests/test_p_ases_cli.py`. Read a verified Recovery root as the active Phase generation while preserving epoch origin, historical Binding, old receipts, and predecessor records. Vary missing/mismatched Intent/Applied, old epoch, wrong current ADC, deferred-close association, missing Binding, Phase re-entry, and prohibited merge/Ruleset/Admin/Activation/close operations. Inspect emitted results and assert no normal Phase receipt or quality PASS is created.
+
+<a id="ora-f01-126"></a>
+#### 4.20.1 ORA-F01-126 Expected result
+
+Only an exact Recovery Applied pair rooted in the active epoch selects the new start; unmatched or ambiguous records block. Recovery status remains `RECOVERY_AUTHORIZED`/`NOT_RUN`, historical records stay immutable, and no normal receipt or quality gate is reported PASS.

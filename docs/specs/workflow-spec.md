@@ -162,6 +162,12 @@
   - [10.16 10.5 REQ-F79-005 User Review boundary](#1016-105-req-f79-005-user-review-boundary)
   - [10.17 10.6 REQ-F79-006 Explicit ordinary merge authority](#1017-106-req-f79-006-explicit-ordinary-merge-authority)
   - [10.18 10.7 REQ-F79-007 Contract and distribution synchronization](#1018-107-req-f79-007-contract-and-distribution-synchronization)
+  - [10.19 9.129 REQ-F01-191 Create a read-only generic Owner Recovery plan](#1019-9129-req-f01-191-create-a-read-only-generic-owner-recovery-plan)
+  - [10.20 9.130 REQ-F01-192 Revalidate Owner Recovery before writing](#1020-9130-req-f01-192-revalidate-owner-recovery-before-writing)
+  - [10.21 9.131 REQ-F01-193 Journal Recovery operations at most once](#1021-9131-req-f01-193-journal-recovery-operations-at-most-once)
+  - [10.22 9.132 REQ-F01-194 Represent Recovery as a new active start](#1022-9132-req-f01-194-represent-recovery-as-a-new-active-start)
+  - [10.23 9.133 REQ-F01-195 Keep Recovery authority separate from quality gates](#1023-9133-req-f01-195-keep-recovery-authority-separate-from-quality-gates)
+  - [10.24 9.134 REQ-F01-196 Test Recovery failures and boundaries](#1024-9134-req-f01-196-test-recovery-failures-and-boundaries)
 - [11 Issue #81 — standard-host Owner authorization](#11-issue-81-standard-host-owner-authorization)
   - [11.1 REQ-OAC-001 Direct same-conversation approval](#111-req-oac-001-direct-same-conversation-approval)
   - [11.2 REQ-OAC-002 Operator-reported evidence boundary](#112-req-oac-002-operator-reported-evidence-boundary)
@@ -173,6 +179,8 @@
   - [11.8 REQ-OAC-008 Legacy recovery compatibility](#118-req-oac-008-legacy-recovery-compatibility)
   - [11.9 REQ-OAC-009 Self-host bootstrap](#119-req-oac-009-self-host-bootstrap)
   - [11.10 REQ-OAC-010 Recovery after a recorded V5 decision](#1110-req-oac-010-recovery-after-a-recorded-v5-decision)
+  - [11.11 REQ-OAC-011 Exact Owner Recovery approval](#1111-req-oac-011-exact-owner-recovery-approval)
+  - [11.12 REQ-OAC-012 Recovery authority remains limited](#1112-req-oac-012-recovery-authority-remains-limited)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -322,6 +330,12 @@
 - [REQ-F79-005](#req-f79-005) — 10.16 10.5 REQ-F79-005 User Review boundary
 - [REQ-F79-006](#req-f79-006) — 10.17 10.6 REQ-F79-006 Explicit ordinary merge authority
 - [REQ-F79-007](#req-f79-007) — 10.18 10.7 REQ-F79-007 Contract and distribution synchronization
+- [REQ-F01-191](#req-f01-191) — 10.19 9.129 REQ-F01-191 Create a read-only generic Owner Recovery plan
+- [REQ-F01-192](#req-f01-192) — 10.20 9.130 REQ-F01-192 Revalidate Owner Recovery before writing
+- [REQ-F01-193](#req-f01-193) — 10.21 9.131 REQ-F01-193 Journal Recovery operations at most once
+- [REQ-F01-194](#req-f01-194) — 10.22 9.132 REQ-F01-194 Represent Recovery as a new active start
+- [REQ-F01-195](#req-f01-195) — 10.23 9.133 REQ-F01-195 Keep Recovery authority separate from quality gates
+- [REQ-F01-196](#req-f01-196) — 10.24 9.134 REQ-F01-196 Test Recovery failures and boundaries
 - [REQ-OAC-001](#req-oac-001) — 11.1 REQ-OAC-001 Direct same-conversation approval
 - [REQ-OAC-002](#req-oac-002) — 11.2 REQ-OAC-002 Operator-reported evidence boundary
 - [REQ-OAC-003](#req-oac-003) — 11.3 REQ-OAC-003 Exact plan and live subject validation
@@ -332,6 +346,8 @@
 - [REQ-OAC-008](#req-oac-008) — 11.8 REQ-OAC-008 Legacy recovery compatibility
 - [REQ-OAC-009](#req-oac-009) — 11.9 REQ-OAC-009 Self-host bootstrap
 - [REQ-OAC-010](#req-oac-010) — 11.10 REQ-OAC-010 Recovery after a recorded V5 decision
+- [REQ-OAC-011](#req-oac-011) — 11.11 REQ-OAC-011 Exact Owner Recovery approval
+- [REQ-OAC-012](#req-oac-012) — 11.12 REQ-OAC-012 Recovery authority remains limited
 <!-- heading-map:end -->
 
 
@@ -1223,77 +1239,77 @@ Active issue advancement, Phase evidence, current epoch, phase rework, PRBinding
 <a id="9118-req-f01-180-keep-the-frozen-origin-and-effective-base-distinct"></a>
 ### 10.1 9.118 REQ-F01-180 Keep the frozen origin and effective base distinct
 
-The execution epoch keeps its frozen origin A unchanged when the PR targets a later effective base B. PRBinding V5 records A, the validated current base, the main-integration evidence digest, and the epoch digest. Existing V1–V4 canonical bytes remain unchanged. Main integration evidence is a distinct typed proof and MUST NOT be interpreted as Activation current-base evidence.
+The execution epoch keeps its frozen origin A unchanged when the PR targets a later effective base B. PRBinding V6 records the frozen base, effective base, active epoch digest, and main-integration evidence Comment ID and digest. Existing V1–V5 canonical bytes remain unchanged. Main integration evidence is a distinct typed proof and MUST NOT be interpreted as Activation current-base evidence.
 
 <a id="req-f01-181"></a>
 <a id="req-f01-181-exact-main-integration-authorization"></a>
 <a id="9119-req-f01-181-bind-one-exact-main-integration-authorization"></a>
 ### 10.2 9.119 REQ-F01-181 Bind one exact main integration authorization
 
-The current approved ADC contains exactly one canonical PASES_MAIN_INTEGRATION_AUTH_V1 marker. It authorizes only the exact repository, Issue, epoch, A/B bases, PR, branch, prior Binding, merge commit, ordered parents, tree, path sets, and edit allowlist declared in that marker. The evidence binds the directly verified current ADC comment ID and SHA-256 and the marker digest.
+The current approved ADC contains exactly one canonical PASES_MAIN_INTEGRATION_AUTH_V3 marker. It authorizes the exact repository, Issue, epoch, predecessor ADC and Binding, effective-base edge, PR, branch, merge commit, ordered parents, tree, path sets, edit allowlist, and authorized starting HEAD. It fixes the descendant commit and path policies. New evidence is PASES_MAIN_INTEGRATION_EVIDENCE_V2 and binds the directly verified current ADC comment ID and SHA-256, marker digest, operation ID, and predecessor proof reference.
 
 <a id="req-f01-182"></a>
 <a id="req-f01-182-validate-integration-evidence-read-only"></a>
 <a id="9120-req-f01-182-validate-integration-evidence-read-only"></a>
 ### 10.3 9.120 REQ-F01-182 Validate integration evidence read-only
 
-The evidence reader verifies the directly addressed current ADC and marker, repository, Issue, active epoch, branch, PR association, Git ancestry, ordered merge parents, merge tree, and upstream and integrated path arrays. It recomputes the canonical sorted-unique path counts and SHA-256 digests. Any mismatch, ambiguity, duplicate, or competing evidence fails closed without mutation.
+The historical validator verifies each immutable edge using its directly referenced ADC, evidence comment, predecessor Binding, and Git facts; it does not reapply the current ADC or current PR base to historical proofs. The current resolver separately validates the latest proof against the current approved ADC, live base, PR, Binding, HEAD ancestry, and path policy. Evidence V1 remains read-only history; new operations use Evidence V2. Any mismatch, ambiguity, duplicate, or competing evidence fails closed without mutation.
 
 <a id="req-f01-183"></a>
 <a id="req-f01-183-write-main-integration-once"></a>
 <a id="9121-req-f01-183-write-main-integration-records-once"></a>
 ### 10.4 9.121 REQ-F01-183 Write main integration records once
 
-The writer requires a generic active epoch, one OPEN non-draft same-repository PR, execution or verification Phase, no active User Review, and a clean worktree. It creates the Issue evidence comment, then appends PRBinding V5, then WorkCheckpoint V3. Each write uses create-only or append-only semantics and is followed by direct/list/direct readback. A complete retry writes nothing; partial recovery may add only a missing record after exact same-subject readback.
+The writer requires a generic active epoch, one OPEN non-draft same-repository PR, execution or verification Phase, no User Review session for the exact PR HEAD, and a clean worktree. It creates or exactly recovers the Issue evidence comment, then appends PRBinding V6, then WorkCheckpoint V3. Each write uses create-only or append-only semantics and is followed by direct/list/direct readback. A complete retry writes nothing; partial recovery may add only a missing record after exact same-subject readback. The same operation ID cannot be rebound to a different subject.
 
 <a id="req-f01-184"></a>
 <a id="req-f01-184-share-the-effective-base-resolver"></a>
 <a id="9122-req-f01-184-share-one-verified-effective-base-resolver"></a>
 ### 10.5 9.122 REQ-F01-184 Share one verified effective-base resolver
 
-PR ensure, PRBinding history and successor validation, Verification, Acceptance, Readiness, Final Delivery, merge preflight, and User Review start use the same validated effective-base proof. An unapproved PR base change or missing proof blocks each path.
+PR ensure, PRBinding history and successor validation, Verification, Acceptance, Readiness, Final Delivery, merge preflight, and User Review start use the same current resolver for the latest proof. Historical edges are validated separately from live state. An unapproved PR base change or missing proof blocks each path.
 
 <a id="req-f01-185"></a>
 <a id="req-f01-185-bind-checkpoints-verification-and-delivery"></a>
 <a id="9123-req-f01-185-bind-checkpoints-verification-and-delivery"></a>
 ### 10.6 9.123 REQ-F01-185 Bind checkpoints, Verification, and delivery
 
-WorkCheckpoint V3 includes the main-integration evidence and PRBinding V5 digests in its generic artifact list. Verification and Readiness bind the exact proof digest in their generic evidence digest fields. If needed to represent the proof without reusing Activation-specific fields, Final Delivery adds PASES_FINAL_DELIVERY_V4 with the effective base and integration digest. Existing Final Delivery V1–V3 canonical bytes and behavior remain unchanged.
+WorkCheckpoint V3 includes the latest main-integration evidence and PRBinding V6 digests in its generic artifact list. Verification and Readiness bind the exact latest proof digest in their generic evidence digest fields. If needed to represent the proof without reusing Activation-specific fields, Final Delivery adds PASES_FINAL_DELIVERY_V4 with the effective base and integration digest. Existing Final Delivery V1–V3 canonical bytes and behavior remain unchanged.
 
 <a id="req-f01-186"></a>
 <a id="req-f01-186-require-separate-authorization-for-future-base-changes"></a>
 <a id="9124-req-f01-186-require-separate-authorization-for-later-base-changes"></a>
 ### 10.7 9.124 REQ-F01-186 Require separate authorization for later base changes
 
-The authorized initial transition is A→B only. A later B→C base transition requires a separate exact typed marker and approval in the then-current ADC. The A→B marker does not authorize another merge, PR-base mutation, Phase mutation, or future transition.
+Every integration edge needs its own marker in the then-current approved ADC. The first edge uses V4→V6; a successor edge uses V6→V6 and binds the exact predecessor proof. Its old base is derived from that proof. The current AUTH_V3 marker authorizes only A→B and does not authorize another merge, PR-base mutation, Phase mutation, or future transition.
 
 <a id="req-f01-187"></a>
 <a id="req-f01-187-resolve-current-base-without-changing-activation"></a>
 <a id="9125-req-f01-187-resolve-the-effective-base-without-changing-activation"></a>
 ### 10.8 9.125 REQ-F01-187 Resolve the effective base without changing Activation
 
-Effective-base resolution combines the live PR base ref, the approved evidence chain, current PRBinding, and current HEAD ancestry. The frozen origin A remains immutable; the effective base is derived from the verified integration records. The Activation-specific current_base.py contract is unchanged.
+Effective-base resolution combines the live PR base ref, the immutable evidence chain, latest PRBinding, and current HEAD ancestry. Historical edges use their pinned immutable facts; only the latest proof is checked against the live PR base and HEAD. The frozen origin A remains immutable. The Activation-specific current_base.py contract is unchanged.
 
 <a id="req-f01-188"></a>
 <a id="req-f01-188-block-invalid-integration-before-writing"></a>
 <a id="9126-req-f01-188-block-invalid-integration-before-writing"></a>
 ### 10.9 9.126 REQ-F01-188 Block invalid integration before writing
 
-The operation is Issue-neutral and contains no Issue-number special case. Wrong repository, PR, branch, base, competing or duplicate evidence, broken predecessor Binding, dirty worktree, wrong merge parent/tree/path set, or active User Review blocks before the first write.
+The integration writer is Issue-neutral and contains no Issue-number special case. Wrong repository, PR association, branch, base, epoch, duplicate or missing Binding, competing evidence, broken predecessor proof, dirty worktree, wrong merge parent/tree/path set, unapproved descendant, or an exact-HEAD User Review session blocks before the first write. Owner Recovery separately requires an exact Owner Authorization plan, subject/scope, one-use limit, path and Phase scope, expiry, and prohibited-operation list; it grants no GitHub or privileged authority.
 
 <a id="req-f01-189"></a>
 <a id="req-f01-189-enforce-the-exact-edit-allowlist"></a>
 <a id="9127-req-f01-189-enforce-the-exact-edit-allowlist"></a>
 ### 10.10 9.127 REQ-F01-189 Enforce the exact edit allowlist
 
-Only the 48 post-HEAD paths in the approved ADC may change. They add five new paths and yield the declared 211-path frozen-base diff and 162-path PR-base diff. Any other changed, renamed, or deleted path is outside the authorized scope and blocks publication.
+Runtime path counts and digests are derived from the current marker and Git. The operation accepts only paths within the exact ADC allowlist, with no rename or deletion, then verifies the final path-set digests. No historical 48-path or fixed final-count value is a runtime rule. New generated mirrors are created only by the distribution builder.
 
 <a id="req-f01-190"></a>
 <a id="req-f01-190-test-the-complete-integration-lifecycle"></a>
 <a id="9128-req-f01-190-test-the-complete-integration-lifecycle"></a>
 ### 10.11 9.128 REQ-F01-190 Test the complete integration lifecycle
 
-Focused tests cover the exact authorization marker, existing A→B proof, PRBinding V5 chain, B→C denial, current-base drift across every caller, create-only interruption and retry, invalid or duplicate references, Final Delivery and Readiness binding, and User Review start. All requirements have current REQ/DES/ORA/TST traceability.
+Focused tests cover real-Git A→B→C ancestry, V4→V6→V6 successor proof, exact-head descendant and path policy, historical/current resolver separation, missing Binding, ADC mismatch, active User Review, direct/list/direct recovery, exact NOOP, safe partial resume, ambiguous writes, and no fabricated PASS or extra privileges. All requirements have current REQ/DES/ORA/TST traceability.
 
 <a id="req-f79-001"></a>
 <a id="req-f79-001-bounded-phase-correction"></a>
@@ -1336,6 +1352,36 @@ A normal PR_MERGE plan requires verified current Final Delivery, a distinct exac
 <a id="107-req-f79-007-contract-and-distribution-synchronization"></a>
 ### 10.18 10.7 REQ-F79-007 Contract and distribution synchronization
 The current implementation authority is the approved ADC, not a separate Implementation Contract approval. Runtime CLI/Skills, normative specification/design, independent Oracles and generated OpenAI/Claude/Antigravity distributions must agree; historical evidence remains immutable.
+
+<a id="req-f01-191"></a>
+### 10.19 9.129 REQ-F01-191 Create a read-only generic Owner Recovery plan
+
+`recovery plan` records the exact available repository, Issue, PR, branch, HEAD, base, epoch, Phase, complete labels, ADC pointer, blockers, allowed paths, target Phase, expiry, one-use limit, and prohibited operations. It does not require Verification, Acceptance, Review, or Readiness evaluators to PASS. Unavailable facts are marked unavailable; an unstable target identity cannot be used for a write.
+
+<a id="req-f01-192"></a>
+### 10.20 9.130 REQ-F01-192 Revalidate Owner Recovery before writing
+
+`recovery apply` requires the exact canonical OWNER_RECOVERY plan and Owner Decision, exact subject and scope digests, unexpired one-use authorization, target Phase and paths, and unchanged live subject. It blocks on any drift before a write and cannot grant GitHub permissions, merge, Ruleset/Admin, Activation, Issue close, release, or tag authority.
+
+<a id="req-f01-193"></a>
+### 10.21 9.131 REQ-F01-193 Journal Recovery operations at most once
+
+Each Recovery has one canonical operation ID and append-only Intent/Applied records with direct/list/direct readback. A nonblocking OS lock permits only one local writer for that operation ID at a time; competing writers stop before GitHub mutation, and process exit releases the lock without deleting the durable attempt history. The current-epoch reader rejects all unmatched Recovery records by default. Only the locked writer may read through one newest unmatched Intent when it matches that exact operation ID; the Intent remains pending and does not change the active root. Exact completed operations become read-only NOOPs. A uniquely evidenced partial operation may resume only the missing step; ambiguous POST/PUT outcomes are never retried and attempt history is retained.
+
+<a id="req-f01-194"></a>
+### 10.22 9.132 REQ-F01-194 Represent Recovery as a new active start
+
+A Recovery Applied record is a distinct current-epoch reader input that identifies a new authorized execution start and Phase re-entry. It preserves the active epoch, immutable origin, historical Binding, and all old receipts; it does not create a normal Phase receipt or reconstruct a Binding.
+
+<a id="req-f01-195"></a>
+### 10.23 9.133 REQ-F01-195 Keep Recovery authority separate from quality gates
+
+RECOVERY_AUTHORIZED and NOT_RUN remain separate from normal Phase receipt, Verification, Acceptance, Self-Audit, Independent Review, Readiness, and User Review PASS. Existing User Review history is retained; a changed subject requires fresh exact-subject evidence and a fresh session.
+
+<a id="req-f01-196"></a>
+### 10.24 9.134 REQ-F01-196 Test Recovery failures and boundaries
+
+Tests cover live gate failure, active epoch and deferred-close association, missing Binding, ADC mismatch, Phase re-entry, retry limit, unauthorized actor, plan/subject/path/HEAD drift, ambiguous write, exact partial resume, NOOP, no fabricated PASS, and no extra privileges.
 
 <a id="issue-81-standard-host-owner-authorization"></a>
 ## 11 Issue #81 — standard-host Owner authorization
@@ -1413,3 +1459,15 @@ For this fixed recovery, the current approved ADC is Issue #81 comment #72555619
 Require a new read-only `USER_REVIEW_REWORK_RECOVERY` plan and separate direct approval. After verifying the original V5 by complete direct/list/direct history, append one `PASES_USER_REVIEW_REWORK_RECOVERY_V1` record with `decision=RECOVERY_AUTHORIZED`. Read the recovery record back exactly before reevaluating the original V5 event; retain that event in the evaluation snapshot while excluding it from the historical feedback digest. Only the exact `CHANGES_REQUESTED` result may transition `phase:user-review` to `execution`, followed by complete label readback. The same approved plan may then push the single corrected bootstrap commit once and confirm both the branch and PR HEAD.
 
 Do not post or retry a second V5. Never treat the recovery record as a new User Review decision, approval, feedback event, Readiness result, or PR_MERGE authorization. Missing, edited, deleted, duplicate, replayed, or mismatched original V5/plan evidence; changed Issue/PR/HEAD/session/Readiness/feedback/ADC/actor/path/scope; unresolved threads; an already-transitioned Phase; incomplete history; or ambiguous recovery writes block dependent writes and require read-only reconciliation. No merge, Issue close, release, or tag push is permitted.
+
+<a id="req-oac-011"></a>
+<a id="req-oac-011-exact-owner-recovery-approval"></a>
+### 11.11 REQ-OAC-011 Exact Owner Recovery approval
+
+OWNER_RECOVERY uses the existing Owner Decision V4 route and requires direct same-conversation approval of the exact canonical plan SHA, subject digest, and approval-scope digest. The in-process chat route records `operator_reported_chat_v1` only for OWNER_RECOVERY; the standard-host route uses `operator_reported_cli_v1`. Both routes bind the exact plan and authenticated owner, and the chat channel is rejected for other V4 operations. Missing, indirect, stale, or mismatched approval blocks before any Issue write.
+
+<a id="req-oac-012"></a>
+<a id="req-oac-012-recovery-authority-remains-limited"></a>
+### 11.12 REQ-OAC-012 Recovery authority remains limited
+
+An OWNER_RECOVERY decision authorizes only the operation, paths, Phase target, use limit, and expiry in its exact plan. It does not authorize PR merge, Ruleset/Admin, Setup PR merge, Activation, Issue close, release, or tag push; each remains a separate Owner Decision and operation.

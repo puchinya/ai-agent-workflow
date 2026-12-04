@@ -473,23 +473,29 @@ def _verify_pr_binding_successor(github: GitHub, issue_number: int,
     if new.main_integration_sha256 is not None:
         if current_base_evidence is not None or old.current_base_advance_sha256 is not None:
             raise WorkError("main-integration proof cannot reuse Activation current-base evidence")
-        if (new.current_base_sha40 is None
-                or (old.current_base_sha40 is not None
-                    and (old.current_base_sha40 != new.current_base_sha40
-                         or old.main_integration_sha256 != new.main_integration_sha256))):
-            raise WorkError("PRBinding successor changes or drops its verified main-integration evidence")
+        if new.current_base_sha40 is None:
+            raise WorkError("main-integration PRBinding successor has no effective base")
         if old.main_integration_sha256 is None and old.current_base_sha40 is not None:
             raise WorkError("main-integration cannot succeed an Activation base advance")
+        same_integration = (
+            old.main_integration_sha256 is not None
+            and old.main_integration_sha256 == new.main_integration_sha256
+            and old.current_base_sha40 == new.current_base_sha40
+            and old.main_integration_comment_id in {None, new.main_integration_comment_id}
+        )
+        if old.main_integration_sha256 is not None and not same_integration:
+            if old.current_base_sha40 == new.current_base_sha40:
+                raise WorkError("a new main-integration proof must advance the effective PR base")
         if github is None:
             raise WorkError("main-integration PRBinding history requires live GitHub verification")
         from .current_epoch import read_current_epoch
-        from .main_integration import MainIntegrationError, verify_main_integration_evidence
+        from .main_integration import MainIntegrationError, validate_main_integration_history
         root = Path(repository_root or Path.cwd()).resolve()
         try:
             epoch = read_current_epoch(github, root, issue_number)
-            proof = verify_main_integration_evidence(
+            proof = validate_main_integration_history(
                 root, github, repository=new.repository, issue_number=issue_number,
-                execution_epoch=epoch, pr_binding=new, allow_forward_binding_head=True,
+                execution_epoch=epoch, pr_binding=new,
             )
         except (MainIntegrationError, GitError, GitHubError, OSError, ValueError) as exc:
             raise WorkError(f"PRBinding main-integration evidence is invalid: {exc}") from exc
@@ -500,6 +506,13 @@ def _verify_pr_binding_successor(github: GitHub, issue_number: int,
                 proof.prior_pr_binding_sha256 != old.sha256
                 or proof.prior_pr_binding_head_sha40 != old.pr_head_sha40):
             raise WorkError("PRBinding V5 does not directly succeed the exact authorized V4 predecessor")
+        if old.main_integration_sha256 is not None and not same_integration and (
+                proof.prior_pr_binding_sha256 != old.sha256
+                or proof.prior_pr_binding_head_sha40 != old.pr_head_sha40
+                or proof.old_effective_base_sha40 != old.current_base_sha40
+                or proof.predecessor_main_integration_comment_id != old.main_integration_comment_id
+                or proof.predecessor_main_integration_sha256 != old.main_integration_sha256):
+            raise WorkError("new PRBinding integration proof does not directly succeed the exact prior V6 Binding")
     elif old.main_integration_sha256 is not None:
         raise WorkError("PRBinding successor drops its immutable main-integration evidence")
     elif old.current_base_sha40 is None and new.current_base_sha40 is not None:
@@ -577,16 +590,42 @@ def read_pr_binding_history(work_directory: Path, issue_number: int, *,
         if github is None:
             raise WorkError("PRBinding main-integration history requires a GitHub client for exact readback")
         from .current_epoch import read_current_epoch
-        from .main_integration import MainIntegrationError, verify_main_integration_evidence
+        from .main_integration import MainIntegrationError, resolve_main_integration, validate_main_integration_history
         root = Path(work_directory).resolve()
         try:
             epoch = read_current_epoch(github, root, issue_number)
+            seen_proofs: set[str] = set()
             for _path, item in main_rows:
-                verify_main_integration_evidence(
-                    root, github, repository=item.repository,
-                    issue_number=issue_number, execution_epoch=epoch, pr_binding=item,
-                    allow_forward_binding_head=True,
-                )
+                if item.main_integration_sha256 not in seen_proofs:
+                    validate_main_integration_history(
+                        root, github, repository=item.repository,
+                        issue_number=issue_number, execution_epoch=epoch, pr_binding=item,
+                    )
+                    seen_proofs.add(item.main_integration_sha256)
+            latest_binding = rows[-1][1]
+            if latest_binding.main_integration_sha256 is not None:
+                try:
+                    resolve_main_integration(
+                        root, github, repository=latest_binding.repository,
+                        issue_number=issue_number, execution_epoch=epoch,
+                        pr_binding=latest_binding, allow_forward_binding_head=True,
+                    )
+                except MainIntegrationError as current_error:
+                    # A later main-base integration temporarily makes the last
+                    # proof historical. Permit history inspection only when the
+                    # current approved marker fully validates the exact next
+                    # edge against that latest immutable Binding.
+                    from .main_integration import _build_expected_payload
+                    try:
+                        _build_expected_payload(
+                            root, github, latest_binding.repository, issue_number,
+                            epoch, latest_binding, require_writer_phase=False,
+                        )
+                    except (MainIntegrationError, GitError, GitHubError, OSError, ValueError) as next_error:
+                        raise MainIntegrationError(
+                            f"latest proof is not current and no exact ADC-authorized successor is ready: "
+                            f"current={current_error}; successor={next_error}"
+                        ) from next_error
         except (MainIntegrationError, GitError, GitHubError, OSError, ValueError) as exc:
             raise WorkError(f"PRBinding main-integration evidence is missing or invalid: {exc}") from exc
     prior: PRBinding | None = None

@@ -15,10 +15,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
-from .adc import VerifiedADC, verify_adc
+from .adc import VerifiedADC, verify_adc, verify_adc_generation
 from .git import current_branch, head_sha40, is_ancestor
 from .github import GitHub, GitHubError
 from .path_safety import path_has_symlink
+from .phases import Phase, PhaseError, parse_phase_labels
+from .owner_consent import OWNER_ID, SCHEMA_V4, parse_owner_decision
 
 
 class CurrentEpochError(ValueError):
@@ -34,6 +36,8 @@ ORIGIN_INTENT = "PASES_ISSUE_PHASE_EPOCH_REBASE_INTENT_V1"
 ORIGIN_APPLIED = "PASES_ISSUE_PHASE_EPOCH_REBASE_APPLIED_V1"
 REWORK_INTENT = "PASES_ISSUE_VERIFICATION_REWORK_INTENT_V3"
 REWORK_APPLIED = "PASES_ISSUE_VERIFICATION_REWORK_APPLIED_V3"
+RECOVERY_INTENT = "PASES_OWNER_RECOVERY_INTENT_V1"
+RECOVERY_APPLIED = "PASES_OWNER_RECOVERY_ROOT_APPLIED_V1"
 REWORK_TIMESTAMP_MARKER = "PASES_ISSUE71_PHASE_REWORK_TIMESTAMP_CONTINUATION_V2"
 UTC_TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
 
@@ -45,6 +49,76 @@ def _canonical(data: Mapping[str, Any]) -> bytes:
 
 def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def _compact_sha(value: Mapping[str, Any]) -> str:
+    raw = json.dumps(dict(value), sort_keys=True, ensure_ascii=True,
+                     separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _validate_recovery_labels(before_value: Any, after_value: Any,
+                              from_phase: Any, to_phase: Any) -> None:
+    try:
+        before, after = tuple(before_value), tuple(after_value)
+        source, target = Phase(from_phase), Phase(to_phase)
+        expected = tuple(sorted([name for name in before if not name.startswith("phase:")]
+                                + [f"phase:{target.value}"]))
+        if (before != tuple(sorted(set(before))) or after != tuple(sorted(set(after)))
+                or parse_phase_labels(before) is not source
+                or parse_phase_labels(after) is not target or after != expected
+                or target is Phase.CLOSED):
+            raise CurrentEpochError("Owner Recovery Phase labels are invalid")
+    except (TypeError, ValueError, PhaseError) as exc:
+        raise CurrentEpochError("Owner Recovery Phase labels are malformed") from exc
+
+
+def _verify_recovery_owner_decision(github: GitHub, issue_number: int,
+                                    payload: Mapping[str, Any], owner_id: int) -> None:
+    """Read the immutable V4 decision bound by a Recovery Intent, without requiring
+    its PR HEAD to remain current after subsequent authorized work."""
+    try:
+        before_issue = github.issue(issue_number)
+        comment_id = payload["owner_decision_comment_id"]
+        direct_before = github.issue_comment(issue_number, comment_id)
+        listed = github.issue_comments(issue_number)
+        direct_after = github.issue_comment(issue_number, comment_id)
+        after_issue = github.issue(issue_number)
+    except (KeyError, GitHubError) as exc:
+        raise CurrentEpochError("Owner Recovery decision direct/list/direct readback failed") from exc
+    rows = [row for row in listed if isinstance(row, dict) and row.get("id") == comment_id]
+    if (not isinstance(before_issue, dict) or not isinstance(after_issue, dict)
+            or type(before_issue.get("comments")) is not int
+            or len(listed) != before_issue["comments"]
+            or after_issue.get("comments") != before_issue["comments"]
+            or len(rows) != 1 or not isinstance(direct_before, dict) or not isinstance(direct_after, dict)
+            or any(row.get(key) != rows[0].get(key) or row.get(key) != direct_after.get(key)
+                   for row in (direct_before,)
+                   for key in ("id", "body", "created_at", "updated_at", "user"))):
+        raise CurrentEpochError("Owner Recovery decision changed during direct/list/direct readback")
+    row = rows[0]
+    user = row.get("user")
+    if (not isinstance(user, dict) or user.get("id") != owner_id or user.get("type") != "User"
+            or row.get("created_at") != row.get("updated_at") or not isinstance(row.get("body"), str)):
+        raise CurrentEpochError("Owner Recovery decision author or immutable timestamps are invalid")
+    try:
+        decision = parse_owner_decision(row["body"])
+    except ValueError as exc:
+        raise CurrentEpochError("Owner Recovery decision has an invalid canonical body") from exc
+    subject = _compact_sha({
+        "schema": "PASES_OWNER_RECOVERY_SUBJECT_V1",
+        "repository": payload["repository"], "issue_number": issue_number,
+        "pr_number": payload["pr_number"], "pr_head_sha40": payload["pr_head_sha40"],
+        "scope_sha256": payload["scope_sha256"],
+    })
+    if (decision.schema != SCHEMA_V4 or decision.repository.casefold() != github.repo.casefold()
+            or decision.issue_number != issue_number or decision.operation != "OWNER_RECOVERY"
+            or decision.owner_id != owner_id or decision.subject_sha256 != subject
+            or decision.pr_number != payload["pr_number"]
+            or decision.pr_head_sha40 != payload["pr_head_sha40"]
+            or decision.plan_sha256 != payload["plan_sha256"]
+            or decision.approval_scope_sha256 != payload["approval_scope_sha256"]):
+        raise CurrentEpochError("Owner Recovery decision does not authorize the exact recorded operation")
 
 
 def _repo_matches(value: Any, repository: str) -> bool:
@@ -83,6 +157,39 @@ def _rework_candidate_kind(body: str) -> str | None:
     if normalized.startswith(family + "applied"):
         return "applied"
     return "unknown"
+
+
+def _recovery_candidate_kind(body: str) -> str | None:
+    """Recognize reserved recovery journal headers so malformed records fail closed."""
+    if not isinstance(body, str):
+        return None
+    first_line = body.splitlines()[0] if body.splitlines() else ""
+    header = first_line.lstrip()
+    if not header.startswith("<!--"):
+        return None
+    normalized = "<!--" + "".join(
+        character for character in header[4:]
+        if not character.isspace() and character not in "_-"
+    ).casefold()
+    family = "<!--pasesownerrecovery"
+    if not normalized.startswith(family):
+        return None
+    if normalized.startswith(family + "intent"):
+        return "intent"
+    if normalized.startswith(family + "rootapplied"):
+        return "applied"
+    return "unknown"
+
+
+def _validate_recovery_publication(payload: Mapping[str, Any], row: Mapping[str, Any],
+                                   event_field: str) -> None:
+    event_time = _strict_utc(payload.get(event_field), f"Owner Recovery {event_field}")
+    published_at = _strict_utc(row.get("created_at"), "Owner Recovery comment created_at")
+    if row.get("created_at") != row.get("updated_at"):
+        raise CurrentEpochError("Owner Recovery comment timestamps are mutable")
+    delta = int((published_at - event_time).total_seconds())
+    if delta < 0 or delta > 300:
+        raise CurrentEpochError("Owner Recovery event/publication time is outside 0..300 seconds")
 
 
 def validate_rework_publication_window(payload: Mapping[str, Any], row: Mapping[str, Any],
@@ -306,8 +413,18 @@ def _validate_pinned_rework_timestamps(
 
 
 def read_current_epoch(github: GitHub, root: Path, issue_number: int,
-                       verified: VerifiedADC | None = None) -> ActiveExecutionEpoch:
-    """Read the active epoch using the latest current state, never older ADCs."""
+                       verified: VerifiedADC | None = None, *,
+                       allow_pending_recovery_operation_id: str | None = None) -> ActiveExecutionEpoch:
+    """Read the active epoch using the latest current state, never older ADCs.
+
+    A recovery writer may opt into reading through its own single unmatched
+    Intent while resuming the exact operation. Ordinary callers remain
+    fail-closed on every unmatched recovery record.
+    """
+    if (allow_pending_recovery_operation_id is not None
+            and (not isinstance(allow_pending_recovery_operation_id, str)
+                 or re.fullmatch(r"[0-9a-f]{64}", allow_pending_recovery_operation_id) is None)):
+        raise CurrentEpochError("pending Owner Recovery operation ID is invalid")
     root = Path(root).resolve()
     epoch_path, attachment_path = epoch_paths(root, issue_number)
     epoch = _private_json(epoch_path, root)
@@ -400,6 +517,8 @@ def read_current_epoch(github: GitHub, root: Path, issue_number: int,
     reached_origin = False
     rework_intents: list[tuple[int, dict[str, Any], str]] = []
     rework_applied: list[tuple[int, dict[str, Any], str]] = []
+    recovery_intents: list[tuple[int, dict[str, Any], str]] = []
+    recovery_applied: list[tuple[int, dict[str, Any], str]] = []
     scanned_ids: set[int] = set()
     previous_page_min: int | None = None
     for page in github.issue_comment_pages_newest(issue_number, count):
@@ -443,7 +562,9 @@ def read_current_epoch(github: GitHub, root: Path, issue_number: int,
                 )
                 if (row.get("body") != direct.get("body")
                         or row.get("created_at") != direct.get("created_at")
-                        or row.get("updated_at") != direct.get("updated_at")):
+                        or row.get("updated_at") != direct.get("updated_at")
+                        or not isinstance(direct.get("user"), dict)
+                        or direct["user"].get("type") != "User"):
                     raise CurrentEpochError("current Phase Intent differs between direct and page reads")
                 validate_rework_publication_window(data, direct, "created_at")
                 if (not _repo_matches(data.get("repository"), github.repo)
@@ -465,7 +586,9 @@ def read_current_epoch(github: GitHub, root: Path, issue_number: int,
                 )
                 if (row.get("body") != direct.get("body")
                         or row.get("created_at") != direct.get("created_at")
-                        or row.get("updated_at") != direct.get("updated_at")):
+                        or row.get("updated_at") != direct.get("updated_at")
+                        or not isinstance(direct.get("user"), dict)
+                        or direct["user"].get("type") != "User"):
                     raise CurrentEpochError("current Phase Applied differs between direct and page reads")
                 validate_rework_publication_window(data, direct, "applied_at")
                 if (not _repo_matches(data.get("repository"), github.repo)
@@ -477,6 +600,155 @@ def read_current_epoch(github: GitHub, root: Path, issue_number: int,
                 rework_applied.append((identifier, data, applied_digest))
             elif candidate_kind is not None:
                 raise CurrentEpochError("post-origin Phase rework marker has an unsupported or malformed schema")
+            recovery_kind = _recovery_candidate_kind(body)
+            if recovery_kind == "intent":
+                if not body.startswith(f"<!-- {RECOVERY_INTENT}\n"):
+                    raise CurrentEpochError("post-origin Owner Recovery Intent has an unsupported schema")
+                data, _digest, direct = _carrier(
+                    github, issue_number, identifier, RECOVERY_INTENT, None, owner_id,
+                )
+                if (row.get("body") != direct.get("body")
+                        or row.get("created_at") != direct.get("created_at")
+                        or row.get("updated_at") != direct.get("updated_at")):
+                    raise CurrentEpochError("Owner Recovery Intent differs between direct and page reads")
+                _validate_recovery_publication(data, direct, "created_at")
+                required = {
+                    "schema", "operation", "operation_id", "plan_sha256", "scope_sha256",
+                    "approval_scope_sha256",
+                    "repository", "repository_id", "issue_number", "issue_id", "pr_number",
+                    "pr_database_id", "pr_base_ref", "pr_base_sha40", "pr_association",
+                    "pr_head_sha40", "branch_ref", "active_epoch_id",
+                    "active_epoch_sha256", "adc_comment_id", "adc_sha256", "from_phase",
+                    "to_phase", "labels_before", "labels_after", "allowed_paths", "blockers",
+                    "prohibited_operations", "owner_decision_comment_id", "quality_status", "created_at",
+                }
+                operation_id = _compact_sha({
+                    "schema": "PASES_OWNER_RECOVERY_OPERATION_V1",
+                    "plan_sha256": data.get("plan_sha256"), "scope_sha256": data.get("scope_sha256"),
+                    "issue_number": issue_number, "operation": data.get("operation"),
+                }) if isinstance(data, dict) else ""
+                if (set(data) != required or data.get("schema") != RECOVERY_INTENT
+                        or data.get("operation") != "phase-reentry"
+                        or not _repo_matches(data.get("repository"), github.repo)
+                        or data.get("issue_number") != issue_number
+                        or data.get("issue_id") != issue.get("id")
+                        or data.get("repository_id") != metadata.get("id")
+                        or data.get("active_epoch_id") != epoch["epoch_id"]
+                        or data.get("active_epoch_sha256") != digest
+                        or data.get("branch_ref") != epoch["branch_ref"]
+                        or not isinstance(data.get("pr_number"), int) or data["pr_number"] < 1
+                        or not isinstance(data.get("pr_database_id"), int) or data["pr_database_id"] < 1
+                        or not isinstance(data.get("pr_base_ref"), str) or not data["pr_base_ref"]
+                        or not isinstance(data.get("pr_base_sha40"), str)
+                        or SHA40.fullmatch(data["pr_base_sha40"]) is None
+                        or data.get("pr_association") not in {"auto_close", "deferred_close"}
+                        or not isinstance(data.get("pr_head_sha40"), str)
+                        or SHA40.fullmatch(data["pr_head_sha40"]) is None
+                        or data.get("pr_head_sha40") == "0" * 40
+                        or data.get("operation_id") != operation_id
+                        or not isinstance(data.get("plan_sha256"), str)
+                        or re.fullmatch(r"[0-9a-f]{64}", data["plan_sha256"]) is None
+                        or not isinstance(data.get("scope_sha256"), str)
+                        or re.fullmatch(r"[0-9a-f]{64}", data["scope_sha256"]) is None
+                        or not isinstance(data.get("approval_scope_sha256"), str)
+                        or SHA256.fullmatch(data["approval_scope_sha256"]) is None
+                        or type(data.get("adc_comment_id")) is not int or data["adc_comment_id"] < 1
+                        or not isinstance(data.get("adc_sha256"), str)
+                        or SHA256.fullmatch(data["adc_sha256"]) is None
+                        or type(data.get("owner_decision_comment_id")) is not int
+                        or data.get("owner_decision_comment_id") < 1
+                        or data.get("quality_status") != "NOT_RUN"):
+                    raise CurrentEpochError("Owner Recovery Intent does not bind the active epoch and exact current ADC")
+                before = data.get("labels_before")
+                if (not isinstance(before, list) or not isinstance(data.get("labels_after"), list)
+                        or not isinstance(data.get("allowed_paths"), list)
+                        or data["allowed_paths"] != sorted(set(data["allowed_paths"]))
+                        or any(not isinstance(path, str) or not path or path.startswith("/")
+                               or "\\" in path or any(part in {"", ".", ".."}
+                                                   for part in path.split("/"))
+                               for path in data["allowed_paths"])
+                        or not isinstance(data.get("blockers"), list) or not data["blockers"]
+                        or any(not isinstance(value, str) or not value.strip() for value in data["blockers"])
+                        or not isinstance(data.get("prohibited_operations"), list)
+                        or any(not isinstance(value, str) or not value for value in data["prohibited_operations"])):
+                    raise CurrentEpochError("Owner Recovery Intent limits and complete labels are malformed")
+                _validate_recovery_labels(before, data["labels_after"],
+                                          data.get("from_phase"), data.get("to_phase"))
+                historical_adc = verify_adc_generation(
+                    github, issue_number, data["adc_comment_id"], data["adc_sha256"], state="approved",
+                )
+                if historical_adc.pointer.byte_length < 1:
+                    raise CurrentEpochError("Owner Recovery pinned ADC generation is empty")
+                _verify_recovery_owner_decision(github, issue_number, data, owner_id)
+                try:
+                    live_pr = github.pull_request(data["pr_number"])
+                except GitHubError as exc:
+                    raise CurrentEpochError("Owner Recovery PR identity cannot be read") from exc
+                pr_head = live_pr.get("head") if isinstance(live_pr, dict) else None
+                pr_base = live_pr.get("base") if isinstance(live_pr, dict) else None
+                pr_head_repo = pr_head.get("repo") if isinstance(pr_head, dict) else None
+                pr_base_repo = pr_base.get("repo") if isinstance(pr_base, dict) else None
+                if (not isinstance(live_pr, dict) or live_pr.get("id") != data["pr_database_id"]
+                        or not isinstance(pr_head_repo, dict)
+                        or pr_head_repo.get("full_name", "").casefold() != github.repo.casefold()
+                        or not isinstance(pr_base_repo, dict)
+                        or pr_base_repo.get("full_name", "").casefold() != github.repo.casefold()):
+                    raise CurrentEpochError("Owner Recovery PR database identity or repository changed")
+                recovery_intents.append((identifier, data, _sha(direct["body"].encode("utf-8"))))
+            elif recovery_kind == "applied":
+                if not body.startswith(f"<!-- {RECOVERY_APPLIED}\n"):
+                    raise CurrentEpochError("post-origin Owner Recovery Applied has an unsupported schema")
+                data, applied_digest, direct = _carrier(
+                    github, issue_number, identifier, RECOVERY_APPLIED, None, owner_id,
+                )
+                if (row.get("body") != direct.get("body")
+                        or row.get("created_at") != direct.get("created_at")
+                        or row.get("updated_at") != direct.get("updated_at")):
+                    raise CurrentEpochError("Owner Recovery Applied differs between direct and page reads")
+                _validate_recovery_publication(data, direct, "applied_at")
+                required = {
+                    "schema", "operation", "operation_id", "plan_sha256", "scope_sha256",
+                    "approval_scope_sha256",
+                    "repository", "repository_id", "issue_number", "issue_id", "pr_number",
+                    "pr_database_id", "pr_base_ref", "pr_base_sha40", "pr_association",
+                    "pr_head_sha40", "branch_ref", "active_epoch_id",
+                    "active_epoch_sha256", "adc_comment_id", "adc_sha256", "intent_comment_id",
+                    "intent_body_sha256", "from_phase", "to_phase", "labels_before", "labels_after",
+                    "owner_decision_comment_id", "recovery_status", "verification_status",
+                    "created_at", "applied_at",
+                }
+                if (set(data) != required or data.get("schema") != RECOVERY_APPLIED
+                        or data.get("operation") != "phase-reentry"
+                        or not _repo_matches(data.get("repository"), github.repo)
+                        or data.get("issue_number") != issue_number
+                        or data.get("issue_id") != issue.get("id")
+                        or data.get("repository_id") != metadata.get("id")
+                        or data.get("active_epoch_id") != epoch["epoch_id"]
+                        or data.get("active_epoch_sha256") != digest
+                        or data.get("branch_ref") != epoch["branch_ref"]
+                        or not isinstance(data.get("pr_number"), int) or data["pr_number"] < 1
+                        or not isinstance(data.get("pr_database_id"), int) or data["pr_database_id"] < 1
+                        or not isinstance(data.get("pr_base_ref"), str) or not data["pr_base_ref"]
+                        or not isinstance(data.get("pr_base_sha40"), str)
+                        or SHA40.fullmatch(data["pr_base_sha40"]) is None
+                        or data.get("pr_association") not in {"auto_close", "deferred_close"}
+                        or not isinstance(data.get("pr_head_sha40"), str)
+                        or SHA40.fullmatch(data["pr_head_sha40"]) is None
+                        or not isinstance(data.get("operation_id"), str)
+                        or re.fullmatch(r"[0-9a-f]{64}", data["operation_id"]) is None
+                        or data.get("recovery_status") != "RECOVERY_AUTHORIZED"
+                        or data.get("verification_status") != "NOT_RUN"
+                        or type(data.get("intent_comment_id")) is not int or data["intent_comment_id"] < 1
+                        or not isinstance(data.get("intent_body_sha256"), str)
+                        or SHA256.fullmatch(data["intent_body_sha256"]) is None
+                        or type(data.get("owner_decision_comment_id")) is not int
+                        or data.get("owner_decision_comment_id") < 1):
+                    raise CurrentEpochError("Owner Recovery Applied does not bind the active epoch and exact ADC")
+                _validate_recovery_labels(data.get("labels_before"), data.get("labels_after"),
+                                          data.get("from_phase"), data.get("to_phase"))
+                recovery_applied.append((identifier, data, applied_digest))
+            elif recovery_kind is not None:
+                raise CurrentEpochError("post-origin Owner Recovery marker has an unsupported or malformed schema")
         if reached_origin:
             break
     if not reached_origin:
@@ -496,6 +768,46 @@ def read_current_epoch(github: GitHub, root: Path, issue_number: int,
                                    "active_epoch_sha256", "branch_ref", "adc_comment_id", "adc_sha256"))):
             raise CurrentEpochError("post-origin Phase Intent/Applied order or Intent digest is mismatched")
         active_id, active_sha = applied_id, applied_sha
+    # Collection scans newest-first. Sort before validating pairs so a single
+    # in-flight operation can only be the newest trailing Intent; it must not
+    # shift pairwise comparisons for already completed operations.
+    recovery_intents.sort(key=lambda row: row[0])
+    recovery_applied.sort(key=lambda row: row[0])
+    pending_recovery: tuple[int, dict[str, Any], str] | None = None
+    if len(recovery_intents) != len(recovery_applied):
+        if (allow_pending_recovery_operation_id is None
+                or len(recovery_intents) != len(recovery_applied) + 1):
+            raise CurrentEpochError("post-origin Owner Recovery has an unmatched Intent or Applied record")
+        pending_recovery = recovery_intents[-1]
+        if pending_recovery[1].get("operation_id") != allow_pending_recovery_operation_id:
+            raise CurrentEpochError("unmatched Owner Recovery Intent is not this exact pending operation")
+        recovery_intents = recovery_intents[:-1]
+    if recovery_intents:
+        operation_ids = [intent[1].get("operation_id") for intent in recovery_intents]
+        if len(operation_ids) != len(set(operation_ids)):
+            raise CurrentEpochError("post-origin Owner Recovery replays an operation ID")
+        previous_recovery_id = 0
+        for (intent_id, intent_data, intent_sha), (applied_id, applied_data, applied_sha) in zip(
+                recovery_intents, recovery_applied):
+            if (intent_id <= previous_recovery_id or intent_id >= applied_id
+                    or applied_data.get("operation_id") != intent_data.get("operation_id")
+                    or applied_data.get("intent_comment_id") != intent_id
+                    or applied_data.get("intent_body_sha256") != intent_sha
+                    or any(intent_data.get(key) != applied_data.get(key)
+                           for key in ("operation", "operation_id", "plan_sha256", "scope_sha256",
+                                       "approval_scope_sha256",
+                                       "repository", "repository_id", "issue_number", "issue_id",
+                                       "pr_number", "pr_database_id", "pr_base_ref", "pr_base_sha40",
+                                       "pr_association", "pr_head_sha40", "branch_ref",
+                                       "active_epoch_id", "active_epoch_sha256", "adc_comment_id",
+                                       "adc_sha256", "from_phase", "to_phase", "labels_before",
+                                       "labels_after", "owner_decision_comment_id"))):
+                raise CurrentEpochError("Owner Recovery Intent/Applied order, digest, or subject is mismatched")
+            previous_recovery_id = applied_id
+            if applied_id > active_id:
+                active_id, active_sha = applied_id, applied_sha
+    if pending_recovery is not None and pending_recovery[0] <= active_id:
+        raise CurrentEpochError("pending Owner Recovery Intent does not follow the active root")
     if pinned_rework_ids is not None:
         v3_ids = {identifier for identifier, _data, _sha_value in rework_intents + rework_applied}
         if v3_ids != pinned_v3_ids:

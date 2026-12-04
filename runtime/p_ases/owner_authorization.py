@@ -35,6 +35,7 @@ ISSUE_NUMBER = 63
 PLAN_SCHEMA = "PASES_OWNER_AUTHORIZATION_PLAN_V2"
 PLAN_OPERATIONS = OPERATIONS | {
     "ADC_APPROVE", "USER_REVIEW", "USER_REVIEW_REWORK", "USER_REVIEW_REWORK_RECOVERY",
+    "OWNER_RECOVERY",
 }
 PLAN_FIELDS = frozenset({
     "schema", "repository", "repository_id", "owner_id", "issue_number",
@@ -633,7 +634,7 @@ def create_authorization_plan(
         raise OwnerAuthorizationError("unsupported owner operation")
     ordinary_target = (target_issue_number is not None and target_issue_number not in {57, 63})
     expected_issue = (target_issue_number if ordinary_target else
-                      issue_number if operation in {"USER_REVIEW", "ADC_SUPERSEDE"}
+                      issue_number if operation in {"USER_REVIEW", "ADC_SUPERSEDE", "OWNER_RECOVERY"}
                       and target_issue_number is None else ISSUE_NUMBER)
     if (issue_number != expected_issue or not isinstance(subject_sha256, str)
             or SHA256.fullmatch(subject_sha256) is None
@@ -642,7 +643,7 @@ def create_authorization_plan(
             or (pr_head_sha40 is not None and (not isinstance(pr_head_sha40, str)
                                                or SHA40.fullmatch(pr_head_sha40) is None))
             or ((operation in {"PR_MERGE", "USER_REVIEW", "USER_REVIEW_REWORK",
-                               "USER_REVIEW_REWORK_RECOVERY", "EXECUTION_ADOPTION"})
+                               "USER_REVIEW_REWORK_RECOVERY", "EXECUTION_ADOPTION", "OWNER_RECOVERY"})
                 != (pr_number is not None))):
         raise OwnerAuthorizationError("operation plan has an invalid exact subject")
     if operation == "ADC_APPROVE" and not ordinary_target:
@@ -666,6 +667,10 @@ def create_authorization_plan(
             target_issue_number != 81 or pr_number != 82
             or pr_head_sha40 != BOOTSTRAP_REWORK_RECOVERY["remote_pr_head_sha40"]):
         raise OwnerAuthorizationError("USER_REVIEW_REWORK_RECOVERY is restricted to the fixed Issue #81 / PR #82 subject")
+    if operation == "OWNER_RECOVERY" and (
+            target_issue_number is None or target_issue_number in {57, 63}
+            or issue_number != target_issue_number or pr_number is None or pr_head_sha40 is None):
+        raise OwnerAuthorizationError("OWNER_RECOVERY requires one exact ordinary Issue, PR and HEAD")
     root = Path(root)
     if root.is_symlink() or not root.is_dir():
         raise OwnerAuthorizationError("owner authorization requires a regular repository root")
@@ -692,6 +697,18 @@ def create_authorization_plan(
             identity_github, issue_number, target_issue_number, pr_number, pr_head_sha40,
             check_pr_association=operation == "PR_MERGE",
         )
+        if operation == "OWNER_RECOVERY":
+            from .owner_recovery import validate_recovery_details
+            validate_recovery_details(github, root, details)
+            expected_subject = hashlib.sha256(_canonical({
+                "schema": "PASES_OWNER_RECOVERY_SUBJECT_V1",
+                "repository": details["facts"]["repository"],
+                "issue_number": target_issue_number, "pr_number": pr_number,
+                "pr_head_sha40": pr_head_sha40,
+                "scope_sha256": details["scope_sha256"],
+            })).hexdigest()
+            if expected_subject != subject_sha256:
+                raise OwnerAuthorizationError("OWNER_RECOVERY subject differs from its exact scope digest")
         if operation == "USER_REVIEW":
             _validate_user_review_subject(
                 identity_github, root, issue_number=issue_number, pr_number=pr_number,
@@ -772,7 +789,8 @@ def _validate_plan(value: Any) -> dict[str, Any]:
                                                             or SHA40.fullmatch(plan["pr_head_sha40"]) is None))
             or ((plan.get("pr_number") is None) != (plan.get("pr_head_sha40") is None))
             or ((plan["operation"] in {"PR_MERGE", "USER_REVIEW", "USER_REVIEW_REWORK",
-                                        "USER_REVIEW_REWORK_RECOVERY", "EXECUTION_ADOPTION"})
+                                        "USER_REVIEW_REWORK_RECOVERY", "EXECUTION_ADOPTION",
+                                        "OWNER_RECOVERY"})
                 != (plan.get("pr_number") is not None))
             or not isinstance(plan.get("source_head_sha40"), str)
             or SHA40.fullmatch(plan["source_head_sha40"]) is None
@@ -1134,11 +1152,20 @@ def _decision_body_v3(plan: dict[str, Any], predecessor: int | None,
     return f"{START_V3}{_canonical(payload).decode('utf-8')}\n-->"
 
 
-def _decision_body_v4(plan: dict[str, Any], predecessor: int | None) -> str:
-    if (plan["operation"] not in {"ADC_APPROVE", "ADC_SUPERSEDE", "PR_MERGE"}
+def _decision_body_v4(plan: dict[str, Any], predecessor: int | None, *,
+                      evidence_channel: str = "operator_reported_cli_v1") -> str:
+    if (plan["operation"] not in {"ADC_APPROVE", "ADC_SUPERSEDE", "PR_MERGE", "OWNER_RECOVERY"}
             or plan["target_issue_number"] in {None, 57, 63}
             or plan["issue_number"] != plan["target_issue_number"]):
         raise OwnerAuthorizationError("V4 owner decisions are limited to ordinary Issue operations")
+    if (evidence_channel not in {"operator_reported_cli_v1", "operator_reported_chat_v1"}
+            or (evidence_channel == "operator_reported_chat_v1"
+                and plan["operation"] != "OWNER_RECOVERY")
+            or (plan["operation"] == "OWNER_RECOVERY"
+                and (not _positive(plan["pr_number"])
+                     or not isinstance(plan["pr_head_sha40"], str)
+                     or SHA40.fullmatch(plan["pr_head_sha40"]) is None))):
+        raise OwnerAuthorizationError("V4 owner decision channel or Recovery PR subject is invalid")
     payload = {
         "schema": SCHEMA_V4, "repository": REPOSITORY, "issue_number": plan["issue_number"],
         "operation": plan["operation"], "subject_sha256": plan["subject_sha256"],
@@ -1147,7 +1174,7 @@ def _decision_body_v4(plan: dict[str, Any], predecessor: int | None) -> str:
                                   if plan["operation"] in {"ADC_APPROVE", "ADC_SUPERSEDE"} else None),
         "approval_scope_sha256": plan["approval_scope_sha256"],
         "pr_number": plan["pr_number"], "pr_head_sha40": plan["pr_head_sha40"],
-        "owner_id": OWNER_ID, "evidence_channel": "operator_reported_cli_v1",
+        "owner_id": OWNER_ID, "evidence_channel": evidence_channel,
         "predecessor_comment_id": predecessor,
     }
     if set(payload) != FIELDS_V4:
@@ -1474,6 +1501,63 @@ def authorize_chat_confirmed_plan(
             if revalidated_context != checked["details"]["adoption_plan"]:
                 raise OwnerAuthorizationError("live adoption preflight differs from the exact approved plan")
 
+    if checked["operation"] == "OWNER_RECOVERY":
+        if source_validator is None:
+            raise OwnerAuthorizationError("OWNER_RECOVERY requires a live exact-scope source validator")
+        if revalidated_context != checked["details"]:
+            raise OwnerAuthorizationError("live OWNER_RECOVERY scope differs from the approved plan")
+        revalidated_context = source_validator()
+        if revalidated_context != checked["details"]:
+            raise OwnerAuthorizationError("live OWNER_RECOVERY scope changed before authorization")
+        identity = github.authenticated_user()
+        if identity.get("type") != "User" or identity.get("id") != OWNER_ID:
+            raise OwnerAuthorizationError("authenticated GitHub actor changed before OWNER_RECOVERY")
+        history = _read_history(github, checked["issue_number"], reject_foreign_markers=True)
+        same_subject = [(comment_id, decision) for comment_id, decision in history
+                        if decision.operation == "OWNER_RECOVERY"
+                        and decision.subject_sha256 == checked["subject_sha256"]]
+        if same_subject:
+            raise OwnerAuthorizationError("OWNER_RECOVERY subject already has a decision; no replay was attempted")
+        predecessor = history[-1][0] if history else None
+        body = _decision_body_v4(
+            checked, predecessor, evidence_channel="operator_reported_chat_v1",
+        )
+        try:
+            github.create_issue_comment(checked["issue_number"], body)
+        except GitHubError as exc:
+            try:
+                verified = read_verified_owner_decision(
+                    github, issue_number=checked["issue_number"], owner_id=OWNER_ID,
+                    operation="OWNER_RECOVERY", subject_sha256=checked["subject_sha256"],
+                    expected_pr_number=checked["pr_number"], expected_pr_head_sha40=checked["pr_head_sha40"],
+                    expected_plan_sha256=checked["plan_sha256"], repository_id=REPOSITORY_ID,
+                    expected_approval_scope_sha256=checked["approval_scope_sha256"],
+                    expected_schema=SCHEMA_V4,
+                )
+            except OwnerDecisionError as verify_error:
+                raise OwnerAuthorizationError("OWNER_RECOVERY V4 POST is ambiguous; no retry was attempted") from verify_error
+            if verified.decision.evidence_channel != "operator_reported_chat_v1":
+                raise OwnerAuthorizationError("OWNER_RECOVERY readback selected another evidence channel") from exc
+        else:
+            verified = read_verified_owner_decision(
+                github, issue_number=checked["issue_number"], owner_id=OWNER_ID,
+                operation="OWNER_RECOVERY", subject_sha256=checked["subject_sha256"],
+                expected_pr_number=checked["pr_number"], expected_pr_head_sha40=checked["pr_head_sha40"],
+                expected_plan_sha256=checked["plan_sha256"], repository_id=REPOSITORY_ID,
+                expected_approval_scope_sha256=checked["approval_scope_sha256"],
+                expected_schema=SCHEMA_V4,
+            )
+        if verified.decision.evidence_channel != "operator_reported_chat_v1":
+            raise OwnerAuthorizationError("OWNER_RECOVERY V4 readback has an incompatible evidence channel")
+        return {
+            "status": "AUTHORIZED", "operation": "OWNER_RECOVERY",
+            "plan_sha256": checked["plan_sha256"], "subject_sha256": checked["subject_sha256"],
+            "approval_scope_sha256": checked["approval_scope_sha256"],
+            "owner_decision_comment_id": verified.comment_id,
+            "evidence_type": SCHEMA_V4, "evidence_channel": "operator_reported_chat_v1",
+            "chat_signature": False,
+        }
+
     if checked["operation"] == "EXECUTION_ADOPTION" and source_validator is None:
         raise OwnerAuthorizationError("EXECUTION_ADOPTION requires a fresh exact-plan source validator")
 
@@ -1575,7 +1659,7 @@ def authorize_operator_reported_plan(
     operation = checked["operation"]
     issue_number = checked["target_issue_number"]
     if (operation not in {"ADC_APPROVE", "ADC_SUPERSEDE", "USER_REVIEW", "USER_REVIEW_REWORK",
-                          "USER_REVIEW_REWORK_RECOVERY", "PR_MERGE"}
+                          "USER_REVIEW_REWORK_RECOVERY", "PR_MERGE", "OWNER_RECOVERY"}
             or issue_number in {None, 57, 63} or checked["issue_number"] != issue_number):
         raise OwnerAuthorizationError("CLI V4 authorization is limited to ordinary Issue operations")
     try:
@@ -1645,6 +1729,8 @@ def authorize_operator_reported_plan(
             validate_user_review_rework_context(context)
         else:
             validate_user_review_rework_recovery_context(context)
+    if operation == "OWNER_RECOVERY" and (source_validator is None or context != checked["details"]):
+        raise OwnerAuthorizationError("OWNER_RECOVERY requires a live exact-scope source validator")
 
     refreshed = create_authorization_plan(
         github, root, operation=operation, subject_sha256=checked["subject_sha256"],
@@ -1666,6 +1752,8 @@ def authorize_operator_reported_plan(
         validate_user_review_rework_context(context)
     elif operation == "USER_REVIEW_REWORK_RECOVERY":
         validate_user_review_rework_recovery_context(context)
+    elif operation == "OWNER_RECOVERY" and context != checked["details"]:
+        raise OwnerAuthorizationError("live OWNER_RECOVERY scope changed before authorization")
     identity = github.authenticated_user()
     if identity.get("type") != "User" or identity.get("id") != OWNER_ID:
         raise OwnerAuthorizationError("authenticated GitHub actor changed before authorization")

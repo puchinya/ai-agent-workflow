@@ -91,6 +91,10 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [3.5.1 ORA-OAC-008 Expected result](#351-ora-oac-008-expected-result)
   - [3.6 V5 recovery runtime coverage](#36-v5-recovery-runtime-coverage)
 - [4 Issue #71 main integration runtime coverage](#4-issue-71-main-integration-runtime-coverage)
+  - [4.1 2.34 TST-RT-034 Generic Owner Recovery CLI and write boundary](#41-234-tst-rt-034-generic-owner-recovery-cli-and-write-boundary)
+    - [4.1.1 2.34.1 ORA-RT-034 Expected result](#411-2341-ora-rt-034-expected-result)
+  - [4.2 3.7 TST-OAC-011 Exact Owner Recovery decision scope](#42-37-tst-oac-011-exact-owner-recovery-decision-scope)
+    - [4.2.1 3.7.1 ORA-OAC-011 Expected result](#421-371-ora-oac-011-expected-result)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -171,6 +175,10 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
 - [ORA-OAC-005](#ora-oac-005) — 3.4.1 ORA-OAC-005 Expected result
 - [TST-OAC-008](#tst-oac-008) — 3.5 TST-OAC-008 Legacy recovery compatibility
 - [ORA-OAC-008](#ora-oac-008) — 3.5.1 ORA-OAC-008 Expected result
+- [TST-RT-034](#tst-rt-034) — 4.1 2.34 TST-RT-034 Generic Owner Recovery CLI and write boundary
+- [ORA-RT-034](#ora-rt-034) — 4.1.1 2.34.1 ORA-RT-034 Expected result
+- [TST-OAC-011](#tst-oac-011) — 4.2 3.7 TST-OAC-011 Exact Owner Recovery decision scope
+- [ORA-OAC-011](#ora-oac-011) — 4.2.1 3.7.1 ORA-OAC-011 Expected result
 <!-- heading-map:end -->
 
 
@@ -642,4 +650,30 @@ The Issue #81 recovery regression also proves that the full snapshot retains the
 
 ## 4 Issue #71 main integration runtime coverage
 
-The lifecycle oracles TST-F01-112 through TST-F01-122 define the contract-level test cases. The component suite uses tests/test_main_integration.py for canonical proof parsing, current-marker binding, exact merge ancestry/path digests, unique evidence selection, create-only writes, exact retry, and zero-write failure. tests/test_checkpoint_schema.py checks Binding V5 and checkpoint compatibility. tests/test_work_execution.py and tests/test_pr_ensure.py check the shared base resolver at work and PR establishment. tests/test_verification_cli.py, tests/test_work_readiness_schema.py, tests/test_final_delivery.py, and tests/test_user_review_cli.py check that current lifecycle gates bind the same proof. Existing tests/test_current_base_advance.py continue to cover Activation behavior and its separate evidence schema.
+The lifecycle oracles TST-F01-112 through TST-F01-126 define the contract-level main-integration and Recovery test cases. The component suite uses tests/test_main_integration.py for canonical proof parsing, current-marker binding, historical/current edge validation, exact merge ancestry/path digests, unique evidence selection, create-only writes, exact retry, User Review session exclusion, and zero-write failure. tests/test_checkpoint_schema.py checks Binding V4–V6 and checkpoint compatibility. tests/test_work_execution.py and tests/test_pr_ensure.py check the shared base resolver at work and PR establishment. tests/test_verification_cli.py, tests/test_work_readiness_schema.py, tests/test_final_delivery.py, and tests/test_user_review_cli.py check that current lifecycle gates bind the same proof. tests/test_owner_recovery.py and tests/test_current_epoch.py cover Recovery plan/apply, its journal, active root, and quality-state separation. Existing tests/test_current_base_advance.py continue to cover Activation behavior and its separate evidence schema.
+
+<a id="tst-rt-034"></a>
+<a id="234-tst-rt-034-generic-owner-recovery-cli-and-write-boundary"></a>
+### 4.1 2.34 TST-RT-034 Generic Owner Recovery CLI and write boundary
+
+**Setup and action:** Use `tests/test_p_ases_cli.py`, `tests/test_owner_recovery.py`, `tests/test_owner_authorization.py`, and `tests/test_current_epoch.py`. Exercise the `recovery plan` and `recovery apply` parser and handlers with a current-ADC exact plan, a direct OWNER_RECOVERY decision, and an active epoch. Verify plan is read-only, apply validates exact subject/scope/actor/expiry, the CLI preserves `RECOVERY_AUTHORIZED` and `NOT_RUN`, and a completed retry reads as NOOP. Vary wrong/missing approvals, current ADC/Phase/HEAD/label drift, malformed/duplicate journals, and attempted privilege escalation; count every GitHub write.
+
+<a id="ora-rt-034"></a>
+<a id="2341-ora-rt-034-expected-result"></a>
+#### 4.1.1 2.34.1 ORA-RT-034 Expected result
+
+The CLI exposes only the generic one-use recovery path. Invalid or stale inputs block before mutation. A valid operation emits its exact recovery carrier and label transition with direct/list/direct readback; NOOP is read-only. Recovery cannot report a quality PASS or authorize merge, Ruleset/Admin, Setup PR merge, Activation, Issue close, release, or tag push.
+
+<a id="tst-oac-011"></a>
+<a id="37-tst-oac-011-exact-owner-recovery-decision-scope"></a>
+### 4.2 3.7 TST-OAC-011 Exact Owner Recovery decision scope
+
+Requirement: [REQ-OAC-011](../specs/workflow-spec.md#req-oac-011) and [REQ-OAC-012](../specs/workflow-spec.md#req-oac-012). Design: [DES-OAC-009](../design/runtime-design.md#des-oac-009).
+
+**Setup and action:** Use `tests/test_owner_authorization.py`, `tests/test_owner_consent.py`, `tests/test_owner_recovery.py`, and `tests/test_p_ases_cli.py`. Create a canonical `OWNER_RECOVERY` plan, publish a V4 decision through the exact direct-chat and standard-host channels, then vary the plan SHA, subject digest, approval-scope digest, actor, channel, Issue, PR HEAD, paths, Phase target, expiry, and use count in the Owner Decision. Attempt merge, Ruleset/Admin, Setup PR, Activation, Issue close, release, and tag operations using only the Recovery decision.
+
+<a id="ora-oac-011"></a>
+<a id="371-ora-oac-011-expected-result"></a>
+#### 4.2.1 3.7.1 ORA-OAC-011 Expected result
+
+Only a direct same-conversation V4 decision matching the exact canonical OWNER_RECOVERY plan, subject, and scope is accepted. The decision authorizes only the operation/paths/Phase/use/expiry in that plan; every other operation remains separately authorized and cannot use this carrier.

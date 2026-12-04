@@ -70,6 +70,71 @@ def child_review_context(root, subject, provenance=""):
 
 
 class PasesCLITests(unittest.TestCase):
+    def test_generic_owner_recovery_cli_routes_and_keeps_quality_not_run(self):
+        plan = _parser().parse_args([
+            "recovery", "plan", "71", "75", "requirements",
+            "--allowed-path", "runtime/p_ases/owner_recovery.py",
+            "--blocker", "exact current-head prerequisite is missing",
+            "--expires-at", "2026-12-05T00:00:00Z", "--output", "recovery-plan.json",
+            "--repo", "puchinya/ai-agent-workflow", "--root", str(ROOT),
+        ])
+        self.assertEqual((plan.namespace, plan.verb), ("recovery", "plan"))
+        self.assertEqual((plan.issue, plan.pr, plan.target_phase), (71, 75, "requirements"))
+        self.assertEqual(plan.allowed_path, ["runtime/p_ases/owner_recovery.py"])
+
+        applied = _parser().parse_args([
+            "recovery", "apply", "--plan", "recovery-plan.json",
+            "--approval-comment-id", "900", "--repo", "puchinya/ai-agent-workflow",
+            "--root", str(ROOT),
+        ])
+        self.assertEqual((applied.namespace, applied.verb), ("recovery", "apply"))
+        approved_plan = {"target_issue_number": 71, "pr_number": 75,
+                         "pr_head_sha40": "a" * 40}
+        output = io.StringIO()
+        with patch("p_ases.cli._runtime_root", return_value=ROOT), \
+                patch("p_ases.cli.GitHub", return_value=Mock()), \
+                patch("p_ases.owner_recovery.plan_recovery", return_value={
+                    "plan_sha256": "b" * 64, "subject_sha256": "c" * 64,
+                    "approval_scope_sha256": "d" * 64, "pr_head_sha40": "a" * 40,
+                    "details": {"target_phase": "requirements",
+                                "allowed_paths": ["runtime/p_ases/owner_recovery.py"],
+                                "blockers": ["exact current-head prerequisite is missing"],
+                                "quality_status": "NOT_RUN",
+                                "prohibited_operations": ["merge", "issue-close"]},
+                }) as plan_write, \
+                contextlib.redirect_stdout(output):
+            status = main([
+                "recovery", "plan", "71", "75", "requirements",
+                "--allowed-path", "runtime/p_ases/owner_recovery.py",
+                "--blocker", "exact current-head prerequisite is missing",
+                "--expires-at", "2026-12-05T00:00:00Z", "--output", "recovery-plan.json",
+                "--repo", "puchinya/ai-agent-workflow", "--root", str(ROOT),
+            ])
+        plan_write.assert_called_once()
+        self.assertEqual(status, 0)
+        self.assertIn('"quality_status": "NOT_RUN"', output.getvalue())
+
+        output = io.StringIO()
+        with patch("p_ases.cli._runtime_root", return_value=ROOT), \
+                patch("p_ases.cli.GitHub", return_value=Mock()), \
+                patch("p_ases.cli.read_authorization_plan", return_value=approved_plan), \
+                patch("p_ases.owner_recovery.apply_recovery", return_value={
+                    "status": "RECOVERY_AUTHORIZED", "recovery_status": "RECOVERY_AUTHORIZED",
+                    "quality_status": "NOT_RUN", "verification_status": "NOT_RUN",
+                    "operation_id": "e" * 64,
+                }) as apply_write, \
+                contextlib.redirect_stdout(output):
+            status = main([
+                "recovery", "apply", "--plan", "recovery-plan.json",
+                "--approval-comment-id", "900", "--repo", "puchinya/ai-agent-workflow",
+                "--root", str(ROOT),
+            ])
+        apply_write.assert_called_once()
+        self.assertEqual(status, 0)
+        self.assertIn('"merge_authorized": false', output.getvalue())
+        self.assertIn('"issue_close_authorized": false', output.getvalue())
+        self.assertIn('"quality_status": "NOT_RUN"', output.getvalue())
+
     def test_user_review_rework_targets_exclude_pre_session_history_and_control_carriers(self):
         verification_subject = VerificationSubject(
             "puchinya/ai-agent-workflow", 81, 82, 7255561938,
@@ -617,11 +682,11 @@ class PasesCLITests(unittest.TestCase):
                 _work_command(args, "puchinya/ai-agent-workflow", ROOT, fake_github)
         refresh.assert_not_called()
 
-    def test_cli_exposes_exactly_twelve_namespaces_and_adds_project_context(self):
+    def test_cli_exposes_expected_namespaces_and_adds_project_context(self):
         namespaces = _parser()._subparsers._group_actions[0].choices
         self.assertEqual(set(namespaces), {
             "project", "context", "adc", "issue", "docs", "work", "pr",
-            "verification", "acceptance", "audit", "user-review", "delivery",
+            "verification", "acceptance", "audit", "user-review", "delivery", "recovery",
         })
         self.assertEqual(_parser().parse_args(["project", "status", "--root", str(ROOT)]).verb, "status")
         context = _parser().parse_args(["context", "show", "32", "--root", str(ROOT),
@@ -891,6 +956,47 @@ class PasesCLITests(unittest.TestCase):
         self.assertEqual(json.loads(output.getvalue()), decision)
         validate.assert_called_once()
         self.assertTrue(callable(authorize.call_args.kwargs["source_validator"]))
+
+    def test_owner_recovery_commit_uses_the_standard_host_v4_route(self):
+        plan = {
+            "operation": "OWNER_RECOVERY", "issue_number": 71, "target_issue_number": 71,
+            "pr_number": 75, "pr_head_sha40": "a" * 40, "plan_sha256": "b" * 64,
+            "details": {"scope_sha256": "c" * 64},
+        }
+        decision = {"status": "AUTHORIZED", "operation": "OWNER_RECOVERY",
+                    "plan_sha256": plan["plan_sha256"], "evidence_type": "PASES_OWNER_DECISION_V4"}
+        args = SimpleNamespace(plan=Path("plan.json"), subject_file=None, root=ROOT)
+        output = io.StringIO()
+
+        def authorize_after_preflight(*_args, **kwargs):
+            kwargs["source_validator"]()
+            return decision
+
+        with (
+            patch("p_ases.cli.read_authorization_plan", return_value=plan),
+            patch("p_ases.cli._validate_owner_authorization_source", return_value={"live": True}) as validate,
+            patch("p_ases.cli.authorize_operator_reported_plan",
+                  side_effect=authorize_after_preflight) as authorize,
+            contextlib.redirect_stdout(output),
+        ):
+            status = _owner_authorization_commit_command(
+                args, "puchinya/ai-agent-workflow", ROOT, SimpleNamespace(),
+            )
+        self.assertEqual(status, 0)
+        self.assertEqual(json.loads(output.getvalue()), decision)
+        validate.assert_called_once()
+        self.assertEqual(authorize.call_args.args[2]["operation"], "OWNER_RECOVERY")
+
+    def test_owner_recovery_source_revalidates_the_exact_live_recovery_plan(self):
+        details = {"scope_sha256": "c" * 64}
+        plan = {"operation": "OWNER_RECOVERY", "details": details}
+        args = SimpleNamespace(root=ROOT)
+        with patch("p_ases.owner_recovery.validate_recovery_details", return_value=details) as validate:
+            result = _validate_owner_authorization_source(
+                args, plan, "puchinya/ai-agent-workflow", SimpleNamespace(),
+            )
+        self.assertEqual(result, details)
+        validate.assert_called_once()
 
     def test_owner_authorize_push_parser_requires_exact_rework_evidence(self):
         parsed = _parser().parse_args([

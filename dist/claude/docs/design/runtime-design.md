@@ -34,6 +34,7 @@
   - [10.4 DES-OAC-006 Compatibility-preserving recovery](#104-des-oac-006-compatibility-preserving-recovery)
   - [10.5 DES-OAC-007 Self-host bootstrap gate](#105-des-oac-007-self-host-bootstrap-gate)
   - [10.6 DES-OAC-008 V5 recovery after projection failure](#106-des-oac-008-v5-recovery-after-projection-failure)
+  - [10.7 DES-OAC-009 Generic Owner Recovery authority](#107-des-oac-009-generic-owner-recovery-authority)
 - [11 Issue #71 main integration runtime](#11-issue-71-main-integration-runtime)
   - [11.1 DES-F01-111 Current ADC marker validation](#111-des-f01-111-current-adc-marker-validation)
   - [11.2 DES-F01-112 Read-only integration evidence validation](#112-des-f01-112-read-only-integration-evidence-validation)
@@ -43,8 +44,12 @@
   - [11.6 DES-F01-116 Forward base-advance boundary](#116-des-f01-116-forward-base-advance-boundary)
   - [11.7 DES-F01-117 Current-base resolution](#117-des-f01-117-current-base-resolution)
   - [11.8 DES-F01-118 Write boundary and Issue neutrality](#118-des-f01-118-write-boundary-and-issue-neutrality)
-  - [11.9 DES-F01-119 Path scope and final diff counts](#119-des-f01-119-path-scope-and-final-diff-counts)
+  - [11.9 DES-F01-119 Marker-derived path scope](#119-des-f01-119-marker-derived-path-scope)
   - [11.10 DES-F01-120 Lifecycle order](#1110-des-f01-120-lifecycle-order)
+  - [11.11 DES-F01-121 Read-only Recovery planning](#1111-des-f01-121-read-only-recovery-planning)
+  - [11.12 DES-F01-122 Exact Recovery authorization and revalidation](#1112-des-f01-122-exact-recovery-authorization-and-revalidation)
+  - [11.13 DES-F01-123 Append-only Recovery journal](#1113-des-f01-123-append-only-recovery-journal)
+  - [11.14 DES-F01-124 Recovery root and quality separation](#1114-des-f01-124-recovery-root-and-quality-separation)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -68,6 +73,7 @@
 - [DES-OAC-006](#des-oac-006) — 10.4 DES-OAC-006 Compatibility-preserving recovery
 - [DES-OAC-007](#des-oac-007) — 10.5 DES-OAC-007 Self-host bootstrap gate
 - [DES-OAC-008](#des-oac-008) — 10.6 DES-OAC-008 V5 recovery after projection failure
+- [DES-OAC-009](#des-oac-009) — 10.7 DES-OAC-009 Generic Owner Recovery authority
 - [DES-F01-111](#des-f01-111) — 11.1 DES-F01-111 Current ADC marker validation
 - [DES-F01-112](#des-f01-112) — 11.2 DES-F01-112 Read-only integration evidence validation
 - [DES-F01-113](#des-f01-113) — 11.3 DES-F01-113 Create-only evidence writer
@@ -76,8 +82,12 @@
 - [DES-F01-116](#des-f01-116) — 11.6 DES-F01-116 Forward base-advance boundary
 - [DES-F01-117](#des-f01-117) — 11.7 DES-F01-117 Current-base resolution
 - [DES-F01-118](#des-f01-118) — 11.8 DES-F01-118 Write boundary and Issue neutrality
-- [DES-F01-119](#des-f01-119) — 11.9 DES-F01-119 Path scope and final diff counts
+- [DES-F01-119](#des-f01-119) — 11.9 DES-F01-119 Marker-derived path scope
 - [DES-F01-120](#des-f01-120) — 11.10 DES-F01-120 Lifecycle order
+- [DES-F01-121](#des-f01-121) — 11.11 DES-F01-121 Read-only Recovery planning
+- [DES-F01-122](#des-f01-122) — 11.12 DES-F01-122 Exact Recovery authorization and revalidation
+- [DES-F01-123](#des-f01-123) — 11.13 DES-F01-123 Append-only Recovery journal
+- [DES-F01-124](#des-f01-124) — 11.14 DES-F01-124 Recovery root and quality separation
 <!-- heading-map:end -->
 
 
@@ -290,6 +300,13 @@ The recovery path is a separate Issue #81-only operation. Its immutable plan bin
 
 The recovery writer verifies the full V1–V5 history and original V5 by direct/list/direct reads, appends one recovery carrier, then verifies that carrier against the same history. An ambiguous POST is reconciled by reads only. `user-review sync --recovery-plan` verifies the recovery carrier before restoring the typed V5 event projection, excludes V5/recovery control comments from historical feedback, separately excludes only the plan-bound remediation events and ADC-bound PR comment from the historical digest, and evaluates only the original CHANGES_REQUESTED evidence. It writes the existing exact `user-review` to `execution` labels only after the result is exact, then confirms every label. Push uses the same plan and carrier only after `phase:execution` reads back, and confirms the branch and PR HEAD after one non-forced Git write. The recovery carrier cannot approve User Review, authorize merge, or alter other Issue paths.
 
+<a id="des-oac-009"></a>
+### 10.7 DES-OAC-009 Generic Owner Recovery authority
+
+`OWNER_RECOVERY` uses the existing Owner Decision V4 plan and commit path. Planning performs reads only and snapshots the exact available Issue, PR, branch, local/remote HEAD, base, active epoch, Phase, complete labels, current ADC, blockers, allowed paths, target Phase, expiry, one-use limit, and prohibited operations. It does not treat missing Verification, Acceptance, Review, or Readiness as a reason to refuse planning. Applying requires a direct Owner Decision for the canonical plan, then re-reads the current subject and active epoch before any comment or label write. Any drift or unavailable identity blocks.
+
+The operation journal uses one derived operation ID and append-only Intent/Applied comments. A nonblocking OS lock on that operation ID serializes local writers across processes; a competing apply fails before remote mutation, and process exit releases the lock while durable attempt state remains. A durable local attempt state is written before each remote mutation. Every write is followed by exact direct/list/direct readback. Ordinary epoch reads reject unmatched Recovery records; the locked apply path may admit only its exact newest pending Intent while resuming, without changing the active root. A complete matching operation returns a read-only NOOP; a uniquely verified partial operation may continue only at its next missing step. A possibly successful ambiguous POST/PUT is never retried. Recovery evidence is authority/status evidence only and cannot satisfy a normal Phase receipt or quality gate.
+
 <a id="issue-71-main-integration-runtime"></a>
 ## 11 Issue #71 main integration runtime
 
@@ -299,19 +316,19 @@ The main integration implementation is a generic epoch operation. It keeps the f
 <a id="des-f01-111-current-adc-marker-validation"></a>
 ### 11.1 DES-F01-111 Current ADC marker validation
 
-Read only the directly verified current approved ADC. Require one PASES_MAIN_INTEGRATION_AUTH_V1 marker with canonical JSON, exact keys, exact repository/Issue/epoch/base/PR/branch/predecessor/merge/tree/path-set values, and the declared edit allowlist. Bind the current ADC comment ID and SHA and the marker digest into evidence; reject missing, duplicate, stale, or unknown fields.
+Read only the directly verified current approved ADC. Require one canonical PASES_MAIN_INTEGRATION_AUTH_V3 marker with exact keys, repository/Issue/epoch/base/PR/branch/predecessor/merge/tree/path-set values, authorized start HEAD, descendant policy, and edit allowlist. Bind the current ADC comment ID and SHA, marker digest, and operation ID into the new Evidence V2. Reject missing, duplicate, stale, or unknown fields; earlier marker bodies remain immutable history and are not parsed as current authorization.
 
 <a id="des-f01-112"></a>
 <a id="des-f01-112-read-only-integration-evidence-validation"></a>
 ### 11.2 DES-F01-112 Read-only integration evidence validation
 
-The validator reconstructs live GitHub, Git, epoch, PRBinding, and worktree facts. It checks ordered parents and ancestry, tree identity, PR association, base and branch refs, current ADC marker, predecessor continuity, and both sorted-unique path arrays. Counts and JSON digests are recomputed from source facts. It performs no writes.
+The validator reconstructs live GitHub, Git, epoch, PRBinding, and worktree facts. Historical proof validation uses each edge's directly referenced immutable evidence, predecessor Binding, and Git facts; it does not reapply the current ADC or live PR base to an older edge. Current validation separately checks the newest proof against the current ADC marker, live PR base, branch, HEAD ancestry, and path policy. Ordered merge parents, tree identity, Issue association, predecessor continuity, and canonical sorted-unique path digests are recomputed from source facts. Validation performs no writes.
 
 <a id="des-f01-113"></a>
 <a id="des-f01-113-create-only-evidence-writer"></a>
 ### 11.3 DES-F01-113 Create-only evidence writer
 
-Before writing, require an active generic epoch, the existing unique OPEN non-draft same-repository PR, execution or verification Phase, no active User Review, and a clean worktree. Create the Issue evidence comment once and verify direct/list/direct equality. Only then append and read back PRBinding V5, followed by WorkCheckpoint V3. A full retry is read-only. Partial recovery can append only the exact missing successor after the earlier subject is independently confirmed; uncertainty never causes a repeated POST.
+Before writing, require an active generic epoch, the existing unique OPEN non-draft same-repository PR, execution or verification Phase, no User Review session for the exact PR HEAD, and a clean worktree. Create the Evidence V2 Issue comment once and verify direct/list/direct equality. Only then append and read back PRBinding V6, followed by WorkCheckpoint V3. A full retry is read-only. Partial recovery can append only the exact missing successor after the earlier subject is independently confirmed; uncertainty never causes a repeated POST.
 
 <a id="des-f01-114"></a>
 <a id="des-f01-114-shared-effective-base-consumers"></a>
@@ -323,13 +340,13 @@ One validator resolves the effective base for PR ensure, PRBinding history and s
 <a id="des-f01-115-checkpoint-verification-and-delivery-binding"></a>
 ### 11.5 DES-F01-115 Checkpoint, Verification, and delivery binding
 
-WorkCheckpoint V3 records both the proof and Binding digests in its generic artifact list. Verification and Readiness use existing generic evidence digest fields. Final Delivery V4 is added only for the typed main proof and binds effective base plus proof digest; prior V1–V3 serializer output and Activation-specific fields are preserved.
+WorkCheckpoint V3 records both the latest proof and Binding digests in its generic artifact list. Verification and Readiness use existing generic evidence digest fields. Final Delivery V4 binds the effective base plus the latest proof digest; prior V1–V3 serializer output and Activation-specific fields are preserved.
 
 <a id="des-f01-116"></a>
 <a id="des-f01-116-forward-base-advance-boundary"></a>
 ### 11.6 DES-F01-116 Forward base-advance boundary
 
-The current marker authorizes only the stated A→B transition. B→C requires a distinct marker in a later current ADC and a newly validated evidence chain. A changed main ref, PR base, Phase, or merge result does not broaden the existing marker.
+Each edge requires its own marker in the then-current approved ADC. The initial edge is V4→V6; a later edge is V6→V6 and names its exact predecessor proof. The current AUTH_V3 marker authorizes only its declared A→B edge. A changed main ref, PR base, Phase, or merge result does not broaden that authorization.
 
 <a id="des-f01-117"></a>
 <a id="des-f01-117-current-base-resolution"></a>
@@ -341,16 +358,40 @@ Keep the frozen epoch origin as A. Derive the effective PR base from the live PR
 <a id="des-f01-118-write-boundary-and-issue-neutrality"></a>
 ### 11.8 DES-F01-118 Write boundary and Issue neutrality
 
-The shared implementation has no Issue-number special case. All identity, ancestry, worktree, User Review, evidence uniqueness, and allowlist checks complete before the first write. A wrong subject or ambiguous state blocks without POST, label update, or Binding/Checkpoint append.
+The shared implementation has no Issue-number special case. All identity, ancestry, worktree, exact-HEAD User Review session, evidence uniqueness, and allowlist checks complete before the first write. A wrong subject or ambiguous state blocks without POST, label update, or Binding/Checkpoint append.
 
 <a id="des-f01-119"></a>
 <a id="des-f01-119-path-scope-and-final-diff-counts"></a>
-### 11.9 DES-F01-119 Path scope and final diff counts
+### 11.9 DES-F01-119 Marker-derived path scope
 
-Only the current ADC's exact 48 edit targets are accepted. New generated mirrors are created only by the distribution builder. The final path sets are 211 frozen-base paths and 162 PR-base paths; a changed, renamed, or deleted unapproved path blocks delivery.
+Only paths in the exact current ADC allowlist are accepted, and every changed path must be a subset of that allowlist. Runtime validation derives sorted path arrays and digests from the current marker and Git facts; it does not pin a fixed file count or final diff count. Generated mirrors are created only by the distribution builder. Rename or deletion outside the declared policy blocks delivery.
 
 <a id="des-f01-120"></a>
 <a id="des-f01-120-path-scope-and-lifecycle-order"></a>
 ### 11.10 DES-F01-120 Lifecycle order
 
-Preserve Phase verification and existing epoch records; run current-HEAD Verification, Acceptance, Self-Audit, independent review, and Readiness in the prescribed order, then start User Review as PENDING. No merge or privileged operation is part of the integration.
+Preserve the active epoch and existing Phase/history records. The integration writer itself does not change Phase or issue a normal receipt. After required local and hosted checks, publish fresh exact-subject Verification, Acceptance, Self-Audit, independent review, and Readiness evidence in the prescribed order; then start User Review as PENDING. No merge or privileged operation is part of the integration.
+
+<a id="des-f01-121"></a>
+<a id="des-f01-121-read-only-recovery-planning"></a>
+### 11.11 DES-F01-121 Read-only Recovery planning
+
+The generic `recovery plan` command collects the current available Issue, PR, repository, branch, local and remote HEAD, base, active epoch, Phase, complete label set, and current ADC facts. It records blockers, allowed repository-relative paths, the intended lifecycle Phase, expiry, one-use limit, and prohibited operations in a canonical owner plan. Planning is read-only with respect to GitHub and source files; unavailable facts are explicit and do not grant write authority.
+
+<a id="des-f01-122"></a>
+<a id="des-f01-122-exact-recovery-authorization-and-revalidation"></a>
+### 11.12 DES-F01-122 Exact Recovery authorization and revalidation
+
+`recovery apply` consumes the exact canonical OWNER_RECOVERY plan and a direct same-conversation Owner Decision V4. Before mutation it verifies plan and scope digests, actor, expiry, one-use bound, allowed operation, clean workspace, unchanged live Issue/PR/ADC/epoch/branch/HEAD/base/Phase/labels, and the exact target Phase. It performs no operation outside the plan and does not bypass GitHub permissions or any normal quality gate.
+
+<a id="des-f01-123"></a>
+<a id="des-f01-123-append-only-recovery-journal"></a>
+### 11.13 DES-F01-123 Append-only Recovery journal
+
+Each operation derives a stable ID from its exact plan and scope and writes one Intent followed by at most one authorized label transition and one Applied record. Before each remote write, local state records that the attempt is being made. Direct/list/direct readback confirms every remote record and the complete label set. A complete operation is a read-only NOOP; a confirmed partial operation advances only its missing step. Ambiguous writes never repeat, and the attempt journal is retained.
+
+<a id="des-f01-124"></a>
+<a id="des-f01-124-recovery-root-and-quality-separation"></a>
+### 11.14 DES-F01-124 Recovery root and quality separation
+
+The Recovery Applied carrier is an explicit current-epoch reader input for a new active start. It preserves the epoch origin, historical Binding, and old Phase receipts while identifying the exact authorized Phase re-entry; it does not mint a normal Phase receipt or reconstruct a Binding. `RECOVERY_AUTHORIZED` and `NOT_RUN` remain separate from Verification, Acceptance, Self-Audit, Independent Review, Readiness, and User Review PASS. All later quality evidence binds the current exact subject.
