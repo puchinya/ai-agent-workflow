@@ -439,6 +439,16 @@ def _replace_state_file(temp_name: str, destination: Path) -> None:
         os.close(directory_fd)
 
 
+def _set_private_file_mode(descriptor: int, path: Path) -> None:
+    mode = stat.S_IRUSR | stat.S_IWUSR
+    # Windows added os.fchmod in Python 3.13; use its path-based chmod API before that.
+    fchmod = getattr(os, "fchmod", None)
+    if callable(fchmod):
+        fchmod(descriptor, mode)
+    else:
+        os.chmod(path, mode)
+
+
 def _write_state(path: Path, value: dict[str, Any], *, root: Path) -> None:
     path, workspace = _state_path_within_root(path, root)
     if path_has_symlink(path, root=workspace) or path.is_symlink():
@@ -449,7 +459,7 @@ def _write_state(path: Path, value: dict[str, Any], *, root: Path) -> None:
     raw = _canonical(value)
     fd, temp_name = tempfile.mkstemp(prefix=".recovery-", dir=path.parent)
     try:
-        os.fchmod(fd, stat.S_IRUSR | stat.S_IWUSR)
+        _set_private_file_mode(fd, Path(temp_name))
         with os.fdopen(fd, "wb") as stream:
             stream.write(raw)
             stream.flush()
@@ -491,7 +501,7 @@ def _operation_lock(root: Path, issue_number: int, operation_id: str):
     try:
         if not stat.S_ISREG(os.fstat(descriptor).st_mode):
             raise OwnerRecoveryError("Recovery operation lock is not a regular file")
-        os.fchmod(descriptor, stat.S_IRUSR | stat.S_IWUSR)
+        _set_private_file_mode(descriptor, lock_path)
         if os.name == "nt":
             import msvcrt
             if os.fstat(descriptor).st_size == 0:

@@ -244,6 +244,23 @@ class OwnerRecoveryTests(unittest.TestCase):
                     with _operation_lock(root, ISSUE, operation_id):
                         self.fail("a second writer acquired the same Recovery operation lock")
 
+    def test_state_and_operation_lock_work_without_fchmod(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            operation_id = "a" * 64
+            path = _state_path(root, ISSUE, operation_id)
+            state = {
+                "schema": "PASES_OWNER_RECOVERY_LOCAL_STATE_V1",
+                "operation_id": operation_id,
+                "plan_sha256": "b" * 64,
+                "stage": "ready",
+            }
+            with patch("p_ases.owner_recovery.os.fchmod", None, create=True):
+                _write_state(path, state, root=root)
+                self.assertEqual(_read_state(path, operation_id, root=root), state)
+                with _operation_lock(root, ISSUE, operation_id):
+                    self.assertTrue(path.with_suffix(".lock").is_file())
+
     def test_local_state_rejects_symlinked_ancestor_before_read_or_write(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "repo"
