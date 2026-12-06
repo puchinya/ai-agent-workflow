@@ -14,7 +14,7 @@ import stat
 import tempfile
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Mapping
 
 from .adc import ADCError, verify_adc
@@ -99,12 +99,23 @@ def _phase_after(labels: tuple[str, ...], target: Phase) -> tuple[str, ...]:
                         + [f"phase:{target.value}"]))
 
 
+def _safe_repository_relative_path(path: Any) -> bool:
+    if not isinstance(path, str) or not path:
+        return False
+    windows_path = PureWindowsPath(path)
+    return (
+        not path.startswith("/")
+        and "\\" not in path
+        and not windows_path.drive
+        and not windows_path.root
+        and all(part not in {"", ".", ".."} for part in path.split("/"))
+    )
+
+
 def _validate_allowed_paths(paths: Any) -> list[str]:
     if not isinstance(paths, list):
         raise OwnerRecoveryError("recovery path allowlist must be a list of repository paths")
-    if any(not isinstance(path, str) or not path or path.startswith("/")
-           or chr(92) in path or any(part in {"", ".", ".."} for part in path.split("/"))
-           for path in paths):
+    if any(not _safe_repository_relative_path(path) for path in paths):
         raise OwnerRecoveryError("recovery path allowlist contains an unsafe repository path")
     if paths != sorted(set(paths)):
         raise OwnerRecoveryError("recovery path allowlist must be sorted and unique")
@@ -232,9 +243,8 @@ def build_recovery_details(
     if target is Phase.CLOSED or target == current:
         raise OwnerRecoveryError("recovery target must be a different active lifecycle Phase")
     paths = list(allowed_paths)
-    if (any(not isinstance(path, str) or not path or path.startswith("/")
-            or "\\" in path or any(part in {"", ".", ".."} for part in path.split("/"))
-            for path in paths) or paths != sorted(set(paths))):
+    if (any(not _safe_repository_relative_path(path) for path in paths)
+            or paths != sorted(set(paths))):
         raise OwnerRecoveryError("recovery path allowlist must be sorted, unique repository paths")
     if (not isinstance(blockers, (list, tuple)) or not blockers
             or any(not isinstance(item, str) or not item.strip() for item in blockers)):

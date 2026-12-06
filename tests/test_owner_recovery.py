@@ -428,6 +428,13 @@ class OwnerRecoveryTests(unittest.TestCase):
                         allowed_paths=["z.py", "a.py"], blockers=["blocked"],
                         expires_at="2099-01-01T00:00:00Z",
                     )
+                for invalid_path in ("C:/outside.py", "C:outside.py"):
+                    with self.subTest(invalid_path=invalid_path), self.assertRaises(OwnerRecoveryError):
+                        build_recovery_details(
+                            SimpleNamespace(), Path(temporary), issue_number=ISSUE, pr_number=PR,
+                            target_phase="requirements", allowed_paths=[invalid_path],
+                            blockers=["blocked"], expires_at="2099-01-01T00:00:00Z",
+                        )
                 with self.assertRaises(OwnerRecoveryError):
                     build_recovery_details(
                         SimpleNamespace(), Path(temporary), issue_number=ISSUE, pr_number=PR,
@@ -445,6 +452,8 @@ class OwnerRecoveryTests(unittest.TestCase):
             {"allowed_paths": ["runtime\\owner_recovery.py"]},
             {"allowed_paths": ["runtime/./owner_recovery.py"]},
             {"allowed_paths": ["runtime/../owner_recovery.py"]},
+            {"allowed_paths": ["C:/outside.py"]},
+            {"allowed_paths": ["C:outside.py"]},
             {"allowed_paths": ["runtime/owner_recovery.py", 7]},
             {"allowed_paths": ["z.py", "a.py"]},
             {"allowed_paths": ["runtime/owner_recovery.py", "runtime/owner_recovery.py"]},
