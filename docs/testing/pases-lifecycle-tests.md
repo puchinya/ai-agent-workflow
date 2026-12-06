@@ -1423,7 +1423,7 @@ The exact historical proof validates from immutable evidence/Binding references 
 
 Requirement: [REQ-F01-183](../specs/workflow-spec.md#req-f01-183). Design: [DES-F01-114](../design/runtime-design.md#des-f01-114).
 
-**Setup and action:** Use tests/test_main_integration.py to inject failure after evidence comment creation, after PRBinding V5 append, and after WorkCheckpoint V3 append. Exercise direct/list/direct readback, complete exact retry, exact partial recovery, competing comment, stale local record, and lost POST response while counting every write.
+**Setup and action:** Use tests/test_main_integration.py to inject failure after evidence comment creation, after PRBinding V6 append, and after WorkCheckpoint V3 append. Exercise direct/list/direct readback, complete exact retry, exact partial recovery, competing comment, stale local record, and lost POST response while counting every write.
 
 <a id="ora-f01-115"></a>
 <a id="2791-ora-f01-115-expected-result"></a>

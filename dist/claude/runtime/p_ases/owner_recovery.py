@@ -99,6 +99,18 @@ def _phase_after(labels: tuple[str, ...], target: Phase) -> tuple[str, ...]:
                         + [f"phase:{target.value}"]))
 
 
+def _validate_allowed_paths(paths: Any) -> list[str]:
+    if not isinstance(paths, list):
+        raise OwnerRecoveryError("recovery path allowlist must be a list of repository paths")
+    if any(not isinstance(path, str) or not path or path.startswith("/")
+           or chr(92) in path or any(part in {"", ".", ".."} for part in path.split("/"))
+           for path in paths):
+        raise OwnerRecoveryError("recovery path allowlist contains an unsafe repository path")
+    if paths != sorted(set(paths)):
+        raise OwnerRecoveryError("recovery path allowlist must be sorted and unique")
+    return paths
+
+
 def _issue_id(issue: Mapping[str, Any], issue_number: int, repository: str) -> int:
     if (issue.get("number") != issue_number or issue.get("state") != "open"
             or issue.get("pull_request") is not None
@@ -227,7 +239,7 @@ def build_recovery_details(
     if (not isinstance(blockers, (list, tuple)) or not blockers
             or any(not isinstance(item, str) or not item.strip() for item in blockers)):
         raise OwnerRecoveryError("recovery plan must describe at least one observed blocker")
-    if max_uses != 1:
+    if type(max_uses) is not int or max_uses != 1:
         raise OwnerRecoveryError("each recovery operation is limited to one use")
     expiry = _utc(expires_at, "recovery expiry")
     now_value = now or datetime.now(timezone.utc)
@@ -298,22 +310,26 @@ def validate_recovery_plan(plan: Any) -> dict[str, Any]:
         raise OwnerRecoveryError("Recovery plan PR, branch, or exact HEAD identity is incomplete")
     try:
         target = Phase(details["target_phase"])
+        current_phase = Phase(facts["phase"])
         before = tuple(details["labels_before"])
         after = tuple(details["labels_after"])
+        if target is Phase.CLOSED or target is current_phase:
+            raise OwnerRecoveryError("Recovery target must be a different active lifecycle Phase")
         if (tuple(sorted(set(before))) != before or tuple(sorted(set(after))) != after
-                or parse_phase_labels(before).value != facts["phase"]
+                or parse_phase_labels(before).value != current_phase.value
                 or parse_phase_labels(after) is not target
                 or after != _phase_after(before, target)):
             raise OwnerRecoveryError("Recovery plan phase and complete label transition disagree")
     except (PhaseError, ValueError, TypeError) as exc:
         raise OwnerRecoveryError("Recovery plan labels are invalid") from exc
-    if (details.get("operation") != "phase-reentry" or details.get("max_uses") != 1
+    if (details.get("operation") != "phase-reentry" or type(details.get("max_uses")) is not int
+            or details.get("max_uses") != 1
             or details.get("quality_status") != "NOT_RUN"
             or details.get("prohibited_operations") != list(PROHIBITED)
             or not isinstance(details.get("blockers"), list) or not details["blockers"]
-            or not isinstance(details.get("allowed_paths"), list)
-            or details["allowed_paths"] != sorted(set(details["allowed_paths"]))):
+            or any(not isinstance(item, str) or not item.strip() for item in details["blockers"])):
         raise OwnerRecoveryError("Recovery operation, limits, blockers, or path scope is invalid")
+    _validate_allowed_paths(details.get("allowed_paths"))
     _utc(details.get("expires_at"), "recovery expiry")
     _utc(details.get("created_at"), "recovery plan creation time")
     if plan.get("subject_sha256") != _sha(_payload({
@@ -340,6 +356,31 @@ def validate_recovery_details(github: Any, root: Path, details: Any) -> dict[str
     facts = details.get("facts")
     if not isinstance(facts, dict):
         raise OwnerRecoveryError("Recovery plan lacks its exact fact snapshot")
+    try:
+        target = Phase(details.get("target_phase"))
+        current_phase = Phase(facts.get("phase"))
+    except (TypeError, ValueError) as exc:
+        raise OwnerRecoveryError("Recovery target or current Phase is unsupported") from exc
+    if target is Phase.CLOSED or target is current_phase:
+        raise OwnerRecoveryError("Recovery target must be a different active lifecycle Phase")
+    if (details.get("operation") != "phase-reentry" or type(details.get("max_uses")) is not int
+            or details.get("max_uses") != 1
+            or details.get("quality_status") != "NOT_RUN"
+            or details.get("prohibited_operations") != list(PROHIBITED)
+            or not isinstance(details.get("blockers"), list) or not details["blockers"]
+            or any(not isinstance(item, str) or not item.strip() for item in details["blockers"])):
+        raise OwnerRecoveryError("Recovery operation, limits, blockers, or path scope is invalid")
+    _validate_allowed_paths(details.get("allowed_paths"))
+    labels_before = details.get("labels_before")
+    labels_after = details.get("labels_after")
+    try:
+        if (not isinstance(labels_before, list) or not isinstance(labels_after, list)
+                or tuple(labels_before) != tuple(facts.get("issue_labels", ()))
+                or parse_phase_labels(labels_before) is not current_phase
+                or tuple(labels_after) != _phase_after(tuple(labels_before), target)):
+            raise OwnerRecoveryError("Recovery label transition differs from its exact fact snapshot")
+    except (TypeError, PhaseError, ValueError) as exc:
+        raise OwnerRecoveryError("Recovery labels are invalid") from exc
     current = _snapshot(github, Path(root), facts.get("issue_number"),
                         facts.get("pr", {}).get("pr_number") if isinstance(facts.get("pr"), dict) else None)
     for key in ("repository", "repository_id", "owner_id", "issue_number", "issue_id", "issue_state",
@@ -348,19 +389,8 @@ def validate_recovery_details(github: Any, root: Path, details: Any) -> dict[str
             raise OwnerRecoveryError(f"Recovery plan subject changed at {key}")
     if current["pr"] != facts.get("pr") or current["epoch"] != facts.get("epoch") or current["adc"] != facts.get("adc"):
         raise OwnerRecoveryError("Recovery plan PR, epoch, or current ADC facts changed")
-    if (details.get("operation") != "phase-reentry" or details.get("max_uses") != 1
-            or details.get("quality_status") != "NOT_RUN"
-            or details.get("prohibited_operations") != list(PROHIBITED)
-            or not isinstance(details.get("blockers"), list) or not details["blockers"]
-            or not isinstance(details.get("allowed_paths"), list)
-            or details["allowed_paths"] != sorted(set(details["allowed_paths"]))):
-        raise OwnerRecoveryError("Recovery operation, limits, blockers, or path scope is invalid")
     _utc(details.get("expires_at"), "recovery expiry")
     _utc(details.get("created_at"), "recovery plan creation time")
-    labels = tuple(details.get("labels_before", ()))
-    if (labels != tuple(facts.get("issue_labels", ()))
-            or tuple(details.get("labels_after", ())) != _phase_after(labels, Phase(details["target_phase"]))):
-        raise OwnerRecoveryError("Recovery label transition differs from its exact fact snapshot")
     return details
 
 

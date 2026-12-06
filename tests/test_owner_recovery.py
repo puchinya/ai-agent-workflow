@@ -24,9 +24,10 @@ from p_ases.current_epoch import (
 from p_ases.owner_recovery import (
     APPLIED_SCHEMA, INTENT_SCHEMA, OwnerRecoveryError, _payload, _sha, _snapshot,
     _operation_lock, _read_state, _state_path, _write_state, apply_recovery, build_recovery_details,
-    validate_recovery_details, validate_recovery_plan,
+    _phase_after, validate_recovery_details, validate_recovery_plan,
 )
 from p_ases.github import GitHubError
+from p_ases.phase_evidence import Phase
 
 
 REPOSITORY = "puchinya/ai-agent-workflow"
@@ -86,6 +87,33 @@ def make_plan(root: Path, *, target_phase: str = "requirements") -> dict:
     plan["approval_scope_sha256"] = _approval_scope_sha256(plan)
     plan["plan_sha256"] = hashlib.sha256(_canonical(plan)).hexdigest()
     return _validate_plan(plan)
+
+
+def _reseal_plan(plan: dict, *, target_phase: str | None = None,
+                 allowed_paths: list | None = None) -> dict:
+    checked = dict(plan)
+    details = dict(checked["details"])
+    if target_phase is not None:
+        details["target_phase"] = target_phase
+        details["labels_after"] = list(_phase_after(
+            tuple(details["labels_before"]), Phase(target_phase),
+        ))
+    if allowed_paths is not None:
+        details["allowed_paths"] = allowed_paths
+    scope_body = dict(details)
+    scope_body.pop("scope_sha256")
+    details["scope_sha256"] = _sha(_payload(scope_body))
+    checked["details"] = details
+    checked["subject_sha256"] = _sha(_payload({
+        "schema": "PASES_OWNER_RECOVERY_SUBJECT_V1", "repository": checked["repository"],
+        "issue_number": checked["target_issue_number"], "pr_number": checked["pr_number"],
+        "pr_head_sha40": checked["pr_head_sha40"], "scope_sha256": details["scope_sha256"],
+    }))
+    checked.pop("approval_scope_sha256", None)
+    checked["approval_scope_sha256"] = _approval_scope_sha256(checked)
+    checked.pop("plan_sha256", None)
+    checked["plan_sha256"] = hashlib.sha256(_canonical(checked)).hexdigest()
+    return checked
 
 
 class FakeGitHub:
@@ -400,6 +428,46 @@ class OwnerRecoveryTests(unittest.TestCase):
                         allowed_paths=["z.py", "a.py"], blockers=["blocked"],
                         expires_at="2099-01-01T00:00:00Z",
                     )
+                with self.assertRaises(OwnerRecoveryError):
+                    build_recovery_details(
+                        SimpleNamespace(), Path(temporary), issue_number=ISSUE, pr_number=PR,
+                        target_phase="requirements", allowed_paths=[],
+                        blockers=["blocked"], expires_at="2099-01-01T00:00:00Z",
+                        max_uses=True,
+                    )
+
+    def test_recovery_authorization_and_apply_reject_invalid_targets_and_paths_before_writes(self):
+        invalid_scopes = (
+            {"target_phase": "closed"},
+            {"target_phase": "execution"},
+            {"allowed_paths": ["../outside.py"]},
+            {"allowed_paths": ["/outside.py"]},
+            {"allowed_paths": ["runtime\\owner_recovery.py"]},
+            {"allowed_paths": ["runtime/./owner_recovery.py"]},
+            {"allowed_paths": ["runtime/../owner_recovery.py"]},
+            {"allowed_paths": ["runtime/owner_recovery.py", 7]},
+            {"allowed_paths": ["z.py", "a.py"]},
+            {"allowed_paths": ["runtime/owner_recovery.py", "runtime/owner_recovery.py"]},
+        )
+        for invalid_scope in invalid_scopes:
+            with self.subTest(invalid_scope=invalid_scope), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                plan = _reseal_plan(make_plan(root), **invalid_scope)
+                github = FakeGitHub()
+                details = plan["details"]
+                with patch("p_ases.owner_recovery._snapshot",
+                           side_effect=AssertionError("invalid scope must fail before live reads")):
+                    with self.assertRaises(OwnerRecoveryError):
+                        validate_recovery_details(github, root, details)
+                with self.assertRaises(OwnerRecoveryError):
+                    validate_recovery_plan(plan)
+                with patch("p_ases.owner_recovery.read_verified_owner_decision") as decision:
+                    with self.assertRaises(OwnerRecoveryError):
+                        apply_recovery(github, root, plan, approval_comment_id=900)
+                decision.assert_not_called()
+                self.assertEqual(github.comment_writes, [])
+                self.assertEqual(github.label_writes, [])
+
 
     def test_missing_exact_owner_decision_blocks_before_any_write(self):
         with tempfile.TemporaryDirectory() as temporary:

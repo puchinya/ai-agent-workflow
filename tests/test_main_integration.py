@@ -9,17 +9,22 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from contextlib import contextmanager
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
 
-from p_ases.checkpoint import PRBinding, WorkCheckpoint, checkpoint_path, write_checkpoint, write_pr_binding
+from p_ases.checkpoint import (
+    PRBinding, WorkCheckpoint, checkpoint_path, read_checkpoint, read_pr_binding,
+    write_checkpoint, write_pr_binding,
+)
 from p_ases.cli import CLIError, _current_base_evidence_for_pr
 from p_ases.current_epoch import ActiveExecutionEpoch
 from p_ases.delivery import ReadinessResult, evaluate_final_delivery
 from p_ases.evidence_store import VerificationSubject
 from p_ases.git import commit_parents_sha40, run_git
+from p_ases.github import GitHubError
 from p_ases.main_integration import (
     AUTH_FIELDS, AUTH_SCHEMA, EVIDENCE_PREFIX, EVIDENCE_SCHEMA, MainIntegrationError, MainIntegrationEvidence,
     _auth_marker, _build_expected_payload, _canonical, _comment_candidates, _matching_evidence_comments,
@@ -142,6 +147,7 @@ class FakeWriteGitHub(FakeGitHub):
         super().__init__(pr=pr, predecessor_body=predecessor_body)
         self.comments: list[dict] = []
         self.next_comment_id = 901
+        self.lose_next_post_response = False
 
     def issue(self, number: int):
         row = super().issue(number)
@@ -163,9 +169,7 @@ class FakeWriteGitHub(FakeGitHub):
             }
         return next((row for row in self.comments if row["id"] == comment_id), None)
 
-    def create_issue_comment(self, issue_number: int, body: str):
-        self.comments_created += 1
-        identifier = self.next_comment_id
+    def _append_comment(self, identifier: int, body: str) -> dict:
         row = {
             "id": identifier, "body": body,
             "created_at": "2026-12-02T00:00:00Z", "updated_at": "2026-12-02T00:00:00Z",
@@ -175,6 +179,21 @@ class FakeWriteGitHub(FakeGitHub):
             "url": f"https://api.github.com/repos/{REPOSITORY}/issues/comments/{identifier}",
         }
         self.comments.append(row)
+        return row
+
+    def seed_comment(self, body: str) -> dict:
+        identifier = self.next_comment_id
+        self.next_comment_id += 1
+        return self._append_comment(identifier, body)
+
+    def create_issue_comment(self, issue_number: int, body: str):
+        self.comments_created += 1
+        identifier = self.next_comment_id
+        self.next_comment_id += 1
+        self._append_comment(identifier, body)
+        if self.lose_next_post_response:
+            self.lose_next_post_response = False
+            raise GitHubError("simulated response lost after comment persistence")
         return {"id": identifier}
 
 
@@ -257,6 +276,73 @@ def _verified_adc(
     ))
     pointer = SimpleNamespace(comment_id=900, sha256=ADC_SHA, state="approved")
     return SimpleNamespace(pointer=pointer, contract=FakeContract(content, section))
+
+
+def _writer_fixture(root: Path):
+    prior_binding_adc_body = "approved ADC pinned by the prior Binding"
+    predecessor_body = "approved direct predecessor of the current ADC"
+    prior = _prior_binding(prior_binding_adc_body)
+    binding_path = _pr_binding_version_path(root, ISSUE, 1)
+    binding_path.parent.mkdir(parents=True)
+    write_pr_binding(binding_path, prior)
+    checkpoint = WorkCheckpoint(
+        None, P, True, "pr", tuple(sorted((
+            ("execution-epoch", EPOCH_SHA), ("pr-binding", prior.sha256),
+        ))), 39, execution_epoch_sha256=EPOCH_SHA,
+    ).validate()
+    checkpoint_file = checkpoint_path(root, ISSUE, 39)
+    write_checkpoint(checkpoint_file, checkpoint)
+    allowed = tuple(sorted(("runtime/p_ases/main_integration.py",)))
+    verified = _verified_adc(prior, predecessor_body, allowed, predecessor_comment_id=850)
+    evidence = _evidence()
+    evidence = __import__("dataclasses").replace(
+        evidence, prior_pr_binding_sha256=prior.sha256,
+        prior_pr_binding_head_sha40=prior.pr_head_sha40,
+        adc_comment_id=verified.pointer.comment_id, adc_sha256=verified.pointer.sha256,
+        marker_sha256=_auth_marker(verified)[1],
+    ).validate()
+    pr = {
+        "id": evidence.pr_database_id, "number": evidence.pr_number,
+        "state": "open", "draft": False,
+        "body": "Implementation\n\nRefs #71\n",
+        "base": {"ref": "main", "sha": B, "repo": {"full_name": REPOSITORY}},
+        "head": {"ref": BRANCH, "sha": H, "repo": {"full_name": REPOSITORY}},
+    }
+    github = FakeWriteGitHub(pr, predecessor_body)
+    return prior, binding_path, checkpoint_file, verified, evidence, pr, github
+
+
+@contextmanager
+def _writer_stubs(root: Path, verified, evidence, pr):
+    state = root / ".p_ases" / "state" / str(ISSUE)
+
+    def history_reader(_root, issue_number, github=None):
+        if issue_number != ISSUE:
+            raise AssertionError("unexpected Issue for Binding history")
+        paths = sorted(state.glob("pr-binding-*.json"))
+        return [(path, read_pr_binding(path)) for path in paths]
+
+    def checkpoint_reader(_root, issue_number):
+        if issue_number != ISSUE:
+            raise AssertionError("unexpected Issue for checkpoint readback")
+        paths = sorted(state.glob("checkpoint-*.json"))
+        if not paths:
+            return None
+        path = paths[-1]
+        return path, read_checkpoint(path)
+
+    with (
+        patch("p_ases.work.read_pr_binding_history", side_effect=history_reader),
+        patch("p_ases.work.latest_checkpoint", side_effect=checkpoint_reader),
+        patch("p_ases.main_integration.verify_adc", return_value=verified),
+        patch("p_ases.main_integration._build_expected_payload",
+              return_value=(evidence.payload(), verified, pr)),
+        patch("p_ases.main_integration.resolve_main_integration", return_value=evidence),
+        patch("p_ases.main_integration.validate_main_integration_history", return_value=evidence),
+        patch("p_ases.main_integration.head_sha40", return_value=H),
+        patch("p_ases.main_integration.is_ancestor", return_value=True),
+    ):
+        yield
 
 
 class MainIntegrationTests(unittest.TestCase):
@@ -522,92 +608,178 @@ class MainIntegrationTests(unittest.TestCase):
     def test_writer_appends_evidence_binding_and_checkpoint_once_with_readback(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            prior_binding_adc_body = "approved ADC pinned by the prior Binding"
-            predecessor_body = "approved direct predecessor of the current ADC"
-            prior = _prior_binding(prior_binding_adc_body)
-            binding_path = _pr_binding_version_path(root, ISSUE, 1)
-            binding_path.parent.mkdir(parents=True)
-            write_pr_binding(binding_path, prior)
-            checkpoint = WorkCheckpoint(
-                None, P, True, "pr", tuple(sorted((
-                    ("execution-epoch", EPOCH_SHA), ("pr-binding", prior.sha256),
-                ))), 39, execution_epoch_sha256=EPOCH_SHA,
-            ).validate()
-            checkpoint_file = checkpoint_path(root, ISSUE, 39)
-            write_checkpoint(checkpoint_file, checkpoint)
-            allowed = tuple(sorted(("runtime/p_ases/main_integration.py",)))
-            verified = _verified_adc(
-                prior, predecessor_body, allowed, predecessor_comment_id=850,
-            )
-            evidence = _evidence()
-            marker_sha = _auth_marker(verified)[1]
-            evidence = __import__("dataclasses").replace(
-                evidence, prior_pr_binding_sha256=prior.sha256,
-                prior_pr_binding_head_sha40=prior.pr_head_sha40,
-                adc_comment_id=verified.pointer.comment_id, adc_sha256=verified.pointer.sha256,
-                marker_sha256=marker_sha,
-            ).validate()
-            pr = {
-                "id": evidence.pr_database_id, "number": evidence.pr_number,
-                "state": "open", "draft": False,
-                "body": "Implementation\n\nRefs #71\n",
-                "base": {"ref": "main", "sha": B, "repo": {"full_name": REPOSITORY}},
-                "head": {"ref": BRANCH, "sha": H, "repo": {"full_name": REPOSITORY}},
-            }
-            github = FakeWriteGitHub(pr, predecessor_body)
-            with (
-                patch("p_ases.work.read_pr_binding_history", return_value=[(binding_path, prior)]),
-                patch("p_ases.work.latest_checkpoint", return_value=(checkpoint_file, checkpoint)),
-                patch("p_ases.main_integration.verify_adc", return_value=verified),
-                patch("p_ases.main_integration._build_expected_payload",
-                      return_value=(evidence.payload(), verified, pr)),
-                patch("p_ases.main_integration.resolve_main_integration", return_value=evidence),
-                patch("p_ases.main_integration.head_sha40", return_value=H),
-                patch("p_ases.main_integration.is_ancestor", return_value=True),
-            ):
+            _prior, binding_path, _checkpoint_file, verified, evidence, pr, github = _writer_fixture(root)
+            with _writer_stubs(root, verified, evidence, pr):
                 result = ensure_main_integration(
                     root, github, repository=REPOSITORY, issue_number=ISSUE,
                     execution_epoch=_epoch(), current_pr=pr,
                 )
-            self.assertEqual(github.comments_created, 1)
-            self.assertEqual(len(github.comments), 1)
-            self.assertEqual(MainIntegrationEvidence.from_comment(
-                github.comments[0]["body"], comment_id=901,
-            ), result.evidence)
-            self.assertEqual(result.binding.main_integration_sha256, result.evidence.sha256)
-            self.assertEqual(result.binding.current_base_sha40, B)
-            saved_checkpoint = json.loads(result.checkpoint_path.read_text(encoding="utf-8"))
-            self.assertEqual(saved_checkpoint["schema"], "PASES_WORK_CHECKPOINT_V3")
-            checkpoint_artifacts = {row["name"]: row["sha256"]
-                                    for row in saved_checkpoint["artifact_digests"]}
-            self.assertEqual(checkpoint_artifacts["main-integration"], result.evidence.sha256)
-            self.assertEqual(checkpoint_artifacts["pr-binding"], result.binding.sha256)
+                self.assertEqual(github.comments_created, 1)
+                self.assertEqual(len(github.comments), 1)
+                self.assertEqual(MainIntegrationEvidence.from_comment(
+                    github.comments[0]["body"], comment_id=901,
+                ), result.evidence)
+                self.assertEqual(result.binding.main_integration_sha256, result.evidence.sha256)
+                self.assertEqual(result.binding.current_base_sha40, B)
+                saved_checkpoint = json.loads(result.checkpoint_path.read_text(encoding="utf-8"))
+                self.assertEqual(saved_checkpoint["schema"], "PASES_WORK_CHECKPOINT_V3")
+                checkpoint_artifacts = {row["name"]: row["sha256"]
+                                        for row in saved_checkpoint["artifact_digests"]}
+                self.assertEqual(checkpoint_artifacts["main-integration"], result.evidence.sha256)
+                self.assertEqual(checkpoint_artifacts["pr-binding"], result.binding.sha256)
 
-            v5_path = root / ".p_ases" / "state" / str(ISSUE) / "pr-binding-000002.json"
-            v5_binding = __import__("p_ases.checkpoint", fromlist=["read_pr_binding"]).read_pr_binding(v5_path)
-            final_checkpoint = __import__("p_ases.checkpoint", fromlist=["read_checkpoint"]).read_checkpoint(
-                result.checkpoint_path,
-            )
-            with (
-                patch("p_ases.work.read_pr_binding_history",
-                      return_value=[(binding_path, prior), (v5_path, v5_binding)]),
-                patch("p_ases.work.latest_checkpoint", return_value=(result.checkpoint_path, final_checkpoint)),
-                patch("p_ases.main_integration.verify_adc", return_value=verified),
-                patch("p_ases.main_integration.validate_main_integration_history", return_value=result.evidence),
-                patch("p_ases.main_integration._build_expected_payload",
-                      return_value=(evidence.payload(), verified, pr)),
-                patch("p_ases.main_integration.resolve_main_integration", return_value=result.evidence),
-                patch("p_ases.main_integration.head_sha40", return_value=H),
-                patch("p_ases.main_integration.is_ancestor", return_value=True),
-            ):
+                v6_path = root / ".p_ases" / "state" / str(ISSUE) / "pr-binding-000002.json"
+                v6_binding = read_pr_binding(v6_path)
+                final_checkpoint = read_checkpoint(result.checkpoint_path)
                 retry = ensure_main_integration(
                     root, github, repository=REPOSITORY, issue_number=ISSUE,
                     execution_epoch=_epoch(), current_pr=pr,
                 )
-            self.assertTrue(retry.reused_evidence)
-            self.assertTrue(retry.reused_binding)
-            self.assertTrue(retry.reused_checkpoint)
-            self.assertEqual(github.comments_created, 1)
+                self.assertTrue(retry.reused_evidence)
+                self.assertTrue(retry.reused_binding)
+                self.assertTrue(retry.reused_checkpoint)
+                self.assertEqual(github.comments_created, 1)
+                self.assertEqual(read_pr_binding(v6_path), v6_binding)
+                self.assertEqual(read_checkpoint(result.checkpoint_path), final_checkpoint)
+
+    def test_writer_recovers_exact_partial_states_without_repeating_writes(self):
+        for boundary in ("evidence", "binding", "checkpoint"):
+            with self.subTest(boundary=boundary), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                _prior, _binding_path, _checkpoint_file, verified, evidence, pr, github = _writer_fixture(root)
+                writes = {"binding": 0, "checkpoint": 0}
+                original_binding_writer = write_pr_binding
+                original_checkpoint_writer = write_checkpoint
+
+                def binding_writer(path, binding):
+                    writes["binding"] += 1
+                    original_binding_writer(path, binding)
+                    if boundary == "binding" and writes["binding"] == 1:
+                        raise OSError("simulated interruption after PRBinding V6 append")
+
+                def checkpoint_writer(path, checkpoint):
+                    writes["checkpoint"] += 1
+                    original_checkpoint_writer(path, checkpoint)
+                    if boundary == "checkpoint" and writes["checkpoint"] == 1:
+                        raise OSError("simulated interruption after WorkCheckpoint V3 append")
+
+                with _writer_stubs(root, verified, evidence, pr), \
+                     patch("p_ases.main_integration.write_pr_binding", side_effect=binding_writer), \
+                     patch("p_ases.main_integration.write_checkpoint", side_effect=checkpoint_writer):
+                    if boundary == "evidence":
+                        from p_ases.main_integration import _direct_list_direct
+                        original_readback = _direct_list_direct
+                        interrupted = [False]
+
+                        def readback_with_one_outage(*args, **kwargs):
+                            if not interrupted[0]:
+                                interrupted[0] = True
+                                raise MainIntegrationError("simulated direct/list/direct readback outage")
+                            return original_readback(*args, **kwargs)
+
+                        with patch("p_ases.main_integration._direct_list_direct",
+                                   side_effect=readback_with_one_outage):
+                            with self.assertRaisesRegex(MainIntegrationError, "readback outage"):
+                                ensure_main_integration(
+                                    root, github, repository=REPOSITORY, issue_number=ISSUE,
+                                    execution_epoch=_epoch(), current_pr=pr,
+                                )
+                    else:
+                        with self.assertRaises(MainIntegrationError):
+                            ensure_main_integration(
+                                root, github, repository=REPOSITORY, issue_number=ISSUE,
+                                execution_epoch=_epoch(), current_pr=pr,
+                            )
+
+                    after_failure = (github.comments_created, writes["binding"], writes["checkpoint"])
+                    expected_partial = {
+                        "evidence": (1, 0, 0),
+                        "binding": (1, 1, 0),
+                        "checkpoint": (1, 1, 1),
+                    }[boundary]
+                    self.assertEqual(after_failure, expected_partial)
+
+                    resumed = ensure_main_integration(
+                        root, github, repository=REPOSITORY, issue_number=ISSUE,
+                        execution_epoch=_epoch(), current_pr=pr,
+                    )
+                    after_resume = (github.comments_created, writes["binding"], writes["checkpoint"])
+                    expected_final = {
+                        "evidence": (1, 1, 1),
+                        "binding": (1, 1, 1),
+                        "checkpoint": (1, 1, 1),
+                    }[boundary]
+                    self.assertEqual(after_resume, expected_final)
+                    self.assertTrue(resumed.reused_evidence)
+                    self.assertEqual(resumed.reused_binding, boundary != "evidence")
+                    self.assertEqual(resumed.reused_checkpoint, boundary == "checkpoint")
+
+    def test_writer_recovers_lost_post_response_by_exact_evidence_readback(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            _prior, _binding_path, _checkpoint_file, verified, evidence, pr, github = _writer_fixture(root)
+            github.lose_next_post_response = True
+            writes = {"binding": 0, "checkpoint": 0}
+            original_binding_writer = write_pr_binding
+            original_checkpoint_writer = write_checkpoint
+
+            def binding_writer(path, binding):
+                writes["binding"] += 1
+                original_binding_writer(path, binding)
+
+            def checkpoint_writer(path, checkpoint):
+                writes["checkpoint"] += 1
+                original_checkpoint_writer(path, checkpoint)
+
+            with _writer_stubs(root, verified, evidence, pr), \
+                 patch("p_ases.main_integration.write_pr_binding", side_effect=binding_writer), \
+                 patch("p_ases.main_integration.write_checkpoint", side_effect=checkpoint_writer):
+                result = ensure_main_integration(
+                    root, github, repository=REPOSITORY, issue_number=ISSUE,
+                    execution_epoch=_epoch(), current_pr=pr,
+                )
+            self.assertTrue(result.reused_evidence)
+            self.assertFalse(result.reused_binding)
+            self.assertFalse(result.reused_checkpoint)
+            self.assertEqual((github.comments_created, writes["binding"], writes["checkpoint"]), (1, 1, 1))
+
+    def test_writer_rejects_competing_evidence_and_stale_checkpoint_before_writes(self):
+        for case in ("competing", "duplicate", "stale-checkpoint"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                _prior, _binding_path, checkpoint_file, verified, evidence, pr, github = _writer_fixture(root)
+                if case == "competing":
+                    competing = __import__("dataclasses").replace(
+                        evidence, new_effective_base_sha40="9" * 40,
+                    ).validate()
+                    github.seed_comment(competing.to_comment())
+                elif case == "duplicate":
+                    github.seed_comment(evidence.to_comment())
+                    github.seed_comment(evidence.to_comment())
+                else:
+                    stale = WorkCheckpoint(
+                        None, P, True, "pr", tuple(sorted((
+                            ("execution-epoch", EPOCH_SHA), ("pr-binding", "0" * 64),
+                        ))), 39, execution_epoch_sha256=EPOCH_SHA,
+                    ).validate()
+                    checkpoint_file.unlink()
+                    write_checkpoint(checkpoint_file, stale)
+
+                with _writer_stubs(root, verified, evidence, pr):
+                    with self.assertRaises(MainIntegrationError):
+                        ensure_main_integration(
+                            root, github, repository=REPOSITORY, issue_number=ISSUE,
+                            execution_epoch=_epoch(), current_pr=pr,
+                        )
+                self.assertEqual(github.comments_created, 0)
+                self.assertEqual(
+                    sorted(path.name for path in (root / ".p_ases" / "state" / str(ISSUE))
+                           .glob("pr-binding-*.json")),
+                    ["pr-binding-000001.json"],
+                )
+                self.assertFalse((root / ".p_ases" / "state" / str(ISSUE)
+                                  / "checkpoint-000040.json").exists())
+
 
     def test_real_git_a_to_b_to_c_history_resolves_v4_v6_v6_chain(self):
         with tempfile.TemporaryDirectory() as temporary:
