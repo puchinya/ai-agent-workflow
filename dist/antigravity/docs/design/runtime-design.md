@@ -328,7 +328,7 @@ The validator reconstructs live GitHub, Git, epoch, PRBinding, and worktree fact
 <a id="des-f01-113-create-only-evidence-writer"></a>
 ### 11.3 DES-F01-113 Create-only evidence writer
 
-Before writing, require an active generic epoch, the existing unique OPEN non-draft same-repository PR, execution or verification Phase, no User Review session for the exact PR HEAD, and a clean worktree. Create the Evidence V2 Issue comment once and verify direct/list/direct equality. Only then append and read back PRBinding V6, followed by WorkCheckpoint V3. A full retry is read-only. Partial recovery can append only the exact missing successor after the earlier subject is independently confirmed; uncertainty never causes a repeated POST.
+Before writing, require an active generic epoch, the existing unique OPEN non-draft same-repository PR, execution or verification Phase, no User Review session for the exact PR HEAD, and a clean worktree. Create the Evidence V2 Issue comment once and verify direct/list/direct equality. Only then append and read back PRBinding V6, followed by WorkCheckpoint V3. A full retry is read-only. Partial recovery can append only the exact missing successor after the earlier subject is independently confirmed; uncertainty never causes a repeated POST. If the same current operation already has immutable Evidence V2 and its V6 Binding, a later exact-authorized first-parent descendant can append another V6 Binding and checkpoint for that evidence after the full current ADC/PR/path/payload validation; the operation ID, evidence comment, and effective-base edge remain unchanged.
 
 <a id="des-f01-114"></a>
 <a id="des-f01-114-shared-effective-base-consumers"></a>

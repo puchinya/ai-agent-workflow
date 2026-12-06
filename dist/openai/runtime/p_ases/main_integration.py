@@ -1350,10 +1350,14 @@ def ensure_main_integration(
                     and (latest.sha256 != evidence.prior_pr_binding_sha256
                          or latest.pr_head_sha40 != evidence.prior_pr_binding_head_sha40))
                 or (latest.main_integration_sha256 is not None
-                    and (latest.main_integration_sha256
-                         != marker["predecessor_main_integration_sha256"]
-                         or latest.main_integration_comment_id
-                         != marker["predecessor_main_integration_comment_id"]))
+                    and (latest.main_integration_sha256 != (
+                             evidence.sha256 if reused_existing_operation
+                             else marker["predecessor_main_integration_sha256"]
+                         )
+                         or latest.main_integration_comment_id != (
+                             evidence.comment_id if reused_existing_operation
+                             else marker["predecessor_main_integration_comment_id"]
+                         )))
                 or not is_ancestor(root, latest.pr_head_sha40, expected_binding.pr_head_sha40)):
             raise MainIntegrationError("current PRBinding cannot advance to the exact V6 subject")
     reused_binding = latest == expected_binding

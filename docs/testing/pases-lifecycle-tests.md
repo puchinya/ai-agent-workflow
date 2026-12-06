@@ -1423,13 +1423,13 @@ The exact historical proof validates from immutable evidence/Binding references 
 
 Requirement: [REQ-F01-183](../specs/workflow-spec.md#req-f01-183). Design: [DES-F01-114](../design/runtime-design.md#des-f01-114).
 
-**Setup and action:** Use tests/test_main_integration.py to inject failure after evidence comment creation, after PRBinding V6 append, and after WorkCheckpoint V3 append. Exercise direct/list/direct readback, complete exact retry, exact partial recovery, competing comment, stale local record, and lost POST response while counting every write.
+**Setup and action:** Use tests/test_main_integration.py to inject failure after evidence comment creation, after PRBinding V6 append, and after WorkCheckpoint V3 append. Exercise direct/list/direct readback, complete exact retry, exact partial recovery, competing comment, stale local record, and lost POST response while counting every write. Also complete one A→B operation, advance to a current-ADC-authorized first-parent descendant within the exact allowlist, then rerun the writer and verify that it appends only a V6 Binding and checkpoint for the same evidence without posting another comment.
 
 <a id="ora-f01-115"></a>
 <a id="2791-ora-f01-115-expected-result"></a>
 #### 4.9.1 2.79.1 ORA-F01-115 Expected result
 
-A complete retry is read-only. Only a confirmed exact partial result may continue with the next missing append. Ambiguous, duplicated, or changed evidence blocks and never repeats a possibly successful write.
+A complete retry is read-only. Only a confirmed exact partial result may continue with the next missing append. A validated authorized descendant may receive an append-only V6 Binding and checkpoint for the same immutable evidence, while a changed operation, effective base, evidence payload, or unauthorized descendant blocks. Ambiguous, duplicated, or changed evidence blocks and never repeats a possibly successful write.
 
 <a id="tst-f01-116"></a>
 <a id="280-tst-f01-116-effective-base-resolver-at-every-lifecycle-caller"></a>

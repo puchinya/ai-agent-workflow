@@ -313,7 +313,8 @@ def _writer_fixture(root: Path):
 
 
 @contextmanager
-def _writer_stubs(root: Path, verified, evidence, pr):
+def _writer_stubs(root: Path, verified, evidence, pr, *, head: str = H,
+                  ancestor: bool = True, payload: dict | None = None):
     state = root / ".p_ases" / "state" / str(ISSUE)
 
     def history_reader(_root, issue_number, github=None):
@@ -336,11 +337,11 @@ def _writer_stubs(root: Path, verified, evidence, pr):
         patch("p_ases.work.latest_checkpoint", side_effect=checkpoint_reader),
         patch("p_ases.main_integration.verify_adc", return_value=verified),
         patch("p_ases.main_integration._build_expected_payload",
-              return_value=(evidence.payload(), verified, pr)),
+              return_value=(evidence.payload() if payload is None else payload, verified, pr)),
         patch("p_ases.main_integration.resolve_main_integration", return_value=evidence),
         patch("p_ases.main_integration.validate_main_integration_history", return_value=evidence),
-        patch("p_ases.main_integration.head_sha40", return_value=H),
-        patch("p_ases.main_integration.is_ancestor", return_value=True),
+        patch("p_ases.main_integration.head_sha40", return_value=head),
+        patch("p_ases.main_integration.is_ancestor", return_value=ancestor),
     ):
         yield
 
@@ -641,6 +642,78 @@ class MainIntegrationTests(unittest.TestCase):
                 self.assertEqual(github.comments_created, 1)
                 self.assertEqual(read_pr_binding(v6_path), v6_binding)
                 self.assertEqual(read_checkpoint(result.checkpoint_path), final_checkpoint)
+
+    def test_writer_advances_same_evidence_binding_to_authorized_descendant(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            _prior, _binding_path, _checkpoint_file, verified, evidence, pr, github = _writer_fixture(root)
+            with _writer_stubs(root, verified, evidence, pr):
+                initial = ensure_main_integration(
+                    root, github, repository=REPOSITORY, issue_number=ISSUE,
+                    execution_epoch=_epoch(), current_pr=pr,
+                )
+
+            descendant = "9" * 40
+            pr["head"]["sha"] = descendant
+            with _writer_stubs(root, verified, evidence, pr, head=descendant):
+                advanced = ensure_main_integration(
+                    root, github, repository=REPOSITORY, issue_number=ISSUE,
+                    execution_epoch=_epoch(), current_pr=pr,
+                )
+
+            self.assertEqual(github.comments_created, 1)
+            self.assertEqual(advanced.evidence, initial.evidence)
+            self.assertTrue(advanced.reused_evidence)
+            self.assertFalse(advanced.reused_binding)
+            self.assertFalse(advanced.reused_checkpoint)
+            self.assertEqual(advanced.binding.pr_head_sha40, descendant)
+            self.assertEqual(advanced.binding.main_integration_sha256, evidence.sha256)
+            self.assertEqual(advanced.binding.main_integration_comment_id, evidence.comment_id)
+            self.assertEqual(advanced.checkpoint_path.name, "checkpoint-000041.json")
+            checkpoint = read_checkpoint(advanced.checkpoint_path)
+            self.assertEqual(checkpoint.current_head_sha40, descendant)
+            self.assertEqual(
+                dict(checkpoint.artifact_digests)["pr-binding"], advanced.binding.sha256,
+            )
+
+    def test_writer_blocks_same_operation_binding_on_payload_or_ancestry_drift(self):
+        for case in ("payload", "ancestry"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                _prior, _binding_path, _checkpoint_file, verified, evidence, pr, github = _writer_fixture(root)
+                with _writer_stubs(root, verified, evidence, pr):
+                    initial = ensure_main_integration(
+                        root, github, repository=REPOSITORY, issue_number=ISSUE,
+                        execution_epoch=_epoch(), current_pr=pr,
+                    )
+
+                descendant = "9" * 40
+                pr["head"]["sha"] = descendant
+                altered_payload = evidence.payload()
+                altered_payload["new_effective_base_sha40"] = "0" * 40
+                options = {"head": descendant}
+                if case == "payload":
+                    options["payload"] = altered_payload
+                else:
+                    options["ancestor"] = False
+                with _writer_stubs(root, verified, evidence, pr, **options):
+                    with self.assertRaisesRegex(
+                        MainIntegrationError,
+                        "existing integration evidence is stale|current PRBinding cannot advance",
+                    ):
+                        ensure_main_integration(
+                            root, github, repository=REPOSITORY, issue_number=ISSUE,
+                            execution_epoch=_epoch(), current_pr=pr,
+                        )
+
+                bindings = sorted((root / ".p_ases" / "state" / str(ISSUE))
+                                  .glob("pr-binding-*.json"))
+                self.assertEqual(len(bindings), 2)
+                self.assertEqual(read_pr_binding(bindings[-1]), initial.binding)
+                checkpoints = sorted((root / ".p_ases" / "state" / str(ISSUE))
+                                     .glob("checkpoint-*.json"))
+                self.assertEqual(len(checkpoints), 2)
+                self.assertEqual(github.comments_created, 1)
 
     def test_writer_recovers_exact_partial_states_without_repeating_writes(self):
         for boundary in ("evidence", "binding", "checkpoint"):
