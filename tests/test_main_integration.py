@@ -102,6 +102,7 @@ class FakeGitHub:
         self.pr = pr
         self.predecessor_body = predecessor_body
         self.comments_created = 0
+        self.issue_comment_reads: list[int] = []
 
     def issue(self, number: int):
         return {
@@ -118,6 +119,7 @@ class FakeGitHub:
         return {"full_name": REPOSITORY, "id": 1401910271}
 
     def issue_comment(self, issue_number: int, comment_id: int):
+        self.issue_comment_reads.append(comment_id)
         return {"id": comment_id, "body": self.predecessor_body}
 
     def create_issue_comment(self, issue_number: int, body: str):
@@ -382,13 +384,7 @@ class MainIntegrationTests(unittest.TestCase):
                     MainIntegrationError, "does not authorize this exact epoch and prior PRBinding",
                 ):
                     _build_expected_payload(root, github, REPOSITORY, ISSUE, _epoch(), wrong_prior, pr)
-                with patch.object(github, "issue_comment", return_value={
-                    "id": 850, "body": "tampered current ADC predecessor",
-                }):
-                    with self.assertRaisesRegex(
-                        MainIntegrationError, "differs from the approved marker bytes",
-                    ):
-                        _build_expected_payload(root, github, REPOSITORY, ISSUE, _epoch(), prior, pr)
+                self.assertEqual(github.issue_comment_reads, [])
                 self.assertEqual(github.comments_created, 0)
 
     def test_wrong_merge_parent_order_blocks_before_any_github_write(self):
@@ -805,8 +801,11 @@ class MainIntegrationTests(unittest.TestCase):
                 comment_row(proof_bc.comment_id, proof_bc.to_comment()),
             ]
 
+            historical_adc_ids = {adc_ab.pointer.comment_id, adc_bc.pointer.comment_id}
+
             class HistoryGitHub:
                 repo = REPOSITORY
+                historical_adc_read_attempts = 0
                 live_pr = {
                     "id": 5315430905, "number": 75, "state": "open", "draft": False,
                     "body": "Implementation\n\nRefs #71\n",
@@ -827,18 +826,13 @@ class MainIntegrationTests(unittest.TestCase):
                     return list(rows)
 
                 def issue_comment(self, number: int, comment_id: int):
+                    if comment_id in historical_adc_ids:
+                        type(self).historical_adc_read_attempts += 1
+                        raise AssertionError("historical ADC bodies must not be read")
                     return next((row for row in rows if row["id"] == comment_id), None)
 
                 def pull_request(self, number: int):
                     return dict(self.live_pr)
-
-            adc_by_id = {adc_ab.pointer.comment_id: adc_ab, adc_bc.pointer.comment_id: adc_bc}
-
-            def read_adc(_github, _issue, comment_id, sha256, *, state):
-                adc = adc_by_id[comment_id]
-                if adc.pointer.sha256 != sha256 or state != "approved":
-                    raise AssertionError("unexpected historical ADC readback")
-                return adc
 
             with tempfile.TemporaryDirectory() as pre_bc_temporary:
                 pre_bc_root = Path(pre_bc_temporary)
@@ -858,7 +852,6 @@ class MainIntegrationTests(unittest.TestCase):
                     patch("p_ases.current_epoch.read_current_epoch", return_value=epoch),
                     patch("p_ases.main_integration.read_current_epoch", return_value=epoch),
                     patch("p_ases.main_integration.verify_adc", return_value=adc_bc),
-                    patch("p_ases.main_integration.verify_adc_generation", side_effect=read_adc),
                     patch("p_ases.main_integration.verify_remote_repository"),
                     patch("p_ases.main_integration.remote_branch_sha",
                           side_effect=lambda _root, ref: base_c if ref == "main" else merge_bc),
@@ -870,6 +863,18 @@ class MainIntegrationTests(unittest.TestCase):
                         pre_bc_root, HistoryGitHub(), REPOSITORY, ISSUE, epoch,
                         binding_ab, HistoryGitHub.live_pr, require_writer_phase=True,
                     )
+                    marker_bc, marker_bc_sha = _auth_marker(adc_bc)
+                    wrong_predecessor_marker = dict(marker_bc)
+                    wrong_predecessor_marker["predecessor_adc_comment_id"] += 1
+                    with patch("p_ases.main_integration._auth_marker",
+                               return_value=(wrong_predecessor_marker, marker_bc_sha)):
+                        with self.assertRaisesRegex(
+                            MainIntegrationError, "predecessor reference differs from its predecessor evidence",
+                        ):
+                            _build_expected_payload(
+                                pre_bc_root, HistoryGitHub(), REPOSITORY, ISSUE, epoch,
+                                binding_ab, HistoryGitHub.live_pr, require_writer_phase=True,
+                            )
                     self.assertEqual(payload_bc, proof_bc.payload(), {
                         key: (payload_bc.get(key), proof_bc.payload().get(key))
                         for key in sorted(set(payload_bc) | set(proof_bc.payload()))
@@ -886,15 +891,14 @@ class MainIntegrationTests(unittest.TestCase):
             self.assertTrue(result_bc.reused_evidence)
             self.assertFalse(result_bc.reused_binding)
             self.assertEqual(result_bc.checkpoint_path.name, "checkpoint-000002.json")
+            self.assertEqual(HistoryGitHub.historical_adc_read_attempts, 0)
 
-            with patch("p_ases.main_integration.verify_adc_generation", side_effect=read_adc):
-                resolved = validate_main_integration_history(
-                    root, HistoryGitHub(), repository=REPOSITORY, issue_number=ISSUE,
-                    execution_epoch=epoch, pr_binding=binding_bc,
-                )
+            resolved = validate_main_integration_history(
+                root, HistoryGitHub(), repository=REPOSITORY, issue_number=ISSUE,
+                execution_epoch=epoch, pr_binding=binding_bc,
+            )
             live_github = HistoryGitHub()
             with (
-                patch("p_ases.main_integration.verify_adc_generation", side_effect=read_adc),
                 patch("p_ases.main_integration.verify_remote_repository"),
                 patch("p_ases.main_integration.remote_branch_sha",
                       side_effect=lambda _root, ref: base_c if ref == "main" else merge_bc),
@@ -914,7 +918,6 @@ class MainIntegrationTests(unittest.TestCase):
                 patch("p_ases.main_integration.verify_remote_repository"),
                 patch("p_ases.main_integration.verify_adc", return_value=adc_bc),
                 patch("p_ases.main_integration.read_current_epoch", return_value=epoch),
-                patch("p_ases.main_integration.verify_adc_generation", side_effect=read_adc),
                 patch("p_ases.main_integration.remote_branch_sha",
                       side_effect=lambda _root, ref: base_c if ref == "main" else merge_bc),
             ):
@@ -925,10 +928,7 @@ class MainIntegrationTests(unittest.TestCase):
             self.assertEqual(payload["new_effective_base_sha40"], base_c)
             self.assertEqual(payload["predecessor_main_integration_sha256"], proof_ab.sha256)
             self.assertEqual(checked_adc, adc_bc)
-            with (
-                patch("p_ases.current_epoch.read_current_epoch", return_value=epoch),
-                patch("p_ases.main_integration.verify_adc_generation", side_effect=read_adc),
-            ):
+            with patch("p_ases.current_epoch.read_current_epoch", return_value=epoch):
                 _verify_pr_binding_successor(
                     live_github, ISSUE, binding_ab, binding_bc,
                     allow_historical_adc_target=True, repository_root=root,
@@ -940,6 +940,56 @@ class MainIntegrationTests(unittest.TestCase):
             self.assertEqual(resolved.predecessor_main_integration_comment_id, proof_ab.comment_id)
             self.assertEqual(binding_ab.payload()["schema"], "PASES_PR_BINDING_V6")
             self.assertEqual(binding_bc.payload()["schema"], "PASES_PR_BINDING_V6")
+
+            v1_evidence = __import__("dataclasses").replace(
+                proof_ab, schema="PASES_MAIN_INTEGRATION_EVIDENCE_V1",
+                operation_id=None, predecessor_main_integration_comment_id=None,
+                predecessor_main_integration_sha256=None, comment_id=903,
+            ).validate()
+            v1_binding = PRBinding(
+                REPOSITORY, ISSUE, adc_ab.pointer.comment_id, adc_ab.pointer.sha256,
+                frozen, BRANCH, 75, start_ab, current_base_sha40=base_b,
+                execution_epoch_sha256=epoch.sha256,
+                main_integration_sha256=v1_evidence.sha256,
+            ).validate()
+            with tempfile.TemporaryDirectory() as v1_temporary:
+                v1_root = Path(v1_temporary)
+                shutil.copytree(root, v1_root, dirs_exist_ok=True)
+                state = v1_root / ".p_ases" / "state" / str(ISSUE)
+                (state / "pr-binding-000002.json").unlink()
+                (state / "pr-binding-000003.json").unlink()
+                write_pr_binding(state / "pr-binding-000002.json", v1_binding)
+                v1_rows = [
+                    comment_row(adc_ab.pointer.comment_id, adc_ab.contract.content.decode()),
+                    comment_row(v1_evidence.comment_id, v1_evidence.to_comment()),
+                ]
+
+                class LegacyHistoryGitHub:
+                    repo = REPOSITORY
+                    historical_adc_read_attempts = 0
+
+                    def issue(self, number: int):
+                        return {
+                            "number": number, "state": "open", "body": "contract",
+                            "comments": len(v1_rows),
+                        }
+
+                    def issue_comments(self, number: int):
+                        return list(v1_rows)
+
+                    def issue_comment(self, number: int, comment_id: int):
+                        if comment_id == adc_ab.pointer.comment_id:
+                            type(self).historical_adc_read_attempts += 1
+                            raise AssertionError("historical ADC bodies must not be read")
+                        return next((row for row in v1_rows if row["id"] == comment_id), None)
+
+                v1_resolved = validate_main_integration_history(
+                    v1_root, LegacyHistoryGitHub(), repository=REPOSITORY, issue_number=ISSUE,
+                    execution_epoch=epoch, pr_binding=v1_binding,
+                )
+            self.assertEqual(v1_binding.payload()["schema"], "PASES_PR_BINDING_V5")
+            self.assertEqual(v1_resolved.sha256, v1_evidence.sha256)
+            self.assertEqual(LegacyHistoryGitHub.historical_adc_read_attempts, 0)
 
     def test_current_base_resolver_requires_v5_proof_for_epoch_base_drift(self):
         evidence = _evidence()

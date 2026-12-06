@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .adc import ADCError, VerifiedADC, verify_adc, verify_adc_generation
+from .adc import ADCError, VerifiedADC, verify_adc
 from .checkpoint import (
     CheckpointError, PRBinding, WorkCheckpoint, checkpoint_path, read_checkpoint,
     read_pr_binding, write_checkpoint, write_pr_binding,
@@ -695,18 +695,6 @@ def _build_expected_payload(
     )
     if not expected_marker_identity:
         raise MainIntegrationError("current ADC marker does not authorize this exact epoch and prior PRBinding")
-    try:
-        predecessor_comment = github.issue_comment(issue_number, marker["predecessor_adc_comment_id"])
-    except GitHubError as exc:
-        raise MainIntegrationError(f"current ADC predecessor direct readback failed: {exc}") from exc
-    if not isinstance(predecessor_comment, dict):
-        raise MainIntegrationError("current ADC predecessor comment response is malformed")
-    predecessor_body = predecessor_comment.get("body")
-    if (predecessor_comment.get("id") != marker["predecessor_adc_comment_id"]
-            or not isinstance(predecessor_body, str)
-            or len(predecessor_body.encode("utf-8")) != marker["predecessor_adc_byte_length"]
-            or hashlib.sha256(predecessor_body.encode("utf-8")).hexdigest() != marker["predecessor_adc_sha256"]):
-        raise MainIntegrationError("direct predecessor ADC comment differs from the approved marker bytes")
     predecessor_evidence: MainIntegrationEvidence | None = None
     if marker["predecessor_main_integration_comment_id"] is not None:
         predecessor_evidence = _read_evidence_comment(
@@ -722,6 +710,9 @@ def _build_expected_payload(
             raise MainIntegrationError(f"prior main-integration evidence is invalid: {exc}") from exc
         if historical.sha256 != predecessor_evidence.sha256:
             raise MainIntegrationError("prior PRBinding and ADC name different predecessor integration evidence")
+        if (marker["predecessor_adc_comment_id"] != predecessor_evidence.adc_comment_id
+                or marker["predecessor_adc_sha256"] != predecessor_evidence.adc_sha256):
+            raise MainIntegrationError("current ADC predecessor reference differs from its predecessor evidence")
         old_effective_base = predecessor_evidence.new_effective_base_sha40
         if (prior_binding.payload().get("schema") != "PASES_PR_BINDING_V6"
                 or prior_binding.current_base_sha40 != old_effective_base
@@ -952,7 +943,7 @@ def _integration_binding_for_evidence(root: Path, issue_number: int,
         except (CheckpointError, OSError) as exc:
             raise MainIntegrationError(f"PRBinding history contains an invalid record: {exc}") from exc
         if (binding.main_integration_sha256 == evidence.sha256
-                and (evidence.comment_id is None
+                and (evidence.schema == EVIDENCE_SCHEMA_V1 or evidence.comment_id is None
                      or binding.main_integration_comment_id == evidence.comment_id)):
             matches.append(binding)
     if not matches:
@@ -972,11 +963,8 @@ def validate_main_integration_history(
     pr_binding: PRBinding,
     _seen: frozenset[str] = frozenset(),
 ) -> MainIntegrationEvidence:
-    """Validate one immutable integration edge using its pinned ADC generation.
-
-    This deliberately does not compare historical evidence with the current ADC,
-    PR base, or PR HEAD. Those live checks belong to resolve_main_integration.
-    """
+    # Historical ADC IDs, hashes, and marker digests remain provenance fields.
+    # Current operation authorization is checked against the current approved ADC.
     root = Path(repository_root).resolve()
     evidence = _read_evidence_comment(
         github, issue_number, pr_binding.main_integration_comment_id,
@@ -1002,18 +990,6 @@ def validate_main_integration_history(
         raise MainIntegrationError(f"historical evidence execution epoch is invalid: {exc}") from exc
     if evidence.base_ref != epoch_base_ref or evidence.frozen_base_sha40 != epoch_frozen_base:
         raise MainIntegrationError("historical evidence differs from the execution epoch frozen base")
-    try:
-        source_adc = verify_adc_generation(
-            github, issue_number, evidence.adc_comment_id, evidence.adc_sha256, state="approved",
-        )
-    except (ADCError, GitHubError) as exc:
-        raise MainIntegrationError(f"pinned main-integration ADC generation is invalid: {exc}") from exc
-    marker, marker_sha = _auth_marker_any(source_adc)
-    if marker_sha != evidence.marker_sha256:
-        raise MainIntegrationError("historical main-integration marker digest differs from its ADC bytes")
-    if ((evidence.schema == EVIDENCE_SCHEMA and marker.get("schema") != AUTH_SCHEMA)
-            or (evidence.schema == EVIDENCE_SCHEMA_V1 and marker.get("schema") != AUTH_SCHEMA_V1)):
-        raise MainIntegrationError("historical evidence schema differs from its pinned ADC marker schema")
     prior = _find_binding_by_digest(root, issue_number, evidence.prior_pr_binding_sha256)
     if (prior.pr_head_sha40 != evidence.prior_pr_binding_head_sha40
             or prior.repository.casefold() != repository.casefold()
@@ -1023,20 +999,18 @@ def validate_main_integration_history(
             or prior.branch_ref != evidence.branch_ref
             or prior.adoption_id is not None or prior.current_base_advance_sha256 is not None):
         raise MainIntegrationError("historical integration edge does not directly name its immutable prior Binding")
-    predecessor_evidence: MainIntegrationEvidence | None = None
+
     if evidence.schema == EVIDENCE_SCHEMA:
-        predecessor_id = marker.get("predecessor_main_integration_comment_id")
-        predecessor_sha = marker.get("predecessor_main_integration_sha256")
+        predecessor_id = evidence.predecessor_main_integration_comment_id
+        predecessor_sha = evidence.predecessor_main_integration_sha256
         if predecessor_id is not None:
             if (prior.payload().get("schema") != "PASES_PR_BINDING_V6"
                     or prior.main_integration_comment_id != predecessor_id
                     or prior.main_integration_sha256 != predecessor_sha):
-                raise MainIntegrationError("successor marker does not bind its exact prior V6 Binding proof")
+                raise MainIntegrationError("successor evidence does not bind its exact prior V6 Binding proof")
             predecessor_evidence = _read_evidence_comment(
                 github, issue_number, predecessor_id, predecessor_sha,
             )
-            if predecessor_evidence.new_effective_base_sha40 != evidence.old_effective_base_sha40:
-                raise MainIntegrationError("successor edge old base differs from its predecessor proof")
             validated_predecessor = validate_main_integration_history(
                 root, github, repository=repository, issue_number=issue_number,
                 execution_epoch=execution_epoch, pr_binding=prior,
@@ -1044,108 +1018,54 @@ def validate_main_integration_history(
             )
             if validated_predecessor.sha256 != predecessor_evidence.sha256:
                 raise MainIntegrationError("successor predecessor proof changed during historical validation")
+            if predecessor_evidence.new_effective_base_sha40 != evidence.old_effective_base_sha40:
+                raise MainIntegrationError("successor edge old base differs from its predecessor proof")
         elif (prior.payload().get("schema") != "PASES_PR_BINDING_V4"
               or prior.current_base_sha40 is not None
               or prior.main_integration_sha256 is not None
+              or prior.main_integration_comment_id is not None
               or evidence.old_effective_base_sha40 != evidence.frozen_base_sha40):
             raise MainIntegrationError("first integration edge must directly succeed the frozen-base V4 Binding")
-        else:
-            try:
-                if not is_ancestor(root, evidence.merge_head_sha40, marker["authorized_start_pr_head_sha40"]):
-                    raise MainIntegrationError("first integration start HEAD must descend from its authorized merge")
-            except GitError as exc:
-                raise MainIntegrationError(f"historical first-edge ancestry readback failed: {exc}") from exc
     elif (evidence.old_effective_base_sha40 != evidence.frozen_base_sha40
-          or prior.payload().get("schema") != "PASES_PR_BINDING_V4"):
+          or prior.payload().get("schema") != "PASES_PR_BINDING_V4"
+          or prior.current_base_sha40 is not None
+          or prior.main_integration_sha256 is not None
+          or prior.main_integration_comment_id is not None):
         raise MainIntegrationError("legacy V1 integration evidence must be the original V4 A-to-B edge")
-    for field, value in (
-        ("repository_full_name", repository), ("repository_id", evidence.repository_id),
-        ("issue_number", issue_number), ("pr_number", evidence.pr_number),
-        ("pr_database_id", evidence.pr_database_id),
-        ("execution_epoch_id", execution_epoch.epoch_id),
-        ("execution_epoch_sha256", execution_epoch.sha256),
-        ("base_ref", evidence.base_ref), ("frozen_base_sha40", evidence.frozen_base_sha40),
-        ("old_effective_base_sha40", evidence.old_effective_base_sha40),
-        ("new_effective_base_sha40", evidence.new_effective_base_sha40),
-        ("prior_pr_binding_head_sha40", prior.pr_head_sha40),
-        ("prior_pr_binding_sha256", prior.sha256),
-        ("merge_pre_head_sha40", evidence.merge_pre_head_sha40),
-        ("merge_head_sha40", evidence.merge_head_sha40), ("merge_tree_sha40", evidence.merge_tree_sha40),
-        ("ordered_merge_parents_sha40", list(evidence.ordered_merge_parents_sha40)),
-    ):
-        if marker.get(field) != value:
-            raise MainIntegrationError(f"historical integration evidence differs from its ADC marker at {field}")
-    if evidence.schema == EVIDENCE_SCHEMA:
-        if (evidence.operation_id != marker.get("operation_id")
-                or evidence.predecessor_main_integration_comment_id
-                   != marker.get("predecessor_main_integration_comment_id")
-                or evidence.predecessor_main_integration_sha256
-                   != marker.get("predecessor_main_integration_sha256")):
-            raise MainIntegrationError("historical evidence operation or predecessor differs from its ADC marker")
+
     try:
-        if (commit_parents_sha40(root, evidence.merge_head_sha40)
-                != evidence.ordered_merge_parents_sha40
-                or evidence.ordered_merge_parents_sha40[0] != evidence.merge_pre_head_sha40
-                or evidence.ordered_merge_parents_sha40[1] != evidence.new_effective_base_sha40
+        parents = commit_parents_sha40(root, evidence.merge_head_sha40)
+        upstream = _path_set(root, evidence.old_effective_base_sha40, evidence.new_effective_base_sha40)
+        integrated = _path_set(root, evidence.merge_pre_head_sha40, evidence.merge_head_sha40)
+        if (parents != evidence.ordered_merge_parents_sha40
+                or parents[0] != evidence.merge_pre_head_sha40
+                or parents[1] != evidence.new_effective_base_sha40
                 or _tree_sha40(root, evidence.merge_head_sha40) != evidence.merge_tree_sha40
                 or not is_ancestor(root, prior.pr_head_sha40, evidence.merge_pre_head_sha40)
                 or not is_ancestor(root, evidence.merge_pre_head_sha40, evidence.merge_head_sha40)
                 or not is_ancestor(root, evidence.new_effective_base_sha40, evidence.merge_head_sha40)
                 or not is_ancestor(root, evidence.frozen_base_sha40, evidence.new_effective_base_sha40)):
             raise MainIntegrationError("historical integration Git ancestry or tree facts differ")
+        if upstream != evidence.upstream_paths or integrated != evidence.integrated_result_paths:
+            raise MainIntegrationError("historical integration path evidence differs from exact Git readback")
+        integration_binding = _integration_binding_for_evidence(root, issue_number, evidence)
+        if (integration_binding.repository.casefold() != repository.casefold()
+                or integration_binding.issue_number != issue_number
+                or integration_binding.pr_number != evidence.pr_number
+                or integration_binding.branch_ref != evidence.branch_ref
+                or integration_binding.base_sha40 != evidence.frozen_base_sha40
+                or integration_binding.current_base_sha40 != evidence.new_effective_base_sha40
+                or integration_binding.execution_epoch_sha256 != execution_epoch.sha256
+                or integration_binding.adc_comment_id != evidence.adc_comment_id
+                or integration_binding.adc_sha256 != evidence.adc_sha256
+                or integration_binding.main_integration_sha256 != evidence.sha256
+                or (evidence.schema == EVIDENCE_SCHEMA
+                    and integration_binding.main_integration_comment_id != evidence.comment_id)):
+            raise MainIntegrationError("historical integration evidence differs from its immutable successor Binding")
+        if not is_ancestor(root, evidence.merge_head_sha40, integration_binding.pr_head_sha40):
+            raise MainIntegrationError("historical integration merge is not an ancestor of its immutable successor Binding")
     except GitError as exc:
         raise MainIntegrationError(f"historical integration Git facts are unavailable: {exc}") from exc
-    upstream = _path_set(root, evidence.old_effective_base_sha40, evidence.new_effective_base_sha40)
-    integrated = _path_set(root, evidence.merge_pre_head_sha40, evidence.merge_head_sha40)
-    frozen_to_merge = _path_set(root, evidence.frozen_base_sha40, evidence.merge_head_sha40)
-    current_to_merge = _path_set(root, evidence.new_effective_base_sha40, evidence.merge_head_sha40)
-    if (upstream != evidence.upstream_paths or integrated != evidence.integrated_result_paths
-            or any(len(paths) != marker.get(count_key) or _path_digest(paths) != marker.get(digest_key)
-                   for paths, count_key, digest_key in (
-                       (upstream, "upstream_paths_count", "upstream_paths_sha256"),
-                       (integrated, "integrated_result_paths_count", "integrated_result_paths_sha256"),
-                       (frozen_to_merge, "frozen_base_to_merge_paths_count", "frozen_base_to_merge_paths_sha256"),
-                       (current_to_merge, "current_pr_base_to_merge_paths_count",
-                        "current_pr_base_to_merge_paths_sha256")))):
-        raise MainIntegrationError("historical integration path evidence differs from exact Git readback")
-    integration_binding = _integration_binding_for_evidence(root, issue_number, evidence)
-    if (integration_binding.pr_head_sha40 != marker.get("authorized_start_pr_head_sha40")
-            and marker.get("schema") == AUTH_SCHEMA):
-        try:
-            start = marker["authorized_start_pr_head_sha40"]
-            if not is_ancestor(root, start, integration_binding.pr_head_sha40):
-                raise MainIntegrationError("integration writer HEAD is not an authorized descendant")
-            commits = run_git(root, "rev-list", "--first-parent",
-                              f"{start}..{integration_binding.pr_head_sha40}").splitlines()
-            parent = start
-            merge_seen = False
-            for commit in reversed(commits):
-                parents = commit_parents_sha40(root, commit)
-                if commit == evidence.merge_head_sha40:
-                    if merge_seen or parents != evidence.ordered_merge_parents_sha40:
-                        raise MainIntegrationError("historical authorized merge has unexpected position or parents")
-                    merge_seen = True
-                elif parents != (parent,):
-                    raise MainIntegrationError("integration descendants are not a single-parent chain")
-                parent = commit
-            if parent != integration_binding.pr_head_sha40:
-                raise MainIntegrationError("integration descendant chain does not reach its bound HEAD")
-            if (not merge_seen and not is_ancestor(root, evidence.merge_head_sha40, start)):
-                raise MainIntegrationError("historical merge is neither in the descendant chain nor before its start")
-            allowlist = _authorized_edit_paths(source_adc, marker)
-            edited = _path_set(root, start, integration_binding.pr_head_sha40)
-            if (not set(edited).issubset(allowlist)
-                    or any(not Path(root / path).is_file() for path in edited)):
-                raise MainIntegrationError("historical integration descendant paths exceed the ADC allowlist")
-        except GitError as exc:
-            raise MainIntegrationError(f"historical integration descendant validation failed: {exc}") from exc
-    final_frozen = _path_set(root, evidence.frozen_base_sha40, integration_binding.pr_head_sha40)
-    final_pr = _path_set(root, evidence.new_effective_base_sha40, integration_binding.pr_head_sha40)
-    if (len(final_frozen) != marker.get("expected_final_frozen_base_paths_count")
-            or _path_digest(final_frozen) != marker.get("expected_final_frozen_base_paths_sha256")
-            or len(final_pr) != marker.get("expected_final_pr_base_paths_count")
-            or _path_digest(final_pr) != marker.get("expected_final_pr_base_paths_sha256")):
-        raise MainIntegrationError("integration writer HEAD path set differs from its pinned marker")
     return evidence
 
 

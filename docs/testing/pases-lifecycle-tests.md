@@ -1409,13 +1409,13 @@ Only one canonical marker from the directly verified current ADC with every exac
 
 Requirement: [REQ-F01-182](../specs/workflow-spec.md#req-f01-182). Design: [DES-F01-113](../design/runtime-design.md#des-f01-113).
 
-**Setup and action:** Use tests/test_main_integration.py and tests/test_current_base_advance.py. Validate the exact A→B merge and vary parent order, ancestry, tree, live PR base/branch/association, ADC pointer, prior Binding, duplicate evidence, path arrays, counts, and canonical digest. Track fake GitHub writes around every failure.
+**Setup and action:** Use tests/test_main_integration.py and tests/test_current_base_advance.py. Validate exact A→B→C proofs while direct reads of superseded ADC comment IDs are forbidden; keep historical ADC IDs/SHA-256 values and marker digests as opaque references. Vary evidence identity/digest, predecessor Binding/reference, parent order, ancestry, tree, upstream/integrated path arrays, live PR base/branch/association, current ADC pointer, and duplicate evidence. Track fake GitHub writes around every failure.
 
 <a id="ora-f01-114"></a>
 <a id="2781-ora-f01-114-expected-result"></a>
 #### 4.8.1 2.78.1 ORA-F01-114 Expected result
 
-The exact proof validates using recomputed live facts. Any stale, competing, ambiguous, or malformed subject fails read-only before evidence, Binding, or checkpoint writes.
+The exact historical proof validates from immutable evidence/Binding references and Git facts without directly reading or parsing superseded ADC bodies. Current writer authority remains bound to the current ADC marker. Any stale, competing, ambiguous, or malformed subject fails read-only before evidence, Binding, or checkpoint writes.
 
 <a id="tst-f01-115"></a>
 <a id="279-tst-f01-115-create-only-writer-recovery"></a>

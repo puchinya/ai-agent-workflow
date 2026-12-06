@@ -1253,7 +1253,7 @@ The current approved ADC contains exactly one canonical PASES_MAIN_INTEGRATION_A
 <a id="9120-req-f01-182-validate-integration-evidence-read-only"></a>
 ### 10.3 9.120 REQ-F01-182 Validate integration evidence read-only
 
-The historical validator verifies each immutable edge using its directly referenced ADC, evidence comment, predecessor Binding, and Git facts; it does not reapply the current ADC or current PR base to historical proofs. The current resolver separately validates the latest proof against the current approved ADC, live base, PR, Binding, HEAD ancestry, and path policy. Evidence V1 remains read-only history; new operations use Evidence V2. Any mismatch, ambiguity, duplicate, or competing evidence fails closed without mutation.
+The historical validator follows each exact evidence-comment and predecessor-Binding reference and recomputes merge parent order, ancestry, tree identity, upstream paths, and integrated paths from Git objects. It retains each edge's ADC comment ID/SHA-256 and marker digest as opaque provenance fields, but never fetches, parses, or revalidates a superseded ADC body or marker. Current operation authorization uses only the current approved ADC and its marker; the current resolver separately checks the latest proof against the live PR identity, association, base, branch, Binding, and HEAD ancestry. Evidence V1 remains read-only history; new operations use Evidence V2. Any mismatch, ambiguity, duplicate, or competing evidence fails closed without mutation.
 
 <a id="req-f01-183"></a>
 <a id="req-f01-183-write-main-integration-once"></a>

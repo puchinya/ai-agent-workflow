@@ -322,7 +322,7 @@ Read only the directly verified current approved ADC. Require one canonical PASE
 <a id="des-f01-112-read-only-integration-evidence-validation"></a>
 ### 11.2 DES-F01-112 Read-only integration evidence validation
 
-The validator reconstructs live GitHub, Git, epoch, PRBinding, and worktree facts. Historical proof validation uses each edge's directly referenced immutable evidence, predecessor Binding, and Git facts; it does not reapply the current ADC or live PR base to an older edge. Current validation separately checks the newest proof against the current ADC marker, live PR base, branch, HEAD ancestry, and path policy. Ordered merge parents, tree identity, Issue association, predecessor continuity, and canonical sorted-unique path digests are recomputed from source facts. Validation performs no writes.
+The validator reconstructs live GitHub, Git, epoch, PRBinding, and worktree facts. Historical proof validation follows each exact evidence-comment reference, predecessor Binding, and Git facts. ADC comment IDs/SHA-256 values and marker digests remain opaque provenance fields; the reader does not fetch or parse a superseded ADC body or marker and never reapplies its authorization to historical commits. Current operation authorization uses the current approved ADC marker, while the resolver checks the newest proof against the live PR subject. Ordered merge parents, tree identity, Issue association, predecessor continuity, and canonical sorted-unique upstream/integrated path digests are recomputed from immutable comments, Bindings, and Git objects. Validation performs no writes.
 
 <a id="des-f01-113"></a>
 <a id="des-f01-113-create-only-evidence-writer"></a>
