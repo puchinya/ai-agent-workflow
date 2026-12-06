@@ -114,6 +114,7 @@ class LiveEpochGitHub:
         self.labels = list(LABELS_BEFORE)
         self.label_writes: list[tuple[int, list[str]]] = []
         self.comments: list[dict] = []
+        self.direct_comment_reads: list[int] = []
         self.pr = {
             "id": 5315430905, "number": PR, "state": "open", "draft": False,
             "head": {"ref": BRANCH, "sha": HEAD, "repo": {"full_name": REPOSITORY}},
@@ -145,6 +146,7 @@ class LiveEpochGitHub:
 
     def issue_comment(self, number: int, comment_id: int) -> dict | None:
         assert number == ISSUE
+        self.direct_comment_reads.append(comment_id)
         return next((row for row in self.comments if row["id"] == comment_id), None)
 
     def issue_comment_pages_newest(self, number: int, total_comments: int):
@@ -615,8 +617,6 @@ class OwnerRecoveryTests(unittest.TestCase):
                     patch("p_ases.current_epoch.head_sha40", return_value=HEAD),
                     patch("p_ases.current_epoch.is_ancestor", return_value=True),
                     patch("p_ases.current_epoch.verify_adc", return_value=adc),
-                    patch("p_ases.current_epoch.verify_adc_generation",
-                          return_value=SimpleNamespace(pointer=SimpleNamespace(byte_length=1000))),
                     patch("p_ases.current_epoch._verify_recovery_owner_decision"),
                     patch("p_ases.owner_recovery.worktree_clean", return_value=True),
                     patch("p_ases.owner_recovery.read_verified_owner_decision",
@@ -678,6 +678,7 @@ class OwnerRecoveryTests(unittest.TestCase):
             active = read_current_epoch(github, root, ISSUE)
             self.assertEqual(active.epoch_id, EPOCH_ID)
             self.assertEqual(active.applied_comment_id, result["applied_comment_id"])
+            self.assertNotIn(adc.pointer.comment_id, github.direct_comment_reads)
             self.assertEqual(active.applied_body_sha256,
                              hashlib.sha256(github.issue_comment(ISSUE, active.applied_comment_id)["body"].encode()).hexdigest())
 

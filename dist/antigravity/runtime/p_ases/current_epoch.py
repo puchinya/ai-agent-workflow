@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
-from .adc import VerifiedADC, verify_adc, verify_adc_generation
+from .adc import VerifiedADC, verify_adc
 from .git import current_branch, head_sha40, is_ancestor
 from .github import GitHub, GitHubError
 from .path_safety import path_has_symlink
@@ -674,11 +674,8 @@ def read_current_epoch(github: GitHub, root: Path, issue_number: int,
                     raise CurrentEpochError("Owner Recovery Intent limits and complete labels are malformed")
                 _validate_recovery_labels(before, data["labels_after"],
                                           data.get("from_phase"), data.get("to_phase"))
-                historical_adc = verify_adc_generation(
-                    github, issue_number, data["adc_comment_id"], data["adc_sha256"], state="approved",
-                )
-                if historical_adc.pointer.byte_length < 1:
-                    raise CurrentEpochError("Owner Recovery pinned ADC generation is empty")
+                # Recorded ADC identity is immutable historical provenance; runtime authority
+                # comes only from the current approved ADC pointer read above.
                 _verify_recovery_owner_decision(github, issue_number, data, owner_id)
                 try:
                     live_pr = github.pull_request(data["pr_number"])

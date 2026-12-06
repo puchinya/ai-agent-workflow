@@ -622,10 +622,9 @@ class CurrentEpochTests(unittest.TestCase):
         intent, applied = self.recovery_pair()
         github = FakeGitHub(self.origin, self.intent)
         github.extra_comments = {50: intent, 51: applied}
-        with patch("p_ases.current_epoch.verify_adc_generation",
-                   return_value=SimpleNamespace(pointer=SimpleNamespace(byte_length=100))), \
-             patch("p_ases.current_epoch._verify_recovery_owner_decision"):
+        with patch("p_ases.current_epoch._verify_recovery_owner_decision"):
             active = self.read(github)
+        self.assertNotIn(76, github.direct_calls)
         self.assertEqual(active.epoch_id, self.epoch["epoch_id"])
         self.assertEqual(active.applied_comment_id, 51)
         self.assertEqual(active.applied_body_sha256,
@@ -635,24 +634,22 @@ class CurrentEpochTests(unittest.TestCase):
         intent, _applied = self.recovery_pair()
         github = FakeGitHub(self.origin, self.intent)
         github.extra_comments = {50: intent}
-        with patch("p_ases.current_epoch.verify_adc_generation",
-                   return_value=SimpleNamespace(pointer=SimpleNamespace(byte_length=100))), \
-             patch("p_ases.current_epoch._verify_recovery_owner_decision"):
+        with patch("p_ases.current_epoch._verify_recovery_owner_decision"):
             with self.assertRaisesRegex(CurrentEpochError, "unmatched Intent or Applied"):
                 self.read(github)
+        self.assertNotIn(76, github.direct_calls)
 
     def test_owner_recovery_pending_intent_requires_the_exact_operation_id(self):
         intent, _applied = self.recovery_pair()
         operation_id = json.loads(intent["body"].splitlines()[1])["operation_id"]
         github = FakeGitHub(self.origin, self.intent)
         github.extra_comments = {50: intent}
-        with patch("p_ases.current_epoch.verify_adc_generation",
-                   return_value=SimpleNamespace(pointer=SimpleNamespace(byte_length=100))), \
-             patch("p_ases.current_epoch._verify_recovery_owner_decision"):
+        with patch("p_ases.current_epoch._verify_recovery_owner_decision"):
             active = self.read(github, allow_pending_recovery_operation_id=operation_id)
             self.assertEqual(active.applied_comment_id, self.epoch["applied_comment_id"])
             with self.assertRaisesRegex(CurrentEpochError, "not this exact pending operation"):
                 self.read(github, allow_pending_recovery_operation_id="f" * 64)
+        self.assertNotIn(76, github.direct_calls)
 
 
 if __name__ == "__main__":
