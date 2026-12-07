@@ -1382,6 +1382,44 @@ class MainIntegrationTests(unittest.TestCase):
                         self.assertEqual(len(rows), 3, "ADC successor must not publish duplicate integration evidence")
                         self.assertEqual(HistoryGitHub.comment_posts, posts_before)
 
+                        # Exercise the already-bound same-evidence forward writer with
+                        # real Git ancestry and the ADC allowlist, without stubbing the
+                        # payload builder, history resolver, or is_ancestor.
+                        subprocess.run(
+                            ["git", "-C", str(successor_root), "commit", "--allow-empty",
+                             "--quiet", "-m", "authorized same-evidence descendant"],
+                            text=True, capture_output=True, check=True,
+                        )
+                        forward_head = subprocess.run(
+                            ["git", "-C", str(successor_root), "rev-parse", "HEAD"],
+                            text=True, capture_output=True, check=True,
+                        ).stdout.strip()
+                        HistoryGitHub.live_pr["head"]["sha"] = forward_head
+                        with (
+                            patch("p_ases.current_epoch.read_current_epoch", return_value=epoch),
+                            patch("p_ases.main_integration.read_current_epoch", return_value=epoch),
+                            patch("p_ases.main_integration.verify_adc", return_value=adc_y),
+                            patch("p_ases.main_integration.verify_remote_repository"),
+                            patch("p_ases.main_integration.remote_branch_sha",
+                                  side_effect=lambda _root, ref: base_c if ref == "main" else forward_head),
+                        ):
+                            advanced = ensure_main_integration(
+                                successor_root, HistoryGitHub(), repository=REPOSITORY,
+                                issue_number=ISSUE, execution_epoch=epoch,
+                                current_pr=HistoryGitHub.live_pr,
+                            )
+                            advanced_rows = read_pr_binding_history(
+                                successor_root, ISSUE, github=HistoryGitHub(),
+                            )
+                        self.assertEqual(advanced.evidence, successor.evidence)
+                        self.assertTrue(advanced.reused_evidence)
+                        self.assertFalse(advanced.reused_binding)
+                        self.assertFalse(advanced.reused_checkpoint)
+                        self.assertEqual(advanced.binding.pr_head_sha40, forward_head)
+                        self.assertEqual(advanced_rows[-1][1], advanced.binding)
+                        self.assertEqual(advanced.evidence.comment_id, proof_bc.comment_id)
+                        self.assertEqual(HistoryGitHub.comment_posts, posts_before)
+
                     for name, current_adc, expected_message in (
                         ("wrong-operation", adc_wrong_operation, "new ADC does not authorize the exact next integration edge"),
                         ("stale-payload", adc_stale_payload, "predecessor reference differs from its predecessor evidence"),
