@@ -544,9 +544,8 @@ def _verify_pr_binding_successor(github: GitHub, issue_number: int,
             or current.pointer.sha256 != new.adc_sha256):
         raise WorkError("PRBinding successor does not match the current approved ADC")
 
-def read_pr_binding_history(work_directory: Path, issue_number: int, *,
-                            github: GitHub | None = None) -> list[tuple[Path, PRBinding]]:
-    """Read a contiguous immutable PRBinding history, accepting the old single-file name."""
+def _read_pr_binding_history(work_directory: Path, issue_number: int, *,
+                             github: GitHub | None, resolve_latest: bool) -> list[tuple[Path, PRBinding]]:
     directory = execution_binding_path(work_directory, issue_number).parent
     _reject_symlink_path(directory, "PRBinding history directory")
     if not directory.exists():
@@ -603,7 +602,7 @@ def read_pr_binding_history(work_directory: Path, issue_number: int, *,
                     )
                     seen_proofs.add(item.main_integration_sha256)
             latest_binding = rows[-1][1]
-            if latest_binding.main_integration_sha256 is not None:
+            if resolve_latest and latest_binding.main_integration_sha256 is not None:
                 try:
                     resolve_main_integration(
                         root, github, repository=latest_binding.repository,
@@ -646,6 +645,23 @@ def read_pr_binding_history(work_directory: Path, issue_number: int, *,
             repository_root=Path(work_directory).resolve(),
         )
     return rows
+
+
+def read_pr_binding_history(work_directory: Path, issue_number: int, *,
+                            github: GitHub | None = None) -> list[tuple[Path, PRBinding]]:
+    """Read PRBinding history and require the latest integration proof to be current."""
+    return _read_pr_binding_history(
+        work_directory, issue_number, github=github, resolve_latest=True,
+    )
+
+
+def _read_pr_binding_history_for_main_integration_writer(
+    work_directory: Path, issue_number: int, *, github: GitHub,
+) -> list[tuple[Path, PRBinding]]:
+    """Read immutable history before the writer validates and bridges a new ADC Binding."""
+    return _read_pr_binding_history(
+        work_directory, issue_number, github=github, resolve_latest=False,
+    )
 
 
 def _checkpoint_files(work_directory: Path, issue_number: int) -> list[Path]:

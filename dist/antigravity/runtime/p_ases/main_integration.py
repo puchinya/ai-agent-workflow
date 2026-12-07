@@ -124,6 +124,28 @@ def _path_set(root: Path, base: str, head: str) -> tuple[str, ...]:
     return paths
 
 
+def _post_start_path_set(root: Path, base: str, head: str) -> tuple[str, ...]:
+    try:
+        output = run_git(
+            root, "diff", "--name-status", "--no-renames", "--diff-filter=ACDMRTUXB",
+            base, head, "--",
+        )
+    except GitError as exc:
+        raise MainIntegrationError(f"main-integration Git path readback failed: {exc}") from exc
+    paths: list[str] = []
+    for row in output.splitlines():
+        fields = row.split("\t", 1)
+        if len(fields) != 2 or fields[0] not in {"A", "M", "T", "D"} or not fields[1]:
+            raise MainIntegrationError("main-integration Git name-status readback is malformed")
+        if fields[0] == "D":
+            raise MainIntegrationError("post-merge changes include a deleted or renamed path")
+        paths.append(fields[1])
+    result = tuple(sorted(set(paths)))
+    if any(not path or path.startswith("/") for path in result):
+        raise MainIntegrationError("main-integration path set contains an invalid path")
+    return result
+
+
 def _authorized_edit_paths(verified_adc: VerifiedADC, marker: dict[str, Any]) -> tuple[str, ...]:
     try:
         section = verified_adc.contract.section("artifact_impact")
@@ -662,6 +684,8 @@ def _build_expected_payload(
         active_epoch = read_current_epoch(github, root, issue_number, verified_adc)
     except (GitError, GitHubError, ADCError, CurrentEpochError) as exc:
         raise MainIntegrationError(f"main-integration live identity readback failed: {exc}") from exc
+    if verified_adc.pointer.state != "approved":
+        raise MainIntegrationError("main-integration requires the current approved ADC")
     if current_pr is not None and _pr_identity(current_pr) != _pr_identity(live_pr):
         raise MainIntegrationError("PR changed between main-integration readbacks")
     marker, marker_sha = _auth_marker(verified_adc)
@@ -815,7 +839,7 @@ def _build_expected_payload(
             raise MainIntegrationError("authorized merge is neither in the descendant chain nor before its start HEAD")
     except GitError as exc:
         raise MainIntegrationError(f"authorized descendant chain readback failed: {exc}") from exc
-    post_start_paths = _path_set(root, authorized_start, live_branch_sha)
+    post_start_paths = _post_start_path_set(root, authorized_start, live_branch_sha)
     if not set(post_start_paths).issubset(allowlist):
         raise MainIntegrationError("post-authorization edits contain a path outside the exact ADC allowlist")
     for path in post_start_paths:
@@ -890,6 +914,18 @@ def _pr_identity(pr: dict[str, Any]) -> tuple[Any, ...]:
         pr.get("number"), pr.get("id"), pr.get("state"), pr.get("draft"),
         base.get("ref"), base.get("sha"), head.get("ref"), head.get("sha"), pr.get("body"),
     )
+
+
+def _payload_matches_historical_evidence(
+    payload: dict[str, Any], evidence: MainIntegrationEvidence,
+) -> bool:
+    """Allow a current-ADC Binding successor to reuse immutable historical proof."""
+    expected = evidence.payload()
+    current = dict(payload)
+    for key in ("adc_comment_id", "adc_sha256"):
+        expected.pop(key, None)
+        current.pop(key, None)
+    return current == expected
 
 
 def _evidence_from_payload(payload: dict[str, Any], *, comment_id: int | None = None
@@ -1087,6 +1123,15 @@ def resolve_main_integration(
         execution_epoch=execution_epoch, pr_binding=pr_binding,
     )
     try:
+        current_adc = verify_adc(github, issue_number)
+    except (ADCError, GitHubError) as exc:
+        raise MainIntegrationError(f"current main-integration ADC readback failed: {exc}") from exc
+    if current_adc.pointer.state != "approved":
+        raise MainIntegrationError("current main-integration ADC is not approved")
+    if (pr_binding.adc_comment_id != current_adc.pointer.comment_id
+            or pr_binding.adc_sha256 != current_adc.pointer.sha256):
+        raise MainIntegrationError("latest PRBinding does not reference the current approved ADC")
+    try:
         live_pr = github.pull_request(evidence.pr_number)
         verify_remote_repository(root, repository)
         live_base_sha = remote_branch_sha(root, execution_epoch.base_ref)
@@ -1143,8 +1188,6 @@ def resolve_main_integration(
     if (pr_binding.repository.casefold() != repository.casefold()
             or pr_binding.issue_number != issue_number
             or pr_binding.pr_number != evidence.pr_number
-            or pr_binding.adc_comment_id != evidence.adc_comment_id
-            or pr_binding.adc_sha256 != evidence.adc_sha256
             or pr_binding.base_sha40 != evidence.frozen_base_sha40
             or pr_binding.current_base_sha40 != evidence.new_effective_base_sha40
             or pr_binding.current_base_advance_sha256 is not None
@@ -1154,6 +1197,13 @@ def resolve_main_integration(
             or pr_binding.execution_epoch_sha256 != execution_epoch.sha256
             or pr_binding.branch_ref != evidence.branch_ref):
         raise MainIntegrationError("current PRBinding does not reference the exact main-integration evidence")
+    try:
+        current_adc_after = verify_adc(github, issue_number)
+    except (ADCError, GitHubError) as exc:
+        raise MainIntegrationError(f"current main-integration ADC readback failed: {exc}") from exc
+    if (current_adc_after.pointer.state != "approved"
+            or current_adc_after.pointer != current_adc.pointer):
+        raise MainIntegrationError("current ADC changed during main-integration subject validation")
     return evidence
 
 
@@ -1234,10 +1284,15 @@ def ensure_main_integration(
 ) -> MainIntegrationWriteResult:
     """Create or recover the exact evidence, PRBinding V6 and Checkpoint V3 in order."""
     root = Path(repository_root).resolve()
-    from .work import _pr_binding_version_path, latest_checkpoint, read_pr_binding_history
+    from .work import (
+        _pr_binding_version_path, _read_pr_binding_history_for_main_integration_writer,
+        latest_checkpoint,
+    )
 
     try:
-        history = read_pr_binding_history(root, issue_number, github=github)
+        history = _read_pr_binding_history_for_main_integration_writer(
+            root, issue_number, github=github,
+        )
     except (CheckpointError, GitError, GitHubError, OSError, ValueError) as exc:
         raise MainIntegrationError(f"PRBinding history readback failed: {exc}") from exc
     if not history:
@@ -1248,6 +1303,8 @@ def ensure_main_integration(
         current_adc = verify_adc(github, issue_number)
     except (ADCError, GitHubError) as exc:
         raise MainIntegrationError(f"current main-integration ADC readback failed: {exc}") from exc
+    if current_adc.pointer.state != "approved":
+        raise MainIntegrationError("main-integration requires the current approved ADC")
     marker, marker_sha = _auth_marker(current_adc)
     previous_evidence: MainIntegrationEvidence | None = None
     reused_existing_operation = False
@@ -1260,11 +1317,10 @@ def ensure_main_integration(
         except MainIntegrationError as exc:
             raise MainIntegrationError(f"latest immutable integration history is invalid: {exc}") from exc
         if marker["operation_id"] == previous_evidence.operation_id:
-            evidence = resolve_main_integration(
-                root, github, repository=repository, issue_number=issue_number,
-                execution_epoch=execution_epoch, pr_binding=latest, current_pr=current_pr,
-                allow_forward_binding_head=True,
-            )
+            # Keep the evidence immutable under its creation ADC. The writer
+            # below verifies the current marker and appends a current-ADC V6
+            # Binding successor before the resolver accepts it as current.
+            evidence = previous_evidence
             writer_prior = _find_binding_by_digest(root, issue_number, evidence.prior_pr_binding_sha256)
             reused_existing_operation = True
         else:
@@ -1293,7 +1349,8 @@ def ensure_main_integration(
         raise MainIntegrationError("current ADC changed after main-integration subject validation")
 
     if reused_existing_operation:
-        if previous_evidence is None or payload != evidence.payload():
+        if (previous_evidence is None
+                or not _payload_matches_historical_evidence(payload, evidence)):
             raise MainIntegrationError("existing integration evidence is stale for the current writer subject")
         reused_evidence = True
     else:
@@ -1332,7 +1389,7 @@ def ensure_main_integration(
         raise MainIntegrationError("main-integration evidence belongs to another repository")
     expected_binding = PRBinding(
         repository=repository, issue_number=issue_number,
-        adc_comment_id=evidence.adc_comment_id, adc_sha256=evidence.adc_sha256,
+        adc_comment_id=current_adc.pointer.comment_id, adc_sha256=current_adc.pointer.sha256,
         base_sha40=evidence.frozen_base_sha40, branch_ref=evidence.branch_ref,
         pr_number=evidence.pr_number, pr_head_sha40=head_sha40(root),
         current_base_sha40=evidence.new_effective_base_sha40,
@@ -1367,7 +1424,7 @@ def ensure_main_integration(
             root, github, repository, issue_number, execution_epoch, prior_for_evidence, current_pr,
             require_writer_phase=True,
         )
-        if before_binding != evidence.payload():
+        if not _payload_matches_historical_evidence(before_binding, evidence):
             raise MainIntegrationError("main-integration subject changed before PRBinding V6 write")
         binding_path = _pr_binding_version_path(root, issue_number, len(history) + 1)
         try:

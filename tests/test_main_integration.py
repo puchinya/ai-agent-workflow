@@ -28,14 +28,17 @@ from p_ases.github import GitHubError
 from p_ases.main_integration import (
     AUTH_FIELDS, AUTH_SCHEMA, EVIDENCE_PREFIX, EVIDENCE_SCHEMA, MainIntegrationError, MainIntegrationEvidence,
     _auth_marker, _build_expected_payload, _canonical, _comment_candidates, _matching_evidence_comments,
-    _path_digest, _path_set, _read_evidence_comment, _tree_sha40, ensure_main_integration,
+    _path_digest, _path_set, _payload_matches_historical_evidence, _post_start_path_set,
+    _read_evidence_comment, _tree_sha40, ensure_main_integration,
     resolve_main_integration, validate_main_integration_history,
 )
 from p_ases.user_review import (
     UserReviewResult, UserReviewSession, UserReviewSubject, review_session_path, write_review_session,
 )
 from p_ases.verification import VerificationResult
-from p_ases.work import _pr_binding_version_path, _verify_pr_binding_successor
+from p_ases.work import (
+    WorkError, _pr_binding_version_path, _verify_pr_binding_successor, read_pr_binding_history,
+)
 
 
 REPOSITORY = "puchinya/ai-agent-workflow"
@@ -314,8 +317,9 @@ def _writer_fixture(root: Path):
 
 @contextmanager
 def _writer_stubs(root: Path, verified, evidence, pr, *, head: str = H,
-                  ancestor: bool = True, payload: dict | None = None):
+                  ancestor: bool = True, payload: dict | None = None, current_adc=None):
     state = root / ".p_ases" / "state" / str(ISSUE)
+    active_adc = verified if current_adc is None else current_adc
 
     def history_reader(_root, issue_number, github=None):
         if issue_number != ISSUE:
@@ -333,11 +337,12 @@ def _writer_stubs(root: Path, verified, evidence, pr, *, head: str = H,
         return path, read_checkpoint(path)
 
     with (
-        patch("p_ases.work.read_pr_binding_history", side_effect=history_reader),
+        patch("p_ases.work._read_pr_binding_history_for_main_integration_writer",
+              side_effect=history_reader),
         patch("p_ases.work.latest_checkpoint", side_effect=checkpoint_reader),
-        patch("p_ases.main_integration.verify_adc", return_value=verified),
+        patch("p_ases.main_integration.verify_adc", return_value=active_adc),
         patch("p_ases.main_integration._build_expected_payload",
-              return_value=(evidence.payload() if payload is None else payload, verified, pr)),
+              return_value=(evidence.payload() if payload is None else payload, active_adc, pr)),
         patch("p_ases.main_integration.resolve_main_integration", return_value=evidence),
         patch("p_ases.main_integration.validate_main_integration_history", return_value=evidence),
         patch("p_ases.main_integration.head_sha40", return_value=head),
@@ -347,6 +352,63 @@ def _writer_stubs(root: Path, verified, evidence, pr, *, head: str = H,
 
 
 class MainIntegrationTests(unittest.TestCase):
+    def test_historical_evidence_comparison_allows_only_current_adc_identity_change(self):
+        evidence = _evidence()
+        payload = evidence.payload()
+        self.assertTrue(_payload_matches_historical_evidence(payload, evidence))
+        successor = dict(payload)
+        successor["adc_comment_id"] += 1
+        successor["adc_sha256"] = "d" * 64
+        self.assertTrue(_payload_matches_historical_evidence(successor, evidence))
+        successor["marker_sha256"] = "e" * 64
+        self.assertFalse(_payload_matches_historical_evidence(successor, evidence))
+
+    def test_writer_appends_current_adc_binding_successor_without_republishing_evidence(self):
+        successor_head = "9" * 40
+        for head in (H, successor_head):
+            with self.subTest(head=head), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                prior, binding_path, _checkpoint_file, original_adc, evidence, pr, github = _writer_fixture(root)
+                historical_binding = PRBinding(
+                    REPOSITORY, ISSUE, original_adc.pointer.comment_id, original_adc.pointer.sha256,
+                    A, BRANCH, 75, H, current_base_sha40=B,
+                    execution_epoch_sha256=EPOCH_SHA,
+                    main_integration_sha256=evidence.sha256,
+                    main_integration_comment_id=evidence.comment_id,
+                ).validate()
+                history_path = _pr_binding_version_path(root, ISSUE, 2)
+                write_pr_binding(history_path, historical_binding)
+                current_adc = SimpleNamespace(
+                    pointer=SimpleNamespace(comment_id=901, sha256="d" * 64, state="approved"),
+                    contract=original_adc.contract,
+                )
+                payload = evidence.payload()
+                payload["adc_comment_id"] = current_adc.pointer.comment_id
+                payload["adc_sha256"] = current_adc.pointer.sha256
+                if head != H:
+                    pr["head"]["sha"] = head
+
+                with _writer_stubs(
+                    root, original_adc, evidence, pr, head=head, payload=payload,
+                    current_adc=current_adc,
+                ):
+                    result = ensure_main_integration(
+                        root, github, repository=REPOSITORY, issue_number=ISSUE,
+                        execution_epoch=_epoch(), current_pr=pr,
+                    )
+
+                self.assertEqual(result.evidence, evidence)
+                self.assertEqual(result.binding.adc_comment_id, current_adc.pointer.comment_id)
+                self.assertEqual(result.binding.adc_sha256, current_adc.pointer.sha256)
+                self.assertEqual(result.binding.main_integration_sha256, evidence.sha256)
+                self.assertEqual(result.binding.pr_head_sha40, head)
+                self.assertTrue(result.reused_evidence)
+                self.assertFalse(result.reused_binding)
+                self.assertFalse(result.reused_checkpoint)
+                self.assertEqual(github.comments_created, 0)
+                saved = read_pr_binding(_pr_binding_version_path(root, ISSUE, 3))
+                self.assertEqual(saved, result.binding)
+
     def test_evidence_comment_round_trips_canonical_payload(self):
         evidence = _evidence()
         parsed = MainIntegrationEvidence.from_comment(evidence.to_comment(), comment_id=901)
@@ -429,6 +491,8 @@ class MainIntegrationTests(unittest.TestCase):
                       side_effect=lambda _root, commit: (P, B) if commit == M else (P,)),
                 patch("p_ases.main_integration._tree_sha40", return_value=TREE),
                 patch("p_ases.main_integration._path_set", side_effect=lambda _root, left, right: path_map[(left, right)]),
+                patch("p_ases.main_integration._post_start_path_set",
+                      side_effect=lambda _root, left, right: path_map[(left, right)]),
                 patch("p_ases.main_integration.remote_branch_sha", side_effect=lambda _root, ref: H if ref == BRANCH else B),
                 patch("p_ases.main_integration.current_branch", return_value=BRANCH),
                 patch("p_ases.main_integration.head_sha40", return_value=H),
@@ -491,7 +555,8 @@ class MainIntegrationTests(unittest.TestCase):
             verified = _verified_adc(
                 prior, "approved predecessor ADC", ("runtime/p_ases/main_integration.py",),
             )
-            with patch("p_ases.work.read_pr_binding_history", return_value=[(binding_path, prior)]), \
+            with patch("p_ases.work._read_pr_binding_history_for_main_integration_writer",
+                       return_value=[(binding_path, prior)]), \
                  patch("p_ases.main_integration.verify_adc", return_value=verified), \
                  patch("p_ases.main_integration._build_expected_payload", side_effect=MainIntegrationError("wrong ordered parents")):
                 with self.assertRaisesRegex(MainIntegrationError, "wrong ordered parents"):
@@ -604,6 +669,82 @@ class MainIntegrationTests(unittest.TestCase):
                     _verify_pr_binding_successor(
                         SimpleNamespace(), ISSUE, old_v6, wrong_v6, allow_historical_adc_target=True,
                         repository_root=Path("."),
+                    )
+
+    def test_resolver_and_history_reader_accept_current_adc_successor_of_historical_proof(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            prior, _binding_path, _checkpoint_file, original_adc, evidence, pr, github = _writer_fixture(root)
+            current_adc = SimpleNamespace(
+                pointer=SimpleNamespace(comment_id=901, sha256="d" * 64, state="approved"),
+                contract=original_adc.contract,
+            )
+            historical_binding = PRBinding(
+                REPOSITORY, ISSUE, original_adc.pointer.comment_id, original_adc.pointer.sha256,
+                A, BRANCH, 75, H, current_base_sha40=B,
+                execution_epoch_sha256=EPOCH_SHA,
+                main_integration_sha256=evidence.sha256,
+                main_integration_comment_id=evidence.comment_id,
+            ).validate()
+            current_binding = PRBinding(
+                REPOSITORY, ISSUE, current_adc.pointer.comment_id, current_adc.pointer.sha256,
+                A, BRANCH, 75, H, current_base_sha40=B,
+                execution_epoch_sha256=EPOCH_SHA,
+                main_integration_sha256=evidence.sha256,
+                main_integration_comment_id=evidence.comment_id,
+            ).validate()
+            later_head = "9" * 40
+            later_head_binding = __import__("dataclasses").replace(
+                current_binding, pr_head_sha40=later_head,
+            ).validate()
+            write_pr_binding(_pr_binding_version_path(root, ISSUE, 2), historical_binding)
+            write_pr_binding(_pr_binding_version_path(root, ISSUE, 3), current_binding)
+            write_pr_binding(_pr_binding_version_path(root, ISSUE, 4), later_head_binding)
+            pr["head"]["sha"] = later_head
+
+            with (
+                patch("p_ases.current_epoch.read_current_epoch", return_value=_epoch()),
+                patch("p_ases.main_integration.validate_main_integration_history", return_value=evidence),
+                patch("p_ases.main_integration.verify_adc", return_value=current_adc),
+                patch("p_ases.main_integration.verify_remote_repository"),
+                patch("p_ases.main_integration.remote_branch_sha",
+                      side_effect=lambda _root, ref: B if ref == "main" else later_head),
+                patch("p_ases.main_integration.head_sha40", return_value=later_head),
+                patch("p_ases.main_integration.current_branch", return_value=BRANCH),
+                patch("p_ases.main_integration.worktree_clean", return_value=True),
+                patch("p_ases.main_integration.is_ancestor", return_value=True),
+                patch("p_ases.work.is_ancestor", return_value=True),
+            ):
+                rows = read_pr_binding_history(root, ISSUE, github=github)
+                resolved = resolve_main_integration(
+                    root, github, repository=REPOSITORY, issue_number=ISSUE,
+                    execution_epoch=_epoch(), pr_binding=later_head_binding,
+                )
+
+            self.assertEqual([item for _path, item in rows],
+                             [prior, historical_binding, current_binding, later_head_binding])
+            self.assertEqual(resolved, evidence)
+            stale_adc = SimpleNamespace(
+                pointer=SimpleNamespace(comment_id=original_adc.pointer.comment_id,
+                                         sha256=original_adc.pointer.sha256, state="approved"),
+                contract=original_adc.contract,
+            )
+            with patch("p_ases.main_integration.validate_main_integration_history", return_value=evidence),                  patch("p_ases.main_integration.verify_adc", return_value=stale_adc):
+                with self.assertRaisesRegex(MainIntegrationError, "current approved ADC"):
+                    resolve_main_integration(
+                        root, github, repository=REPOSITORY, issue_number=ISSUE,
+                        execution_epoch=_epoch(), pr_binding=later_head_binding,
+                    )
+            unapproved_adc = SimpleNamespace(
+                pointer=SimpleNamespace(comment_id=current_adc.pointer.comment_id,
+                                         sha256=current_adc.pointer.sha256, state="draft"),
+                contract=current_adc.contract,
+            )
+            with patch("p_ases.main_integration.validate_main_integration_history", return_value=evidence),                  patch("p_ases.main_integration.verify_adc", return_value=unapproved_adc):
+                with self.assertRaisesRegex(MainIntegrationError, "is not approved"):
+                    resolve_main_integration(
+                        root, github, repository=REPOSITORY, issue_number=ISSUE,
+                        execution_epoch=_epoch(), pr_binding=later_head_binding,
                     )
 
     def test_writer_appends_evidence_binding_and_checkpoint_once_with_readback(self):
@@ -854,6 +995,37 @@ class MainIntegrationTests(unittest.TestCase):
                                   / "checkpoint-000040.json").exists())
 
 
+    def test_post_start_path_set_rejects_git_rename_as_delete_and_add(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+
+            def git(*args: str) -> str:
+                result = subprocess.run(
+                    ["git", "-C", str(root), *args], text=True, capture_output=True, check=True,
+                )
+                return result.stdout.strip()
+
+            git("init", "-q", "-b", "main")
+            git("config", "user.name", "P-ASES Test")
+            git("config", "user.email", "pases@example.invalid")
+            source = root / "tests" / "test_current_epoch.py"
+            source.parent.mkdir(parents=True)
+            source.write_text("same approved test content\n", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "--quiet", "-m", "authorized starting tree")
+            base = git("rev-parse", "HEAD")
+
+            git("mv", "tests/test_current_epoch.py", "tests/test_owner_recovery.py")
+            git("commit", "--quiet", "-m", "rename an approved path")
+            head = git("rev-parse", "HEAD")
+
+            detected_names = git(
+                "diff", "--name-only", "--diff-filter=ACDMRTUXB", base, head, "--",
+            ).splitlines()
+            self.assertEqual(detected_names, ["tests/test_owner_recovery.py"])
+            with self.assertRaisesRegex(MainIntegrationError, "deleted or renamed path"):
+                _post_start_path_set(root, base, head)
+
     def test_real_git_a_to_b_to_c_history_resolves_v4_v6_v6_chain(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -1051,6 +1223,7 @@ class MainIntegrationTests(unittest.TestCase):
             class HistoryGitHub:
                 repo = REPOSITORY
                 historical_adc_read_attempts = 0
+                comment_posts = 0
                 live_pr = {
                     "id": 5315430905, "number": 75, "state": "open", "draft": False,
                     "body": "Implementation\n\nRefs #71\n",
@@ -1078,6 +1251,10 @@ class MainIntegrationTests(unittest.TestCase):
 
                 def pull_request(self, number: int):
                     return dict(self.live_pr)
+
+                def create_issue_comment(self, issue_number: int, body: str):
+                    type(self).comment_posts += 1
+                    raise AssertionError("ADC successor must reuse immutable integration evidence")
 
             with tempfile.TemporaryDirectory() as pre_bc_temporary:
                 pre_bc_root = Path(pre_bc_temporary)
@@ -1130,6 +1307,116 @@ class MainIntegrationTests(unittest.TestCase):
                         issue_number=ISSUE, execution_epoch=epoch,
                         current_pr=HistoryGitHub.live_pr,
                     )
+
+                # A later approved ADC keeps the immutable A-to-B evidence under X,
+                # then bridges the latest Binding to Y through the writer-only history path.
+                def adc_with_marker(marker: dict, comment_id: int):
+                    content = (
+                        b"# approved ADC successor\n"
+                        + f"<!-- {AUTH_SCHEMA}\n".encode()
+                        + _canonical(marker) + b"\n-->\n"
+                    )
+                    return SimpleNamespace(
+                        pointer=SimpleNamespace(
+                            comment_id=comment_id, sha256=hashlib.sha256(content).hexdigest(),
+                            byte_length=len(content), state="approved",
+                        ),
+                        contract=FakeContract(content, adc_bc.contract._artifact_impact),
+                    )
+
+                adc_y = adc_with_marker(marker_bc, adc_bc.pointer.comment_id + 1)
+                wrong_operation_marker = dict(marker_bc)
+                wrong_operation_marker["operation_id"] = "3" * 64
+                adc_wrong_operation = adc_with_marker(
+                    wrong_operation_marker, adc_y.pointer.comment_id + 1,
+                )
+                stale_payload_marker = dict(marker_bc)
+                stale_payload_marker["predecessor_adc_comment_id"] += 1
+                adc_stale_payload = adc_with_marker(
+                    stale_payload_marker, adc_y.pointer.comment_id + 2,
+                )
+                with tempfile.TemporaryDirectory() as adc_successor_temporary:
+                    for name, advance_head in (("same-head", False), ("later-head", True)):
+                        successor_root = Path(adc_successor_temporary) / name
+                        shutil.copytree(pre_bc_root, successor_root)
+                        target_head = merge_bc
+                        if advance_head:
+                            subprocess.run(
+                                ["git", "-C", str(successor_root), "commit", "--allow-empty",
+                                 "--quiet", "-m", "authorized descendant after ADC successor"],
+                                text=True, capture_output=True, check=True,
+                            )
+                            target_head = subprocess.run(
+                                ["git", "-C", str(successor_root), "rev-parse", "HEAD"],
+                                text=True, capture_output=True, check=True,
+                            ).stdout.strip()
+                        HistoryGitHub.live_pr["head"]["sha"] = target_head
+                        posts_before = HistoryGitHub.comment_posts
+                        with (
+                            patch("p_ases.current_epoch.read_current_epoch", return_value=epoch),
+                            patch("p_ases.main_integration.read_current_epoch", return_value=epoch),
+                            patch("p_ases.main_integration.verify_adc", return_value=adc_y),
+                            patch("p_ases.main_integration.verify_remote_repository"),
+                            patch("p_ases.main_integration.remote_branch_sha",
+                                  side_effect=lambda _root, ref: base_c if ref == "main" else target_head),
+                        ):
+                            with self.assertRaises(WorkError):
+                                read_pr_binding_history(
+                                    successor_root, ISSUE, github=HistoryGitHub(),
+                                )
+                            self.assertEqual(HistoryGitHub.comment_posts, posts_before)
+                            successor = ensure_main_integration(
+                                successor_root, HistoryGitHub(), repository=REPOSITORY,
+                                issue_number=ISSUE, execution_epoch=epoch,
+                                current_pr=HistoryGitHub.live_pr,
+                            )
+                            current_rows = read_pr_binding_history(
+                                successor_root, ISSUE, github=HistoryGitHub(),
+                            )
+                        self.assertEqual(successor.evidence, proof_bc)
+                        self.assertEqual(successor.binding.adc_comment_id, adc_y.pointer.comment_id)
+                        self.assertEqual(successor.binding.adc_sha256, adc_y.pointer.sha256)
+                        self.assertEqual(successor.binding.pr_head_sha40, target_head)
+                        self.assertEqual(successor.binding.main_integration_sha256, proof_bc.sha256)
+                        self.assertEqual(current_rows[-1][1], successor.binding)
+                        self.assertEqual(len(rows), 3, "ADC successor must not publish duplicate integration evidence")
+                        self.assertEqual(HistoryGitHub.comment_posts, posts_before)
+
+                    for name, current_adc, expected_message in (
+                        ("wrong-operation", adc_wrong_operation, "new ADC does not authorize the exact next integration edge"),
+                        ("stale-payload", adc_stale_payload, "predecessor reference differs from its predecessor evidence"),
+                    ):
+                        rejected_root = Path(adc_successor_temporary) / name
+                        shutil.copytree(pre_bc_root, rejected_root)
+                        HistoryGitHub.live_pr["head"]["sha"] = merge_bc
+                        state = rejected_root / ".p_ases" / "state" / str(ISSUE)
+                        bindings_before = {path.name: path.read_bytes() for path in state.glob("pr-binding-*.json")}
+                        checkpoints_before = {path.name: path.read_bytes() for path in state.glob("checkpoint-*.json")}
+                        posts_before = HistoryGitHub.comment_posts
+                        with (
+                            patch("p_ases.current_epoch.read_current_epoch", return_value=epoch),
+                            patch("p_ases.main_integration.read_current_epoch", return_value=epoch),
+                            patch("p_ases.main_integration.verify_adc", return_value=current_adc),
+                            patch("p_ases.main_integration.verify_remote_repository"),
+                            patch("p_ases.main_integration.remote_branch_sha",
+                                  side_effect=lambda _root, ref: base_c if ref == "main" else merge_bc),
+                        ):
+                            with self.assertRaisesRegex(MainIntegrationError, expected_message):
+                                ensure_main_integration(
+                                    rejected_root, HistoryGitHub(), repository=REPOSITORY,
+                                    issue_number=ISSUE, execution_epoch=epoch,
+                                    current_pr=HistoryGitHub.live_pr,
+                                )
+                        self.assertEqual(HistoryGitHub.comment_posts, posts_before)
+                        self.assertEqual(
+                            {path.name: path.read_bytes() for path in state.glob("pr-binding-*.json")},
+                            bindings_before,
+                        )
+                        self.assertEqual(
+                            {path.name: path.read_bytes() for path in state.glob("checkpoint-*.json")},
+                            checkpoints_before,
+                        )
+                    HistoryGitHub.live_pr["head"]["sha"] = merge_bc
             self.assertEqual([binding for _path, binding in historical_rows], [prior_v4, binding_ab])
             self.assertEqual(result_bc.evidence, proof_bc)
             self.assertEqual(result_bc.binding, binding_bc)
@@ -1138,12 +1425,14 @@ class MainIntegrationTests(unittest.TestCase):
             self.assertEqual(result_bc.checkpoint_path.name, "checkpoint-000002.json")
             self.assertEqual(HistoryGitHub.historical_adc_read_attempts, 0)
 
+
             resolved = validate_main_integration_history(
                 root, HistoryGitHub(), repository=REPOSITORY, issue_number=ISSUE,
                 execution_epoch=epoch, pr_binding=binding_bc,
             )
             live_github = HistoryGitHub()
             with (
+                patch("p_ases.main_integration.verify_adc", return_value=adc_bc),
                 patch("p_ases.main_integration.verify_remote_repository"),
                 patch("p_ases.main_integration.remote_branch_sha",
                       side_effect=lambda _root, ref: base_c if ref == "main" else merge_bc),
