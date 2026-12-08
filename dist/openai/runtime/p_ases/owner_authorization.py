@@ -809,20 +809,54 @@ def _validate_plan(value: Any) -> dict[str, Any]:
         raise OwnerAuthorizationError("ADC_APPROVE plan must bind an ordinary Issue and approved publication")
     if plan["operation"] == "ADC_SUPERSEDE" and plan["target_issue_number"] == 57:
         raise OwnerAuthorizationError("ADC_SUPERSEDE plan cannot target the Activation Issue")
-    if plan["operation"] == "ADC_SUPERSEDE" and details != {
-            "predecessor_comment_id": details.get("predecessor_comment_id"),
-            "predecessor_sha256": details.get("predecessor_sha256"),
-            "predecessor_byte_length": details.get("predecessor_byte_length"),
-            "predecessor_state": details.get("predecessor_state"),
-    }:
-        raise OwnerAuthorizationError("ADC_SUPERSEDE plan predecessor fields are invalid")
     if plan["operation"] == "ADC_SUPERSEDE":
+        predecessor_fields = {
+            "predecessor_comment_id", "predecessor_sha256", "predecessor_byte_length", "predecessor_state",
+        }
+        allowed_details = {frozenset(predecessor_fields), frozenset(predecessor_fields | {"predecessor_repair"})}
+        if frozenset(details) not in allowed_details:
+            raise OwnerAuthorizationError("ADC_SUPERSEDE plan predecessor fields are invalid")
         if (not _positive(details["predecessor_comment_id"])
                 or not isinstance(details["predecessor_sha256"], str)
                 or SHA256.fullmatch(details["predecessor_sha256"]) is None
                 or not _positive(details["predecessor_byte_length"])
                 or details["predecessor_state"] != "approved"):
             raise OwnerAuthorizationError("ADC_SUPERSEDE plan must bind its current approved predecessor")
+        if "predecessor_repair" in details:
+            repair = details["predecessor_repair"]
+            if plan.get("target_issue_number") != 71:
+                raise OwnerAuthorizationError("ADC supersede repair is restricted to the explicitly authorized Issue #71")
+            repair_fields = {
+                "schema", "status", "pointer_record_comment_id", "pointer_record_body_sha256",
+                "adc_comment_created_at", "adc_comment_updated_at", "adc_comment_author_id",
+                "adc_comment_body_sha256", "adc_comment_byte_length",
+            }
+            if (not isinstance(repair, dict) or set(repair) != repair_fields
+                    or repair.get("schema") != "PASES_ADC_SUPERSEDE_REPAIR_OBSERVATION_V1"
+                    or repair.get("status") not in {"MISSING", "BODY_MISMATCH", "NON_TEXT"}
+                    or not _positive(repair.get("pointer_record_comment_id"))
+                    or not isinstance(repair.get("pointer_record_body_sha256"), str)
+                    or SHA256.fullmatch(repair["pointer_record_body_sha256"]) is None):
+                raise OwnerAuthorizationError("ADC_SUPERSEDE repair observation is malformed")
+            missing = repair["status"] == "MISSING"
+            if missing:
+                if any(repair.get(key) is not None for key in (
+                        "adc_comment_created_at", "adc_comment_updated_at", "adc_comment_author_id",
+                        "adc_comment_body_sha256", "adc_comment_byte_length")):
+                    raise OwnerAuthorizationError("missing ADC repair observation must not claim comment content")
+            else:
+                if (not isinstance(repair.get("adc_comment_created_at"), str)
+                        or not isinstance(repair.get("adc_comment_updated_at"), str)
+                        or not _positive(repair.get("adc_comment_author_id"))):
+                    raise OwnerAuthorizationError("ADC repair observation lacks exact comment identity")
+                if repair["status"] == "BODY_MISMATCH":
+                    if (not isinstance(repair.get("adc_comment_body_sha256"), str)
+                            or SHA256.fullmatch(repair["adc_comment_body_sha256"]) is None
+                            or not _positive(repair.get("adc_comment_byte_length"))):
+                        raise OwnerAuthorizationError("ADC body mismatch observation lacks exact bytes")
+                elif (repair.get("adc_comment_body_sha256") is not None
+                      or repair.get("adc_comment_byte_length") is not None):
+                    raise OwnerAuthorizationError("non-text ADC observation must not claim a body digest")
     if plan["operation"] == "RULESET_PLAN_APPLY" and (
             not _positive(plan["target_issue_number"])
             or details != {"activation_issue_number": plan["target_issue_number"]}):
@@ -1235,14 +1269,21 @@ def _validate_adc_authorization_subject(
     *, issue_number: int = ISSUE_NUMBER,
 ) -> None:
     """Revalidate final ADC bytes and their live predecessor before any decision write."""
+    if "predecessor_repair" in plan.get("details", {}) and issue_number != 71:
+        raise OwnerAuthorizationError("ADC supersede repair is restricted to the explicitly authorized Issue #71")
     if subject_bytes is None or not isinstance(subject_bytes, bytes):
         raise OwnerAuthorizationError("ADC_SUPERSEDE requires the exact approval-ready ADC bytes")
     if hashlib.sha256(subject_bytes).hexdigest() != plan.get("subject_sha256"):
         raise OwnerAuthorizationError("ADC source bytes differ from the exact authorization plan")
-    from .adc import ADCError, validate_approval_ready_adc, verify_adc
+    from .adc import ADCError, inspect_adc_supersede_repair, validate_approval_ready_adc, verify_adc
     try:
-        predecessor = verify_adc(github, issue_number).pointer
         details = plan["details"]
+        if "predecessor_repair" in details:
+            predecessor, repair = inspect_adc_supersede_repair(github, issue_number)
+            if repair != details["predecessor_repair"]:
+                raise OwnerAuthorizationError("current ADC repair observation changed after plan creation")
+        else:
+            predecessor = verify_adc(github, issue_number).pointer
         if (predecessor.state != "approved"
                 or predecessor.comment_id != details.get("predecessor_comment_id")
                 or predecessor.sha256 != details.get("predecessor_sha256")
@@ -1265,16 +1306,23 @@ def _validate_ordinary_adc_authorization_subject(
         raise OwnerAuthorizationError("ADC V4 authorization requires an ordinary target Issue")
     if subject_bytes is None or not isinstance(subject_bytes, bytes):
         raise OwnerAuthorizationError("ADC authorization requires the exact approval-ready ADC bytes")
+    if "predecessor_repair" in plan.get("details", {}) and issue_number != 71:
+        raise OwnerAuthorizationError("ADC supersede repair is restricted to the explicitly authorized Issue #71")
     if hashlib.sha256(subject_bytes).hexdigest() != plan.get("subject_sha256"):
         raise OwnerAuthorizationError("ADC source bytes differ from the exact authorization plan")
-    from .adc import ADCError, validate_approval_ready_adc, verify_adc
+    from .adc import ADCError, inspect_adc_supersede_repair, validate_approval_ready_adc, verify_adc
     try:
         issue = github.issue(issue_number)
         if (not isinstance(issue, dict) or issue.get("number") != issue_number
                 or issue.get("state") != "open" or issue.get("pull_request") is not None):
             raise OwnerAuthorizationError("ADC target must remain an open ordinary Issue")
         try:
-            current = verify_adc(github, issue_number).pointer
+            if plan["operation"] == "ADC_SUPERSEDE" and "predecessor_repair" in plan["details"]:
+                current, repair = inspect_adc_supersede_repair(github, issue_number)
+                if repair != plan["details"]["predecessor_repair"]:
+                    raise OwnerAuthorizationError("current ADC repair observation changed after plan creation")
+            else:
+                current = verify_adc(github, issue_number).pointer
         except ADCError as exc:
             if (plan["operation"] == "ADC_APPROVE"
                     and str(exc) == "Issue has no Agent Development Contract pointer"):

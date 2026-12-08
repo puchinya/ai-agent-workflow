@@ -1304,6 +1304,150 @@ class OwnerAuthorizationTests(unittest.TestCase):
             self.assertIs(publish.call_args.kwargs["expected_current"], previous_pointer)
             self.assertTrue(publish.call_args.kwargs["supersede"])
 
+    def test_issue71_adc_supersede_plan_binds_repair_observation_and_rejects_other_issues(self):
+        repair = {
+            "schema": "PASES_ADC_SUPERSEDE_REPAIR_OBSERVATION_V1",
+            "status": "BODY_MISMATCH",
+            "pointer_record_comment_id": 222,
+            "pointer_record_body_sha256": "c" * 64,
+            "adc_comment_created_at": "2026-12-01T00:00:00Z",
+            "adc_comment_updated_at": "2026-12-02T00:00:00Z",
+            "adc_comment_author_id": 3744776,
+            "adc_comment_body_sha256": "d" * 64,
+            "adc_comment_byte_length": 123,
+        }
+        details = {
+            "predecessor_comment_id": 221,
+            "predecessor_sha256": "b" * 64,
+            "predecessor_byte_length": 1200,
+            "predecessor_state": "approved",
+            "predecessor_repair": repair,
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            github = FakeGitHub()
+            with patch("p_ases.owner_authorization.worktree_clean", return_value=True), \
+                    patch("p_ases.owner_authorization.head_sha40", return_value=PLAN_HEAD):
+                plan = create_authorization_plan(
+                    github, root, operation="ADC_SUPERSEDE", subject_sha256=SUBJECT_SHA,
+                    issue_number=71, target_issue_number=71, details=details,
+                )
+            self.assertEqual(owner_module._validate_plan(plan), plan)
+            with patch("p_ases.owner_authorization.worktree_clean", return_value=True), \
+                    patch("p_ases.owner_authorization.head_sha40", return_value=PLAN_HEAD):
+                other_issue_plan = create_authorization_plan(
+                    github, root, operation="ADC_SUPERSEDE", subject_sha256=SUBJECT_SHA,
+                    issue_number=128, target_issue_number=128, details=details,
+                )
+            with self.assertRaisesRegex(OwnerAuthorizationError, "Issue #71"):
+                owner_module._validate_plan(other_issue_plan)
+
+    def test_issue71_adc_supersede_plan_command_records_exact_repair_observation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "successor.md"
+            source.write_bytes(b"exact successor source bytes")
+            output = root / "owner-plan.json"
+            subject_sha256 = hashlib.sha256(source.read_bytes()).hexdigest()
+            pointer = SimpleNamespace(
+                state="approved", comment_id=221, sha256="b" * 64, byte_length=1200,
+            )
+            repair = {
+                "schema": "PASES_ADC_SUPERSEDE_REPAIR_OBSERVATION_V1",
+                "status": "MISSING", "pointer_record_comment_id": 222,
+                "pointer_record_body_sha256": "c" * 64,
+                "adc_comment_created_at": None, "adc_comment_updated_at": None,
+                "adc_comment_author_id": None, "adc_comment_body_sha256": None,
+                "adc_comment_byte_length": None,
+            }
+            args = SimpleNamespace(
+                operation="ADC_SUPERSEDE", target_issue=71, subject_file=source,
+                ruleset_plan=None, output=output, pr=None, head=None,
+            )
+            github = FakeGitHub()
+            with patch("p_ases.cli.parse_adc", return_value=SimpleNamespace(sha256=subject_sha256)), \
+                    patch("p_ases.cli.verify_adc", side_effect=ADCError("pointer body mismatch")), \
+                    patch("p_ases.cli.inspect_adc_supersede_repair", return_value=(pointer, repair)) as inspect, \
+                    patch("p_ases.cli.validate_approval_ready_adc"), \
+                    patch("p_ases.cli.write_authorization_plan") as write_plan, \
+                    patch("p_ases.owner_authorization.worktree_clean", return_value=True), \
+                    patch("p_ases.owner_authorization.head_sha40", return_value=PLAN_HEAD):
+                result = _owner_authorization_plan_command(args, REPOSITORY, root, github)
+            plan = write_plan.call_args.args[1]
+            self.assertEqual(result, 0)
+            self.assertEqual(plan["target_issue_number"], 71)
+            self.assertEqual(plan["details"]["predecessor_repair"], repair)
+            inspect.assert_called_once_with(github, 71)
+
+            args.target_issue = 128
+            with patch("p_ases.cli.parse_adc", return_value=SimpleNamespace(sha256=subject_sha256)), \
+                    patch("p_ases.cli.verify_adc", side_effect=ADCError("pointer body mismatch")), \
+                    patch("p_ases.cli.inspect_adc_supersede_repair") as other_inspect:
+                with self.assertRaisesRegex(OwnerAuthorizationError, "current approved predecessor"):
+                    _owner_authorization_plan_command(args, REPOSITORY, root, github)
+            other_inspect.assert_not_called()
+
+    def test_issue71_adc_supersede_publication_rechecks_exact_repair_observation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "successor.md"
+            source.write_bytes(b"exact repair successor ADC bytes\n")
+            subject_sha256 = hashlib.sha256(source.read_bytes()).hexdigest()
+            contract = SimpleNamespace(sha256=subject_sha256)
+            previous_pointer = SimpleNamespace(
+                state="approved", comment_id=221, sha256="b" * 64, byte_length=1200,
+            )
+            repair = {
+                "schema": "PASES_ADC_SUPERSEDE_REPAIR_OBSERVATION_V1",
+                "status": "MISSING",
+                "pointer_record_comment_id": 222,
+                "pointer_record_body_sha256": "c" * 64,
+                "adc_comment_created_at": None,
+                "adc_comment_updated_at": None,
+                "adc_comment_author_id": None,
+                "adc_comment_body_sha256": None,
+                "adc_comment_byte_length": None,
+            }
+            predecessor = {
+                "predecessor_comment_id": previous_pointer.comment_id,
+                "predecessor_sha256": previous_pointer.sha256,
+                "predecessor_byte_length": previous_pointer.byte_length,
+                "predecessor_state": previous_pointer.state,
+                "predecessor_repair": repair,
+            }
+            published_pointer = SimpleNamespace(
+                state="approved", comment_id=223, sha256=subject_sha256,
+            )
+            published = SimpleNamespace(
+                pointer=published_pointer, contract=SimpleNamespace(content=source.read_bytes()),
+            )
+            verified_decision = SimpleNamespace(
+                comment_id=111,
+                decision=SimpleNamespace(schema="PASES_OWNER_DECISION_V4",
+                                         evidence_channel="operator_reported_cli_v1"),
+            )
+            plan = {
+                "operation": "ADC_SUPERSEDE", "issue_number": 71, "target_issue_number": 71,
+                "subject_sha256": subject_sha256, "plan_sha256": "a" * 64,
+                "approval_scope_sha256": "d" * 64, "details": predecessor,
+            }
+            decision = {
+                "owner_decision_comment_id": 111, "evidence_type": "PASES_OWNER_DECISION_V4",
+                "evidence_channel": "operator_reported_cli_v1",
+            }
+            args = SimpleNamespace(subject_file=source)
+            with patch("p_ases.cli.parse_adc", return_value=contract), \
+                    patch("p_ases.cli.read_verified_owner_decision", return_value=verified_decision), \
+                    patch("p_ases.cli.inspect_adc_supersede_repair",
+                          return_value=(previous_pointer, repair)), \
+                    patch("p_ases.cli.publish_adc", return_value=published_pointer) as publish, \
+                    patch("p_ases.cli.verify_adc", return_value=published):
+                result = _publish_owner_approved_ordinary_adc(
+                    args, REPOSITORY, FakeGitHub(), plan, decision, subject_bytes=source.read_bytes(),
+                )
+            self.assertEqual(result["status"], "PUBLISHED")
+            self.assertIs(publish.call_args.kwargs["expected_current"], previous_pointer)
+            self.assertEqual(publish.call_args.kwargs["repair_predecessor"], repair)
+
     def test_lost_merge_response_never_retries_while_pr_remains_open(self):
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as temporary:

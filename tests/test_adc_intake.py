@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "runtime"))
 
 from p_ases.adc import (
     ADCPointer, ADCError, adc_forward_generation_session, parse_adc, publish_adc, restore_adc,
-    refresh_adc_forward_generation_session, validate_approval_ready_adc, verify_adc,
+    inspect_adc_supersede_repair, refresh_adc_forward_generation_session, validate_approval_ready_adc, verify_adc,
     verify_adc_forward_generations, verify_adc_generation,
 )
 from p_ases.github import GitHub, GitHubError
@@ -179,7 +179,7 @@ class FakeGitHub:
         assert number == self.issue_number
         self.issue_comment_calls += 1
         if comment_id not in self.comments:
-            raise GitHubError("Issue comment not found")
+            raise GitHubError("Issue comment not found", status_code=404)
         comment = copy.deepcopy(self.comments[comment_id])
         if comment_id in self.altered_readback:
             comment["body"] = self.altered_readback[comment_id]
@@ -659,6 +659,102 @@ class ADCPublicationTests(unittest.TestCase):
             if isinstance(comment.get("body"), str)
             and comment["body"].startswith("<!-- PASES_ADC_POINTER_V1\n")
         }
+
+    def repair_successor(self, predecessor):
+        successor = adc_bytes("puchinya/ai-agent-workflow", issue=71).replace(b"REQ-01", b"REQ-02")
+        declaration = (
+            f"Predecessor ADC: Issue #71 comment #{predecessor.comment_id}, "
+            f"SHA-256 `{predecessor.sha256}` ({predecessor.byte_length} bytes)\n"
+        ).encode()
+        return successor.replace(
+            b"Repository: puchinya/ai-agent-workflow\n",
+            b"Repository: puchinya/ai-agent-workflow\n" + declaration,
+            1,
+        )
+
+    def test_issue_71_adc_supersede_repairs_only_an_exact_observed_body_mismatch(self):
+        self.github = FakeGitHub("puchinya/ai-agent-workflow", 71)
+        original = adc_bytes("puchinya/ai-agent-workflow", issue=71)
+        predecessor = publish_adc(
+            self.github, 71, original, state="approved", explicitly_approved=True,
+        )
+        self.github.comments[predecessor.comment_id]["body"] = original.decode() + "\nowner edit"
+        self.github.comments[predecessor.comment_id]["updated_at"] = "2026-10-18T08:01:00Z"
+
+        observed_pointer, repair = inspect_adc_supersede_repair(self.github, 71)
+        self.assertEqual(observed_pointer, predecessor)
+        self.assertEqual(repair["status"], "BODY_MISMATCH")
+        before = set(self.github.comments)
+        with self.assertRaisesRegex(ADCError, "pointer SHA-256 or byte length"):
+            publish_adc(
+                self.github, 71, self.repair_successor(predecessor), state="approved",
+                explicitly_approved=True, supersede=True, expected_current=predecessor,
+            )
+        self.assertEqual(set(self.github.comments), before)
+
+        successor = self.repair_successor(predecessor)
+        published = publish_adc(
+            self.github, 71, successor, state="approved", explicitly_approved=True,
+            supersede=True, expected_current=predecessor, repair_predecessor=repair,
+        )
+        self.assertNotEqual(published.comment_id, predecessor.comment_id)
+        self.assertEqual(verify_adc(self.github, 71).contract.content, successor)
+
+    def test_issue_71_adc_supersede_can_repair_a_missing_named_comment(self):
+        self.github = FakeGitHub("puchinya/ai-agent-workflow", 71)
+        predecessor = publish_adc(
+            self.github, 71, adc_bytes("puchinya/ai-agent-workflow", issue=71),
+            state="approved", explicitly_approved=True,
+        )
+        del self.github.comments[predecessor.comment_id]
+        observed_pointer, repair = inspect_adc_supersede_repair(self.github, 71)
+        self.assertEqual(observed_pointer, predecessor)
+        self.assertEqual(repair["status"], "MISSING")
+
+        successor = self.repair_successor(predecessor)
+        published = publish_adc(
+            self.github, 71, successor, state="approved", explicitly_approved=True,
+            supersede=True, expected_current=predecessor, repair_predecessor=repair,
+        )
+        self.assertEqual(verify_adc(self.github, 71).contract.content, successor)
+        self.assertNotEqual(published.comment_id, predecessor.comment_id)
+
+    def test_issue_71_adc_repair_rejects_a_malformed_pointer_record_before_writes(self):
+        self.github = FakeGitHub("puchinya/ai-agent-workflow", 71)
+        predecessor = publish_adc(
+            self.github, 71, adc_bytes("puchinya/ai-agent-workflow", issue=71),
+            state="approved", explicitly_approved=True,
+        )
+        pointer_record_id = max(self.pointer_record_ids())
+        self.github.comments[pointer_record_id]["body"] += "\nchanged"
+        before = set(self.github.comments)
+
+        with self.assertRaises(ADCError):
+            inspect_adc_supersede_repair(self.github, 71)
+        with self.assertRaises(ADCError):
+            inspect_adc_supersede_repair(self.github, 128)
+        self.assertEqual(set(self.github.comments), before)
+
+    def test_issue_71_adc_supersede_repair_blocks_when_the_observation_drifts(self):
+        self.github = FakeGitHub("puchinya/ai-agent-workflow", 71)
+        original = adc_bytes("puchinya/ai-agent-workflow", issue=71)
+        predecessor = publish_adc(
+            self.github, 71, original, state="approved", explicitly_approved=True,
+        )
+        self.github.comments[predecessor.comment_id]["body"] = original.decode() + "\nfirst edit"
+        self.github.comments[predecessor.comment_id]["updated_at"] = "2026-10-18T08:01:00Z"
+        _pointer, repair = inspect_adc_supersede_repair(self.github, 71)
+        self.github.comments[predecessor.comment_id]["body"] += "\nsecond edit"
+        self.github.comments[predecessor.comment_id]["updated_at"] = "2026-10-18T08:02:00Z"
+        before = set(self.github.comments)
+
+        with self.assertRaisesRegex(ADCError, "repair predecessor differs from the exact approved observation"):
+            publish_adc(
+                self.github, 71, self.repair_successor(predecessor), state="approved",
+                explicitly_approved=True, supersede=True, expected_current=predecessor,
+                repair_predecessor=repair,
+            )
+        self.assertEqual(set(self.github.comments), before)
 
     def test_approved_draft_rejected_before_any_github_write(self):
         draft = self.payload.replace(

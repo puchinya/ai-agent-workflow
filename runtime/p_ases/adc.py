@@ -53,6 +53,7 @@ PUBLISH_TXN_FIELDS = re.compile(
     r"-->$"
 )
 POINTER_RECORD_SENTINEL = "<!-- PASES_ADC_POINTER_V1"
+ADC_SUPERSEDE_REPAIR_OBSERVATION_SCHEMA = "PASES_ADC_SUPERSEDE_REPAIR_OBSERVATION_V1"
 POINTER_RECORD_FIELDS = re.compile(
     r"^<!-- PASES_ADC_POINTER_V1\n"
     r"Operation ID: ([0-9a-f]{64})\n"
@@ -782,6 +783,7 @@ def publish_adc(
     explicitly_approved: bool = False,
     supersede: bool = False,
     expected_current: ADCPointer | None = None,
+    repair_predecessor: dict[str, Any] | None = None,
 ) -> ADCPointer:
     """Publish exact ADC bytes and commit an append-only pointer record."""
     if state not in {"draft", "approved"}:
@@ -809,16 +811,27 @@ def publish_adc(
     )
     current_verified: VerifiedADC | None = None
     if existing_pointer is not None:
-        current_verified = verify_adc(github, issue_number)
-        if current_verified.pointer != existing_pointer:
-            raise ADCError("current ADC pointer changed while it was being verified")
-        if (existing_pointer.sha256 == contract.sha256
-                and existing_pointer.byte_length == contract.byte_length
-                and existing_pointer.state == state):
-            # This also makes a retry after the pointer record was created idempotent.
-            if current_verified.contract.content != contract.content:
-                raise ADCError("current ADC comment does not match the requested exact bytes")
-            return current_verified.pointer
+        try:
+            current_verified = verify_adc(github, issue_number)
+        except ADCError:
+            if repair_predecessor is None:
+                raise
+            repair_pointer, observation = inspect_adc_supersede_repair(github, issue_number)
+            if repair_pointer != existing_pointer or observation != repair_predecessor:
+                raise ADCError("ADC repair predecessor differs from the exact approved observation")
+            current_verified = None
+        else:
+            if current_verified.pointer != existing_pointer:
+                raise ADCError("current ADC pointer changed while it was being verified")
+            if (existing_pointer.sha256 == contract.sha256
+                    and existing_pointer.byte_length == contract.byte_length
+                    and existing_pointer.state == state):
+                # This also makes a retry after the pointer record was created idempotent.
+                if current_verified.contract.content != contract.content:
+                    raise ADCError("current ADC comment does not match the requested exact bytes")
+                return current_verified.pointer
+            if repair_predecessor is not None:
+                raise ADCError("ADC repair predecessor is healthy; create a normal supersession plan")
         if not supersede:
             raise ADCError("Issue already has an ADC; use explicit supersession to publish another immutable comment")
     if state == "approved":
@@ -844,6 +857,10 @@ def publish_adc(
         )
         if marker_pointer != existing_pointer:
             raise ADCError("ADC pointer journal advanced during publication")
+        if repair_predecessor is not None:
+            repair_pointer, observation = inspect_adc_supersede_repair(github, issue_number)
+            if repair_pointer != existing_pointer or observation != repair_predecessor:
+                raise ADCError("ADC repair predecessor changed after the publication marker")
         comment_id = _find_reusable_comment(
             github, issue_number, contract, current_pointer=existing_pointer,
             transaction_marker_id=transaction_marker_id, state=state,
@@ -883,6 +900,10 @@ def publish_adc(
         )
         if latest_before_commit != existing_pointer:
             raise ADCError("ADC pointer journal advanced during publication; refusing a stale commit")
+        if repair_predecessor is not None:
+            repair_pointer, observation = inspect_adc_supersede_repair(github, issue_number)
+            if repair_pointer != existing_pointer or observation != repair_predecessor:
+                raise ADCError("ADC repair predecessor changed before the pointer commit")
         committed: list[tuple[int, str]] = []
         for listed in github.issue_comments(issue_number):
             listed_body = listed.get("body") if isinstance(listed, dict) else None
@@ -1036,6 +1057,156 @@ def verify_adc(github: GitHub, issue_number: int) -> VerifiedADC:
         raise ADCError("ADC pointer SHA-256 or byte length does not match the named comment")
     contract = parse_adc(content, github.repo, issue_number)
     return VerifiedADC(contract, pointer)
+
+
+def inspect_adc_supersede_repair(
+    github: GitHub, issue_number: int,
+) -> tuple[ADCPointer, dict[str, Any]]:
+    """Read an exact, repairable ADC predecessor without changing the pointer journal.
+
+    This is only for planning an owner-approved ADC_SUPERSEDE when the current
+    pointer record is valid but its named approved comment is missing or no
+    longer matches the immutable pointer. A malformed, competing, or changed
+    pointer record remains a hard failure.
+    """
+    if issue_number != 71:
+        raise ADCError("ADC supersede repair is authorized only for Issue #71")
+    issue_before = _check_issue(github.issue(issue_number), github.repo, issue_number)
+    if issue_before.get("state") != "open":
+        raise ADCError("ADC repair requires an open Issue")
+    comments = github.issue_comments(issue_number)
+    _ordered_comment_snapshot(comments)
+    pointer, _operation_id, pointer_record_id = _latest_current_adc_pointer(
+        github, issue_number, issue_before, pages=(comments,),
+    )
+    if pointer is None or pointer_record_id is None:
+        raise ADCError("ADC repair requires an existing current pointer record")
+    if pointer.state != "approved":
+        raise ADCError("ADC repair requires the current approved ADC pointer")
+
+    def fingerprint(row: Any, comment_id: int) -> tuple[Any, ...]:
+        comment = _check_comment(row, github.repo, issue_number, comment_id)
+        body = comment.get("body")
+        created, updated = comment.get("created_at"), comment.get("updated_at")
+        author = comment.get("user")
+        if (not isinstance(created, str) or not isinstance(updated, str)
+                or not isinstance(author, dict) or type(author.get("id")) is not int
+                or author["id"] < 1 or not isinstance(author.get("login"), str)
+                or not author["login"] or author.get("type") != "User"):
+            raise ADCError("ADC repair comment identity or timestamps are incomplete")
+        return (
+            comment_id, body, created, updated, author["id"], author["login"].casefold(),
+            author["type"], comment.get("issue_url"), comment.get("html_url"), comment.get("url"),
+        )
+
+    def read_triplet(
+        comment_id: int, *, allow_missing: bool = False,
+    ) -> tuple[tuple[Any, ...], dict[str, Any]] | None:
+        listed_rows = [row for row in comments if isinstance(row, dict) and row.get("id") == comment_id]
+        if len(listed_rows) > 1:
+            raise ADCError("ADC repair comment appears more than once in the complete Issue snapshot")
+        try:
+            direct_before = github.issue_comment(issue_number, comment_id)
+        except GitHubError as exc:
+            if not allow_missing or exc.status_code != 404 or listed_rows:
+                raise ADCError("ADC repair direct comment read failed") from exc
+            try:
+                github.issue_comment(issue_number, comment_id)
+            except GitHubError as second_exc:
+                if second_exc.status_code != 404:
+                    raise ADCError("ADC repair direct comment readback failed") from second_exc
+                return None
+            raise ADCError("ADC repair comment appeared during direct readback")
+        if not listed_rows:
+            raise ADCError("ADC repair comment is absent from the complete Issue snapshot")
+        try:
+            direct_after = github.issue_comment(issue_number, comment_id)
+        except GitHubError as exc:
+            raise ADCError("ADC repair direct comment readback failed") from exc
+        values = (
+            fingerprint(direct_before, comment_id),
+            fingerprint(listed_rows[0], comment_id),
+            fingerprint(direct_after, comment_id),
+        )
+        if values[0] != values[1] or values[1] != values[2]:
+            raise ADCError("ADC repair comment changed during direct/list/direct readback")
+        expected_urls = (
+            f"https://api.github.com/repos/{github.repo}/issues/{issue_number}",
+            f"https://github.com/{github.repo}/issues/{issue_number}#issuecomment-{comment_id}",
+            f"https://api.github.com/repos/{github.repo}/issues/comments/{comment_id}",
+        )
+        actual_urls = tuple(value.casefold() if isinstance(value, str) else None for value in values[1][7:])
+        if actual_urls != tuple(value.casefold() for value in expected_urls):
+            raise ADCError("ADC repair comment URLs do not match its Issue")
+        return values[1], direct_after
+
+    pointer_readback = read_triplet(pointer_record_id)
+    if pointer_readback is None:
+        raise ADCError("current ADC pointer record is missing")
+    pointer_fingerprint, pointer_carrier = pointer_readback
+    if pointer_fingerprint[2] != pointer_fingerprint[3]:
+        raise ADCError("current ADC pointer record was edited")
+    pointer_body = pointer_fingerprint[1]
+    if not isinstance(pointer_body, str):
+        raise ADCError("current ADC pointer record has no text body")
+    pointer_match = _parse_pointer_record_body(pointer_body, github.repo, issue_number)
+    if pointer_match is None:
+        raise ADCError("current ADC pointer record is malformed")
+    operation, _predecessor_id, adc_comment_id, digest, byte_length, state = pointer_match.groups()
+    if (int(adc_comment_id) != pointer.comment_id or digest != pointer.sha256
+            or int(byte_length) != pointer.byte_length or state != "approved"
+            or operation != _publication_operation_id(
+                github.repo, issue_number, pointer_match.group(2), digest, int(byte_length), state,
+            )):
+        raise ADCError("current ADC pointer record identity changed")
+    owner_id = _repository_owner_id(github)
+    pointer_role = _comment_carrier_role(github, pointer_carrier, owner_id)
+    if pointer_role != "owner":
+        raise ADCError("current approved ADC pointer record was not authored by the repository owner")
+
+    adc_readback = read_triplet(pointer.comment_id, allow_missing=True)
+    observation: dict[str, Any]
+    if adc_readback is None:
+        observation = {
+            "schema": ADC_SUPERSEDE_REPAIR_OBSERVATION_SCHEMA,
+            "status": "MISSING",
+            "pointer_record_comment_id": pointer_record_id,
+            "pointer_record_body_sha256": hashlib.sha256(pointer_body.encode("utf-8")).hexdigest(),
+            "adc_comment_created_at": None,
+            "adc_comment_updated_at": None,
+            "adc_comment_author_id": None,
+            "adc_comment_body_sha256": None,
+            "adc_comment_byte_length": None,
+        }
+    else:
+        adc_fingerprint, adc_carrier = adc_readback
+        adc_role = _comment_carrier_role(github, adc_carrier, owner_id)
+        if adc_role != "owner":
+            raise ADCError("current approved ADC comment author is not the repository owner")
+        body = adc_fingerprint[1]
+        content = body.encode("utf-8", errors="strict") if isinstance(body, str) else None
+        body_sha = hashlib.sha256(content).hexdigest() if content is not None else None
+        byte_length = len(content) if content is not None else None
+        if body_sha == pointer.sha256 and byte_length == pointer.byte_length:
+            raise ADCError("current ADC predecessor is healthy; use ordinary supersession")
+        observation = {
+            "schema": ADC_SUPERSEDE_REPAIR_OBSERVATION_SCHEMA,
+            "status": "BODY_MISMATCH" if content is not None else "NON_TEXT",
+            "pointer_record_comment_id": pointer_record_id,
+            "pointer_record_body_sha256": hashlib.sha256(pointer_body.encode("utf-8")).hexdigest(),
+            "adc_comment_created_at": adc_fingerprint[2],
+            "adc_comment_updated_at": adc_fingerprint[3],
+            "adc_comment_author_id": adc_fingerprint[4],
+            "adc_comment_body_sha256": body_sha,
+            "adc_comment_byte_length": byte_length,
+        }
+
+    issue_after = _check_issue(github.issue(issue_number), github.repo, issue_number)
+    if (issue_before.get("body") != issue_after.get("body")
+            or issue_before.get("state") != issue_after.get("state")
+            or issue_before.get("comments") != issue_after.get("comments")):
+        raise ADCError("Issue changed during ADC repair inspection")
+    return pointer, observation
 
 
 def _verify_adc_comment_triplet(

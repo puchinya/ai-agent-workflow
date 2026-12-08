@@ -384,6 +384,8 @@ The generic `recovery plan` command collects the current available Issue, PR, re
 
 `recovery apply` consumes the exact canonical OWNER_RECOVERY plan and a direct same-conversation Owner Decision V4. Before mutation it verifies plan and scope digests, actor, expiry, one-use bound, allowed operation, clean workspace, unchanged live Issue/PR/ADC/epoch/branch/HEAD/base/Phase/labels, and the exact target Phase. If the current ADC cannot be validated, active-epoch readback fails and apply stops before the Intent, label update, or Applied root. This route does not restore or supersede a corrupt ADC pointer/body; that case needs a separately authorized canonical ADC repair route. It performs no operation outside the plan and does not bypass GitHub permissions or any normal quality gate.
 
+The separate repair route is limited to Issue #71 `ADC_SUPERSEDE`. It first verifies the current pointer journal and direct/list/direct snapshots of the pointer record and named ADC comment. The exact owner plan records the pointer tuple plus observed comment body digest/length or a fully read-back missing-comment state. An exact `ADC_SUPERSEDE` decision authorizes only the successor bytes and predecessor tuple in that plan. The existing append-only publication writer rechecks the repair snapshot before its transaction marker, candidate comment, and pointer commit; any drift blocks. A malformed or competing pointer record, incomplete snapshot, or non-owner carrier remains a hard failure. The route never edits historical comments, changes Phase, creates a Recovery root, or becomes a general force path.
+
 <a id="des-f01-123"></a>
 <a id="des-f01-123-append-only-recovery-journal"></a>
 ### 11.13 DES-F01-123 Append-only Recovery journal

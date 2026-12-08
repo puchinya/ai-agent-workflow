@@ -278,13 +278,13 @@ Creation is followed by exact API readback; retries reuse one matching PR and am
 <a id="tst-rt-008-contract-byte-identity"></a>
 ### 2.8 TST-RT-008 Contract byte identity
 
-**Setup and action:** Validate, publish, verify, and restore a bounded ADC payload with exact bytes and named comment readback.
+**Setup and action:** Validate, publish, verify, and restore a bounded ADC payload with exact bytes and named comment readback. For Issue #71, test the canonical ADC_SUPERSEDE repair path with a valid pointer journal and a missing or body-mismatched named ADC comment. Bind the complete direct/list/direct observation and successor bytes in the exact owner plan, then mutate the observation before publication and assert zero writes. Also corrupt or compete the pointer record and verify repair is rejected.
 
 <a id="ora-rt-008"></a>
 <a id="ora-rt-008-expected-result"></a>
 #### 2.8.1 ORA-RT-008 Expected result
 
-The approved comment ID/SHA and bytes match; invalid or changed pointers fail without overwriting verified content.
+The approved comment ID/SHA and bytes match; invalid or changed pointer records fail before writes. An Issue #71 successor repair appends a new exact ADC and pointer record only after separate exact ADC_SUPERSEDE authorization and unchanged direct/list/direct observations; the old comment and pointer history remain untouched.
 
 <a id="tst-rt-009"></a>
 <a id="tst-rt-009-contract-execution-authority"></a>
@@ -605,7 +605,7 @@ The only accepted V4 channel is `operator_reported_cli_v1`, and the runtime neve
 <a id="tst-oac-003"></a>
 ### 3.2 TST-OAC-003 Exact plan and live-subject validation
 
-**Setup and action:** Use `tests/test_owner_authorization.py` and `tests/test_p_ases_cli.py` with canonical plans for ADC_APPROVE, ADC_SUPERSEDE, USER_REVIEW, and PR_MERGE. Mutate one bound input at a time: clean-worktree status, source HEAD, repository or configured owner, authenticated actor, plan bytes/digest, approval-scope digest, ADC pointer, Phase, PR/base/HEAD, User Review session/feedback, or operation-specific gate. Inspect the fake transport and assert side-effect counts.
+**Setup and action:** Use `tests/test_owner_authorization.py` and `tests/test_p_ases_cli.py` with canonical plans for ADC_APPROVE, ADC_SUPERSEDE, USER_REVIEW, and PR_MERGE. Mutate one bound input at a time: clean-worktree status, source HEAD, repository or configured owner, authenticated actor, plan bytes/digest, approval-scope digest, ADC pointer and Issue #71 repair observation, Phase, PR/base/HEAD, User Review session/feedback, or operation-specific gate. Inspect the fake transport and assert side-effect counts.
 
 <a id="ora-oac-003"></a>
 #### 3.2.1 ORA-OAC-003 Expected result

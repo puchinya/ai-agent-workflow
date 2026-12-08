@@ -17,7 +17,7 @@ from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from .adc import (
-    ADCError, adc_forward_generation_session, parse_adc, publish_adc,
+    ADCError, adc_forward_generation_session, inspect_adc_supersede_repair, parse_adc, publish_adc,
     refresh_adc_forward_generation_session, restore_adc, validate_approval_ready_adc,
     verify_adc, verify_adc_generation, verify_adc_forward_generations,
     ADCPointer, POINTER_RECORD_SENTINEL, PUBLISH_TXN_FIELDS, PUBLISH_TXN_SENTINEL,
@@ -3487,10 +3487,18 @@ def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
                 raise OwnerAuthorizationError(f"ADC_APPROVE candidate is not approval-ready: {exc}") from exc
             details = {"publish_state": "approved"}
         else:
+            repair_observation = None
             try:
                 predecessor = verify_adc(github, adc_issue).pointer
             except ADCError as exc:
-                raise OwnerAuthorizationError("ADC_SUPERSEDE requires the current approved predecessor") from exc
+                if adc_issue != 71:
+                    raise OwnerAuthorizationError("ADC_SUPERSEDE requires the current approved predecessor") from exc
+                try:
+                    predecessor, repair_observation = inspect_adc_supersede_repair(github, adc_issue)
+                except ADCError as repair_exc:
+                    raise OwnerAuthorizationError(
+                        "Issue #71 ADC_SUPERSEDE requires a verified predecessor or exact repairable body mismatch"
+                    ) from repair_exc
             if predecessor.state != "approved":
                 raise OwnerAuthorizationError("ADC_SUPERSEDE requires the current approved predecessor")
             try:
@@ -3505,6 +3513,8 @@ def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
                 "predecessor_byte_length": predecessor.byte_length,
                 "predecessor_state": predecessor.state,
             }
+            if repair_observation is not None:
+                details["predecessor_repair"] = repair_observation
     elif operation == "RULESET_PLAN_APPLY":
         if args.ruleset_plan is None or args.subject_file is not None:
             raise OwnerAuthorizationError("RULESET_PLAN_APPLY plan requires --ruleset-plan")
@@ -3919,21 +3929,29 @@ def _publish_owner_approved_adc(args: argparse.Namespace, repository: str, githu
             or verified_decision.decision.evidence_channel != "chat_confirmed_gh_v1"):
         raise OwnerAuthorizationError("ADC publication requires this exact chat-confirmed V3 decision")
     try:
-        current = verify_adc(github, plan["issue_number"])
-        if current.pointer.state != "approved":
-            raise ADCError("ADC supersession requires the exact current approved predecessor")
         predecessor = plan["details"]
-        if (current.pointer.comment_id != predecessor.get("predecessor_comment_id")
-                or current.pointer.sha256 != predecessor.get("predecessor_sha256")
-                or current.pointer.byte_length != predecessor.get("predecessor_byte_length")
-                or current.pointer.state != predecessor.get("predecessor_state")):
+        repair_observation = predecessor.get("predecessor_repair")
+        if repair_observation is not None:
+            if plan["issue_number"] != 71:
+                raise ADCError("ADC supersede repair is restricted to the explicitly authorized Issue #71")
+            current_pointer, observed = inspect_adc_supersede_repair(github, plan["issue_number"])
+            if observed != repair_observation:
+                raise ADCError("current ADC repair observation differs from the scope approved in chat")
+        else:
+            current_pointer = verify_adc(github, plan["issue_number"]).pointer
+        if current_pointer.state != "approved":
+            raise ADCError("ADC supersession requires the exact current approved predecessor")
+        if (current_pointer.comment_id != predecessor.get("predecessor_comment_id")
+                or current_pointer.sha256 != predecessor.get("predecessor_sha256")
+                or current_pointer.byte_length != predecessor.get("predecessor_byte_length")
+                or current_pointer.state != predecessor.get("predecessor_state")):
             raise ADCError("current approved predecessor differs from the scope approved in chat")
         validate_approval_ready_adc(
-            data, repository, plan["issue_number"], current_pointer=current.pointer, check_current_pointer=True,
+            data, repository, plan["issue_number"], current_pointer=current_pointer, check_current_pointer=True,
         )
         pointer = publish_adc(
             github, plan["issue_number"], data, state="approved", explicitly_approved=True,
-            supersede=True, expected_current=current.pointer,
+            supersede=True, expected_current=current_pointer, repair_predecessor=repair_observation,
         )
         published = verify_adc(github, plan["issue_number"])
         if (published.pointer != pointer or published.pointer.sha256 != contract.sha256
@@ -3980,8 +3998,16 @@ def _publish_owner_approved_ordinary_adc(
         raise OwnerAuthorizationError("ADC publication requires this exact operator-reported V4 decision")
     try:
         current = None
+        repair_observation = None
         try:
-            current = verify_adc(github, issue_number).pointer
+            if operation == "ADC_SUPERSEDE" and "predecessor_repair" in plan["details"]:
+                if issue_number != 71:
+                    raise ADCError("ADC supersede repair is restricted to the explicitly authorized Issue #71")
+                current, repair_observation = inspect_adc_supersede_repair(github, issue_number)
+                if repair_observation != plan["details"]["predecessor_repair"]:
+                    raise ADCError("current ADC repair observation differs from the exact approved plan")
+            else:
+                current = verify_adc(github, issue_number).pointer
         except ADCError as exc:
             if (operation != "ADC_APPROVE"
                     or str(exc) != "Issue has no Agent Development Contract pointer"):
@@ -3998,6 +4024,7 @@ def _publish_owner_approved_ordinary_adc(
         pointer = publish_adc(
             github, issue_number, subject_bytes, state="approved", explicitly_approved=True,
             supersede=operation == "ADC_SUPERSEDE", expected_current=current,
+            repair_predecessor=repair_observation,
         )
         published = verify_adc(github, issue_number)
         if (published.pointer != pointer or published.pointer.sha256 != contract.sha256
