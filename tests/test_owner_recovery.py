@@ -356,25 +356,32 @@ class OwnerRecoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             github = LiveEpochGitHub()
+            github.labels = ["enhancement", "kind:single", "phase:verification"]
             install_live_epoch(root, github)
-            unavailable = snapshot()
-            unavailable["adc"] = {
-                "status": "UNAVAILABLE", "reason": "current ADC pointer/body SHA mismatch",
-            }
-            unavailable["epoch"] = {
-                "status": "UNAVAILABLE", "reason": "current ADC pointer/body SHA mismatch",
-            }
-            unavailable["frozen_base_sha40"] = None
-            plan = make_plan(root, facts=unavailable)
+            adc_error = ADCError("ADC pointer SHA-256 or byte length does not match the named comment")
+            with patch("p_ases.owner_recovery.verify_remote_repository"), \
+                 patch("p_ases.owner_recovery.current_branch", return_value=BRANCH), \
+                 patch("p_ases.owner_recovery.head_sha40", return_value=HEAD), \
+                 patch("p_ases.owner_recovery.remote_branch_sha", return_value=HEAD), \
+                 patch("p_ases.owner_recovery.verify_adc", side_effect=adc_error), \
+                 patch("p_ases.current_epoch.verify_adc", side_effect=adc_error):
+                unavailable = _snapshot(github, root, ISSUE, PR)
+            plan = make_plan(root, target_phase="execution", facts=unavailable)
             self.assertEqual(plan["details"]["facts"]["adc"]["status"], "UNAVAILABLE")
             self.assertEqual(plan["details"]["facts"]["epoch"]["status"], "UNAVAILABLE")
+            self.assertEqual(plan["details"]["facts"]["phase"], "verification")
+            self.assertEqual(plan["details"]["target_phase"], "execution")
             before_comments = list(github.comments)
 
-            with patch("p_ases.owner_recovery.worktree_clean", return_value=True), \
+            with patch("p_ases.owner_recovery.verify_remote_repository"), \
+                 patch("p_ases.owner_recovery.current_branch", return_value=BRANCH), \
+                 patch("p_ases.owner_recovery.head_sha40", return_value=HEAD), \
+                 patch("p_ases.owner_recovery.remote_branch_sha", return_value=HEAD), \
+                 patch("p_ases.owner_recovery.verify_adc", side_effect=adc_error), \
+                 patch("p_ases.owner_recovery.worktree_clean", return_value=True), \
                  patch("p_ases.owner_recovery.read_verified_owner_decision",
                        return_value=SimpleNamespace(comment_id=900)), \
-                 patch("p_ases.current_epoch.verify_adc",
-                       side_effect=ADCError("current ADC pointer/body SHA mismatch")):
+                 patch("p_ases.current_epoch.verify_adc", side_effect=adc_error):
                 with self.assertRaisesRegex(OwnerRecoveryError, "active execution epoch is unavailable"):
                     apply_recovery(github, root, plan, approval_comment_id=900)
 

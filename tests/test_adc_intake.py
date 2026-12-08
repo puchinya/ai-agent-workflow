@@ -802,6 +802,13 @@ class ADCPublicationTests(unittest.TestCase):
         with self.assertRaisesRegex(ADCError, "does not continue the legacy pointer"):
             verify_adc(self.github, 1)
 
+    def test_current_adc_reader_rejects_mutated_named_comment_body(self):
+        pointer = publish_adc(self.github, 1, self.payload, state="approved", explicitly_approved=True)
+        self.github.comments[pointer.comment_id]["body"] = self.payload.decode("utf-8") + "\nmutated"
+
+        with self.assertRaisesRegex(ADCError, "pointer SHA-256 or byte length does not match"):
+            verify_adc(self.github, 1)
+
     def test_supersession_does_not_reuse_a_historical_adc_after_a_to_b_to_a(self):
         first_a = publish_adc(self.github, 1, self.payload, state="approved", explicitly_approved=True)
         payload_b = self.payload.replace(
