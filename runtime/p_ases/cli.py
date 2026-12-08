@@ -3491,13 +3491,13 @@ def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
             try:
                 predecessor = verify_adc(github, adc_issue).pointer
             except ADCError as exc:
-                if adc_issue != 71:
+                if target_issue is None:
                     raise OwnerAuthorizationError("ADC_SUPERSEDE requires the current approved predecessor") from exc
                 try:
                     predecessor, repair_observation = inspect_adc_supersede_repair(github, adc_issue)
                 except ADCError as repair_exc:
                     raise OwnerAuthorizationError(
-                        "Issue #71 ADC_SUPERSEDE requires a verified predecessor or exact repairable body mismatch"
+                        "ADC_SUPERSEDE requires a verified predecessor or exact repairable predecessor observation"
                     ) from repair_exc
             if predecessor.state != "approved":
                 raise OwnerAuthorizationError("ADC_SUPERSEDE requires the current approved predecessor")
@@ -3932,8 +3932,6 @@ def _publish_owner_approved_adc(args: argparse.Namespace, repository: str, githu
         predecessor = plan["details"]
         repair_observation = predecessor.get("predecessor_repair")
         if repair_observation is not None:
-            if plan["issue_number"] != 71:
-                raise ADCError("ADC supersede repair is restricted to the explicitly authorized Issue #71")
             current_pointer, observed = inspect_adc_supersede_repair(github, plan["issue_number"])
             if observed != repair_observation:
                 raise ADCError("current ADC repair observation differs from the scope approved in chat")
@@ -4001,8 +3999,6 @@ def _publish_owner_approved_ordinary_adc(
         repair_observation = None
         try:
             if operation == "ADC_SUPERSEDE" and "predecessor_repair" in plan["details"]:
-                if issue_number != 71:
-                    raise ADCError("ADC supersede repair is restricted to the explicitly authorized Issue #71")
                 current, repair_observation = inspect_adc_supersede_repair(github, issue_number)
                 if repair_observation != plan["details"]["predecessor_repair"]:
                     raise ADCError("current ADC repair observation differs from the exact approved plan")

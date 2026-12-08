@@ -50,6 +50,9 @@
   - [11.12 DES-F01-122 Exact Recovery authorization and revalidation](#1112-des-f01-122-exact-recovery-authorization-and-revalidation)
   - [11.13 DES-F01-123 Append-only Recovery journal](#1113-des-f01-123-append-only-recovery-journal)
   - [11.14 DES-F01-124 Recovery root and quality separation](#1114-des-f01-124-recovery-root-and-quality-separation)
+  - [11.15 DES-F01-127 Ordinary-Issue ADC predecessor repair](#1115-des-f01-127-ordinary-issue-adc-predecessor-repair)
+  - [11.16 DES-F01-128 Historical and current integration scope](#1116-des-f01-128-historical-and-current-integration-scope)
+  - [11.17 DES-F01-129 Direct-predecessor pins and canonical Recovery](#1117-des-f01-129-direct-predecessor-pins-and-canonical-recovery)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -88,6 +91,9 @@
 - [DES-F01-122](#des-f01-122) — 11.12 DES-F01-122 Exact Recovery authorization and revalidation
 - [DES-F01-123](#des-f01-123) — 11.13 DES-F01-123 Append-only Recovery journal
 - [DES-F01-124](#des-f01-124) — 11.14 DES-F01-124 Recovery root and quality separation
+- [DES-F01-127](#des-f01-127) — 11.15 DES-F01-127 Ordinary-Issue ADC predecessor repair
+- [DES-F01-128](#des-f01-128) — 11.16 DES-F01-128 Historical and current integration scope
+- [DES-F01-129](#des-f01-129) — 11.17 DES-F01-129 Direct-predecessor pins and canonical Recovery
 <!-- heading-map:end -->
 
 
@@ -121,6 +127,9 @@ Legacy design note: detailed module behavior below describes the former flat Age
 | Missing local identity fails closed | Current `work recover` validates an existing immutable V1 binding and never synthesizes a missing original base/worktree/initial HEAD from a PR continuation. The exact one-time #63/#64 adoption is a separate discriminated prospective epoch, never a generic recovery or Schema 2 migration. |
 | Adopted ADC generations advance through one PRBinding bridge | Keep the adoption epoch and its original ADC immutable. Verify a current approved forward ADC chain and completed Phase V2 pair before the Issue-63-only refresh appends a current-generation PRBinding V3 and V2 checkpoint. Normal reads block until that append; `work recover` remains read-only and same-generation `pr ensure` cannot refresh it. |
 | Contract outcomes do not impose authoring chronology | The template lists final outputs without a required edit/commit order; `contracts.py` enforces only the ten physical H2 sections in document order. |
+| [REQ-F01-197](../specs/workflow-spec.md#req-f01-197) | [DES-F01-127](#des-f01-127): Share one ordinary-Issue target predicate and exact repair observation across ADC planning and publication. |
+| [REQ-F01-198](../specs/workflow-spec.md#req-f01-198) | [DES-F01-128](#des-f01-128): Keep immutable historical integration evidence separate from current-ADC Binding continuation. |
+| [REQ-F01-199](../specs/workflow-spec.md#req-f01-199) | [DES-F01-129](#des-f01-129): Read timestamp pins from the direct predecessor and use the existing runtime Recovery authority. |
 
 <a id="des-rt-001"></a>
 <a id="des-rt-001-runtime-module-architecture"></a>
@@ -384,7 +393,7 @@ The generic `recovery plan` command collects the current available Issue, PR, re
 
 `recovery apply` consumes the exact canonical OWNER_RECOVERY plan and a direct same-conversation Owner Decision V4. Before mutation it verifies plan and scope digests, actor, expiry, one-use bound, allowed operation, clean workspace, unchanged live Issue/PR/ADC/epoch/branch/HEAD/base/Phase/labels, and the exact target Phase. If the current ADC cannot be validated, active-epoch readback fails and apply stops before the Intent, label update, or Applied root. This route does not restore or supersede a corrupt ADC pointer/body; that case needs a separately authorized canonical ADC repair route. It performs no operation outside the plan and does not bypass GitHub permissions or any normal quality gate.
 
-The separate repair route is limited to Issue #71 `ADC_SUPERSEDE`. It first verifies the current pointer journal and direct/list/direct snapshots of the pointer record and named ADC comment. The exact owner plan records the pointer tuple plus observed comment body digest/length or a fully read-back missing-comment state. An exact `ADC_SUPERSEDE` decision authorizes only the successor bytes and predecessor tuple in that plan. The existing append-only publication writer rechecks the repair snapshot before its transaction marker, candidate comment, and pointer commit; any drift blocks. A malformed or competing pointer record, incomplete snapshot, or non-owner carrier remains a hard failure. The route never edits historical comments, changes Phase, creates a Recovery root, or becomes a general force path.
+The ADC predecessor repair route follows the canonical ordinary-target predicate shared with Owner V4: open same-repository non-PR Issue, one supported kind label, and no bootstrap or #57/#63 special target. It first verifies the current pointer journal and direct/list/direct snapshots of the pointer record and named ADC comment. The exact owner plan records the pointer tuple plus observed comment body digest/length or a fully read-back missing-comment state, along with exact successor bytes, plan digest, and scope digest. An exact `ADC_SUPERSEDE` decision authorizes only that subject. The append-only publication writer rechecks the snapshot before its transaction marker, candidate comment, and pointer commit; any drift blocks. Malformed, competing, duplicate, incomplete, or non-owner records remain hard failures. The route never edits historical comments, changes Phase, creates a Recovery root, or becomes a general force path.
 
 <a id="des-f01-123"></a>
 <a id="des-f01-123-append-only-recovery-journal"></a>
@@ -397,3 +406,23 @@ Each operation derives a stable ID from its exact plan and scope and writes one 
 ### 11.14 DES-F01-124 Recovery root and quality separation
 
 The Recovery Applied carrier is an explicit current-epoch reader input for a new active start. It preserves the epoch origin, historical Binding, and old Phase receipts while identifying the exact authorized Phase re-entry; it does not mint a normal Phase receipt or reconstruct a Binding. `RECOVERY_AUTHORIZED` and `NOT_RUN` remain separate from Verification, Acceptance, Self-Audit, Independent Review, Readiness, and User Review PASS. All later quality evidence binds the current exact subject.
+
+<a id="des-f01-127"></a>
+<a id="des-f01-127-ordinary-issue-adc-predecessor-repair"></a>
+### 11.15 DES-F01-127 Ordinary-Issue ADC predecessor repair
+
+`is_ordinary_issue_target` is the shared target predicate for Owner V4 and ADC repair. Repair planning and publication require an open same-repository non-PR Issue with exactly one supported kind label, excluding bootstrap Issues and the #57/#63 special routes. A read-only direct/list/direct observation binds the valid owner-authored pointer record and the missing or mismatched named ADC comment. Candidate bytes, predecessor tuple, observation, plan digest, and approval-scope digest are revalidated before the separately authorized publication. No invalid, drifting, incomplete, foreign, or ambiguous observation reaches a write.
+
+<a id="des-f01-128"></a>
+<a id="des-f01-128-historical-and-current-integration-scope"></a>
+### 11.16 DES-F01-128 Historical and current integration scope
+
+The historical `PASES_MAIN_INTEGRATION_AUTH_V3` marker and its 83-path digest describe only the already completed integration edge. A separate `PASES_MAIN_INTEGRATION_CONTINUATION_AUTH_V1` marker binds the current approved ADC and its 88-path artifact scope. The continuation reuses the existing Integration Evidence V2, appends only a current PRBinding V6 successor and WorkCheckpoint, and does not create another merge, evidence comment, Phase transition, or Issue mutation. The historical marker and evidence remain byte-for-byte unchanged.
+
+`main_integration.py` parses the continuation as one canonical JSON object with an exact schema and recomputed operation ID. It resolves the direct predecessor ADC by owner-authored direct/list/direct readback and verifies its exact byte length, SHA, and unchanged historical AUTH_V3 marker. It resolves the pinned Evidence V2 and V6 Binding without publishing new evidence. The live subject check rereads the approved ADC, epoch, Issue, PR, base, and branch, confirms the single deferred-close association, and proves that the pinned observed HEAD lies on the first-parent chain from the predecessor Binding to the clean current PR HEAD. Per-commit name-status checks reject any deletion or rename; the complete changed-path set must be a subset of the current ADC's exact 88-path allowlist. The writer then appends one current-ADC V6 Binding and one matching checkpoint; retries read back and reuse exact records, while drift blocks before another append.
+
+<a id="des-f01-129"></a>
+<a id="des-f01-129-direct-predecessor-pins-and-canonical-recovery"></a>
+### 11.17 DES-F01-129 Direct-predecessor pins and canonical Recovery
+
+Timestamp continuation pins are inherited byte-for-byte from the exact direct predecessor ADC; runtime does not reconstruct them by walking to an older ADC. The successor's ordinary Recovery work uses the existing `recovery plan/apply` route and separate OWNER_RECOVERY authorization. Historical bootstrap/Recovery records, epoch, and Phase receipts are read-only, and Recovery status never becomes a normal Phase receipt or quality PASS.

@@ -215,6 +215,12 @@
     - [4.19.1 ORA-F01-125 Expected result](#4191-ora-f01-125-expected-result)
   - [4.20 TST-F01-126 Recovery root and quality-gate separation](#420-tst-f01-126-recovery-root-and-quality-gate-separation)
     - [4.20.1 ORA-F01-126 Expected result](#4201-ora-f01-126-expected-result)
+  - [4.21 TST-F01-129 Ordinary-Issue ADC predecessor repair](#421-tst-f01-129-ordinary-issue-adc-predecessor-repair)
+    - [4.21.1 ORA-F01-129 Expected result](#4211-ora-f01-129-expected-result)
+  - [4.22 TST-F01-130 Historical and current integration scope](#422-tst-f01-130-historical-and-current-integration-scope)
+    - [4.22.1 ORA-F01-130 Expected result](#4221-ora-f01-130-expected-result)
+  - [4.23 TST-F01-131 Direct-predecessor pins and canonical Recovery](#423-tst-f01-131-direct-predecessor-pins-and-canonical-recovery)
+    - [4.23.1 ORA-F01-131 Expected result](#4231-ora-f01-131-expected-result)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -423,6 +429,12 @@
 - [ORA-F01-125](#ora-f01-125) — 4.19.1 ORA-F01-125 Expected result
 - [TST-F01-126](#tst-f01-126) — 4.20 TST-F01-126 Recovery root and quality-gate separation
 - [ORA-F01-126](#ora-f01-126) — 4.20.1 ORA-F01-126 Expected result
+- [TST-F01-129](#tst-f01-129) — 4.21 TST-F01-129 Ordinary-Issue ADC predecessor repair
+- [ORA-F01-129](#ora-f01-129) — 4.21.1 ORA-F01-129 Expected result
+- [TST-F01-130](#tst-f01-130) — 4.22 TST-F01-130 Historical and current integration scope
+- [ORA-F01-130](#ora-f01-130) — 4.22.1 ORA-F01-130 Expected result
+- [TST-F01-131](#tst-f01-131) — 4.23 TST-F01-131 Direct-predecessor pins and canonical Recovery
+- [ORA-F01-131](#ora-f01-131) — 4.23.1 ORA-F01-131 Expected result
 <!-- heading-map:end -->
 
 
@@ -1576,3 +1588,39 @@ Requirement: [REQ-F01-194](../specs/workflow-spec.md#req-f01-194), [REQ-F01-195]
 #### 4.20.1 ORA-F01-126 Expected result
 
 Only an exact Recovery Applied pair rooted in the active epoch selects the new start; unmatched or ambiguous records block. Recovery status remains `RECOVERY_AUTHORIZED`/`NOT_RUN`, historical records stay immutable, and no normal receipt or quality gate is reported PASS.
+
+<a id="tst-f01-129"></a>
+### 4.21 TST-F01-129 Ordinary-Issue ADC predecessor repair
+
+Requirement: [REQ-F01-197](../specs/workflow-spec.md#req-f01-197). Design: [DES-F01-127](../design/runtime-design.md#des-f01-127).
+
+**Setup and action:** Use `tests/test_adc_intake.py`, `tests/test_owner_authorization.py`, and `tests/test_p_ases_cli.py`. Exercise Issue #128 body-mismatch and missing-comment repair through inspection, canonical plan generation, exact observation revalidation, and publication; retain the same successful contract for Issue #71. Reject bootstrap Issues, #57/#63, missing/multiple/unsupported kind labels, unhealthy pointer records, duplicate/competing comments, incomplete snapshots, wrong owners, and observation/candidate/plan/scope drift. Count comment POSTs and label writes for every failure and require zero.
+
+<a id="ora-f01-129"></a>
+#### 4.21.1 ORA-F01-129 Expected result
+
+Only an exact repair observation for a live canonical ordinary Issue can enter the exact Owner Decision and append-only ADC writer. Issue #71 remains supported, all other valid ordinary Issues use the same route, and every excluded or changed subject blocks before writes.
+
+<a id="tst-f01-130"></a>
+### 4.22 TST-F01-130 Historical and current integration scope
+
+Requirement: [REQ-F01-198](../specs/workflow-spec.md#req-f01-198). Design: [DES-F01-128](../design/runtime-design.md#des-f01-128).
+
+**Setup and action:** Use `tests/test_main_integration.py`, `tests/test_checkpoint_schema.py`, and the current continuation fixtures. Read the historical AUTH_V3 83-path marker and Evidence V2 unchanged, then validate the canonical continuation marker and operation ID, exact 88-path ADC allowlist, owner-authored direct predecessor ADC bytes, live Issue/PR/base/branch/epoch/HEAD, and V6 predecessor Binding. Exercise a successful continuation and exact partial resume, checking that the only writes are the current PRBinding V6 successor and Checkpoint V3. Reject malformed or duplicate markers, a changed predecessor or evidence pin, observed-head/path drift, any changed path outside the ADC allowlist, a delete/rename, a non-first-parent descendant, or an altered Issue/PR association before writes.
+
+<a id="ora-f01-130"></a>
+#### 4.22.1 ORA-F01-130 Expected result
+
+Historical bytes and their 83-path scope remain unchanged. Current continuation is accepted only for its exact 88-path scope and live subject, reuses the existing Evidence V2, and appends the current Binding and Checkpoint without a new merge, evidence comment, Phase, or Issue write.
+
+<a id="tst-f01-131"></a>
+### 4.23 TST-F01-131 Direct-predecessor pins and canonical Recovery
+
+Requirement: [REQ-F01-199](../specs/workflow-spec.md#req-f01-199). Design: [DES-F01-129](../design/runtime-design.md#des-f01-129).
+
+**Setup and action:** Use `tests/test_current_epoch.py`, `tests/test_owner_recovery.py`, and `tests/test_p_ases_cli.py`. Compare the timestamp-continuation marker, four record references, and timestamp policy in direct predecessor #7418631147 byte-for-byte with the successor declaration. Verify no historical ADC traversal or Recovery/bootstrap replay occurs. Exercise the generic Recovery plan/apply path with a separate exact OWNER_RECOVERY decision and inspect the journal/root without promoting its result to a Phase receipt or quality PASS.
+
+<a id="ora-f01-131"></a>
+#### 4.23.1 ORA-F01-131 Expected result
+
+Only exact direct-predecessor pins are inherited, historical records and the epoch remain immutable, and Recovery uses the normal authorization boundary. No stale ADC chain is read and no ordinary Phase or quality gate is reported as passed by Recovery.

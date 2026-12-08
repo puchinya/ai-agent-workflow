@@ -91,6 +91,7 @@ class FakeGitHub:
             "state": "open",
             "body": "# Parent issue\nKeep this text.\n",
             "pull_request": None,
+            "labels": [{"name": "kind:single"}],
         }
         self.comments: dict[int, dict[str, object]] = {}
         self.next_comment_id = 2001
@@ -660,10 +661,10 @@ class ADCPublicationTests(unittest.TestCase):
             and comment["body"].startswith("<!-- PASES_ADC_POINTER_V1\n")
         }
 
-    def repair_successor(self, predecessor):
-        successor = adc_bytes("puchinya/ai-agent-workflow", issue=71).replace(b"REQ-01", b"REQ-02")
+    def repair_successor(self, predecessor, issue_number=71):
+        successor = adc_bytes("puchinya/ai-agent-workflow", issue=issue_number).replace(b"REQ-01", b"REQ-02")
         declaration = (
-            f"Predecessor ADC: Issue #71 comment #{predecessor.comment_id}, "
+            f"Predecessor ADC: Issue #{issue_number} comment #{predecessor.comment_id}, "
             f"SHA-256 `{predecessor.sha256}` ({predecessor.byte_length} bytes)\n"
         ).encode()
         return successor.replace(
@@ -731,9 +732,51 @@ class ADCPublicationTests(unittest.TestCase):
 
         with self.assertRaises(ADCError):
             inspect_adc_supersede_repair(self.github, 71)
-        with self.assertRaises(ADCError):
-            inspect_adc_supersede_repair(self.github, 128)
         self.assertEqual(set(self.github.comments), before)
+
+    def test_adc_supersede_repair_supports_other_ordinary_issues(self):
+        for missing in (False, True):
+            with self.subTest(missing=missing):
+                self.github = FakeGitHub("puchinya/ai-agent-workflow", 128)
+                original = adc_bytes("puchinya/ai-agent-workflow", issue=128)
+                predecessor = publish_adc(
+                    self.github, 128, original, state="approved", explicitly_approved=True,
+                )
+                if missing:
+                    del self.github.comments[predecessor.comment_id]
+                else:
+                    self.github.comments[predecessor.comment_id]["body"] = original.decode() + "\nowner edit"
+                    self.github.comments[predecessor.comment_id]["updated_at"] = "2026-10-18T08:01:00Z"
+                observed_pointer, repair = inspect_adc_supersede_repair(self.github, 128)
+                self.assertEqual(observed_pointer, predecessor)
+                self.assertEqual(repair["status"], "MISSING" if missing else "BODY_MISMATCH")
+                successor = self.repair_successor(predecessor, 128)
+                published = publish_adc(
+                    self.github, 128, successor, state="approved", explicitly_approved=True,
+                    supersede=True, expected_current=predecessor, repair_predecessor=repair,
+                )
+                self.assertNotEqual(published.comment_id, predecessor.comment_id)
+                self.assertEqual(verify_adc(self.github, 128).contract.content, successor)
+
+    def test_adc_supersede_repair_excludes_special_bootstrap_and_invalid_kind_targets_before_comment_reads(self):
+        for issue_number in (26, 57, 63):
+            with self.subTest(issue=issue_number):
+                github = FakeGitHub("puchinya/ai-agent-workflow", issue_number)
+                with self.assertRaisesRegex(ADCError, "ordinary single or child"):
+                    inspect_adc_supersede_repair(github, issue_number)
+                self.assertEqual(github.issue_comments_calls, 0)
+        invalid_labels = (
+            [],
+            [{"name": "kind:single"}, {"name": "kind:child"}],
+            [{"name": "kind:epic"}],
+        )
+        for labels in invalid_labels:
+            with self.subTest(labels=labels):
+                github = FakeGitHub("puchinya/ai-agent-workflow", 128)
+                github.issue_data["labels"] = labels
+                with self.assertRaisesRegex(ADCError, "ordinary single or child"):
+                    inspect_adc_supersede_repair(github, 128)
+                self.assertEqual(github.issue_comments_calls, 0)
 
     def test_issue_71_adc_supersede_repair_blocks_when_the_observation_drifts(self):
         self.github = FakeGitHub("puchinya/ai-agent-workflow", 71)

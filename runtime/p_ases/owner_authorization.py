@@ -21,6 +21,7 @@ from .git import (
     head_sha40, is_ancestor, worktree_clean,
 )
 from .github import GitHubError, ReadOnlyGitHub
+from .adc import is_ordinary_issue_target
 from .owner_consent import (
     END, FIELDS_V2, FIELDS_V3, FIELDS_V4, OPERATIONS, OWNER_ID, REPOSITORY_ID,
     SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, START_V2, START_V3, START_V4,
@@ -257,17 +258,6 @@ def _positive(value: Any) -> bool:
     return type(value) is int and value > 0
 
 
-def _ordinary_issue_kind(issue: Any, issue_number: int) -> bool:
-    if not isinstance(issue, dict) or type(issue_number) is not int or issue_number < 1:
-        return False
-    labels = issue.get("labels")
-    if not isinstance(labels, list):
-        return False
-    kinds = [row.get("name") for row in labels if isinstance(row, dict)
-             and isinstance(row.get("name"), str) and row["name"].startswith("kind:")]
-    return len(kinds) == 1 and kinds[0] in {"kind:single", "kind:child"}
-
-
 def _check_identity(github: Any, issue_number: int, target_issue_number: int | None,
                     pr_number: int | None, pr_head_sha40: str | None, *,
                     check_pr_association: bool = True) -> None:
@@ -292,10 +282,8 @@ def _check_identity(github: Any, issue_number: int, target_issue_number: int | N
                 or target.get("state") != "open" or target.get("pull_request") is not None
                 or target.get("repository_url") != repo_url):
             raise OwnerAuthorizationError("operation target is not the configured open repository Issue")
-        from .phase_evidence import BOOTSTRAP_ISSUES
         if (target_issue_number not in {57, 63}
-                and (target_issue_number in BOOTSTRAP_ISSUES
-                     or not _ordinary_issue_kind(target, target_issue_number))):
+                and not is_ordinary_issue_target(target, target_issue_number)):
             raise OwnerAuthorizationError("V4 operation target must be an ordinary single or child Issue")
     if (pr_number is None) != (pr_head_sha40 is None):
         raise OwnerAuthorizationError("PR authorization requires both the exact number and HEAD")
@@ -684,6 +672,11 @@ def create_authorization_plan(
         details = {}
     if not isinstance(details, dict):
         raise OwnerAuthorizationError("authorization plan details must be an object")
+    if operation == "ADC_SUPERSEDE" and "predecessor_repair" in details:
+        from .phase_evidence import BOOTSTRAP_ISSUES
+        excluded_targets = {None, 57, 63} | BOOTSTRAP_ISSUES
+        if target_issue_number in excluded_targets:
+            raise OwnerAuthorizationError("ADC supersede repair requires an ordinary target Issue")
     try:
         _canonical(details)
         identity_github = github
@@ -824,8 +817,9 @@ def _validate_plan(value: Any) -> dict[str, Any]:
             raise OwnerAuthorizationError("ADC_SUPERSEDE plan must bind its current approved predecessor")
         if "predecessor_repair" in details:
             repair = details["predecessor_repair"]
-            if plan.get("target_issue_number") != 71:
-                raise OwnerAuthorizationError("ADC supersede repair is restricted to the explicitly authorized Issue #71")
+            from .phase_evidence import BOOTSTRAP_ISSUES
+            if plan.get("target_issue_number") in {None, 57, 63} | BOOTSTRAP_ISSUES:
+                raise OwnerAuthorizationError("ADC supersede repair requires an ordinary target Issue")
             repair_fields = {
                 "schema", "status", "pointer_record_comment_id", "pointer_record_body_sha256",
                 "adc_comment_created_at", "adc_comment_updated_at", "adc_comment_author_id",
@@ -1269,8 +1263,6 @@ def _validate_adc_authorization_subject(
     *, issue_number: int = ISSUE_NUMBER,
 ) -> None:
     """Revalidate final ADC bytes and their live predecessor before any decision write."""
-    if "predecessor_repair" in plan.get("details", {}) and issue_number != 71:
-        raise OwnerAuthorizationError("ADC supersede repair is restricted to the explicitly authorized Issue #71")
     if subject_bytes is None or not isinstance(subject_bytes, bytes):
         raise OwnerAuthorizationError("ADC_SUPERSEDE requires the exact approval-ready ADC bytes")
     if hashlib.sha256(subject_bytes).hexdigest() != plan.get("subject_sha256"):
@@ -1306,15 +1298,15 @@ def _validate_ordinary_adc_authorization_subject(
         raise OwnerAuthorizationError("ADC V4 authorization requires an ordinary target Issue")
     if subject_bytes is None or not isinstance(subject_bytes, bytes):
         raise OwnerAuthorizationError("ADC authorization requires the exact approval-ready ADC bytes")
-    if "predecessor_repair" in plan.get("details", {}) and issue_number != 71:
-        raise OwnerAuthorizationError("ADC supersede repair is restricted to the explicitly authorized Issue #71")
     if hashlib.sha256(subject_bytes).hexdigest() != plan.get("subject_sha256"):
         raise OwnerAuthorizationError("ADC source bytes differ from the exact authorization plan")
     from .adc import ADCError, inspect_adc_supersede_repair, validate_approval_ready_adc, verify_adc
     try:
         issue = github.issue(issue_number)
         if (not isinstance(issue, dict) or issue.get("number") != issue_number
-                or issue.get("state") != "open" or issue.get("pull_request") is not None):
+                or issue.get("state") != "open" or issue.get("pull_request") is not None
+                or issue.get("repository_url") != f"https://api.github.com/repos/{REPOSITORY}"
+                or not is_ordinary_issue_target(issue, issue_number)):
             raise OwnerAuthorizationError("ADC target must remain an open ordinary Issue")
         try:
             if plan["operation"] == "ADC_SUPERSEDE" and "predecessor_repair" in plan["details"]:

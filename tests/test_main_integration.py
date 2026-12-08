@@ -26,9 +26,11 @@ from p_ases.evidence_store import VerificationSubject
 from p_ases.git import commit_parents_sha40, run_git
 from p_ases.github import GitHubError
 from p_ases.main_integration import (
-    AUTH_FIELDS, AUTH_SCHEMA, EVIDENCE_PREFIX, EVIDENCE_SCHEMA, MainIntegrationError, MainIntegrationEvidence,
+    AUTH_FIELDS, AUTH_SCHEMA, CONTINUATION_SCHEMA, EVIDENCE_PREFIX, EVIDENCE_SCHEMA,
+    MainIntegrationError, MainIntegrationEvidence, _ContinuationContext,
     _auth_marker, _build_expected_payload, _canonical, _comment_candidates, _matching_evidence_comments,
-    _path_digest, _path_set, _payload_matches_historical_evidence, _post_start_path_set,
+    _continuation_marker, _first_parent_descendant_paths, _path_digest, _path_set,
+    _payload_matches_historical_evidence, _post_start_path_set,
     _read_evidence_comment, _tree_sha40, ensure_main_integration,
     resolve_main_integration, validate_main_integration_history,
 )
@@ -125,7 +127,10 @@ class FakeGitHub:
         return self.pr
 
     def repository_metadata(self):
-        return {"full_name": REPOSITORY, "id": 1401910271}
+        return {
+            "full_name": REPOSITORY, "id": 1401910271,
+            "owner": {"id": 7, "login": "puchinya", "type": "User"},
+        }
 
     def issue_comment(self, issue_number: int, comment_id: int):
         self.issue_comment_reads.append(comment_id)
@@ -316,6 +321,93 @@ def _writer_fixture(root: Path):
     return prior, binding_path, checkpoint_file, verified, evidence, pr, github
 
 
+def _continuation_authorization(original_adc, evidence, predecessor_binding,
+                                current_adc_id: int, current_adc_sha: str) -> dict:
+    old_marker, old_marker_sha = _auth_marker(original_adc)
+    predecessor_body = original_adc.contract.content
+    predecessor_sha = hashlib.sha256(predecessor_body).hexdigest()
+    marker = {
+        "authorized_edit_paths_count": 1,
+        "authorized_edit_paths_sha256": _path_digest(("runtime/p_ases/main_integration.py",)),
+        "base_ref": "main",
+        "effective_base_sha40": B,
+        "execution_epoch_id": _epoch().epoch_id,
+        "execution_epoch_sha256": EPOCH_SHA,
+        "historical_auth_marker_sha256": old_marker_sha,
+        "historical_operation_id": old_marker["operation_id"],
+        "issue_number": ISSUE,
+        "main_integration_comment_id": evidence.comment_id,
+        "main_integration_sha256": evidence.sha256,
+        "observed_descendant_paths_count": 1,
+        "observed_descendant_paths_sha256": _path_digest(("runtime/p_ases/main_integration.py",)),
+        "observed_pr_head_sha40": H,
+        "operation": "CURRENT_ADC_BINDING_CONTINUATION",
+        "path_policy": "first_parent_from_predecessor_binding; changed_paths_subset_current_adc_allowlist; no_rename_or_delete",
+        "pr_association": {
+            "closing_references_count": 0,
+            "deferred_close": "Refs #71",
+            "standalone_refs_count": 1,
+        },
+        "pr_database_id": evidence.pr_database_id,
+        "pr_number": evidence.pr_number,
+        "predecessor_adc_byte_length": len(predecessor_body),
+        "predecessor_adc_comment_id": original_adc.pointer.comment_id,
+        "predecessor_adc_sha256": predecessor_sha,
+        "predecessor_binding_head_sha40": predecessor_binding.pr_head_sha40,
+        "predecessor_binding_sha256": predecessor_binding.sha256,
+        "repository_full_name": REPOSITORY,
+        "repository_id": evidence.repository_id,
+        "schema": CONTINUATION_SCHEMA,
+    }
+    marker["operation_id"] = hashlib.sha256(
+        CONTINUATION_SCHEMA.encode("ascii") + b"\0" + _canonical(marker)
+    ).hexdigest()
+    return marker
+
+
+def _current_continuation_adc(original_adc, evidence, predecessor_binding):
+    marker = _continuation_authorization(original_adc, evidence, predecessor_binding, 901, "d" * 64)
+    content = original_adc.contract.content + (
+        f"<!-- {CONTINUATION_SCHEMA}\n{_canonical(marker).decode()}\n-->\n"
+    ).encode()
+    current_sha = hashlib.sha256(content).hexdigest()
+    section = "\n".join((
+        "- Exact post-HEAD edit target paths (1):",
+        "  - `runtime/p_ases/main_integration.py`",
+    ))
+    return SimpleNamespace(
+        pointer=SimpleNamespace(comment_id=901, sha256=current_sha, state="approved"),
+        contract=FakeContract(content, section),
+    ), marker
+
+
+def _align_continuation_history(original_adc, evidence):
+    old_marker, _old_digest = _auth_marker(original_adc)
+    upstream = _paths("upstream", old_marker["upstream_paths_count"])
+    integrated = _paths("integrated", old_marker["integrated_result_paths_count"])
+    old_marker["execution_epoch_id"] = _epoch().epoch_id
+    text = original_adc.contract.content.decode("utf-8")
+    prefix = f"<!-- {AUTH_SCHEMA}\n"
+    start = text.index(prefix)
+    end = text.index("\n-->", start)
+    content = text[:start] + prefix + _canonical(old_marker).decode() + text[end:]
+    original_adc.contract.content = content.encode("utf-8")
+    original_adc.pointer.sha256 = hashlib.sha256(original_adc.contract.content).hexdigest()
+    evidence = __import__("dataclasses").replace(
+        evidence,
+        adc_sha256=original_adc.pointer.sha256,
+        execution_epoch_id=old_marker["execution_epoch_id"],
+        upstream_paths=upstream,
+        upstream_paths_count=len(upstream),
+        upstream_paths_sha256=_path_digest(upstream),
+        integrated_result_paths=integrated,
+        integrated_result_paths_count=len(integrated),
+        integrated_result_paths_sha256=_path_digest(integrated),
+        marker_sha256=hashlib.sha256(_canonical(old_marker)).hexdigest(),
+    ).validate()
+    return evidence
+
+
 @contextmanager
 def _writer_stubs(root: Path, verified, evidence, pr, *, head: str = H,
                   ancestor: bool = True, payload: dict | None = None, current_adc=None):
@@ -353,6 +445,145 @@ def _writer_stubs(root: Path, verified, evidence, pr, *, head: str = H,
 
 
 class MainIntegrationTests(unittest.TestCase):
+    def test_continuation_marker_requires_canonical_exact_fields_and_subject_digest(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            _prior, _path, _checkpoint, original_adc, evidence, _pr, _github = _writer_fixture(root)
+            predecessor = PRBinding(
+                REPOSITORY, ISSUE, original_adc.pointer.comment_id, original_adc.pointer.sha256,
+                A, BRANCH, 75, H, current_base_sha40=B,
+                execution_epoch_sha256=EPOCH_SHA,
+                main_integration_sha256=evidence.sha256,
+                main_integration_comment_id=evidence.comment_id,
+            ).validate()
+            current_adc, marker = _current_continuation_adc(original_adc, evidence, predecessor)
+            parsed, digest = _continuation_marker(current_adc, required=True)
+            self.assertEqual(parsed, marker)
+            self.assertEqual(digest, hashlib.sha256(_canonical(marker)).hexdigest())
+
+            tampered = dict(marker)
+            tampered["operation_id"] = "0" * 64
+            content = original_adc.contract.content + (
+                f"<!-- {CONTINUATION_SCHEMA}\n{_canonical(tampered).decode()}\n-->\n"
+            ).encode()
+            current_adc.contract.content = content
+            with self.assertRaisesRegex(MainIntegrationError, "operation ID"):
+                _continuation_marker(current_adc, required=True)
+
+            for field, value in (("closing_references_count", False), ("standalone_refs_count", True)):
+                tampered = dict(marker)
+                association = dict(tampered["pr_association"])
+                association[field] = value
+                tampered["pr_association"] = association
+                operation_input = dict(tampered)
+                operation_input.pop("operation_id")
+                tampered["operation_id"] = hashlib.sha256(
+                    CONTINUATION_SCHEMA.encode("ascii") + b"\0" + _canonical(operation_input)
+                ).hexdigest()
+                current_adc.contract.content = original_adc.contract.content + (
+                    f"<!-- {CONTINUATION_SCHEMA}\n{_canonical(tampered).decode()}\n-->\n"
+                ).encode()
+                with self.assertRaisesRegex(MainIntegrationError, "association shape"):
+                    _continuation_marker(current_adc, required=True)
+
+    def test_continuation_context_resolves_direct_predecessor_and_live_subject_read_only(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            _prior, _binding_path, _checkpoint, original_adc, evidence, pr, github = _writer_fixture(root)
+            evidence = _align_continuation_history(original_adc, evidence)
+            predecessor_body = original_adc.contract.content.decode("utf-8")
+            predecessor_sha = hashlib.sha256(original_adc.contract.content).hexdigest()
+            predecessor = PRBinding(
+                REPOSITORY, ISSUE, original_adc.pointer.comment_id, predecessor_sha,
+                A, BRANCH, 75, H, current_base_sha40=B,
+                execution_epoch_sha256=EPOCH_SHA,
+                main_integration_sha256=evidence.sha256,
+                main_integration_comment_id=evidence.comment_id,
+            ).validate()
+            current_adc, marker = _current_continuation_adc(original_adc, evidence, predecessor)
+            predecessor_row = {
+                "id": original_adc.pointer.comment_id, "body": predecessor_body,
+                "created_at": "2026-12-01T00:00:00Z", "updated_at": "2026-12-01T00:00:00Z",
+                "user": {"id": 7, "login": "puchinya", "type": "User"},
+                "issue_url": f"https://api.github.com/repos/{REPOSITORY}/issues/{ISSUE}",
+                "html_url": f"https://github.com/{REPOSITORY}/issues/{ISSUE}#issuecomment-{original_adc.pointer.comment_id}",
+                "url": f"https://api.github.com/repos/{REPOSITORY}/issues/comments/{original_adc.pointer.comment_id}",
+            }
+            with (
+                patch("p_ases.main_integration.verify_adc", return_value=current_adc),
+                patch("p_ases.main_integration._direct_list_direct_record", return_value=(predecessor_row, 10)),
+                patch("p_ases.main_integration._find_binding_by_digest", return_value=predecessor),
+                patch("p_ases.main_integration._read_evidence_comment", return_value=evidence),
+                patch("p_ases.main_integration.validate_main_integration_history", return_value=evidence),
+                patch("p_ases.main_integration.read_current_epoch", return_value=_epoch()),
+                patch("p_ases.main_integration.verify_remote_repository"),
+                patch("p_ases.main_integration.remote_branch_sha", side_effect=lambda _root, ref: B if ref == "main" else H),
+                patch("p_ases.main_integration.head_sha40", return_value=H),
+                patch("p_ases.main_integration.current_branch", return_value=BRANCH),
+                patch("p_ases.main_integration.worktree_clean", return_value=True),
+                patch("p_ases.main_integration._first_parent_descendant_paths",
+                      return_value=((H,), ("runtime/p_ases/main_integration.py",))),
+                patch("p_ases.main_integration._path_set", return_value=("runtime/p_ases/main_integration.py",)),
+            ):
+                context = __import__("p_ases.main_integration", fromlist=["_validate_continuation_context"])
+                resolved = context._validate_continuation_context(
+                    root, github, repository=REPOSITORY, issue_number=ISSUE,
+                    execution_epoch=_epoch(), current_adc=current_adc,
+                    current_pr=pr,
+                )
+                bad_marker = dict(marker)
+                outside_path = ("outside/current-scope.txt",)
+                bad_marker["observed_descendant_paths_count"] = len(outside_path)
+                bad_marker["observed_descendant_paths_sha256"] = _path_digest(outside_path)
+                operation_input = dict(bad_marker)
+                operation_input.pop("operation_id")
+                bad_marker["operation_id"] = hashlib.sha256(
+                    CONTINUATION_SCHEMA.encode("ascii") + b"\0" + _canonical(operation_input)
+                ).hexdigest()
+                current_adc.contract.content = original_adc.contract.content + (
+                    f"<!-- {CONTINUATION_SCHEMA}\n{_canonical(bad_marker).decode()}\n-->\n"
+                ).encode()
+                current_adc.pointer.sha256 = hashlib.sha256(current_adc.contract.content).hexdigest()
+                with patch("p_ases.main_integration._first_parent_descendant_paths",
+                           return_value=((H,), outside_path)), \
+                     patch("p_ases.main_integration._path_set", return_value=outside_path):
+                    with self.assertRaisesRegex(MainIntegrationError, "outside the exact current ADC allowlist"):
+                        context._validate_continuation_context(
+                            root, github, repository=REPOSITORY, issue_number=ISSUE,
+                            execution_epoch=_epoch(), current_adc=current_adc,
+                            current_pr=pr,
+                        )
+            self.assertEqual(resolved.marker, marker)
+            self.assertEqual(resolved.evidence, evidence)
+            self.assertEqual(resolved.predecessor_binding, predecessor)
+            self.assertEqual(github.comments_created, 0)
+
+    def test_first_parent_path_reader_rejects_deletions_and_renames(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            subprocess.run(["git", "-C", str(root), "config", "user.name", "Test"], check=True)
+            subprocess.run(["git", "-C", str(root), "config", "user.email", "test@example.invalid"], check=True)
+            source = root / "first.txt"
+            source.write_text("first\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(root), "add", "first.txt"], check=True)
+            subprocess.run(["git", "-C", str(root), "commit", "-qm", "base"], check=True)
+            base = run_git(root, "rev-parse", "HEAD")
+            source.write_text("second\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(root), "add", "first.txt"], check=True)
+            subprocess.run(["git", "-C", str(root), "commit", "-qm", "modify"], check=True)
+            head = run_git(root, "rev-parse", "HEAD")
+            commits, paths = _first_parent_descendant_paths(root, base, head)
+            self.assertEqual(commits, (head,))
+            self.assertEqual(paths, ("first.txt",))
+
+            source.unlink()
+            subprocess.run(["git", "-C", str(root), "add", "-u"], check=True)
+            subprocess.run(["git", "-C", str(root), "commit", "-qm", "delete"], check=True)
+            deleted = run_git(root, "rev-parse", "HEAD")
+            with self.assertRaisesRegex(MainIntegrationError, "deleted, renamed"):
+                _first_parent_descendant_paths(root, base, deleted)
+
     def test_historical_evidence_comparison_allows_only_current_adc_identity_change(self):
         evidence = _evidence()
         payload = evidence.payload()
@@ -409,6 +640,57 @@ class MainIntegrationTests(unittest.TestCase):
                 self.assertEqual(github.comments_created, 0)
                 saved = read_pr_binding(_pr_binding_version_path(root, ISSUE, 3))
                 self.assertEqual(saved, result.binding)
+
+    def test_continuation_writer_reuses_evidence_and_exact_partial_resume_only(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            prior, _binding_path, _checkpoint_file, original_adc, evidence, pr, github = _writer_fixture(root)
+            predecessor = PRBinding(
+                REPOSITORY, ISSUE, original_adc.pointer.comment_id, original_adc.pointer.sha256,
+                A, BRANCH, 75, H, current_base_sha40=B,
+                execution_epoch_sha256=EPOCH_SHA,
+                main_integration_sha256=evidence.sha256,
+                main_integration_comment_id=evidence.comment_id,
+            ).validate()
+            predecessor_path = _pr_binding_version_path(root, ISSUE, 2)
+            write_pr_binding(predecessor_path, predecessor)
+            current_adc, marker = _current_continuation_adc(original_adc, evidence, predecessor)
+            marker_value, marker_sha = _continuation_marker(current_adc, required=True)
+            context = _ContinuationContext(
+                marker_value, marker_sha, _auth_marker(original_adc)[0], evidence, predecessor,
+                ("runtime/p_ases/main_integration.py",), H, pr,
+            )
+
+            with _writer_stubs(
+                root, original_adc, evidence, pr, head=H,
+                current_adc=current_adc,
+            ), patch("p_ases.main_integration._validate_continuation_context", return_value=context):
+                result = ensure_main_integration(
+                    root, github, repository=REPOSITORY, issue_number=ISSUE,
+                    execution_epoch=_epoch(), current_pr=pr,
+                )
+                self.assertEqual(result.evidence, evidence)
+                self.assertEqual(result.binding.adc_comment_id, current_adc.pointer.comment_id)
+                self.assertEqual(result.binding.adc_sha256, current_adc.pointer.sha256)
+                self.assertEqual(result.binding.main_integration_sha256, evidence.sha256)
+                self.assertTrue(result.reused_evidence)
+                self.assertFalse(result.reused_binding)
+                self.assertFalse(result.reused_checkpoint)
+                self.assertEqual(github.comments_created, 0)
+                self.assertEqual(read_pr_binding(_pr_binding_version_path(root, ISSUE, 3)), result.binding)
+                first_checkpoint = result.checkpoint_path.read_bytes()
+
+                resumed = ensure_main_integration(
+                    root, github, repository=REPOSITORY, issue_number=ISSUE,
+                    execution_epoch=_epoch(), current_pr=pr,
+                )
+                self.assertEqual(resumed.binding, result.binding)
+                self.assertTrue(resumed.reused_evidence)
+                self.assertTrue(resumed.reused_binding)
+                self.assertTrue(resumed.reused_checkpoint)
+                self.assertEqual(resumed.checkpoint_path.read_bytes(), first_checkpoint)
+                self.assertEqual(github.comments_created, 0)
+                self.assertFalse(_pr_binding_version_path(root, ISSUE, 4).exists())
 
     def test_evidence_comment_round_trips_canonical_payload(self):
         evidence = _evidence()

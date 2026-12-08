@@ -35,9 +35,22 @@ EVIDENCE_SCHEMA_V1 = "PASES_MAIN_INTEGRATION_EVIDENCE_V1"
 EVIDENCE_SCHEMA = "PASES_MAIN_INTEGRATION_EVIDENCE_V2"
 AUTH_SCHEMA_V1 = "PASES_MAIN_INTEGRATION_AUTH_V1"
 AUTH_SCHEMA = "PASES_MAIN_INTEGRATION_AUTH_V3"
+CONTINUATION_SCHEMA = "PASES_MAIN_INTEGRATION_CONTINUATION_AUTH_V1"
 EVIDENCE_PREFIX_V1 = f"<!-- {EVIDENCE_SCHEMA_V1}\n"
 EVIDENCE_PREFIX = f"<!-- {EVIDENCE_SCHEMA}\n"
 EVIDENCE_SUFFIX = "\n-->"
+CONTINUATION_FIELDS = {
+    "authorized_edit_paths_count", "authorized_edit_paths_sha256", "base_ref",
+    "effective_base_sha40", "execution_epoch_id", "execution_epoch_sha256",
+    "historical_auth_marker_sha256", "historical_operation_id", "issue_number",
+    "main_integration_comment_id", "main_integration_sha256",
+    "observed_descendant_paths_count", "observed_descendant_paths_sha256",
+    "observed_pr_head_sha40", "operation", "operation_id", "path_policy",
+    "pr_association", "pr_database_id", "pr_number", "predecessor_adc_byte_length",
+    "predecessor_adc_comment_id", "predecessor_adc_sha256",
+    "predecessor_binding_head_sha40", "predecessor_binding_sha256",
+    "repository_full_name", "repository_id", "schema",
+}
 AUTH_FIELDS_V1 = {
     "authorized_edit_paths_count", "authorized_edit_paths_sha256", "base_ref",
     "branch_ref", "current_pr_base_to_merge_paths_count", "current_pr_base_to_merge_paths_sha256",
@@ -146,6 +159,43 @@ def _post_start_path_set(root: Path, base: str, head: str) -> tuple[str, ...]:
     return result
 
 
+def _first_parent_descendant_paths(root: Path, base: str, head: str
+                                   ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Return first-parent commits and every changed path, rejecting deletes/renames."""
+    try:
+        if not is_ancestor(root, base, head):
+            raise MainIntegrationError("continuation HEAD is not a descendant of the predecessor Binding HEAD")
+        commits = tuple(run_git(
+            root, "rev-list", "--first-parent", "--reverse", f"{base}..{head}",
+        ).splitlines())
+        parent = base
+        paths: set[str] = set()
+        for commit in commits:
+            parents = commit_parents_sha40(root, commit)
+            if not parents or parents[0] != parent:
+                raise MainIntegrationError("continuation commits do not follow the exact first-parent chain")
+            output = run_git(
+                root, "diff", "--name-status", "--no-renames", "--diff-filter=ACDMRTUXB",
+                parent, commit, "--",
+            )
+            for row in output.splitlines():
+                fields = row.split("\t", 1)
+                if len(fields) != 2 or fields[0] not in {"A", "M", "T"} or not fields[1]:
+                    raise MainIntegrationError("continuation includes a deleted, renamed, or malformed path")
+                path = fields[1]
+                if path.startswith("/") or "\\" in path or any(
+                    part in {"", ".", ".."} for part in path.split("/")
+                ):
+                    raise MainIntegrationError("continuation path set contains an invalid path")
+                paths.add(path)
+            parent = commit
+        if parent != head:
+            raise MainIntegrationError("first-parent descendants do not reach the exact current HEAD")
+    except GitError as exc:
+        raise MainIntegrationError(f"continuation first-parent path readback failed: {exc}") from exc
+    return commits, tuple(sorted(paths))
+
+
 def _authorized_edit_paths(verified_adc: VerifiedADC, marker: dict[str, Any]) -> tuple[str, ...]:
     try:
         section = verified_adc.contract.section("artifact_impact")
@@ -220,6 +270,73 @@ def _auth_marker_any(verified: VerifiedADC, *, allow_legacy: bool = True) -> tup
                      "prior_pr_binding_head_sha40", "merge_pre_head_sha40", "merge_head_sha40",
                      "merge_tree_sha40"):
             _digest(marker.get(name), f"historical authorization {name}", SHA40)
+    return marker, hashlib.sha256(canonical).hexdigest()
+
+
+def _continuation_marker(verified: VerifiedADC, *, required: bool = False
+                         ) -> tuple[dict[str, Any], str] | None:
+    try:
+        text = verified.contract.content.decode("utf-8", errors="strict")
+    except UnicodeDecodeError as exc:
+        raise MainIntegrationError("current ADC is not valid UTF-8") from exc
+    token = f"<!-- {CONTINUATION_SCHEMA}"
+    rows = list(re.finditer(
+        rf"(?ms)^<!-- {re.escape(CONTINUATION_SCHEMA)}\n(.*?)\n-->[ \t]*$", text,
+    ))
+    if token not in text:
+        if required:
+            raise MainIntegrationError("current ADC has no main-integration continuation authorization marker")
+        return None
+    if len(rows) != 1 or text.count(token) != 1:
+        raise MainIntegrationError("ADC generation must contain exactly one continuation authorization marker")
+    raw = rows[0].group(1).encode("utf-8")
+    try:
+        marker = json.loads(raw.decode("utf-8", errors="strict"), object_pairs_hook=_unique_pairs)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise MainIntegrationError("main-integration continuation marker is not valid JSON") from exc
+    if (not isinstance(marker, dict) or set(marker) != CONTINUATION_FIELDS
+            or marker.get("schema") != CONTINUATION_SCHEMA):
+        raise MainIntegrationError("main-integration continuation marker has unknown or missing fields")
+    canonical = _canonical(marker)
+    if canonical != raw:
+        raise MainIntegrationError("main-integration continuation marker is not canonical JSON")
+    for name in (
+        "authorized_edit_paths_sha256", "execution_epoch_sha256", "historical_auth_marker_sha256",
+        "historical_operation_id", "main_integration_sha256", "observed_descendant_paths_sha256",
+        "predecessor_adc_sha256", "predecessor_binding_sha256",
+    ):
+        _digest(marker.get(name), f"continuation authorization {name}")
+    for name in ("effective_base_sha40", "observed_pr_head_sha40", "predecessor_binding_head_sha40"):
+        _digest(marker.get(name), f"continuation authorization {name}", SHA40)
+    for name in (
+        "authorized_edit_paths_count", "issue_number", "main_integration_comment_id",
+        "observed_descendant_paths_count", "pr_database_id", "pr_number",
+        "predecessor_adc_byte_length", "predecessor_adc_comment_id", "repository_id",
+    ):
+        _positive(marker.get(name), f"continuation authorization {name}")
+    for name in ("base_ref", "execution_epoch_id", "repository_full_name"):
+        if not isinstance(marker.get(name), str) or not marker[name].strip():
+            raise MainIntegrationError(f"continuation authorization {name} is missing")
+    if (marker.get("operation") != "CURRENT_ADC_BINDING_CONTINUATION"
+            or marker.get("path_policy")
+            != "first_parent_from_predecessor_binding; changed_paths_subset_current_adc_allowlist; no_rename_or_delete"):
+        raise MainIntegrationError("continuation authorization operation or path policy is unsupported")
+    association = marker.get("pr_association")
+    if (not isinstance(association, dict)
+            or set(association) != {"closing_references_count", "deferred_close", "standalone_refs_count"}
+            or type(association.get("closing_references_count")) is not int
+            or association["closing_references_count"] != 0
+            or type(association.get("standalone_refs_count")) is not int
+            or association["standalone_refs_count"] != 1
+            or association.get("deferred_close") != "Refs #" + str(marker["issue_number"])):
+        raise MainIntegrationError("continuation authorization PR association shape is invalid")
+    operation_input = dict(marker)
+    operation_id = operation_input.pop("operation_id")
+    expected_operation_id = hashlib.sha256(
+        CONTINUATION_SCHEMA.encode("ascii") + b"\0" + _canonical(operation_input)
+    ).hexdigest()
+    if operation_id != expected_operation_id:
+        raise MainIntegrationError("continuation authorization operation ID differs from its canonical subject")
     return marker, hashlib.sha256(canonical).hexdigest()
 
 
@@ -533,8 +650,9 @@ def _list_comments(github: GitHub, issue_number: int) -> tuple[dict[str, Any], l
     return after, rows
 
 
-def _direct_list_direct(github: GitHub, issue_number: int, comment_id: int,
-                        listed_first: dict[str, Any] | None = None) -> tuple[str, int]:
+def _direct_list_direct_record(github: GitHub, issue_number: int, comment_id: int,
+                               listed_first: dict[str, Any] | None = None
+                               ) -> tuple[dict[str, Any], int]:
     try:
         before = github.issue_comment(issue_number, comment_id)
         issue, rows = _list_comments(github, issue_number)
@@ -553,7 +671,16 @@ def _direct_list_direct(github: GitHub, issue_number: int, comment_id: int,
         raise MainIntegrationError("main-integration evidence comment changed during readback")
     if listed_first is not None and _comment_fingerprint(listed_first, github, issue_number) != fingerprints[1]:
         raise MainIntegrationError("main-integration evidence comment changed since the initial list")
-    return fingerprints[1][1], issue.get("comments")
+    return after, issue.get("comments")
+
+
+def _direct_list_direct(github: GitHub, issue_number: int, comment_id: int,
+                        listed_first: dict[str, Any] | None = None) -> tuple[str, int]:
+    row, count = _direct_list_direct_record(github, issue_number, comment_id, listed_first)
+    body = row.get("body")
+    if not isinstance(body, str):
+        raise MainIntegrationError("main-integration comment body is malformed")
+    return body, count
 
 
 def _matching_evidence_comments(github: GitHub, issue_number: int) -> tuple[dict[str, Any], ...]:
@@ -989,6 +1116,264 @@ def _integration_binding_for_evidence(root: Path, issue_number: int,
     return matches[0]
 
 
+@dataclass(frozen=True)
+class _ContinuationContext:
+    marker: dict[str, Any]
+    marker_sha256: str
+    historical_marker: dict[str, Any]
+    evidence: MainIntegrationEvidence
+    predecessor_binding: PRBinding
+    allowlist: tuple[str, ...]
+    current_head_sha40: str
+    live_pr: dict[str, Any]
+
+
+def _historical_auth_marker_from_body(body: str) -> tuple[dict[str, Any], str]:
+    rows = list(re.finditer(rf"(?ms)^<!-- {re.escape(AUTH_SCHEMA)}\n(.*?)\n-->[ \t]*$", body))
+    if len(rows) != 1 or body.count(f"<!-- {AUTH_SCHEMA}") != 1:
+        raise MainIntegrationError("direct predecessor ADC must preserve exactly one historical AUTH_V3 marker")
+    raw = rows[0].group(1).encode("utf-8")
+    try:
+        marker = json.loads(raw.decode("utf-8", errors="strict"), object_pairs_hook=_unique_pairs)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise MainIntegrationError("direct predecessor AUTH_V3 marker is not valid JSON") from exc
+    if not isinstance(marker, dict) or set(marker) != AUTH_FIELDS or marker.get("schema") != AUTH_SCHEMA:
+        raise MainIntegrationError("direct predecessor AUTH_V3 marker has unknown or missing fields")
+    if _canonical(marker) != raw:
+        raise MainIntegrationError("direct predecessor AUTH_V3 marker is not canonical JSON")
+    _validate_marker_types(marker)
+    return marker, hashlib.sha256(raw).hexdigest()
+
+
+def _validate_continuation_context(
+    root: Path,
+    github: GitHub,
+    *,
+    repository: str,
+    issue_number: int,
+    execution_epoch: ExecutionEpochIdentity,
+    current_adc: VerifiedADC,
+    current_pr: dict[str, Any] | None = None,
+    current_binding: PRBinding | None = None,
+    require_writer_phase: bool = False,
+) -> _ContinuationContext:
+    """Validate the approved current-ADC bridge without changing historical proof."""
+    continuation = _continuation_marker(current_adc, required=True)
+    assert continuation is not None
+    marker, marker_sha = continuation
+    if current_adc.pointer.state != "approved":
+        raise MainIntegrationError("main-integration continuation requires the current approved ADC")
+    historical_marker, historical_sha = _auth_marker(current_adc)
+    if (marker["issue_number"] != issue_number or issue_number != 71
+            or marker["repository_full_name"].casefold() != repository.casefold()
+            or marker["historical_auth_marker_sha256"] != historical_sha
+            or marker["historical_operation_id"] != historical_marker["operation_id"]):
+        raise MainIntegrationError("continuation marker differs from the exact Issue, repository, or historical authorization")
+    allowlist = _authorized_edit_paths(current_adc, marker)
+    if (not is_execution_epoch(execution_epoch)
+            or execution_epoch.repository.casefold() != repository.casefold()
+            or execution_epoch.issue_number != issue_number
+            or marker["execution_epoch_id"] != execution_epoch.epoch_id
+            or marker["execution_epoch_sha256"] != execution_epoch.sha256):
+        raise MainIntegrationError("continuation marker differs from the active execution epoch")
+    try:
+        base_ref, frozen_base = execution_identity_base(execution_epoch)
+        metadata = github.repository_metadata()
+        owner = metadata.get("owner") if isinstance(metadata, dict) else None
+        if (not isinstance(metadata, dict)
+                or metadata.get("full_name", "").casefold() != repository.casefold()
+                or metadata.get("id") != marker["repository_id"]
+                or not isinstance(owner, dict) or type(owner.get("id")) is not int
+                or owner.get("type") != "User" or not isinstance(owner.get("login"), str)
+                or owner["login"].casefold() != repository.split("/", 1)[0].casefold()):
+            raise MainIntegrationError("continuation repository or owner identity differs from the approved subject")
+        predecessor_row, _comment_count = _direct_list_direct_record(
+            github, issue_number, marker["predecessor_adc_comment_id"],
+        )
+        predecessor_body = predecessor_row.get("body")
+        author = predecessor_row.get("user")
+        if (not isinstance(predecessor_body, str) or not isinstance(author, dict)
+                or author.get("id") != owner["id"] or author.get("type") != "User"
+                or not isinstance(author.get("login"), str)
+                or author["login"].casefold() != owner["login"].casefold()
+                or len(predecessor_body.encode("utf-8")) != marker["predecessor_adc_byte_length"]
+                or hashlib.sha256(predecessor_body.encode("utf-8")).hexdigest()
+                != marker["predecessor_adc_sha256"]):
+            raise MainIntegrationError("direct predecessor ADC body, owner, or byte fingerprint differs from the exact pin")
+        predecessor_historical, predecessor_historical_sha = _historical_auth_marker_from_body(predecessor_body)
+        if (predecessor_historical_sha != historical_sha
+                or predecessor_historical != historical_marker):
+            raise MainIntegrationError("direct predecessor ADC does not preserve the immutable historical AUTH_V3 marker")
+        predecessor_binding = _find_binding_by_digest(
+            root, issue_number, marker["predecessor_binding_sha256"],
+        )
+        evidence = _read_evidence_comment(
+            github, issue_number, marker["main_integration_comment_id"],
+            marker["main_integration_sha256"],
+        )
+        validated_evidence = validate_main_integration_history(
+            root, github, repository=repository, issue_number=issue_number,
+            execution_epoch=execution_epoch, pr_binding=predecessor_binding,
+        )
+        live_issue = github.issue(issue_number)
+        live_pr = github.pull_request(marker["pr_number"])
+        active_epoch = read_current_epoch(github, root, issue_number, current_adc)
+    except (GitError, GitHubError, ADCError, CurrentEpochError, CheckpointError, OSError, ValueError) as exc:
+        if isinstance(exc, MainIntegrationError):
+            raise
+        raise MainIntegrationError(f"current-ADC continuation readback failed: {exc}") from exc
+    if evidence != validated_evidence or evidence.schema != EVIDENCE_SCHEMA:
+        raise MainIntegrationError("continuation does not resolve to its exact immutable Evidence V2")
+    evidence_marker_pairs = {
+        "repository_full_name": evidence.repository_full_name,
+        "repository_id": evidence.repository_id,
+        "issue_number": evidence.issue_number,
+        "execution_epoch_id": evidence.execution_epoch_id,
+        "execution_epoch_sha256": evidence.execution_epoch_sha256,
+        "base_ref": evidence.base_ref,
+        "frozen_base_sha40": evidence.frozen_base_sha40,
+        "old_effective_base_sha40": evidence.old_effective_base_sha40,
+        "new_effective_base_sha40": evidence.new_effective_base_sha40,
+        "pr_number": evidence.pr_number,
+        "pr_database_id": evidence.pr_database_id,
+        "branch_ref": evidence.branch_ref,
+        "merge_pre_head_sha40": evidence.merge_pre_head_sha40,
+        "merge_head_sha40": evidence.merge_head_sha40,
+        "merge_tree_sha40": evidence.merge_tree_sha40,
+        "ordered_merge_parents_sha40": list(evidence.ordered_merge_parents_sha40),
+        "prior_pr_binding_sha256": evidence.prior_pr_binding_sha256,
+        "prior_pr_binding_head_sha40": evidence.prior_pr_binding_head_sha40,
+        "predecessor_main_integration_comment_id": evidence.predecessor_main_integration_comment_id,
+        "predecessor_main_integration_sha256": evidence.predecessor_main_integration_sha256,
+        "upstream_paths_count": evidence.upstream_paths_count,
+        "upstream_paths_sha256": evidence.upstream_paths_sha256,
+        "integrated_result_paths_count": evidence.integrated_result_paths_count,
+        "integrated_result_paths_sha256": evidence.integrated_result_paths_sha256,
+    }
+    if (any(historical_marker.get(key) != value for key, value in evidence_marker_pairs.items())
+            or evidence.marker_sha256 != historical_sha
+            or evidence.operation_id != marker["historical_operation_id"]
+            or evidence.adc_comment_id != marker["predecessor_adc_comment_id"]
+            or evidence.adc_sha256 != marker["predecessor_adc_sha256"]
+            or evidence.comment_id != marker["main_integration_comment_id"]
+            or evidence.sha256 != marker["main_integration_sha256"]):
+        raise MainIntegrationError("historical AUTH_V3 marker and immutable Evidence V2 do not match")
+    if (active_epoch != execution_epoch or base_ref != marker["base_ref"]
+            or frozen_base != evidence.frozen_base_sha40
+            or marker["effective_base_sha40"] != evidence.new_effective_base_sha40
+            or marker["pr_number"] != evidence.pr_number
+            or marker["pr_database_id"] != evidence.pr_database_id
+            or marker["predecessor_binding_head_sha40"] != predecessor_binding.pr_head_sha40
+            or marker["predecessor_binding_sha256"] != predecessor_binding.sha256
+            or predecessor_binding.payload().get("schema") != "PASES_PR_BINDING_V6"
+            or predecessor_binding.repository.casefold() != repository.casefold()
+            or predecessor_binding.issue_number != issue_number
+            or predecessor_binding.pr_number != evidence.pr_number
+            or predecessor_binding.base_sha40 != evidence.frozen_base_sha40
+            or predecessor_binding.current_base_sha40 != evidence.new_effective_base_sha40
+            or predecessor_binding.branch_ref != evidence.branch_ref
+            or predecessor_binding.execution_epoch_sha256 != execution_epoch.sha256
+            or predecessor_binding.main_integration_comment_id != evidence.comment_id
+            or predecessor_binding.main_integration_sha256 != evidence.sha256):
+        raise MainIntegrationError("continuation marker differs from the exact predecessor Binding or integration subject")
+    if current_pr is not None and _pr_identity(current_pr) != _pr_identity(live_pr):
+        raise MainIntegrationError("PR changed between continuation subject readbacks")
+    if (live_issue.get("state") != "open" or live_pr.get("state") != "open"
+            or live_pr.get("draft") is not False):
+        raise MainIntegrationError("continuation requires the same open Issue and open non-draft PR")
+    kind, phase, attention = _issue_phase(live_issue, issue_number)
+    if kind not in {IssueKind.SINGLE, IssueKind.CHILD} or attention:
+        raise MainIntegrationError("continuation requires an unblocked single or child Issue")
+    if require_writer_phase:
+        if phase not in {Phase.EXECUTION, Phase.VERIFICATION}:
+            raise MainIntegrationError("continuation writer requires execution or verification phase")
+    try:
+        if (parse_issue_association(live_pr.get("body"), issue_number) != "deferred_close"
+                or marker["pr_association"] != {
+                    "closing_references_count": 0,
+                    "deferred_close": "Refs #" + str(issue_number),
+                    "standalone_refs_count": 1,
+                }):
+            raise MainIntegrationError("continuation PR must retain its exact deferred-close association")
+    except IssueAssociationError as exc:
+        raise MainIntegrationError(f"continuation PR Issue association is invalid: {exc}") from exc
+    try:
+        verify_remote_repository(root, repository)
+        live_base_sha = remote_branch_sha(root, base_ref)
+        live_branch_sha = remote_branch_sha(root, execution_epoch.branch_ref)
+        current_head = head_sha40(root)
+        if (live_base_sha != evidence.new_effective_base_sha40
+                or live_branch_sha != current_head
+                or current_branch(root) != execution_epoch.branch_ref
+                or not worktree_clean(root)):
+            raise MainIntegrationError("continuation requires exact clean local and remote base/branch refs")
+        base, head = live_pr.get("base"), live_pr.get("head")
+        if (live_pr.get("number") != marker["pr_number"] or live_pr.get("id") != marker["pr_database_id"]
+                or not isinstance(base, dict) or base.get("ref") != base_ref
+                or base.get("sha") != evidence.new_effective_base_sha40
+                or not isinstance(head, dict) or head.get("ref") != execution_epoch.branch_ref
+                or head.get("sha") != current_head
+                or not isinstance(base.get("repo"), dict)
+                or base["repo"].get("full_name", "").casefold() != repository.casefold()
+                or not isinstance(head.get("repo"), dict)
+                or head["repo"].get("full_name", "").casefold() != repository.casefold()):
+            raise MainIntegrationError("continuation live PR repository, base, branch, or HEAD differs from the approved subject")
+        commits_to_observed, _observed_union = _first_parent_descendant_paths(
+            root, predecessor_binding.pr_head_sha40, marker["observed_pr_head_sha40"],
+        )
+        if marker["observed_pr_head_sha40"] != predecessor_binding.pr_head_sha40 and (
+            marker["observed_pr_head_sha40"] not in commits_to_observed
+        ):
+            raise MainIntegrationError("pinned observed PR HEAD is not on the predecessor Binding first-parent chain")
+        observed_paths = _path_set(root, predecessor_binding.pr_head_sha40, marker["observed_pr_head_sha40"])
+        if (len(observed_paths) != marker["observed_descendant_paths_count"]
+                or _path_digest(observed_paths) != marker["observed_descendant_paths_sha256"]):
+            raise MainIntegrationError("pinned observed descendant path digest differs from exact Git readback")
+        commits_to_current, all_changed_paths = _first_parent_descendant_paths(
+            root, predecessor_binding.pr_head_sha40, current_head,
+        )
+        if (marker["observed_pr_head_sha40"] != current_head
+                and marker["observed_pr_head_sha40"] not in commits_to_current):
+            raise MainIntegrationError("current PR HEAD does not descend from the pinned observed PR HEAD")
+        if not set(all_changed_paths).issubset(allowlist):
+            raise MainIntegrationError("continuation descendant edits contain a path outside the exact current ADC allowlist")
+    except GitError as exc:
+        raise MainIntegrationError(f"continuation live Git readback failed: {exc}") from exc
+    if current_binding is not None:
+        try:
+            binding_head_is_ancestor = is_ancestor(root, current_binding.pr_head_sha40, current_head)
+        except GitError as exc:
+            raise MainIntegrationError(f"current continuation Binding ancestry readback failed: {exc}") from exc
+        if (current_binding.adc_comment_id != current_adc.pointer.comment_id
+                or current_binding.adc_sha256 != current_adc.pointer.sha256
+                or current_binding.payload().get("schema") != "PASES_PR_BINDING_V6"
+                or current_binding.repository.casefold() != repository.casefold()
+                or current_binding.issue_number != issue_number
+                or current_binding.pr_number != evidence.pr_number
+                or current_binding.base_sha40 != evidence.frozen_base_sha40
+                or current_binding.current_base_sha40 != evidence.new_effective_base_sha40
+                or current_binding.branch_ref != evidence.branch_ref
+                or current_binding.execution_epoch_sha256 != execution_epoch.sha256
+                or current_binding.main_integration_comment_id != evidence.comment_id
+                or current_binding.main_integration_sha256 != evidence.sha256
+                or not binding_head_is_ancestor):
+            raise MainIntegrationError("current PRBinding does not exactly bridge the approved ADC to its immutable Evidence V2")
+    try:
+        current_adc_after = verify_adc(github, issue_number)
+    except (ADCError, GitHubError) as exc:
+        raise MainIntegrationError(f"current continuation ADC readback failed: {exc}") from exc
+    if current_adc_after.pointer != current_adc.pointer or current_adc_after.pointer.state != "approved":
+        raise MainIntegrationError("current approved ADC changed during continuation validation")
+    if require_writer_phase:
+        _reject_active_user_review_session(
+            root, repository, issue_number, marker["pr_number"], current_head,
+        )
+    return _ContinuationContext(
+        marker, marker_sha, historical_marker, evidence, predecessor_binding,
+        allowlist, current_head, live_pr,
+    )
+
+
 def validate_main_integration_history(
     repository_root: Path,
     github: GitHub,
@@ -1178,6 +1563,14 @@ def resolve_main_integration(
             raise MainIntegrationError("live PR must retain its single deferred-close association")
     except IssueAssociationError as exc:
         raise MainIntegrationError(f"live PR Issue association is invalid: {exc}") from exc
+    if _continuation_marker(current_adc) is not None:
+        continuation = _validate_continuation_context(
+            root, github, repository=repository, issue_number=issue_number,
+            execution_epoch=execution_epoch, current_adc=current_adc,
+            current_pr=live_pr, current_binding=pr_binding,
+        )
+        if continuation.evidence != evidence:
+            raise MainIntegrationError("current continuation authorization resolves to different historical evidence")
     try:
         if not is_ancestor(root, pr_binding.pr_head_sha40, current_head):
             raise MainIntegrationError("current PRBinding HEAD is not an ancestor of the exact current HEAD")
@@ -1273,6 +1666,142 @@ def _validate_preintegration_checkpoint(root: Path, issue_number: int,
     return previous
 
 
+def _ensure_current_adc_binding_continuation(
+    root: Path,
+    github: GitHub,
+    *,
+    repository: str,
+    issue_number: int,
+    execution_epoch: ExecutionEpochIdentity,
+    current_pr: dict[str, Any],
+    history: list[tuple[Path, PRBinding]],
+    current_adc: VerifiedADC,
+) -> MainIntegrationWriteResult:
+    """Reuse historic merge evidence and append only the current ADC V6 Binding and checkpoint."""
+    from .work import _pr_binding_version_path, latest_checkpoint
+
+    if not history:
+        raise MainIntegrationError("continuation requires immutable PRBinding history")
+    context = _validate_continuation_context(
+        root, github, repository=repository, issue_number=issue_number,
+        execution_epoch=execution_epoch, current_adc=current_adc,
+        current_pr=current_pr, require_writer_phase=True,
+    )
+    latest = history[-1][1]
+    predecessor_rows = [index for index, (_path, row) in enumerate(history)
+                        if row.sha256 == context.predecessor_binding.sha256]
+    if len(predecessor_rows) != 1:
+        raise MainIntegrationError("continuation predecessor PRBinding is missing or duplicated in local history")
+    predecessor_index = predecessor_rows[0]
+    if predecessor_index == len(history) - 1:
+        pass
+    elif (predecessor_index != len(history) - 2
+          or latest.payload().get("schema") != "PASES_PR_BINDING_V6"
+          or latest.adc_comment_id != current_adc.pointer.comment_id
+          or latest.adc_sha256 != current_adc.pointer.sha256
+          or latest.main_integration_comment_id != context.evidence.comment_id
+          or latest.main_integration_sha256 != context.evidence.sha256):
+        raise MainIntegrationError("continuation history contains an unsupported partial or competing Binding")
+    if latest.sha256 != context.predecessor_binding.sha256:
+        try:
+            latest_evidence = validate_main_integration_history(
+                root, github, repository=repository, issue_number=issue_number,
+                execution_epoch=execution_epoch, pr_binding=latest,
+            )
+        except MainIntegrationError as exc:
+            raise MainIntegrationError(f"partial continuation Binding history is invalid: {exc}") from exc
+        if latest_evidence != context.evidence:
+            raise MainIntegrationError("partial continuation Binding references different historical evidence")
+    expected_binding = PRBinding(
+        repository=repository, issue_number=issue_number,
+        adc_comment_id=current_adc.pointer.comment_id, adc_sha256=current_adc.pointer.sha256,
+        base_sha40=context.evidence.frozen_base_sha40,
+        branch_ref=context.evidence.branch_ref, pr_number=context.evidence.pr_number,
+        pr_head_sha40=context.current_head_sha40,
+        current_base_sha40=context.evidence.new_effective_base_sha40,
+        execution_epoch_sha256=execution_epoch.sha256,
+        main_integration_sha256=context.evidence.sha256,
+        main_integration_comment_id=context.evidence.comment_id,
+    ).validate()
+    if latest != context.predecessor_binding and latest != expected_binding:
+        raise MainIntegrationError("existing current-ADC continuation Binding is not an exact retry for the live HEAD")
+    reused_binding = latest == expected_binding
+    if not reused_binding:
+        # Re-read the complete approval-bound subject immediately before the only local Binding write.
+        before_write = _validate_continuation_context(
+            root, github, repository=repository, issue_number=issue_number,
+            execution_epoch=execution_epoch, current_adc=current_adc,
+            current_pr=current_pr, require_writer_phase=True,
+        )
+        if (before_write.marker != context.marker
+                or before_write.marker_sha256 != context.marker_sha256
+                or before_write.evidence != context.evidence
+                or before_write.predecessor_binding != context.predecessor_binding
+                or before_write.current_head_sha40 != context.current_head_sha40
+                or _pr_identity(before_write.live_pr) != _pr_identity(context.live_pr)):
+            raise MainIntegrationError("continuation subject changed before current-ADC PRBinding write")
+        binding_path = _pr_binding_version_path(root, issue_number, len(history) + 1)
+        try:
+            write_pr_binding(binding_path, expected_binding)
+            binding_readback = read_pr_binding(binding_path)
+        except (CheckpointError, OSError) as exc:
+            raise MainIntegrationError(f"current-ADC PRBinding V6 write/readback failed: {exc}") from exc
+        if binding_readback != expected_binding:
+            raise MainIntegrationError("current-ADC PRBinding V6 readback differs from the exact continuation subject")
+    else:
+        binding_readback = latest
+    try:
+        resolved = resolve_main_integration(
+            root, github, repository=repository, issue_number=issue_number,
+            execution_epoch=execution_epoch, pr_binding=binding_readback,
+            current_pr=current_pr,
+        )
+    except MainIntegrationError as exc:
+        raise MainIntegrationError(f"current-ADC continuation PRBinding readback failed: {exc}") from exc
+    if resolved != context.evidence:
+        raise MainIntegrationError("continuation final readback changed the immutable Evidence V2")
+    artifacts = tuple(sorted((
+        ("execution-epoch", execution_epoch.sha256),
+        ("main-integration", context.evidence.sha256),
+        ("pr-binding", binding_readback.sha256),
+    )))
+    previous = latest_checkpoint(root, issue_number)
+    candidate_step = 1 if previous is None else previous[1].step
+    checkpoint = WorkCheckpoint(
+        None, expected_binding.pr_head_sha40, True, "pr", artifacts, candidate_step,
+        execution_epoch_sha256=execution_epoch.sha256,
+    ).validate()
+    reused_checkpoint = previous is not None and previous[1] == checkpoint
+    if not reused_checkpoint:
+        step = 1 if previous is None else previous[1].step + 1
+        checkpoint = WorkCheckpoint(
+            None, expected_binding.pr_head_sha40, True, "pr", artifacts, step,
+            execution_epoch_sha256=execution_epoch.sha256,
+        ).validate()
+        path = checkpoint_path(root, issue_number, step)
+        try:
+            write_checkpoint(path, checkpoint)
+            checkpoint_readback = read_checkpoint(path)
+        except (CheckpointError, OSError) as exc:
+            raise MainIntegrationError(f"continuation WorkCheckpoint V3 write/readback failed: {exc}") from exc
+        if checkpoint_readback != checkpoint:
+            raise MainIntegrationError("continuation WorkCheckpoint V3 readback differs from its exact Binding")
+        reused_checkpoint = False
+    else:
+        path, checkpoint_readback = previous
+    final = resolve_main_integration(
+        root, github, repository=repository, issue_number=issue_number,
+        execution_epoch=execution_epoch, pr_binding=binding_readback,
+        current_pr=current_pr,
+    )
+    if final != context.evidence:
+        raise MainIntegrationError("continuation final resolver changed the immutable Evidence V2")
+    return MainIntegrationWriteResult(
+        context.evidence, binding_readback, path, checkpoint_readback.sha256,
+        True, reused_binding, reused_checkpoint,
+    )
+
+
 def ensure_main_integration(
     repository_root: Path,
     github: GitHub,
@@ -1305,6 +1834,12 @@ def ensure_main_integration(
         raise MainIntegrationError(f"current main-integration ADC readback failed: {exc}") from exc
     if current_adc.pointer.state != "approved":
         raise MainIntegrationError("main-integration requires the current approved ADC")
+    if _continuation_marker(current_adc) is not None:
+        return _ensure_current_adc_binding_continuation(
+            root, github, repository=repository, issue_number=issue_number,
+            execution_epoch=execution_epoch, current_pr=current_pr,
+            history=history, current_adc=current_adc,
+        )
     marker, marker_sha = _auth_marker(current_adc)
     previous_evidence: MainIntegrationEvidence | None = None
     reused_existing_operation = False

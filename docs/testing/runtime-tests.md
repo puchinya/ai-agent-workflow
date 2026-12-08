@@ -278,13 +278,13 @@ Creation is followed by exact API readback; retries reuse one matching PR and am
 <a id="tst-rt-008-contract-byte-identity"></a>
 ### 2.8 TST-RT-008 Contract byte identity
 
-**Setup and action:** Validate, publish, verify, and restore a bounded ADC payload with exact bytes and named comment readback. For Issue #71, test the canonical ADC_SUPERSEDE repair path with a valid pointer journal and a missing or body-mismatched named ADC comment. Bind the complete direct/list/direct observation and successor bytes in the exact owner plan, then mutate the observation before publication and assert zero writes. Also corrupt or compete the pointer record and verify repair is rejected.
+**Setup and action:** Validate, publish, verify, and restore a bounded ADC payload with exact bytes and named comment readback. For ordinary Issues #71 and #128, test the canonical ADC_SUPERSEDE repair path with a valid pointer journal and a missing or body-mismatched named ADC comment. Bind the complete direct/list/direct observation, successor bytes, plan digest, and approval-scope digest, then mutate the observation before publication and assert zero writes. Also reject bootstrap and #57/#63 targets, unsupported or duplicate kind labels, corrupt or competing pointer records, and changed owner/subject data before any write.
 
 <a id="ora-rt-008"></a>
 <a id="ora-rt-008-expected-result"></a>
 #### 2.8.1 ORA-RT-008 Expected result
 
-The approved comment ID/SHA and bytes match; invalid or changed pointer records fail before writes. An Issue #71 successor repair appends a new exact ADC and pointer record only after separate exact ADC_SUPERSEDE authorization and unchanged direct/list/direct observations; the old comment and pointer history remain untouched.
+The approved comment ID/SHA and bytes match; invalid or changed pointer records fail before writes. An ordinary-Issue successor repair appends a new exact ADC and pointer record only after separate exact ADC_SUPERSEDE authorization and unchanged direct/list/direct observations; the old comment and pointer history remain untouched. Issue #71 remains compatible, other canonical ordinary Issues use the same route, and special/bootstrap Issues remain excluded.
 
 <a id="tst-rt-009"></a>
 <a id="tst-rt-009-contract-execution-authority"></a>
@@ -605,7 +605,7 @@ The only accepted V4 channel is `operator_reported_cli_v1`, and the runtime neve
 <a id="tst-oac-003"></a>
 ### 3.2 TST-OAC-003 Exact plan and live-subject validation
 
-**Setup and action:** Use `tests/test_owner_authorization.py` and `tests/test_p_ases_cli.py` with canonical plans for ADC_APPROVE, ADC_SUPERSEDE, USER_REVIEW, and PR_MERGE. Mutate one bound input at a time: clean-worktree status, source HEAD, repository or configured owner, authenticated actor, plan bytes/digest, approval-scope digest, ADC pointer and Issue #71 repair observation, Phase, PR/base/HEAD, User Review session/feedback, or operation-specific gate. Inspect the fake transport and assert side-effect counts.
+**Setup and action:** Use `tests/test_owner_authorization.py` and `tests/test_p_ases_cli.py` with canonical plans for ADC_APPROVE, ADC_SUPERSEDE, USER_REVIEW, and PR_MERGE. Mutate one bound input at a time: clean-worktree status, source HEAD, repository or configured owner, authenticated actor, plan bytes/digest, approval-scope digest, ADC pointer and ordinary-Issue repair observation, Phase, PR/base/HEAD, User Review session/feedback, or operation-specific gate. Inspect the fake transport and assert side-effect counts.
 
 <a id="ora-oac-003"></a>
 #### 3.2.1 ORA-OAC-003 Expected result
@@ -650,7 +650,7 @@ The Issue #81 recovery regression also proves that the full snapshot retains the
 
 ## 4 Issue #71 main integration runtime coverage
 
-The lifecycle oracles TST-F01-112 through TST-F01-126 define the contract-level main-integration and Recovery test cases. The component suite uses tests/test_main_integration.py for canonical proof parsing, current-marker binding, historical/current edge validation, exact merge ancestry/path digests, unique evidence selection, create-only writes, exact retry, User Review session exclusion, and zero-write failure. tests/test_checkpoint_schema.py checks Binding V4–V6 and checkpoint compatibility. tests/test_work_execution.py and tests/test_pr_ensure.py check the shared base resolver at work and PR establishment. tests/test_verification_cli.py, tests/test_work_readiness_schema.py, tests/test_final_delivery.py, and tests/test_user_review_cli.py check that current lifecycle gates bind the same proof. tests/test_owner_recovery.py and tests/test_current_epoch.py cover Recovery plan/apply, its journal, active root, and quality-state separation. Existing tests/test_current_base_advance.py continue to cover Activation behavior and its separate evidence schema.
+The lifecycle oracles TST-F01-112 through TST-F01-131 define the contract-level main-integration, ADC repair, and Recovery test cases. The component suite uses tests/test_main_integration.py for canonical proof parsing, historical 83-path/current 88-path scope separation, continuation marker binding, existing-evidence reuse, V6 successor/checkpoint writes, exact retries, and zero-write failures. tests/test_adc_intake.py, tests/test_owner_authorization.py, and tests/test_p_ases_cli.py cover ordinary-Issue predecessor repair, exact plan/observation binding, special/bootstrap exclusions, and Issue #71 compatibility. tests/test_checkpoint_schema.py checks Binding V4–V6 and checkpoint compatibility. tests/test_work_execution.py and tests/test_pr_ensure.py check the shared base resolver at work and PR establishment. tests/test_verification_cli.py, tests/test_work_readiness_schema.py, tests/test_final_delivery.py, and tests/test_user_review_cli.py check that current lifecycle gates bind the same proof. tests/test_owner_recovery.py and tests/test_current_epoch.py cover direct-predecessor timestamp-pin inheritance, Recovery plan/apply, its journal, active root, and quality-state separation. Existing tests/test_current_base_advance.py continue to cover Activation behavior and its separate evidence schema.
 
 <a id="tst-rt-034"></a>
 <a id="234-tst-rt-034-generic-owner-recovery-cli-and-write-boundary"></a>

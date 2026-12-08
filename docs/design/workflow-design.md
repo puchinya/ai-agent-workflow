@@ -186,6 +186,9 @@ Legacy design note: detailed procedures below that still mention the former flat
 | Chat project instructions work across hosts | One Japanese project-instructions body uses one repository URL substitution and describes only capabilities available to the active chat; it does not depend on installing this workflow plugin. |
 | [REQ-F01-171](../specs/workflow-spec.md#req-f01-171) | [DES-F01-101](#des-f01-101): Two complete journal snapshots bound one selected ADC range; per-generation direct reads and exact immutable fingerprints remain mandatory. |
 | [REQ-F01-172](../specs/workflow-spec.md#req-f01-172) | [DES-F01-102](#des-f01-102): The append-only V3 phase-rework generation preserves V2 bytes and permits one exact one-shot transition. |
+| [REQ-F01-197](../specs/workflow-spec.md#req-f01-197) | [DES-F01-127](runtime-design.md#des-f01-127): ADC repair uses the same ordinary-Issue eligibility rule as Owner V4 and carries one exact observation to publication. |
+| [REQ-F01-198](../specs/workflow-spec.md#req-f01-198) | [DES-F01-128](runtime-design.md#des-f01-128): Historical integration authorization and current-ADC continuation remain separate evidence scopes. |
+| [REQ-F01-199](../specs/workflow-spec.md#req-f01-199) | [DES-F01-129](runtime-design.md#des-f01-129): Successor behavior inherits timestamp pins from its direct predecessor and uses canonical Recovery. |
 
 <a id="des-wf-001"></a>
 <a id="des-wf-001-architecture-and-phase-authority"></a>

@@ -168,6 +168,9 @@
   - [10.22 9.132 REQ-F01-194 Represent Recovery as a new active start](#1022-9132-req-f01-194-represent-recovery-as-a-new-active-start)
   - [10.23 9.133 REQ-F01-195 Keep Recovery authority separate from quality gates](#1023-9133-req-f01-195-keep-recovery-authority-separate-from-quality-gates)
   - [10.24 9.134 REQ-F01-196 Test Recovery failures and boundaries](#1024-9134-req-f01-196-test-recovery-failures-and-boundaries)
+  - [10.25 9.135 REQ-F01-197 Repair ADC predecessors for ordinary Issues](#1025-9135-req-f01-197-repair-adc-predecessors-for-ordinary-issues)
+  - [10.26 9.136 REQ-F01-198 Separate historical and current integration scopes](#1026-9136-req-f01-198-separate-historical-and-current-integration-scopes)
+  - [10.27 9.137 REQ-F01-199 Use direct predecessor pins and canonical Recovery](#1027-9137-req-f01-199-use-direct-predecessor-pins-and-canonical-recovery)
 - [11 Issue #81 — standard-host Owner authorization](#11-issue-81-standard-host-owner-authorization)
   - [11.1 REQ-OAC-001 Direct same-conversation approval](#111-req-oac-001-direct-same-conversation-approval)
   - [11.2 REQ-OAC-002 Operator-reported evidence boundary](#112-req-oac-002-operator-reported-evidence-boundary)
@@ -336,6 +339,9 @@
 - [REQ-F01-194](#req-f01-194) — 10.22 9.132 REQ-F01-194 Represent Recovery as a new active start
 - [REQ-F01-195](#req-f01-195) — 10.23 9.133 REQ-F01-195 Keep Recovery authority separate from quality gates
 - [REQ-F01-196](#req-f01-196) — 10.24 9.134 REQ-F01-196 Test Recovery failures and boundaries
+- [REQ-F01-197](#req-f01-197) — 10.25 9.135 REQ-F01-197 Repair ADC predecessors for ordinary Issues
+- [REQ-F01-198](#req-f01-198) — 10.26 9.136 REQ-F01-198 Separate historical and current integration scopes
+- [REQ-F01-199](#req-f01-199) — 10.27 9.137 REQ-F01-199 Use direct predecessor pins and canonical Recovery
 - [REQ-OAC-001](#req-oac-001) — 11.1 REQ-OAC-001 Direct same-conversation approval
 - [REQ-OAC-002](#req-oac-002) — 11.2 REQ-OAC-002 Operator-reported evidence boundary
 - [REQ-OAC-003](#req-oac-003) — 11.3 REQ-OAC-003 Exact plan and live subject validation
@@ -1382,6 +1388,21 @@ RECOVERY_AUTHORIZED and NOT_RUN remain separate from normal Phase receipt, Verif
 ### 10.24 9.134 REQ-F01-196 Test Recovery failures and boundaries
 
 Tests cover live gate failure, active epoch and deferred-close association, missing Binding, ADC mismatch, Phase re-entry, retry limit, unauthorized actor, plan/subject/path/HEAD drift, ambiguous write, exact partial resume, NOOP, no fabricated PASS, and no extra privileges.
+
+<a id="req-f01-197"></a>
+### 10.25 9.135 REQ-F01-197 Repair ADC predecessors for ordinary Issues
+
+ADC_SUPERSEDE predecessor repair is available to every canonical ordinary Issue: an open same-repository non-PR Issue with exactly one supported `kind:single` or `kind:child` label, excluding bootstrap Issues and the special #57/#63 routes. The read-only repair observation and exact successor bytes, plan digest, and approval-scope digest remain bound through Owner Decision and publication. Missing or mismatched predecessor comments are repairable only when the current approved pointer record is valid and owner-authored, and direct/list/direct observations agree. Malformed, duplicated, competing, incomplete, changed, or unauthorized subjects fail before any write.
+
+<a id="req-f01-198"></a>
+### 10.26 9.136 REQ-F01-198 Separate historical and current integration scopes
+
+The historical `PASES_MAIN_INTEGRATION_AUTH_V3` marker and its 83-path digest remain immutable evidence for the earlier integration. A separate canonical current-ADC continuation marker uses its 88-path scope and direct predecessor, current PR, base, branch, epoch, evidence, and Binding readbacks. Continuation may reuse the existing Integration Evidence V2 and append only an exact current PRBinding V6 successor and WorkCheckpoint; it does not authorize a merge, new evidence comment, Phase transition, or Issue mutation.
+
+<a id="req-f01-199"></a>
+### 10.27 9.137 REQ-F01-199 Use direct predecessor pins and canonical Recovery
+
+For this successor only, the inherited instruction to reread ADC #6979392757 for timestamp-pin reconstruction is replaced by exact byte-for-byte inheritance from direct predecessor #7418631147. The inherited external-only Recovery evaluator method is replaced by the existing canonical `recovery plan/apply` runtime and its separate OWNER_RECOVERY decision. Historical Recovery/bootstrap events, the epoch, and Phase evidence remain immutable; no normal Phase receipt or quality-gate PASS is implied.
 
 <a id="issue-81-standard-host-owner-authorization"></a>
 ## 11 Issue #81 — standard-host Owner authorization

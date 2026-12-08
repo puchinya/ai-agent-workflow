@@ -475,6 +475,27 @@ def _check_issue(issue: Any, repository: str, issue_number: int) -> dict[str, An
     return issue
 
 
+def is_ordinary_issue_target(issue: Any, issue_number: int) -> bool:
+    """Return whether an Issue satisfies the canonical ordinary-target predicate.
+
+    The ordinary Owner V4 path excludes special and bootstrap Issues and requires
+    exactly one supported kind label. Keep this shared with ADC repair so the
+    repair reader cannot accept a broader target set than Owner authorization.
+    """
+    if type(issue_number) is not int or issue_number < 1 or issue_number in {57, 63}:
+        return False
+    # phase_evidence imports adc; resolve the bootstrap set only after module load.
+    from .phase_evidence import BOOTSTRAP_ISSUES
+    if issue_number in BOOTSTRAP_ISSUES or not isinstance(issue, dict):
+        return False
+    labels = issue.get("labels")
+    if not isinstance(labels, list):
+        return False
+    kinds = [row.get("name") for row in labels if isinstance(row, dict)
+             and isinstance(row.get("name"), str) and row["name"].startswith("kind:")]
+    return len(kinds) == 1 and kinds[0] in {"kind:single", "kind:child"}
+
+
 def _check_comment(comment: Any, repository: str, issue_number: int, comment_id: int) -> dict[str, Any]:
     expected_issue_url = f"https://api.github.com/repos/{_repo_name(repository)}/issues/{issue_number}"
     issue_url = comment.get("issue_url") if isinstance(comment, dict) else None
@@ -1069,11 +1090,9 @@ def inspect_adc_supersede_repair(
     longer matches the immutable pointer. A malformed, competing, or changed
     pointer record remains a hard failure.
     """
-    if issue_number != 71:
-        raise ADCError("ADC supersede repair is authorized only for Issue #71")
     issue_before = _check_issue(github.issue(issue_number), github.repo, issue_number)
-    if issue_before.get("state") != "open":
-        raise ADCError("ADC repair requires an open Issue")
+    if issue_before.get("state") != "open" or not is_ordinary_issue_target(issue_before, issue_number):
+        raise ADCError("ADC repair requires an open ordinary single or child Issue")
     comments = github.issue_comments(issue_number)
     _ordered_comment_snapshot(comments)
     pointer, _operation_id, pointer_record_id = _latest_current_adc_pointer(

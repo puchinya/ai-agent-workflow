@@ -1214,6 +1214,64 @@ class OwnerAuthorizationTests(unittest.TestCase):
             )
             rebaseline.assert_not_called()
 
+    def test_ordinary_issue_v3_adc_repair_publication_uses_the_exact_observation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "successor.md"
+            source.write_bytes(b"exact ordinary successor bytes\n")
+            contract = SimpleNamespace(sha256=hashlib.sha256(source.read_bytes()).hexdigest())
+            previous_pointer = SimpleNamespace(
+                state="approved", comment_id=212, sha256="b" * 64, byte_length=1200,
+            )
+            repair = {
+                "schema": "PASES_ADC_SUPERSEDE_REPAIR_OBSERVATION_V1",
+                "status": "MISSING", "pointer_record_comment_id": 213,
+                "pointer_record_body_sha256": "c" * 64,
+                "adc_comment_created_at": None, "adc_comment_updated_at": None,
+                "adc_comment_author_id": None, "adc_comment_body_sha256": None,
+                "adc_comment_byte_length": None,
+            }
+            published_pointer = SimpleNamespace(
+                state="approved", comment_id=214, sha256=contract.sha256,
+            )
+            published = SimpleNamespace(
+                pointer=published_pointer,
+                contract=SimpleNamespace(content=source.read_bytes()),
+            )
+            verified_decision = SimpleNamespace(
+                comment_id=123,
+                decision=SimpleNamespace(schema="PASES_OWNER_DECISION_V3",
+                                         evidence_channel="chat_confirmed_gh_v1"),
+            )
+            plan = {
+                "owner_id": OWNER_ID, "repository_id": REPOSITORY_ID,
+                "issue_number": 128, "subject_sha256": contract.sha256,
+                "plan_sha256": "a" * 64, "approval_scope_sha256": "d" * 64,
+                "details": {
+                    "predecessor_comment_id": previous_pointer.comment_id,
+                    "predecessor_sha256": previous_pointer.sha256,
+                    "predecessor_byte_length": previous_pointer.byte_length,
+                    "predecessor_state": "approved", "predecessor_repair": repair,
+                },
+            }
+            decision = {"owner_decision_comment_id": 123}
+            args = SimpleNamespace(subject_file=source)
+            with patch("p_ases.cli.parse_adc", return_value=contract), \
+                    patch("p_ases.cli.read_verified_owner_decision", return_value=verified_decision), \
+                    patch("p_ases.cli.inspect_adc_supersede_repair",
+                          return_value=(previous_pointer, repair)) as inspect, \
+                    patch("p_ases.cli.validate_approval_ready_adc", return_value=contract) as validate, \
+                    patch("p_ases.cli.publish_adc", return_value=published_pointer) as publish, \
+                    patch("p_ases.cli.verify_adc", return_value=published):
+                result = _publish_owner_approved_adc(args, REPOSITORY, FakeGitHub(), plan, decision)
+            self.assertEqual(result["status"], "PUBLISHED")
+            inspect.assert_called_once()
+            validate.assert_called_once_with(
+                source.read_bytes(), REPOSITORY, 128,
+                current_pointer=previous_pointer, check_current_pointer=True,
+            )
+            self.assertIs(publish.call_args.kwargs["expected_current"], previous_pointer)
+            self.assertEqual(publish.call_args.kwargs["repair_predecessor"], repair)
+
     def test_ordinary_adc_approve_uses_v4_and_existing_pointer_writer(self):
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary) / "candidate.md"
@@ -1304,7 +1362,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
             self.assertIs(publish.call_args.kwargs["expected_current"], previous_pointer)
             self.assertTrue(publish.call_args.kwargs["supersede"])
 
-    def test_issue71_adc_supersede_plan_binds_repair_observation_and_rejects_other_issues(self):
+    def test_adc_supersede_repair_plan_accepts_ordinary_issues_and_excludes_special_targets(self):
         repair = {
             "schema": "PASES_ADC_SUPERSEDE_REPAIR_OBSERVATION_V1",
             "status": "BODY_MISMATCH",
@@ -1328,19 +1386,18 @@ class OwnerAuthorizationTests(unittest.TestCase):
             github = FakeGitHub()
             with patch("p_ases.owner_authorization.worktree_clean", return_value=True), \
                     patch("p_ases.owner_authorization.head_sha40", return_value=PLAN_HEAD):
-                plan = create_authorization_plan(
-                    github, root, operation="ADC_SUPERSEDE", subject_sha256=SUBJECT_SHA,
-                    issue_number=71, target_issue_number=71, details=details,
-                )
-            self.assertEqual(owner_module._validate_plan(plan), plan)
-            with patch("p_ases.owner_authorization.worktree_clean", return_value=True), \
-                    patch("p_ases.owner_authorization.head_sha40", return_value=PLAN_HEAD):
-                other_issue_plan = create_authorization_plan(
-                    github, root, operation="ADC_SUPERSEDE", subject_sha256=SUBJECT_SHA,
-                    issue_number=128, target_issue_number=128, details=details,
-                )
-            with self.assertRaisesRegex(OwnerAuthorizationError, "Issue #71"):
-                owner_module._validate_plan(other_issue_plan)
+                for issue_number in (71, 128):
+                    plan = create_authorization_plan(
+                        github, root, operation="ADC_SUPERSEDE", subject_sha256=SUBJECT_SHA,
+                        issue_number=issue_number, target_issue_number=issue_number, details=details,
+                    )
+                    self.assertEqual(owner_module._validate_plan(plan), plan)
+                for issue_number in (26, 57, 63):
+                    with self.subTest(issue=issue_number), self.assertRaises(OwnerAuthorizationError):
+                        create_authorization_plan(
+                            github, root, operation="ADC_SUPERSEDE", subject_sha256=SUBJECT_SHA,
+                            issue_number=issue_number, target_issue_number=issue_number, details=details,
+                        )
 
     def test_issue71_adc_supersede_plan_command_records_exact_repair_observation(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1382,10 +1439,17 @@ class OwnerAuthorizationTests(unittest.TestCase):
             args.target_issue = 128
             with patch("p_ases.cli.parse_adc", return_value=SimpleNamespace(sha256=subject_sha256)), \
                     patch("p_ases.cli.verify_adc", side_effect=ADCError("pointer body mismatch")), \
-                    patch("p_ases.cli.inspect_adc_supersede_repair") as other_inspect:
-                with self.assertRaisesRegex(OwnerAuthorizationError, "current approved predecessor"):
-                    _owner_authorization_plan_command(args, REPOSITORY, root, github)
-            other_inspect.assert_not_called()
+                    patch("p_ases.cli.inspect_adc_supersede_repair", return_value=(pointer, repair)) as other_inspect, \
+                    patch("p_ases.cli.validate_approval_ready_adc"), \
+                    patch("p_ases.cli.write_authorization_plan") as other_write_plan, \
+                    patch("p_ases.owner_authorization.worktree_clean", return_value=True), \
+                    patch("p_ases.owner_authorization.head_sha40", return_value=PLAN_HEAD):
+                result = _owner_authorization_plan_command(args, REPOSITORY, root, github)
+            other_plan = other_write_plan.call_args.args[1]
+            self.assertEqual(result, 0)
+            self.assertEqual(other_plan["target_issue_number"], 128)
+            self.assertEqual(other_plan["details"]["predecessor_repair"], repair)
+            other_inspect.assert_called_once_with(github, 128)
 
     def test_issue71_adc_supersede_publication_rechecks_exact_repair_observation(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1426,7 +1490,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
                                          evidence_channel="operator_reported_cli_v1"),
             )
             plan = {
-                "operation": "ADC_SUPERSEDE", "issue_number": 71, "target_issue_number": 71,
+                "operation": "ADC_SUPERSEDE", "issue_number": 128, "target_issue_number": 128,
                 "subject_sha256": subject_sha256, "plan_sha256": "a" * 64,
                 "approval_scope_sha256": "d" * 64, "details": predecessor,
             }
@@ -1447,6 +1511,19 @@ class OwnerAuthorizationTests(unittest.TestCase):
             self.assertEqual(result["status"], "PUBLISHED")
             self.assertIs(publish.call_args.kwargs["expected_current"], previous_pointer)
             self.assertEqual(publish.call_args.kwargs["repair_predecessor"], repair)
+
+            drifted = {**repair, "pointer_record_body_sha256": "e" * 64}
+            with patch("p_ases.cli.parse_adc", return_value=contract), \
+                    patch("p_ases.cli.read_verified_owner_decision", return_value=verified_decision), \
+                    patch("p_ases.cli.inspect_adc_supersede_repair",
+                          return_value=(previous_pointer, drifted)), \
+                    patch("p_ases.cli.publish_adc") as rejected_publish:
+                with self.assertRaisesRegex(OwnerAuthorizationError, "observation differs"):
+                    _publish_owner_approved_ordinary_adc(
+                        args, REPOSITORY, FakeGitHub(), plan, decision,
+                        subject_bytes=source.read_bytes(),
+                    )
+            rejected_publish.assert_not_called()
 
     def test_lost_merge_response_never_retries_while_pr_remains_open(self):
         from unittest.mock import patch
