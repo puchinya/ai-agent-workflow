@@ -17,6 +17,7 @@ from p_ases.owner_authorization import (
     PLAN_SCHEMA, OwnerAuthorizationError, _approval_scope_sha256, _canonical, _validate_plan,
 )
 from p_ases.owner_consent import OWNER_ID, REPOSITORY_ID, OwnerDecisionError
+from p_ases.adc import ADCError
 from p_ases.current_epoch import (
     ATTACHMENT_SCHEMA, ORIGIN_APPLIED, ORIGIN_INTENT, ORIGIN_SCHEMA,
     epoch_paths, read_current_epoch,
@@ -67,8 +68,8 @@ def snapshot(labels: list[str] | None = None) -> dict:
     }
 
 
-def make_plan(root: Path, *, target_phase: str = "requirements") -> dict:
-    facts = snapshot()
+def make_plan(root: Path, *, target_phase: str = "requirements", facts: dict | None = None) -> dict:
+    facts = snapshot() if facts is None else facts
     with patch("p_ases.owner_recovery._snapshot", return_value=facts):
         details, subject, scope = build_recovery_details(
             SimpleNamespace(), root, issue_number=ISSUE, pr_number=PR,
@@ -340,11 +341,47 @@ class OwnerRecoveryTests(unittest.TestCase):
              patch("p_ases.owner_recovery.current_branch", return_value=BRANCH), \
              patch("p_ases.owner_recovery.head_sha40", return_value=HEAD), \
              patch("p_ases.owner_recovery.remote_branch_sha", return_value=HEAD) as remote_ref, \
-             patch("p_ases.owner_recovery.verify_adc", side_effect=ValueError("not read in this test")), \
+             patch("p_ases.owner_recovery.verify_adc",
+                   side_effect=ADCError("current ADC pointer/body SHA mismatch")), \
              patch("p_ases.owner_recovery.read_current_epoch", side_effect=ValueError("not read in this test")):
             result = _snapshot(github, root, ISSUE, PR)
         remote_ref.assert_called_once_with(root, BRANCH)
         self.assertEqual(result["remote_head_sha40"], HEAD)
+        self.assertEqual(result["adc"], {
+            "status": "UNAVAILABLE", "reason": "current ADC pointer/body SHA mismatch",
+        })
+        self.assertEqual(result["epoch"]["status"], "UNAVAILABLE")
+
+    def test_adc_pointer_body_mismatch_plan_is_readable_but_apply_fails_before_any_write(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            github = LiveEpochGitHub()
+            install_live_epoch(root, github)
+            unavailable = snapshot()
+            unavailable["adc"] = {
+                "status": "UNAVAILABLE", "reason": "current ADC pointer/body SHA mismatch",
+            }
+            unavailable["epoch"] = {
+                "status": "UNAVAILABLE", "reason": "current ADC pointer/body SHA mismatch",
+            }
+            unavailable["frozen_base_sha40"] = None
+            plan = make_plan(root, facts=unavailable)
+            self.assertEqual(plan["details"]["facts"]["adc"]["status"], "UNAVAILABLE")
+            self.assertEqual(plan["details"]["facts"]["epoch"]["status"], "UNAVAILABLE")
+            before_comments = list(github.comments)
+
+            with patch("p_ases.owner_recovery.worktree_clean", return_value=True), \
+                 patch("p_ases.owner_recovery.read_verified_owner_decision",
+                       return_value=SimpleNamespace(comment_id=900)), \
+                 patch("p_ases.current_epoch.verify_adc",
+                       side_effect=ADCError("current ADC pointer/body SHA mismatch")):
+                with self.assertRaisesRegex(OwnerRecoveryError, "active execution epoch is unavailable"):
+                    apply_recovery(github, root, plan, approval_comment_id=900)
+
+            self.assertEqual(github.comments, before_comments)
+            self.assertEqual(github.label_writes, [])
+            recovery_directory = root / ".p_ases" / "state" / str(ISSUE) / "owner-recovery"
+            self.assertFalse(any(path.suffix == ".json" for path in recovery_directory.glob("*")))
 
     @staticmethod
     def operation_id(plan: dict) -> str:

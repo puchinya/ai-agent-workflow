@@ -305,7 +305,17 @@ def ensure_epoch_pull_request(repository_root: Path, github: GitHub, *, reposito
     if remote_head != local_head:
         raise WorkError("execution epoch PR branch differs from the exact remote SHA")
 
-    history = read_pr_binding_history(root, issue_number, github=github)
+    if remote_base == execution_epoch.base_sha40:
+        history = read_pr_binding_history(root, issue_number, github=github)
+    else:
+        # An advanced base is resolved by the writer below. Its history reader
+        # validates every immutable proof and Binding edge, but defers requiring
+        # the latest historical Binding to already match the current ADC. The
+        # writer then verifies that exact current ADC and appends the successor
+        # Binding before the strict resolver is used again.
+        history = _read_pr_binding_history_for_main_integration_writer(
+            root, issue_number, github=github,
+        )
     if any(row.execution_epoch_sha256 != execution_epoch.sha256 for _path, row in history):
         raise WorkError("execution epoch PRBinding history is missing or mixes the active epoch identity")
     base_is_frozen = remote_base == execution_epoch.base_sha40

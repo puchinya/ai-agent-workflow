@@ -1437,13 +1437,13 @@ A complete retry is read-only. Only a confirmed exact partial result may continu
 
 Requirement: [REQ-F01-184](../specs/workflow-spec.md#req-f01-184). Design: [DES-F01-115](../design/runtime-design.md#des-f01-115).
 
-**Setup and action:** Use tests/test_work_execution.py, tests/test_pr_ensure.py, tests/test_verification_cli.py, tests/test_work_readiness_schema.py, tests/test_final_delivery.py, and tests/test_user_review_cli.py. For each caller, vary current PR base, branch/HEAD, latest V6 proof, current ADC, and checkpoint/Binding references; verify each uses the common resolver.
+**Setup and action:** Use tests/test_main_integration.py, tests/test_work_execution.py, tests/test_pr_ensure.py, tests/test_verification_cli.py, tests/test_work_readiness_schema.py, tests/test_final_delivery.py, and tests/test_user_review_cli.py. For each caller, vary current PR base, branch/HEAD, latest V6 proof, current ADC, and checkpoint/Binding references; verify each uses the common resolver. For public `ensure_epoch_pull_request`, start from immutable integration evidence and a persisted V6 Binding under approved ADC X, then expose its exact approved successor ADC Y with the same operation marker at an advanced base. Exercise same HEAD and an authorized descendant HEAD; require the writer to append Y's Binding/checkpoint, retain the existing Evidence V2 without another comment or merge, and make strict history resolution pass afterward. Also verify stale/wrong current ADC and mismatched history still fail before any append.
 
 <a id="ora-f01-116"></a>
 <a id="2801-ora-f01-116-expected-result"></a>
 #### 4.10.1 2.80.1 ORA-F01-116 Expected result
 
-Every caller accepts the same exact effective base and proof digest. Missing, stale, wrong-subject, or inconsistent proof blocks that caller before its dependent operation.
+Every caller accepts the same exact effective base and proof digest. At an advanced base, public PR ensure may defer only the latest historical Binding's current-ADC equality check to the writer; the writer must validate the current approved ADC and exact live subject before appending a successor, after which strict history resolution succeeds. Missing, stale, wrong-subject, or inconsistent proof blocks that caller before its dependent operation.
 
 <a id="tst-f01-117"></a>
 <a id="281-tst-f01-117-generic-verification-and-delivery-evidence"></a>
@@ -1546,7 +1546,7 @@ Planning performs zero GitHub writes and does not call quality evaluators. Avail
 
 Requirement: [REQ-F01-192](../specs/workflow-spec.md#req-f01-192). Design: [DES-F01-122](../design/runtime-design.md#des-f01-122).
 
-**Setup and action:** Use `tests/test_owner_recovery.py`, `tests/test_owner_authorization.py`, and `tests/test_owner_consent.py`. Apply plans with missing, indirect, stale, wrong-subject, wrong-scope, expired, or wrong-actor Owner Decisions. Then change each live Issue/PR/ADC/epoch/branch/HEAD/base/Phase/label field and the target phase/path scope before applying an otherwise exact plan. Count every POST and label PUT.
+**Setup and action:** Use `tests/test_owner_recovery.py`, `tests/test_owner_authorization.py`, and `tests/test_owner_consent.py`. Apply plans with missing, indirect, stale, wrong-subject, wrong-scope, expired, or wrong-actor Owner Decisions. Then change each live Issue/PR/ADC/epoch/branch/HEAD/base/Phase/label field and the target phase/path scope before applying an otherwise exact plan. Include a malformed current ADC pointer or mismatched referenced ADC body: planning must record ADC/epoch as unavailable without writes, and an otherwise exact Recovery apply must fail at current-epoch readback before Recovery Intent, label PUT, or Applied. This Recovery path does not repair the ADC; do not simulate a successful apply. Count every POST and label PUT.
 
 <a id="ora-f01-124"></a>
 #### 4.18.1 ORA-F01-124 Expected result

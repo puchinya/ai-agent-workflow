@@ -334,7 +334,7 @@ Before writing, require an active generic epoch, the existing unique OPEN non-dr
 <a id="des-f01-114-shared-effective-base-consumers"></a>
 ### 11.4 DES-F01-114 Shared effective-base consumers
 
-One validator resolves the effective base for PR ensure, PRBinding history and successor checks, Verification, Acceptance, Readiness, Final Delivery, merge preflight, and User Review start. It compares the live PR base and current HEAD ancestry with the append-only evidence chain. A caller cannot independently infer or cache a different base.
+One validator resolves the effective base for PR ensure, PRBinding history and successor checks, Verification, Acceptance, Readiness, Final Delivery, merge preflight, and User Review start. It compares the live PR base and current HEAD ancestry with the append-only evidence chain. A caller cannot independently infer or cache a different base. When PR ensure sees a base beyond the frozen epoch origin, it first validates immutable Binding/evidence history without requiring a historical Binding to already name the current ADC; the main-integration writer then validates the exact current ADC and live subject before it appends the current-ADC Binding. Frozen-base PR ensure continues to require the strict current resolver before proceeding.
 
 <a id="des-f01-115"></a>
 <a id="des-f01-115-checkpoint-verification-and-delivery-binding"></a>
@@ -376,13 +376,13 @@ Preserve the active epoch and existing Phase/history records. The integration wr
 <a id="des-f01-121-read-only-recovery-planning"></a>
 ### 11.11 DES-F01-121 Read-only Recovery planning
 
-The generic `recovery plan` command collects the current available Issue, PR, repository, branch, local and remote HEAD, base, active epoch, Phase, complete label set, and current ADC facts. It records blockers, allowed repository-relative paths, the intended lifecycle Phase, expiry, one-use limit, and prohibited operations in a canonical owner plan. Planning is read-only with respect to GitHub and source files; unavailable facts are explicit and do not grant write authority.
+The generic `recovery plan` command collects the current available Issue, PR, repository, branch, local and remote HEAD, base, active epoch, Phase, complete label set, and current ADC facts. It records blockers, allowed repository-relative paths, the intended lifecycle Phase, expiry, one-use limit, and prohibited operations in a canonical owner plan. Planning is read-only with respect to GitHub and source files; unavailable facts are explicit and do not grant write authority. In particular, an invalid current ADC pointer or referenced body may be recorded as unavailable, but this plan does not repair that ADC state.
 
 <a id="des-f01-122"></a>
 <a id="des-f01-122-exact-recovery-authorization-and-revalidation"></a>
 ### 11.12 DES-F01-122 Exact Recovery authorization and revalidation
 
-`recovery apply` consumes the exact canonical OWNER_RECOVERY plan and a direct same-conversation Owner Decision V4. Before mutation it verifies plan and scope digests, actor, expiry, one-use bound, allowed operation, clean workspace, unchanged live Issue/PR/ADC/epoch/branch/HEAD/base/Phase/labels, and the exact target Phase. It performs no operation outside the plan and does not bypass GitHub permissions or any normal quality gate.
+`recovery apply` consumes the exact canonical OWNER_RECOVERY plan and a direct same-conversation Owner Decision V4. Before mutation it verifies plan and scope digests, actor, expiry, one-use bound, allowed operation, clean workspace, unchanged live Issue/PR/ADC/epoch/branch/HEAD/base/Phase/labels, and the exact target Phase. If the current ADC cannot be validated, active-epoch readback fails and apply stops before the Intent, label update, or Applied root. This route does not restore or supersede a corrupt ADC pointer/body; that case needs a separately authorized canonical ADC repair route. It performs no operation outside the plan and does not bypass GitHub permissions or any normal quality gate.
 
 <a id="des-f01-123"></a>
 <a id="des-f01-123-append-only-recovery-journal"></a>

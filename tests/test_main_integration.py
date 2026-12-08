@@ -37,7 +37,8 @@ from p_ases.user_review import (
 )
 from p_ases.verification import VerificationResult
 from p_ases.work import (
-    WorkError, _pr_binding_version_path, _verify_pr_binding_successor, read_pr_binding_history,
+    WorkError, _pr_binding_version_path, _verify_pr_binding_successor,
+    ensure_epoch_pull_request, read_pr_binding_history,
 )
 
 
@@ -1226,6 +1227,7 @@ class MainIntegrationTests(unittest.TestCase):
                 comment_posts = 0
                 live_pr = {
                     "id": 5315430905, "number": 75, "state": "open", "draft": False,
+                    "title": "Issue #71 integration",
                     "body": "Implementation\n\nRefs #71\n",
                     "base": {"ref": "main", "sha": base_c, "repo": {"full_name": REPOSITORY}},
                     "head": {"ref": BRANCH, "sha": merge_bc, "repo": {"full_name": REPOSITORY}},
@@ -1251,6 +1253,11 @@ class MainIntegrationTests(unittest.TestCase):
 
                 def pull_request(self, number: int):
                     return dict(self.live_pr)
+
+                def pull_requests_for_refs(self, *, base_ref: str, head_ref: str):
+                    if base_ref != "main" or head_ref != BRANCH:
+                        return []
+                    return [dict(self.live_pr)]
 
                 def create_issue_comment(self, issue_number: int, body: str):
                     type(self).comment_posts += 1
@@ -1359,26 +1366,29 @@ class MainIntegrationTests(unittest.TestCase):
                             patch("p_ases.main_integration.verify_remote_repository"),
                             patch("p_ases.main_integration.remote_branch_sha",
                                   side_effect=lambda _root, ref: base_c if ref == "main" else target_head),
+                            patch("p_ases.work.remote_branch_sha",
+                                  side_effect=lambda _root, ref: base_c if ref == "main" else target_head),
                         ):
                             with self.assertRaises(WorkError):
                                 read_pr_binding_history(
                                     successor_root, ISSUE, github=HistoryGitHub(),
                                 )
                             self.assertEqual(HistoryGitHub.comment_posts, posts_before)
-                            successor = ensure_main_integration(
+                            ensured = ensure_epoch_pull_request(
                                 successor_root, HistoryGitHub(), repository=REPOSITORY,
                                 issue_number=ISSUE, execution_epoch=epoch,
-                                current_pr=HistoryGitHub.live_pr,
+                                branch_ref=BRANCH, base_ref="main",
+                                title="Issue #71 integration",
+                                body="Implementation\n\nRefs #71\n",
                             )
                             current_rows = read_pr_binding_history(
                                 successor_root, ISSUE, github=HistoryGitHub(),
                             )
-                        self.assertEqual(successor.evidence, proof_bc)
-                        self.assertEqual(successor.binding.adc_comment_id, adc_y.pointer.comment_id)
-                        self.assertEqual(successor.binding.adc_sha256, adc_y.pointer.sha256)
-                        self.assertEqual(successor.binding.pr_head_sha40, target_head)
-                        self.assertEqual(successor.binding.main_integration_sha256, proof_bc.sha256)
-                        self.assertEqual(current_rows[-1][1], successor.binding)
+                        self.assertEqual(ensured.binding.adc_comment_id, adc_y.pointer.comment_id)
+                        self.assertEqual(ensured.binding.adc_sha256, adc_y.pointer.sha256)
+                        self.assertEqual(ensured.binding.pr_head_sha40, target_head)
+                        self.assertEqual(ensured.binding.main_integration_sha256, proof_bc.sha256)
+                        self.assertEqual(current_rows[-1][1], ensured.binding)
                         self.assertEqual(len(rows), 3, "ADC successor must not publish duplicate integration evidence")
                         self.assertEqual(HistoryGitHub.comment_posts, posts_before)
 
@@ -1411,7 +1421,7 @@ class MainIntegrationTests(unittest.TestCase):
                             advanced_rows = read_pr_binding_history(
                                 successor_root, ISSUE, github=HistoryGitHub(),
                             )
-                        self.assertEqual(advanced.evidence, successor.evidence)
+                        self.assertEqual(advanced.evidence, proof_bc)
                         self.assertTrue(advanced.reused_evidence)
                         self.assertFalse(advanced.reused_binding)
                         self.assertFalse(advanced.reused_checkpoint)
