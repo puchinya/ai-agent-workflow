@@ -17,7 +17,7 @@ from p_ases.owner_authorization import (
     PLAN_SCHEMA, OwnerAuthorizationError, _approval_scope_sha256, _canonical, _validate_plan,
 )
 from p_ases.owner_consent import OWNER_ID, REPOSITORY_ID, OwnerDecisionError
-from p_ases.adc import ADCError
+from p_ases.adc import ADCError, publish_adc, verify_adc
 from p_ases.current_epoch import (
     ATTACHMENT_SCHEMA, ORIGIN_APPLIED, ORIGIN_INTENT, ORIGIN_SCHEMA,
     epoch_paths, read_current_epoch,
@@ -29,6 +29,7 @@ from p_ases.owner_recovery import (
 )
 from p_ases.github import GitHubError
 from p_ases.phase_evidence import Phase
+from test_adc_intake import FakeGitHub as ADCFakeGitHub, adc_bytes
 
 
 REPOSITORY = "puchinya/ai-agent-workflow"
@@ -266,6 +267,17 @@ def install_live_epoch(root: Path, github: LiveEpochGitHub) -> SimpleNamespace:
 
 
 class OwnerRecoveryTests(unittest.TestCase):
+    def test_adc_pointer_body_mismatch_is_detected_by_real_adc_reader(self):
+        payload = adc_bytes(repository=REPOSITORY, issue=ISSUE)
+        github = ADCFakeGitHub(REPOSITORY, ISSUE)
+        pointer = publish_adc(
+            github, ISSUE, payload, state="approved", explicitly_approved=True,
+        )
+        github.comments[pointer.comment_id]["body"] = payload.decode("utf-8") + "\nmutated"
+
+        with self.assertRaisesRegex(ADCError, "pointer SHA-256 or byte length does not match"):
+            verify_adc(github, ISSUE)
+
     def test_operation_lock_rejects_a_concurrent_apply_for_the_same_operation(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
