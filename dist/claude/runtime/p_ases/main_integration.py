@@ -1164,7 +1164,7 @@ def _validate_continuation_context(
     if current_adc.pointer.state != "approved":
         raise MainIntegrationError("main-integration continuation requires the current approved ADC")
     historical_marker, historical_sha = _auth_marker(current_adc)
-    if (marker["issue_number"] != issue_number or issue_number != 71
+    if (marker["issue_number"] != issue_number
             or marker["repository_full_name"].casefold() != repository.casefold()
             or marker["historical_auth_marker_sha256"] != historical_sha
             or marker["historical_operation_id"] != historical_marker["operation_id"]):
@@ -1250,11 +1250,39 @@ def _validate_continuation_context(
         "integrated_result_paths_count": evidence.integrated_result_paths_count,
         "integrated_result_paths_sha256": evidence.integrated_result_paths_sha256,
     }
+    if evidence.adc_comment_id == marker["predecessor_adc_comment_id"]:
+        if evidence.adc_sha256 != marker["predecessor_adc_sha256"]:
+            raise MainIntegrationError(
+                "historical Evidence V2 source ADC digest differs from the direct predecessor pin"
+            )
+    else:
+        try:
+            evidence_source_row, _source_comment_count = _direct_list_direct_record(
+                github, issue_number, evidence.adc_comment_id,
+            )
+        except (GitError, GitHubError, OSError, ValueError) as exc:
+            raise MainIntegrationError(f"historical Evidence V2 source ADC readback failed: {exc}") from exc
+        evidence_source_body = evidence_source_row.get("body")
+        evidence_source_author = evidence_source_row.get("user")
+        if (not isinstance(evidence_source_body, str) or not isinstance(evidence_source_author, dict)
+                or evidence_source_author.get("id") != owner["id"]
+                or evidence_source_author.get("type") != "User"
+                or not isinstance(evidence_source_author.get("login"), str)
+                or evidence_source_author["login"].casefold() != owner["login"].casefold()
+                or hashlib.sha256(evidence_source_body.encode("utf-8")).hexdigest() != evidence.adc_sha256):
+            raise MainIntegrationError(
+                "historical Evidence V2 source ADC body, owner, or digest differs from its immutable pin"
+            )
+        source_historical_marker, source_historical_sha = _historical_auth_marker_from_body(
+            evidence_source_body,
+        )
+        if source_historical_marker != historical_marker or source_historical_sha != historical_sha:
+            raise MainIntegrationError(
+                "historical Evidence V2 source ADC does not preserve the immutable AUTH_V3 marker"
+            )
     if (any(historical_marker.get(key) != value for key, value in evidence_marker_pairs.items())
             or evidence.marker_sha256 != historical_sha
             or evidence.operation_id != marker["historical_operation_id"]
-            or evidence.adc_comment_id != marker["predecessor_adc_comment_id"]
-            or evidence.adc_sha256 != marker["predecessor_adc_sha256"]
             or evidence.comment_id != marker["main_integration_comment_id"]
             or evidence.sha256 != marker["main_integration_sha256"]):
         raise MainIntegrationError("historical AUTH_V3 marker and immutable Evidence V2 do not match")
@@ -1693,16 +1721,44 @@ def _ensure_current_adc_binding_continuation(
     if len(predecessor_rows) != 1:
         raise MainIntegrationError("continuation predecessor PRBinding is missing or duplicated in local history")
     predecessor_index = predecessor_rows[0]
-    if predecessor_index == len(history) - 1:
-        pass
-    elif (predecessor_index != len(history) - 2
-          or latest.payload().get("schema") != "PASES_PR_BINDING_V6"
-          or latest.adc_comment_id != current_adc.pointer.comment_id
-          or latest.adc_sha256 != current_adc.pointer.sha256
-          or latest.main_integration_comment_id != context.evidence.comment_id
-          or latest.main_integration_sha256 != context.evidence.sha256):
-        raise MainIntegrationError("continuation history contains an unsupported partial or competing Binding")
-    if latest.sha256 != context.predecessor_binding.sha256:
+    continuation_rows = history[predecessor_index + 1:]
+    previous_head = context.predecessor_binding.pr_head_sha40
+    seen_continuation_heads: set[str] = set()
+    for row_index, (_path, binding) in enumerate(continuation_rows):
+        if (binding.payload().get("schema") != "PASES_PR_BINDING_V6"
+                or binding.adc_comment_id != current_adc.pointer.comment_id
+                or binding.adc_sha256 != current_adc.pointer.sha256
+                or binding.repository.casefold() != repository.casefold()
+                or binding.issue_number != issue_number
+                or binding.pr_number != context.evidence.pr_number
+                or binding.base_sha40 != context.evidence.frozen_base_sha40
+                or binding.current_base_sha40 != context.evidence.new_effective_base_sha40
+                or binding.branch_ref != context.evidence.branch_ref
+                or binding.execution_epoch_sha256 != execution_epoch.sha256
+                or binding.main_integration_comment_id != context.evidence.comment_id
+                or binding.main_integration_sha256 != context.evidence.sha256
+                or binding.adoption_id is not None
+                or binding.current_base_advance_sha256 is not None):
+            raise MainIntegrationError(
+                "continuation history contains a Binding outside the exact current ADC and Evidence V2 subject"
+            )
+        if binding.pr_head_sha40 in seen_continuation_heads:
+            raise MainIntegrationError("continuation history contains a duplicate current-ADC Binding HEAD")
+        if binding.pr_head_sha40 == previous_head:
+            if row_index != 0:
+                raise MainIntegrationError("continuation Binding history does not advance beyond its prior Binding HEAD")
+        else:
+            try:
+                commits_to_binding, _binding_paths = _first_parent_descendant_paths(
+                    root, previous_head, binding.pr_head_sha40,
+                )
+            except GitError as exc:
+                raise MainIntegrationError(f"continuation Binding ancestry readback failed: {exc}") from exc
+            if binding.pr_head_sha40 not in commits_to_binding:
+                raise MainIntegrationError("continuation Binding history is not a first-parent descendant chain")
+        seen_continuation_heads.add(binding.pr_head_sha40)
+        previous_head = binding.pr_head_sha40
+    if continuation_rows:
         try:
             latest_evidence = validate_main_integration_history(
                 root, github, repository=repository, issue_number=issue_number,
@@ -1712,6 +1768,16 @@ def _ensure_current_adc_binding_continuation(
             raise MainIntegrationError(f"partial continuation Binding history is invalid: {exc}") from exc
         if latest_evidence != context.evidence:
             raise MainIntegrationError("partial continuation Binding references different historical evidence")
+        if latest.pr_head_sha40 != context.current_head_sha40:
+            try:
+                commits_to_current, _current_paths = _first_parent_descendant_paths(
+                    root, latest.pr_head_sha40, context.current_head_sha40,
+                )
+            except GitError as exc:
+                raise MainIntegrationError(f"latest continuation Binding ancestry readback failed: {exc}") from exc
+            if context.current_head_sha40 not in commits_to_current:
+                raise MainIntegrationError("live HEAD does not advance from the latest current-ADC Binding")
+
     expected_binding = PRBinding(
         repository=repository, issue_number=issue_number,
         adc_comment_id=current_adc.pointer.comment_id, adc_sha256=current_adc.pointer.sha256,
@@ -1723,8 +1789,11 @@ def _ensure_current_adc_binding_continuation(
         main_integration_sha256=context.evidence.sha256,
         main_integration_comment_id=context.evidence.comment_id,
     ).validate()
-    if latest != context.predecessor_binding and latest != expected_binding:
-        raise MainIntegrationError("existing current-ADC continuation Binding is not an exact retry for the live HEAD")
+    if (continuation_rows and latest.pr_head_sha40 == context.current_head_sha40
+            and latest != expected_binding):
+        raise MainIntegrationError(
+            "existing current-ADC continuation Binding at the live HEAD differs from the exact subject"
+        )
     reused_binding = latest == expected_binding
     if not reused_binding:
         # Re-read the complete approval-bound subject immediately before the only local Binding write.

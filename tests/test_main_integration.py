@@ -61,12 +61,12 @@ def _paths(prefix: str, count: int) -> tuple[str, ...]:
     return tuple(f"{prefix}/{index:03d}.txt" for index in range(count))
 
 
-def _evidence() -> MainIntegrationEvidence:
+def _evidence(issue_number: int = ISSUE) -> MainIntegrationEvidence:
     upstream = _paths("upstream", 3)
     integrated = _paths("integrated", 4)
     return MainIntegrationEvidence(
         repository_full_name=REPOSITORY, repository_id=1401910271,
-        issue_number=ISSUE, execution_epoch_id="3" * 64,
+        issue_number=issue_number, execution_epoch_id="3" * 64,
         execution_epoch_sha256=EPOCH_SHA, base_ref="main", frozen_base_sha40=A,
         old_effective_base_sha40=A, new_effective_base_sha40=B,
         pr_number=75, pr_database_id=5315430905, branch_ref=BRANCH,
@@ -83,10 +83,10 @@ def _evidence() -> MainIntegrationEvidence:
     ).validate()
 
 
-def _epoch() -> ActiveExecutionEpoch:
+def _epoch(issue_number: int = ISSUE) -> ActiveExecutionEpoch:
     origin = {
         "schema": "PASES_ISSUE_EXECUTION_EPOCH_V3", "repository": REPOSITORY,
-        "issue_number": ISSUE, "issue_id": 6135294757,
+        "issue_number": issue_number, "issue_id": 6135294757,
         "adc_comment_id": 900, "adc_sha256": ADC_SHA,
         "base_ref": "main", "base_sha40": A, "branch_ref": BRANCH,
         "epoch_id": "6" * 64, "historical_binding_provenance": "UNVERIFIED",
@@ -144,16 +144,17 @@ class FakeGitHub:
         return []
 
 
-def _prior_binding(predecessor_body: str = "approved predecessor ADC") -> PRBinding:
+def _prior_binding(predecessor_body: str = "approved predecessor ADC", *, issue_number: int = ISSUE) -> PRBinding:
     return PRBinding(
-        REPOSITORY, ISSUE, 800, hashlib.sha256(predecessor_body.encode()).hexdigest(), A, BRANCH, 75, P,
+        REPOSITORY, issue_number, 800, hashlib.sha256(predecessor_body.encode()).hexdigest(), A, BRANCH, 75, P,
         execution_epoch_sha256=EPOCH_SHA,
     ).validate()
 
 
 class FakeWriteGitHub(FakeGitHub):
-    def __init__(self, pr: dict, predecessor_body: str):
+    def __init__(self, pr: dict, predecessor_body: str, *, issue_number: int = ISSUE):
         super().__init__(pr=pr, predecessor_body=predecessor_body)
+        self.issue_number = issue_number
         self.comments: list[dict] = []
         self.next_comment_id = 901
         self.lose_next_post_response = False
@@ -172,8 +173,8 @@ class FakeWriteGitHub(FakeGitHub):
                 "id": 800, "body": self.predecessor_body,
                 "created_at": "2026-11-22T00:00:00Z", "updated_at": "2026-11-22T00:00:00Z",
                 "user": {"id": 7, "login": "owner", "type": "User"},
-                "issue_url": f"https://api.github.com/repos/{REPOSITORY}/issues/{ISSUE}",
-                "html_url": f"https://github.com/{REPOSITORY}/issues/{ISSUE}#issuecomment-800",
+                "issue_url": f"https://api.github.com/repos/{REPOSITORY}/issues/{self.issue_number}",
+                "html_url": f"https://github.com/{REPOSITORY}/issues/{self.issue_number}#issuecomment-800",
                 "url": f"https://api.github.com/repos/{REPOSITORY}/issues/comments/800",
             }
         return next((row for row in self.comments if row["id"] == comment_id), None)
@@ -183,8 +184,8 @@ class FakeWriteGitHub(FakeGitHub):
             "id": identifier, "body": body,
             "created_at": "2026-12-02T00:00:00Z", "updated_at": "2026-12-02T00:00:00Z",
             "user": {"id": 7, "login": "owner", "type": "User"},
-            "issue_url": f"https://api.github.com/repos/{REPOSITORY}/issues/{ISSUE}",
-            "html_url": f"https://github.com/{REPOSITORY}/issues/{ISSUE}#issuecomment-{identifier}",
+            "issue_url": f"https://api.github.com/repos/{REPOSITORY}/issues/{self.issue_number}",
+            "html_url": f"https://github.com/{REPOSITORY}/issues/{self.issue_number}#issuecomment-{identifier}",
             "url": f"https://api.github.com/repos/{REPOSITORY}/issues/comments/{identifier}",
         }
         self.comments.append(row)
@@ -212,6 +213,7 @@ def _marker(
     predecessor_body: str,
     *,
     predecessor_comment_id: int | None = None,
+    issue_number: int = ISSUE,
 ) -> dict:
     upstream = _paths("upstream", 103)
     integrated = _paths("integrated", 109)
@@ -240,13 +242,13 @@ def _marker(
         "frozen_base_to_merge_paths_sha256": _path_digest(frozen_to_merge),
         "integrated_result_paths_count": len(integrated),
         "integrated_result_paths_sha256": _path_digest(integrated),
-        "issue_number": ISSUE, "merge_head_sha40": M,
+        "issue_number": issue_number, "merge_head_sha40": M,
         "merge_pre_head_sha40": P, "merge_tree_sha40": TREE,
         "new_effective_base_sha40": B, "old_effective_base_sha40": A,
         "operation_id": "8" * 64,
         "ordered_merge_parents_sha40": [P, B],
         "pr_association": {
-            "closing_references_count": 0, "deferred_close": "Refs #71",
+            "closing_references_count": 0, "deferred_close": f"Refs #{issue_number}",
             "standalone_refs_count": 1,
         },
         "pr_database_id": 5315430905, "pr_number": 75,
@@ -272,10 +274,11 @@ def _verified_adc(
     allowed: tuple[str, ...],
     *,
     predecessor_comment_id: int | None = None,
+    issue_number: int = ISSUE,
 ):
     marker = _marker(
         prior, allowed, predecessor_body,
-        predecessor_comment_id=predecessor_comment_id,
+        predecessor_comment_id=predecessor_comment_id, issue_number=issue_number,
     )
     raw = _canonical(marker).decode()
     content = f"<!-- {AUTH_SCHEMA}\n{raw}\n-->\n".encode()
@@ -287,11 +290,11 @@ def _verified_adc(
     return SimpleNamespace(pointer=pointer, contract=FakeContract(content, section))
 
 
-def _writer_fixture(root: Path):
+def _writer_fixture(root: Path, *, issue_number: int = ISSUE):
     prior_binding_adc_body = "approved ADC pinned by the prior Binding"
     predecessor_body = "approved direct predecessor of the current ADC"
-    prior = _prior_binding(prior_binding_adc_body)
-    binding_path = _pr_binding_version_path(root, ISSUE, 1)
+    prior = _prior_binding(prior_binding_adc_body, issue_number=issue_number)
+    binding_path = _pr_binding_version_path(root, issue_number, 1)
     binding_path.parent.mkdir(parents=True)
     write_pr_binding(binding_path, prior)
     checkpoint = WorkCheckpoint(
@@ -299,11 +302,11 @@ def _writer_fixture(root: Path):
             ("execution-epoch", EPOCH_SHA), ("pr-binding", prior.sha256),
         ))), 39, execution_epoch_sha256=EPOCH_SHA,
     ).validate()
-    checkpoint_file = checkpoint_path(root, ISSUE, 39)
+    checkpoint_file = checkpoint_path(root, issue_number, 39)
     write_checkpoint(checkpoint_file, checkpoint)
     allowed = tuple(sorted(("runtime/p_ases/main_integration.py",)))
-    verified = _verified_adc(prior, predecessor_body, allowed, predecessor_comment_id=850)
-    evidence = _evidence()
+    verified = _verified_adc(prior, predecessor_body, allowed, predecessor_comment_id=850, issue_number=issue_number)
+    evidence = _evidence(issue_number)
     evidence = __import__("dataclasses").replace(
         evidence, prior_pr_binding_sha256=prior.sha256,
         prior_pr_binding_head_sha40=prior.pr_head_sha40,
@@ -313,19 +316,23 @@ def _writer_fixture(root: Path):
     pr = {
         "id": evidence.pr_database_id, "number": evidence.pr_number,
         "state": "open", "draft": False,
-        "body": "Implementation\n\nRefs #71\n",
+        "body": f"Implementation\n\nRefs #{issue_number}\n",
         "base": {"ref": "main", "sha": B, "repo": {"full_name": REPOSITORY}},
         "head": {"ref": BRANCH, "sha": H, "repo": {"full_name": REPOSITORY}},
     }
-    github = FakeWriteGitHub(pr, predecessor_body)
+    github = FakeWriteGitHub(pr, predecessor_body, issue_number=issue_number)
     return prior, binding_path, checkpoint_file, verified, evidence, pr, github
 
 
 def _continuation_authorization(original_adc, evidence, predecessor_binding,
-                                current_adc_id: int, current_adc_sha: str) -> dict:
+                                current_adc_id: int, current_adc_sha: str, *,
+                                direct_predecessor_body: str | None = None,
+                                direct_predecessor_comment_id: int | None = None) -> dict:
     old_marker, old_marker_sha = _auth_marker(original_adc)
-    predecessor_body = original_adc.contract.content
-    predecessor_sha = hashlib.sha256(predecessor_body).hexdigest()
+    predecessor_body = (original_adc.contract.content.decode("utf-8")
+                        if direct_predecessor_body is None else direct_predecessor_body)
+    predecessor_bytes = predecessor_body.encode("utf-8")
+    predecessor_sha = hashlib.sha256(predecessor_bytes).hexdigest()
     marker = {
         "authorized_edit_paths_count": 1,
         "authorized_edit_paths_sha256": _path_digest(("runtime/p_ases/main_integration.py",)),
@@ -335,7 +342,7 @@ def _continuation_authorization(original_adc, evidence, predecessor_binding,
         "execution_epoch_sha256": EPOCH_SHA,
         "historical_auth_marker_sha256": old_marker_sha,
         "historical_operation_id": old_marker["operation_id"],
-        "issue_number": ISSUE,
+        "issue_number": evidence.issue_number,
         "main_integration_comment_id": evidence.comment_id,
         "main_integration_sha256": evidence.sha256,
         "observed_descendant_paths_count": 1,
@@ -345,13 +352,14 @@ def _continuation_authorization(original_adc, evidence, predecessor_binding,
         "path_policy": "first_parent_from_predecessor_binding; changed_paths_subset_current_adc_allowlist; no_rename_or_delete",
         "pr_association": {
             "closing_references_count": 0,
-            "deferred_close": "Refs #71",
+            "deferred_close": f"Refs #{evidence.issue_number}",
             "standalone_refs_count": 1,
         },
         "pr_database_id": evidence.pr_database_id,
         "pr_number": evidence.pr_number,
-        "predecessor_adc_byte_length": len(predecessor_body),
-        "predecessor_adc_comment_id": original_adc.pointer.comment_id,
+        "predecessor_adc_byte_length": len(predecessor_bytes),
+        "predecessor_adc_comment_id": (original_adc.pointer.comment_id if direct_predecessor_comment_id is None
+                                        else direct_predecessor_comment_id),
         "predecessor_adc_sha256": predecessor_sha,
         "predecessor_binding_head_sha40": predecessor_binding.pr_head_sha40,
         "predecessor_binding_sha256": predecessor_binding.sha256,
@@ -365,8 +373,14 @@ def _continuation_authorization(original_adc, evidence, predecessor_binding,
     return marker
 
 
-def _current_continuation_adc(original_adc, evidence, predecessor_binding):
-    marker = _continuation_authorization(original_adc, evidence, predecessor_binding, 901, "d" * 64)
+def _current_continuation_adc(original_adc, evidence, predecessor_binding, *,
+                              current_adc_id: int = 901, direct_predecessor_body: str | None = None,
+                              direct_predecessor_comment_id: int | None = None):
+    marker = _continuation_authorization(
+        original_adc, evidence, predecessor_binding, current_adc_id, "d" * 64,
+        direct_predecessor_body=direct_predecessor_body,
+        direct_predecessor_comment_id=direct_predecessor_comment_id,
+    )
     content = original_adc.contract.content + (
         f"<!-- {CONTINUATION_SCHEMA}\n{_canonical(marker).decode()}\n-->\n"
     ).encode()
@@ -376,16 +390,16 @@ def _current_continuation_adc(original_adc, evidence, predecessor_binding):
         "  - `runtime/p_ases/main_integration.py`",
     ))
     return SimpleNamespace(
-        pointer=SimpleNamespace(comment_id=901, sha256=current_sha, state="approved"),
+        pointer=SimpleNamespace(comment_id=current_adc_id, sha256=current_sha, state="approved"),
         contract=FakeContract(content, section),
     ), marker
 
 
-def _align_continuation_history(original_adc, evidence):
+def _align_continuation_history(original_adc, evidence, *, issue_number: int = ISSUE):
     old_marker, _old_digest = _auth_marker(original_adc)
     upstream = _paths("upstream", old_marker["upstream_paths_count"])
     integrated = _paths("integrated", old_marker["integrated_result_paths_count"])
-    old_marker["execution_epoch_id"] = _epoch().epoch_id
+    old_marker["execution_epoch_id"] = _epoch(issue_number).epoch_id
     text = original_adc.contract.content.decode("utf-8")
     prefix = f"<!-- {AUTH_SCHEMA}\n"
     start = text.index(prefix)
@@ -410,18 +424,19 @@ def _align_continuation_history(original_adc, evidence):
 
 @contextmanager
 def _writer_stubs(root: Path, verified, evidence, pr, *, head: str = H,
-                  ancestor: bool = True, payload: dict | None = None, current_adc=None):
-    state = root / ".p_ases" / "state" / str(ISSUE)
+                  ancestor: bool = True, payload: dict | None = None, current_adc=None,
+                  issue_number: int = ISSUE):
+    state = root / ".p_ases" / "state" / str(issue_number)
     active_adc = verified if current_adc is None else current_adc
 
     def history_reader(_root, issue_number, github=None):
-        if issue_number != ISSUE:
+        if issue_number != evidence.issue_number:
             raise AssertionError("unexpected Issue for Binding history")
         paths = sorted(state.glob("pr-binding-*.json"))
         return [(path, read_pr_binding(path)) for path in paths]
 
     def checkpoint_reader(_root, issue_number):
-        if issue_number != ISSUE:
+        if issue_number != evidence.issue_number:
             raise AssertionError("unexpected Issue for checkpoint readback")
         paths = sorted(state.glob("checkpoint-*.json"))
         if not paths:
@@ -691,6 +706,109 @@ class MainIntegrationTests(unittest.TestCase):
                 self.assertEqual(resumed.checkpoint_path.read_bytes(), first_checkpoint)
                 self.assertEqual(github.comments_created, 0)
                 self.assertFalse(_pr_binding_version_path(root, ISSUE, 4).exists())
+
+                successor_head = "9" * 40
+                pr["head"]["sha"] = successor_head
+                second_context = __import__("dataclasses").replace(
+                    context, current_head_sha40=successor_head, live_pr=pr,
+                )
+                with (
+                    patch("p_ases.main_integration.head_sha40", return_value=successor_head),
+                    patch("p_ases.main_integration._first_parent_descendant_paths",
+                          return_value=((successor_head,), ("runtime/p_ases/main_integration.py",))),
+                    patch("p_ases.main_integration._validate_continuation_context",
+                          return_value=second_context),
+                ):
+                    second = ensure_main_integration(
+                        root, github, repository=REPOSITORY, issue_number=ISSUE,
+                        execution_epoch=_epoch(), current_pr=pr,
+                    )
+                    self.assertEqual(second.binding.pr_head_sha40, successor_head)
+                    self.assertEqual(read_pr_binding(_pr_binding_version_path(root, ISSUE, 4)), second.binding)
+                    self.assertTrue(second.reused_evidence)
+                    self.assertFalse(second.reused_binding)
+                    repeated_second = ensure_main_integration(
+                        root, github, repository=REPOSITORY, issue_number=ISSUE,
+                        execution_epoch=_epoch(), current_pr=pr,
+                    )
+                    self.assertEqual(repeated_second.binding, second.binding)
+                    self.assertTrue(repeated_second.reused_binding)
+                    self.assertTrue(repeated_second.reused_checkpoint)
+                    self.assertFalse(_pr_binding_version_path(root, ISSUE, 5).exists())
+                    self.assertEqual(github.comments_created, 0)
+
+    def test_continuation_is_issue_neutral_and_separates_direct_predecessor_from_evidence_adc(self):
+        issue_number = 128
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            _prior, _binding_path, _checkpoint, original_adc, evidence, _pr, _unused_github = _writer_fixture(
+                root, issue_number=issue_number,
+            )
+            evidence = _align_continuation_history(original_adc, evidence, issue_number=issue_number)
+            predecessor = PRBinding(
+                REPOSITORY, issue_number, original_adc.pointer.comment_id, original_adc.pointer.sha256,
+                A, BRANCH, 75, H, current_base_sha40=B,
+                execution_epoch_sha256=EPOCH_SHA,
+                main_integration_sha256=evidence.sha256,
+                main_integration_comment_id=evidence.comment_id,
+            ).validate()
+            direct_predecessor_body = original_adc.contract.content.decode("utf-8") + "\nSuccessor ADC body\n"
+            current_adc, _marker = _current_continuation_adc(
+                original_adc, evidence, predecessor, current_adc_id=903,
+                direct_predecessor_body=direct_predecessor_body,
+                direct_predecessor_comment_id=902,
+            )
+            pr = {
+                "id": evidence.pr_database_id, "number": evidence.pr_number,
+                "state": "open", "draft": False, "body": "Implementation\n\nRefs #128\n",
+                "base": {"ref": "main", "sha": B, "repo": {"full_name": REPOSITORY}},
+                "head": {"ref": BRANCH, "sha": H, "repo": {"full_name": REPOSITORY}},
+            }
+            github = FakeGitHub(pr=pr, predecessor_body=direct_predecessor_body)
+            owner = {"id": 7, "login": "puchinya", "type": "User"}
+
+            def comment_row(comment_id: int, body: str) -> dict:
+                return {
+                    "id": comment_id, "body": body, "user": owner,
+                    "issue_url": f"https://api.github.com/repos/{REPOSITORY}/issues/{issue_number}",
+                    "html_url": f"https://github.com/{REPOSITORY}/issues/{issue_number}#issuecomment-{comment_id}",
+                    "url": f"https://api.github.com/repos/{REPOSITORY}/issues/comments/{comment_id}",
+                }
+
+            direct_row = comment_row(902, direct_predecessor_body)
+            evidence_source_row = comment_row(900, original_adc.contract.content.decode("utf-8"))
+            reads = []
+
+            def direct_record(_github, _issue_number, comment_id):
+                reads.append(comment_id)
+                return ({902: direct_row, 900: evidence_source_row}[comment_id], 12)
+
+            with (
+                patch("p_ases.main_integration.verify_adc", return_value=current_adc),
+                patch("p_ases.main_integration._direct_list_direct_record", side_effect=direct_record),
+                patch("p_ases.main_integration._find_binding_by_digest", return_value=predecessor),
+                patch("p_ases.main_integration._read_evidence_comment", return_value=evidence),
+                patch("p_ases.main_integration.validate_main_integration_history", return_value=evidence),
+                patch("p_ases.main_integration.read_current_epoch", return_value=_epoch(issue_number)),
+                patch("p_ases.main_integration.verify_remote_repository"),
+                patch("p_ases.main_integration.remote_branch_sha", side_effect=lambda _root, ref: B if ref == "main" else H),
+                patch("p_ases.main_integration.head_sha40", return_value=H),
+                patch("p_ases.main_integration.current_branch", return_value=BRANCH),
+                patch("p_ases.main_integration.worktree_clean", return_value=True),
+                patch("p_ases.main_integration._first_parent_descendant_paths",
+                      return_value=((H,), ("runtime/p_ases/main_integration.py",))),
+                patch("p_ases.main_integration._path_set", return_value=("runtime/p_ases/main_integration.py",)),
+            ):
+                from p_ases.main_integration import _validate_continuation_context
+                resolved = _validate_continuation_context(
+                    root, github, repository=REPOSITORY, issue_number=issue_number,
+                    execution_epoch=_epoch(issue_number), current_adc=current_adc, current_pr=pr,
+                )
+
+            self.assertEqual(resolved.evidence, evidence)
+            self.assertEqual(resolved.predecessor_binding, predecessor)
+            self.assertEqual(reads, [902, 900])
+            self.assertEqual(github.comments_created, 0)
 
     def test_evidence_comment_round_trips_canonical_payload(self):
         evidence = _evidence()
