@@ -1,0 +1,820 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "runtime"))
+
+from p_ases.owner_authorization import (
+    PLAN_SCHEMA, OwnerAuthorizationError, _approval_scope_sha256, _canonical, _validate_plan,
+)
+from p_ases.owner_consent import OWNER_ID, REPOSITORY_ID, OwnerDecisionError
+from p_ases.adc import ADCError, publish_adc, verify_adc
+from p_ases.current_epoch import (
+    ATTACHMENT_SCHEMA, ORIGIN_APPLIED, ORIGIN_INTENT, ORIGIN_SCHEMA,
+    epoch_paths, read_current_epoch,
+)
+from p_ases.owner_recovery import (
+    APPLIED_SCHEMA, INTENT_SCHEMA, OwnerRecoveryError, _payload, _sha, _snapshot,
+    _operation_lock, _read_state, _state_path, _write_state, apply_recovery, build_recovery_details,
+    _phase_after, validate_recovery_details, validate_recovery_plan,
+)
+from p_ases.github import GitHubError
+from p_ases.phase_evidence import Phase
+from test_adc_intake import FakeGitHub as ADCFakeGitHub, adc_bytes
+
+
+REPOSITORY = "puchinya/ai-agent-workflow"
+ISSUE = 71
+PR = 75
+HEAD = "a" * 40
+EPOCH_ID = "b" * 64
+EPOCH_SHA = "c" * 64
+ADC_SHA = "d" * 64
+BRANCH = "pases/issue-71-local-activation-v2-phase-rebaseline-epoch-3"
+LABELS_BEFORE = ["enhancement", "kind:single", "phase:execution"]
+LABELS_AFTER = ["enhancement", "kind:single", "phase:requirements"]
+
+
+def snapshot(labels: list[str] | None = None) -> dict:
+    labels = LABELS_BEFORE if labels is None else labels
+    return {
+        "repository": REPOSITORY, "repository_id": REPOSITORY_ID,
+        "owner_id": OWNER_ID, "issue_number": ISSUE, "issue_id": 6135294757,
+        "issue_state": "open", "issue_labels": labels,
+        "phase": next(label.removeprefix("phase:") for label in labels if label.startswith("phase:")),
+        "pr": {
+            "pr_database_id": 5315430905, "pr_number": PR, "pr_state": "open",
+            "pr_draft": False, "pr_head_sha40": HEAD, "pr_base_ref": "main",
+            "pr_base_sha40": "e" * 40, "pr_association": "deferred_close",
+        },
+        "branch_ref": BRANCH, "local_head_sha40": HEAD, "remote_head_sha40": HEAD,
+        "epoch": {"status": "ACTIVE_EPOCH", "id": EPOCH_ID, "sha256": EPOCH_SHA,
+                  "adc_comment_id": 700, "adc_sha256": ADC_SHA,
+                  "base_ref": "main", "base_sha40": "f" * 40,
+                  "historical_binding_provenance": "UNVERIFIED",
+                  "active_phase_record_comment_id": 701,
+                  "active_phase_record_sha256": "1" * 64},
+        "adc": {"status": "approved", "comment_id": 702, "sha256": ADC_SHA,
+                "byte_length": 1000},
+        "frozen_base_sha40": "f" * 40,
+    }
+
+
+def make_plan(root: Path, *, target_phase: str = "requirements", facts: dict | None = None) -> dict:
+    facts = snapshot() if facts is None else facts
+    with patch("p_ases.owner_recovery._snapshot", return_value=facts):
+        details, subject, scope = build_recovery_details(
+            SimpleNamespace(), root, issue_number=ISSUE, pr_number=PR,
+            target_phase=target_phase, allowed_paths=["runtime/p_ases/owner_recovery.py"],
+            blockers=["latest review identified a recovery prerequisite"],
+            expires_at="2099-01-01T00:00:00Z",
+            now=datetime(2026, 12, 4, tzinfo=timezone.utc),
+        )
+    details["scope_sha256"] = scope
+    plan = {
+        "schema": PLAN_SCHEMA, "repository": REPOSITORY, "repository_id": REPOSITORY_ID,
+        "owner_id": OWNER_ID, "issue_number": ISSUE, "operation": "OWNER_RECOVERY",
+        "subject_sha256": subject, "pr_number": PR, "pr_head_sha40": HEAD,
+        "target_issue_number": ISSUE, "source_head_sha40": HEAD, "details": details,
+    }
+    plan["approval_scope_sha256"] = _approval_scope_sha256(plan)
+    plan["plan_sha256"] = hashlib.sha256(_canonical(plan)).hexdigest()
+    return _validate_plan(plan)
+
+
+def _reseal_plan(plan: dict, *, target_phase: str | None = None,
+                 allowed_paths: list | None = None) -> dict:
+    checked = dict(plan)
+    details = dict(checked["details"])
+    if target_phase is not None:
+        details["target_phase"] = target_phase
+        details["labels_after"] = list(_phase_after(
+            tuple(details["labels_before"]), Phase(target_phase),
+        ))
+    if allowed_paths is not None:
+        details["allowed_paths"] = allowed_paths
+    scope_body = dict(details)
+    scope_body.pop("scope_sha256")
+    details["scope_sha256"] = _sha(_payload(scope_body))
+    checked["details"] = details
+    checked["subject_sha256"] = _sha(_payload({
+        "schema": "PASES_OWNER_RECOVERY_SUBJECT_V1", "repository": checked["repository"],
+        "issue_number": checked["target_issue_number"], "pr_number": checked["pr_number"],
+        "pr_head_sha40": checked["pr_head_sha40"], "scope_sha256": details["scope_sha256"],
+    }))
+    checked.pop("approval_scope_sha256", None)
+    checked["approval_scope_sha256"] = _approval_scope_sha256(checked)
+    checked.pop("plan_sha256", None)
+    checked["plan_sha256"] = hashlib.sha256(_canonical(checked)).hexdigest()
+    return checked
+
+
+class FakeGitHub:
+    repo = REPOSITORY
+
+    def __init__(self) -> None:
+        self.label_writes: list[tuple[int, list[str]]] = []
+        self.comment_writes: list[str] = []
+
+    def replace_issue_labels(self, number: int, labels: list[str]) -> None:
+        self.label_writes.append((number, labels))
+
+    def issue(self, number: int) -> dict:
+        return {"number": number, "labels": [{"name": name} for name in LABELS_AFTER]}
+
+    def create_issue_comment(self, number: int, body: str) -> None:
+        self.comment_writes.append(body)
+
+
+class LiveEpochGitHub:
+    """Small mutable GitHub surface for Recovery writer/epoch-reader integration."""
+
+    repo = REPOSITORY
+
+    def __init__(self) -> None:
+        self.labels = list(LABELS_BEFORE)
+        self.label_writes: list[tuple[int, list[str]]] = []
+        self.comments: list[dict] = []
+        self.direct_comment_reads: list[int] = []
+        self.pr = {
+            "id": 5315430905, "number": PR, "state": "open", "draft": False,
+            "head": {"ref": BRANCH, "sha": HEAD, "repo": {"full_name": REPOSITORY}},
+            "base": {"ref": "main", "sha": "e" * 40, "repo": {"full_name": REPOSITORY}},
+            "body": "Implementation delivery.\n\nRefs #71",
+        }
+
+    def repository_metadata(self) -> dict:
+        return {"id": REPOSITORY_ID, "full_name": REPOSITORY,
+                "owner": {"id": OWNER_ID, "login": "puchinya", "type": "User"}}
+
+    def issue(self, number: int) -> dict:
+        return {"number": number, "id": 6135294757, "state": "open", "pull_request": None,
+                "repository_url": f"https://api.github.com/repos/{REPOSITORY}",
+                "comments": len(self.comments),
+                "labels": [{"name": label} for label in self.labels]}
+
+    def pull_request(self, number: int) -> dict:
+        assert number == PR
+        return self.pr
+
+    def branch(self, branch: str) -> dict:
+        assert branch == BRANCH
+        return {"name": branch, "commit": {"sha": HEAD}}
+
+    def issue_comments(self, number: int) -> list[dict]:
+        assert number == ISSUE
+        return list(self.comments)
+
+    def issue_comment(self, number: int, comment_id: int) -> dict | None:
+        assert number == ISSUE
+        self.direct_comment_reads.append(comment_id)
+        return next((row for row in self.comments if row["id"] == comment_id), None)
+
+    def issue_comment_pages_newest(self, number: int, total_comments: int):
+        assert number == ISSUE and total_comments == len(self.comments)
+        if self.comments:
+            yield sorted(self.comments, key=lambda row: row["id"])
+
+    def create_issue_comment(self, number: int, body: str) -> dict:
+        assert number == ISSUE
+        schema = body.splitlines()[0].removeprefix("<!-- ")
+        payload = json.loads(body.splitlines()[1])
+        timestamp = payload.get("applied_at") if schema == APPLIED_SCHEMA else payload.get("created_at")
+        comment_id = max((row["id"] for row in self.comments), default=699) + 1
+        row = {
+            "id": comment_id, "body": body, "created_at": timestamp, "updated_at": timestamp,
+            "user": {"id": OWNER_ID, "login": "puchinya", "type": "User"},
+            "url": f"https://api.github.com/repos/{REPOSITORY}/issues/comments/{comment_id}",
+            "issue_url": f"https://api.github.com/repos/{REPOSITORY}/issues/{ISSUE}",
+            "html_url": f"https://github.com/{REPOSITORY}/issues/{ISSUE}#issuecomment-{comment_id}",
+        }
+        self.comments.append(row)
+        return row
+
+    def replace_issue_labels(self, number: int, labels: list[str]) -> None:
+        assert number == ISSUE
+        self.label_writes.append((number, list(labels)))
+        self.labels = list(labels)
+
+
+def install_live_epoch(root: Path, github: LiveEpochGitHub) -> SimpleNamespace:
+    """Write one exact immutable epoch origin and its two append-only carriers."""
+    epoch_id = EPOCH_ID
+    intent_payload = {
+        "schema": ORIGIN_INTENT, "repository": REPOSITORY, "issue_number": ISSUE,
+        "epoch_id": epoch_id, "adc_comment_id": 702, "adc_sha256": ADC_SHA,
+        "base_ref": "main", "base_sha40": "f" * 40, "branch_ref": BRANCH,
+    }
+    def origin_carrier(schema: str, payload: dict, comment_id: int) -> dict:
+        body = f"<!-- {schema}\n" + json.dumps(payload, sort_keys=True, ensure_ascii=True,
+                                                 separators=(",", ":")) + "\n-->"
+        return {
+            "id": comment_id, "body": body,
+            "issue_url": f"https://api.github.com/repos/{REPOSITORY}/issues/{ISSUE}",
+            "created_at": "2026-11-18T12:00:00Z", "updated_at": "2026-11-18T12:00:00Z",
+            "user": {"id": OWNER_ID, "login": "puchinya", "type": "User"},
+        }
+    origin_intent = origin_carrier(ORIGIN_INTENT, intent_payload, 700)
+    intent_sha = hashlib.sha256(origin_intent["body"].encode()).hexdigest()
+    applied_payload = {**intent_payload, "schema": ORIGIN_APPLIED,
+                       "intent_comment_id": 700, "intent_body_sha256": intent_sha}
+    origin_applied = origin_carrier(ORIGIN_APPLIED, applied_payload, 701)
+    adc_comment = {
+        "id": 702, "body": "Approved current ADC", "created_at": "2026-11-18T12:10:00Z",
+        "updated_at": "2026-11-18T12:10:00Z",
+        "user": {"id": OWNER_ID, "login": "puchinya", "type": "User"},
+        "url": f"https://api.github.com/repos/{REPOSITORY}/issues/comments/702",
+        "issue_url": f"https://api.github.com/repos/{REPOSITORY}/issues/{ISSUE}",
+        "html_url": f"https://github.com/{REPOSITORY}/issues/{ISSUE}#issuecomment-702",
+    }
+    github.comments = [origin_intent, origin_applied, adc_comment]
+    origin = {
+        "schema": ORIGIN_SCHEMA, "repository": REPOSITORY, "issue_number": ISSUE,
+        "issue_id": 6135294757, "adc_comment_id": 702, "adc_sha256": ADC_SHA,
+        "base_ref": "main", "base_sha40": "f" * 40, "branch_ref": BRANCH,
+        "epoch_id": epoch_id, "intent_comment_id": 700, "intent_body_sha256": intent_sha,
+        "applied_comment_id": 701,
+        "applied_body_sha256": hashlib.sha256(origin_applied["body"].encode()).hexdigest(),
+        "predecessor_epoch_id": "9" * 64, "predecessor_epoch_sha256": "8" * 64,
+        "historical_binding_provenance": "UNVERIFIED", "historical_binding_sha256": "7" * 64,
+    }
+    origin["sha256"] = hashlib.sha256(_canonical(origin).rstrip(b"\n")).hexdigest()
+    attachment = {
+        "schema": ATTACHMENT_SCHEMA, "repository": REPOSITORY, "issue_number": ISSUE,
+        "adc_comment_id": 702, "adc_sha256": ADC_SHA, "base_ref": "main",
+        "base_sha40": "f" * 40, "branch_ref": BRANCH, "epoch_id": epoch_id,
+        "epoch_sha256": origin["sha256"], "intent_comment_id": 700,
+        "intent_body_sha256": intent_sha, "applied_comment_id": 701,
+        "applied_body_sha256": origin["applied_body_sha256"], "work_directory": str(root.resolve()),
+    }
+    epoch_path, attachment_path = epoch_paths(root, ISSUE)
+    epoch_path.parent.mkdir(parents=True, exist_ok=True)
+    epoch_path.write_bytes(_canonical(origin) + b"\n")
+    attachment_path.write_bytes(_canonical(attachment) + b"\n")
+    return SimpleNamespace(
+        pointer=SimpleNamespace(comment_id=702, sha256=ADC_SHA, byte_length=1000, state="approved"),
+        contract=SimpleNamespace(sha256=ADC_SHA),
+    )
+
+
+class OwnerRecoveryTests(unittest.TestCase):
+    def test_adc_pointer_body_mismatch_is_detected_by_real_adc_reader(self):
+        payload = adc_bytes(repository=REPOSITORY, issue=ISSUE)
+        github = ADCFakeGitHub(REPOSITORY, ISSUE)
+        pointer = publish_adc(
+            github, ISSUE, payload, state="approved", explicitly_approved=True,
+        )
+        github.comments[pointer.comment_id]["body"] = payload.decode("utf-8") + "\nmutated"
+
+        with self.assertRaisesRegex(ADCError, "pointer SHA-256 or byte length does not match"):
+            verify_adc(github, ISSUE)
+
+    def test_operation_lock_rejects_a_concurrent_apply_for_the_same_operation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            operation_id = "a" * 64
+            with _operation_lock(root, ISSUE, operation_id):
+                with self.assertRaisesRegex(OwnerRecoveryError, "already running"):
+                    with _operation_lock(root, ISSUE, operation_id):
+                        self.fail("a second writer acquired the same Recovery operation lock")
+
+    def test_state_and_operation_lock_work_without_fchmod(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            operation_id = "a" * 64
+            path = _state_path(root, ISSUE, operation_id)
+            state = {
+                "schema": "PASES_OWNER_RECOVERY_LOCAL_STATE_V1",
+                "operation_id": operation_id,
+                "plan_sha256": "b" * 64,
+                "stage": "ready",
+            }
+            with patch("p_ases.owner_recovery.os.fchmod", None, create=True):
+                _write_state(path, state, root=root)
+                self.assertEqual(_read_state(path, operation_id, root=root), state)
+                with _operation_lock(root, ISSUE, operation_id):
+                    self.assertTrue(path.with_suffix(".lock").is_file())
+
+    def test_local_state_rejects_symlinked_ancestor_before_read_or_write(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "repo"
+            outside = Path(temporary) / "outside"
+            (root / ".p_ases" / "state").mkdir(parents=True)
+            outside.mkdir()
+            (root / ".p_ases" / "state" / str(ISSUE)).symlink_to(
+                outside, target_is_directory=True,
+            )
+            path = _state_path(root, ISSUE, "a" * 64)
+            state = {
+                "schema": "PASES_OWNER_RECOVERY_LOCAL_STATE_V1",
+                "operation_id": "a" * 64,
+                "plan_sha256": "b" * 64,
+                "stage": "ready",
+            }
+            with self.assertRaisesRegex(OwnerRecoveryError, "cannot contain a symlink"):
+                _write_state(path, state, root=root)
+            with self.assertRaisesRegex(OwnerRecoveryError, "cannot contain a symlink"):
+                _read_state(path, "a" * 64, root=root)
+            self.assertFalse((outside / "owner-recovery").exists())
+
+    def test_snapshot_reads_remote_branch_ref_without_remote_prefix(self):
+        root = Path(".")
+        issue = {
+            "number": ISSUE, "state": "open", "pull_request": None,
+            "repository_url": f"https://api.github.com/repos/{REPOSITORY}",
+            "id": 6135294757,
+            "labels": [{"name": label} for label in LABELS_BEFORE],
+        }
+        pr = {
+            "id": 5315430905, "number": PR, "state": "open", "draft": False,
+            "head": {"ref": BRANCH, "sha": HEAD, "repo": {"full_name": REPOSITORY}},
+            "base": {"ref": "main", "sha": "e" * 40, "repo": {"full_name": REPOSITORY}},
+            "body": "Refs #71",
+        }
+        github = SimpleNamespace(
+            repo=REPOSITORY,
+            repository_metadata=lambda: {
+                "full_name": REPOSITORY, "id": REPOSITORY_ID,
+                "owner": {"type": "User", "id": OWNER_ID},
+            },
+            issue=lambda _number: issue,
+            pull_request=lambda _number: pr,
+        )
+        with patch("p_ases.owner_recovery.verify_remote_repository"), \
+             patch("p_ases.owner_recovery.current_branch", return_value=BRANCH), \
+             patch("p_ases.owner_recovery.head_sha40", return_value=HEAD), \
+             patch("p_ases.owner_recovery.remote_branch_sha", return_value=HEAD) as remote_ref, \
+             patch("p_ases.owner_recovery.verify_adc",
+                   side_effect=ADCError("current ADC pointer/body SHA mismatch")), \
+             patch("p_ases.owner_recovery.read_current_epoch", side_effect=ValueError("not read in this test")):
+            result = _snapshot(github, root, ISSUE, PR)
+        remote_ref.assert_called_once_with(root, BRANCH)
+        self.assertEqual(result["remote_head_sha40"], HEAD)
+        self.assertEqual(result["adc"], {
+            "status": "UNAVAILABLE", "reason": "current ADC pointer/body SHA mismatch",
+        })
+        self.assertEqual(result["epoch"]["status"], "UNAVAILABLE")
+
+    def test_adc_pointer_body_mismatch_plan_is_readable_but_apply_fails_before_any_write(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            github = LiveEpochGitHub()
+            github.labels = ["enhancement", "kind:single", "phase:verification"]
+            install_live_epoch(root, github)
+            adc_error = ADCError("ADC pointer SHA-256 or byte length does not match the named comment")
+            with patch("p_ases.owner_recovery.verify_remote_repository"), \
+                 patch("p_ases.owner_recovery.current_branch", return_value=BRANCH), \
+                 patch("p_ases.owner_recovery.head_sha40", return_value=HEAD), \
+                 patch("p_ases.owner_recovery.remote_branch_sha", return_value=HEAD), \
+                 patch("p_ases.owner_recovery.verify_adc", side_effect=adc_error), \
+                 patch("p_ases.current_epoch.verify_adc", side_effect=adc_error):
+                unavailable = _snapshot(github, root, ISSUE, PR)
+            plan = make_plan(root, target_phase="execution", facts=unavailable)
+            self.assertEqual(plan["details"]["facts"]["adc"]["status"], "UNAVAILABLE")
+            self.assertEqual(plan["details"]["facts"]["epoch"]["status"], "UNAVAILABLE")
+            self.assertEqual(plan["details"]["facts"]["phase"], "verification")
+            self.assertEqual(plan["details"]["target_phase"], "execution")
+            before_comments = list(github.comments)
+
+            with patch("p_ases.owner_recovery.verify_remote_repository"), \
+                 patch("p_ases.owner_recovery.current_branch", return_value=BRANCH), \
+                 patch("p_ases.owner_recovery.head_sha40", return_value=HEAD), \
+                 patch("p_ases.owner_recovery.remote_branch_sha", return_value=HEAD), \
+                 patch("p_ases.owner_recovery.verify_adc", side_effect=adc_error), \
+                 patch("p_ases.owner_recovery.worktree_clean", return_value=True), \
+                 patch("p_ases.owner_recovery.read_verified_owner_decision",
+                       return_value=SimpleNamespace(comment_id=900)), \
+                 patch("p_ases.current_epoch.verify_adc", side_effect=adc_error):
+                with self.assertRaisesRegex(OwnerRecoveryError, "active execution epoch is unavailable"):
+                    apply_recovery(github, root, plan, approval_comment_id=900)
+
+            self.assertEqual(github.comments, before_comments)
+            self.assertEqual(github.label_writes, [])
+            recovery_directory = root / ".p_ases" / "state" / str(ISSUE) / "owner-recovery"
+            self.assertFalse(any(path.suffix == ".json" for path in recovery_directory.glob("*")))
+
+    @staticmethod
+    def operation_id(plan: dict) -> str:
+        details = plan["details"]
+        return _sha(_payload({
+            "schema": "PASES_OWNER_RECOVERY_OPERATION_V1",
+            "plan_sha256": plan["plan_sha256"],
+            "scope_sha256": details["scope_sha256"],
+            "issue_number": plan["target_issue_number"],
+            "operation": details["operation"],
+        }))
+
+    @staticmethod
+    def intent_record(plan: dict, operation_id: str) -> tuple[int, str, dict, dict]:
+        facts = plan["details"]["facts"]
+        payload = {
+            "operation_id": operation_id,
+            "plan_sha256": plan["plan_sha256"],
+            "scope_sha256": plan["details"]["scope_sha256"],
+            "approval_scope_sha256": plan["approval_scope_sha256"],
+            "repository": plan["repository"], "repository_id": plan["repository_id"],
+            "issue_number": plan["target_issue_number"], "issue_id": facts["issue_id"],
+            "pr_number": plan["pr_number"], "pr_database_id": facts["pr"]["pr_database_id"],
+            "pr_base_ref": facts["pr"]["pr_base_ref"],
+            "pr_base_sha40": facts["pr"]["pr_base_sha40"],
+            "pr_association": facts["pr"]["pr_association"],
+            "pr_head_sha40": plan["pr_head_sha40"], "branch_ref": facts["branch_ref"],
+            "active_epoch_id": facts["epoch"]["id"],
+            "active_epoch_sha256": facts["epoch"]["sha256"],
+            "adc_comment_id": facts["adc"]["comment_id"], "adc_sha256": facts["adc"]["sha256"],
+            "from_phase": facts["phase"], "to_phase": plan["details"]["target_phase"],
+            "labels_before": plan["details"]["labels_before"],
+            "labels_after": plan["details"]["labels_after"],
+            "allowed_paths": plan["details"]["allowed_paths"],
+            "blockers": plan["details"]["blockers"],
+            "owner_decision_comment_id": 900, "quality_status": "NOT_RUN",
+            "created_at": "2026-12-04T00:00:00Z",
+        }
+        body = "<!-- PASES_OWNER_RECOVERY_INTENT_V1\\n{}\\n-->"
+        return 901, INTENT_SCHEMA, payload, {"body": body}
+
+    def test_plan_is_exact_and_separates_recovery_authority_from_quality(self):
+        facts = snapshot()
+        root = Path(".")
+        with patch("p_ases.owner_recovery._snapshot", return_value=facts):
+            details, subject, scope = build_recovery_details(
+                SimpleNamespace(), root, issue_number=ISSUE, pr_number=PR,
+                target_phase="requirements", allowed_paths=["runtime/p_ases/owner_recovery.py"],
+                blockers=["a verified recovery blocker"], expires_at="2099-01-01T00:00:00Z",
+                now=datetime(2026, 12, 4, tzinfo=timezone.utc),
+            )
+            details["scope_sha256"] = scope
+            checked = validate_recovery_details(SimpleNamespace(), root, details)
+        self.assertEqual(checked["scope_sha256"], scope)
+        self.assertEqual(details["quality_status"], "NOT_RUN")
+        self.assertEqual(subject, hashlib.sha256(json.dumps({
+            "schema": "PASES_OWNER_RECOVERY_SUBJECT_V1", "repository": REPOSITORY,
+            "issue_number": ISSUE, "pr_number": PR, "pr_head_sha40": HEAD,
+            "scope_sha256": scope,
+        }, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode()).hexdigest())
+
+    def test_plan_digest_and_phase_path_scope_fail_closed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            plan = make_plan(Path(temporary))
+            validate_recovery_plan(plan)
+            altered = dict(plan)
+            altered["details"] = dict(plan["details"], target_phase="user-review")
+            with self.assertRaises(OwnerRecoveryError):
+                validate_recovery_plan(altered)
+            with patch("p_ases.owner_recovery._snapshot", return_value=snapshot()):
+                with self.assertRaises(OwnerRecoveryError):
+                    build_recovery_details(
+                        SimpleNamespace(), Path(temporary), issue_number=ISSUE, pr_number=PR,
+                        target_phase="closed", allowed_paths=[], blockers=["blocked"],
+                        expires_at="2099-01-01T00:00:00Z",
+                    )
+                with self.assertRaises(OwnerRecoveryError):
+                    build_recovery_details(
+                        SimpleNamespace(), Path(temporary), issue_number=ISSUE, pr_number=PR,
+                        target_phase="requirements",
+                        allowed_paths=["z.py", "a.py"], blockers=["blocked"],
+                        expires_at="2099-01-01T00:00:00Z",
+                    )
+                for invalid_path in ("C:/outside.py", "C:outside.py"):
+                    with self.subTest(invalid_path=invalid_path), self.assertRaises(OwnerRecoveryError):
+                        build_recovery_details(
+                            SimpleNamespace(), Path(temporary), issue_number=ISSUE, pr_number=PR,
+                            target_phase="requirements", allowed_paths=[invalid_path],
+                            blockers=["blocked"], expires_at="2099-01-01T00:00:00Z",
+                        )
+                with self.assertRaises(OwnerRecoveryError):
+                    build_recovery_details(
+                        SimpleNamespace(), Path(temporary), issue_number=ISSUE, pr_number=PR,
+                        target_phase="requirements", allowed_paths=[],
+                        blockers=["blocked"], expires_at="2099-01-01T00:00:00Z",
+                        max_uses=True,
+                    )
+
+    def test_recovery_authorization_and_apply_reject_invalid_targets_and_paths_before_writes(self):
+        invalid_scopes = (
+            {"target_phase": "closed"},
+            {"target_phase": "execution"},
+            {"allowed_paths": ["../outside.py"]},
+            {"allowed_paths": ["/outside.py"]},
+            {"allowed_paths": ["runtime\\owner_recovery.py"]},
+            {"allowed_paths": ["runtime/./owner_recovery.py"]},
+            {"allowed_paths": ["runtime/../owner_recovery.py"]},
+            {"allowed_paths": ["C:/outside.py"]},
+            {"allowed_paths": ["C:outside.py"]},
+            {"allowed_paths": ["runtime/owner_recovery.py", 7]},
+            {"allowed_paths": ["z.py", "a.py"]},
+            {"allowed_paths": ["runtime/owner_recovery.py", "runtime/owner_recovery.py"]},
+        )
+        for invalid_scope in invalid_scopes:
+            with self.subTest(invalid_scope=invalid_scope), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                plan = _reseal_plan(make_plan(root), **invalid_scope)
+                github = FakeGitHub()
+                details = plan["details"]
+                with patch("p_ases.owner_recovery._snapshot",
+                           side_effect=AssertionError("invalid scope must fail before live reads")):
+                    with self.assertRaises(OwnerRecoveryError):
+                        validate_recovery_details(github, root, details)
+                with self.assertRaises(OwnerRecoveryError):
+                    validate_recovery_plan(plan)
+                with patch("p_ases.owner_recovery.read_verified_owner_decision") as decision:
+                    with self.assertRaises(OwnerRecoveryError):
+                        apply_recovery(github, root, plan, approval_comment_id=900)
+                decision.assert_not_called()
+                self.assertEqual(github.comment_writes, [])
+                self.assertEqual(github.label_writes, [])
+
+
+    def test_missing_exact_owner_decision_blocks_before_any_write(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            plan = make_plan(root)
+            github = FakeGitHub()
+            with patch("p_ases.owner_recovery.worktree_clean", return_value=True), \
+                 patch("p_ases.owner_recovery.read_verified_owner_decision",
+                       side_effect=OwnerDecisionError("no exact decision")):
+                with self.assertRaisesRegex(OwnerRecoveryError, "exact OWNER_RECOVERY decision"):
+                    apply_recovery(github, root, plan, approval_comment_id=900)
+            self.assertEqual(github.label_writes, [])
+            operation_id = self.operation_id(plan)
+            self.assertFalse(_state_path(root, ISSUE, operation_id).with_suffix(".lock").exists())
+
+    def test_live_subject_drift_blocks_before_comment_or_label_write(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            plan = make_plan(root)
+            github = FakeGitHub()
+            epoch = SimpleNamespace(epoch_id=EPOCH_ID, sha256=EPOCH_SHA)
+            drifted = snapshot()
+            drifted["local_head_sha40"] = "9" * 40
+            with patch("p_ases.owner_recovery.worktree_clean", return_value=True), \
+                 patch("p_ases.owner_recovery.read_verified_owner_decision",
+                       return_value=SimpleNamespace(comment_id=900)), \
+                 patch("p_ases.owner_recovery.read_current_epoch", return_value=epoch), \
+                 patch("p_ases.owner_recovery._read_operation_records", return_value=([], 10)), \
+                 patch("p_ases.owner_recovery._snapshot", return_value=drifted), \
+                 patch("p_ases.owner_recovery._post_once") as post:
+                with self.assertRaisesRegex(OwnerRecoveryError, "scope drifted at local_head_sha40"):
+                    apply_recovery(github, root, plan, approval_comment_id=900)
+            self.assertEqual(post.call_count, 0)
+            self.assertEqual(github.comment_writes, [])
+            self.assertEqual(github.label_writes, [])
+
+    def test_label_attempt_state_prevents_retry_after_ambiguous_put(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            plan = make_plan(root)
+            operation_id = self.operation_id(plan)
+            _write_state(_state_path(root, ISSUE, operation_id), {
+                "schema": "PASES_OWNER_RECOVERY_LOCAL_STATE_V1",
+                "operation_id": operation_id,
+                "plan_sha256": plan["plan_sha256"],
+                "stage": "labels-attempted",
+            }, root=root)
+            github = FakeGitHub()
+            intent = self.intent_record(plan, operation_id)
+            epoch = SimpleNamespace(epoch_id=EPOCH_ID, sha256=EPOCH_SHA)
+            with patch("p_ases.owner_recovery.worktree_clean", return_value=True), \
+                 patch("p_ases.owner_recovery.read_verified_owner_decision",
+                       return_value=SimpleNamespace(comment_id=900)), \
+                 patch("p_ases.owner_recovery.read_current_epoch", return_value=epoch), \
+                 patch("p_ases.owner_recovery._read_operation_records", return_value=([intent], 10)), \
+                 patch("p_ases.owner_recovery._current_snapshot_matches",
+                       return_value=(snapshot(), epoch)), \
+                 patch("p_ases.owner_recovery._snapshot", return_value=snapshot()), \
+                 patch("p_ases.owner_recovery._post_once") as post:
+                with self.assertRaisesRegex(OwnerRecoveryError, "label write was already attempted"):
+                    apply_recovery(github, root, plan, approval_comment_id=900)
+            self.assertEqual(post.call_count, 0)
+            self.assertEqual(github.label_writes, [])
+            self.assertEqual(github.comment_writes, [])
+
+    def test_after_labels_partial_state_resumes_with_applied_only(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            plan = make_plan(root)
+            operation_id = self.operation_id(plan)
+            _write_state(_state_path(root, ISSUE, operation_id), {
+                "schema": "PASES_OWNER_RECOVERY_LOCAL_STATE_V1",
+                "operation_id": operation_id,
+                "plan_sha256": plan["plan_sha256"],
+                "stage": "labels-attempted",
+            }, root=root)
+            github = FakeGitHub()
+            intent = self.intent_record(plan, operation_id)
+            epoch = SimpleNamespace(epoch_id=EPOCH_ID, sha256=EPOCH_SHA)
+            final_epoch = SimpleNamespace(epoch_id=EPOCH_ID, sha256=EPOCH_SHA,
+                                          applied_comment_id=902, applied_body_sha256="f" * 64)
+            after = snapshot(LABELS_AFTER)
+            final_snapshot = snapshot(LABELS_AFTER)
+            final_snapshot["epoch"]["active_phase_record_comment_id"] = 902
+            final_snapshot["epoch"]["active_phase_record_sha256"] = "f" * 64
+            with patch("p_ases.owner_recovery.worktree_clean", return_value=True), \
+                 patch("p_ases.owner_recovery.read_verified_owner_decision",
+                       return_value=SimpleNamespace(comment_id=900)), \
+                 patch("p_ases.owner_recovery.read_current_epoch",
+                       side_effect=[epoch, epoch, final_epoch]), \
+                 patch("p_ases.owner_recovery._read_operation_records",
+                       side_effect=[([intent], 10), ([intent], 10)]), \
+                 patch("p_ases.owner_recovery._current_snapshot_matches",
+                       return_value=(after, epoch)) as current_check, \
+                 patch("p_ases.owner_recovery._snapshot", side_effect=[after, final_snapshot]), \
+                 patch("p_ases.owner_recovery._post_once",
+                       return_value=(902, "f" * 64)) as post:
+                result = apply_recovery(github, root, plan, approval_comment_id=900)
+            self.assertEqual(result["status"], "RECOVERY_AUTHORIZED")
+            self.assertEqual(result["quality_status"], "NOT_RUN")
+            self.assertEqual(current_check.call_args.kwargs["allow_after_labels"], True)
+            self.assertEqual(post.call_count, 1)
+            self.assertEqual(post.call_args.args[2], APPLIED_SCHEMA)
+            self.assertEqual(github.label_writes, [])
+            self.assertEqual(github.comment_writes, [])
+
+    def test_completed_recovery_is_a_read_only_noop(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            plan = make_plan(root)
+            operation_id = self.operation_id(plan)
+            intent = self.intent_record(plan, operation_id)
+            intent_body = "exact intent body"
+            intent = (intent[0], intent[1], intent[2], {"body": intent_body})
+            intent_payload = dict(intent[2])
+            intent_payload["operation_id"] = operation_id
+            applied_body = "exact applied body"
+            applied_payload = {
+                "operation_id": operation_id,
+                "intent_comment_id": intent[0],
+                "intent_body_sha256": _sha(intent_body.encode("utf-8")),
+            }
+            applied = (902, APPLIED_SCHEMA, applied_payload, {"body": applied_body})
+            facts_after = snapshot(LABELS_AFTER)
+            github = FakeGitHub()
+            epoch = SimpleNamespace(epoch_id=EPOCH_ID, sha256=EPOCH_SHA)
+            with patch("p_ases.owner_recovery.worktree_clean", return_value=True), \
+                 patch("p_ases.owner_recovery.read_verified_owner_decision",
+                       return_value=SimpleNamespace(comment_id=900)), \
+                 patch("p_ases.owner_recovery.read_current_epoch", return_value=epoch), \
+                 patch("p_ases.owner_recovery._read_operation_records",
+                       return_value=([intent, applied], 10)), \
+                 patch("p_ases.owner_recovery._snapshot", return_value=facts_after), \
+                 patch("p_ases.owner_recovery._post_once") as post:
+                result = apply_recovery(github, root, plan, approval_comment_id=900)
+            self.assertEqual(result["status"], "NOOP")
+            self.assertEqual(result["quality_status"], "NOT_RUN")
+            self.assertEqual(post.call_count, 0)
+            self.assertEqual(github.comment_writes, [])
+            self.assertEqual(github.label_writes, [])
+
+    def test_exact_owner_recovery_applies_one_transition_and_reports_not_run(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            plan = make_plan(root)
+            github = FakeGitHub()
+            epoch = SimpleNamespace(epoch_id=EPOCH_ID, sha256=EPOCH_SHA)
+            before = snapshot()
+            after = snapshot(LABELS_AFTER)
+            final_epoch = SimpleNamespace(epoch_id=EPOCH_ID, sha256=EPOCH_SHA,
+                                          applied_comment_id=902, applied_body_sha256="3" * 64)
+            final_snapshot = snapshot(LABELS_AFTER)
+            final_snapshot["epoch"]["active_phase_record_comment_id"] = 902
+            final_snapshot["epoch"]["active_phase_record_sha256"] = "3" * 64
+            with patch("p_ases.owner_recovery.worktree_clean", return_value=True), \
+                 patch("p_ases.owner_recovery.read_verified_owner_decision",
+                       return_value=SimpleNamespace(comment_id=900)), \
+                 patch("p_ases.owner_recovery.read_current_epoch",
+                       side_effect=[epoch, epoch, final_epoch]), \
+                 patch("p_ases.owner_recovery._read_operation_records", return_value=([], 10)), \
+                 patch("p_ases.owner_recovery._post_once",
+                       side_effect=[(901, "2" * 64), (902, "3" * 64)]) as post, \
+                 patch("p_ases.owner_recovery._current_snapshot_matches",
+                       return_value=(before, epoch)), \
+                 patch("p_ases.owner_recovery._snapshot", side_effect=[after, final_snapshot]):
+                result = apply_recovery(github, root, plan, approval_comment_id=900)
+            self.assertEqual(github.label_writes, [(ISSUE, LABELS_AFTER)])
+            self.assertEqual(post.call_count, 2)
+            self.assertEqual(result["status"], "RECOVERY_AUTHORIZED")
+            self.assertEqual(result["quality_status"], "NOT_RUN")
+            self.assertEqual(result["verification_status"], "NOT_RUN")
+            self.assertEqual(result["intent_comment_id"], 901)
+            self.assertEqual(result["applied_comment_id"], 902)
+
+    def test_final_snapshot_rejects_label_drift_after_applied_readback(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            plan = make_plan(root)
+            github = FakeGitHub()
+            epoch = SimpleNamespace(epoch_id=EPOCH_ID, sha256=EPOCH_SHA)
+            final_epoch = SimpleNamespace(epoch_id=EPOCH_ID, sha256=EPOCH_SHA,
+                                          applied_comment_id=902, applied_body_sha256="3" * 64)
+            labels_ok = snapshot(LABELS_AFTER)
+            labels_drifted = snapshot(LABELS_BEFORE)
+            labels_drifted["epoch"]["active_phase_record_comment_id"] = 902
+            labels_drifted["epoch"]["active_phase_record_sha256"] = "3" * 64
+            with patch("p_ases.owner_recovery.worktree_clean", return_value=True), \
+                 patch("p_ases.owner_recovery.read_verified_owner_decision",
+                       return_value=SimpleNamespace(comment_id=900)), \
+                 patch("p_ases.owner_recovery.read_current_epoch",
+                       side_effect=[epoch, epoch, final_epoch]), \
+                 patch("p_ases.owner_recovery._read_operation_records", return_value=([], 10)), \
+                 patch("p_ases.owner_recovery._post_once",
+                       side_effect=[(901, "2" * 64), (902, "3" * 64)]), \
+                 patch("p_ases.owner_recovery._current_snapshot_matches",
+                       return_value=(snapshot(), epoch)), \
+                 patch("p_ases.owner_recovery._snapshot", side_effect=[labels_ok, labels_drifted]):
+                with self.assertRaisesRegex(OwnerRecoveryError, "final live subject or complete labels"):
+                    apply_recovery(github, root, plan, approval_comment_id=900)
+            self.assertEqual(len(github.label_writes), 1)
+
+    def test_live_epoch_reader_allows_exact_partial_resume_and_reads_applied_root(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            github = LiveEpochGitHub()
+            adc = install_live_epoch(root, github)
+            def live_patches():
+                return (
+                    patch("p_ases.owner_recovery.verify_remote_repository"),
+                    patch("p_ases.owner_recovery.current_branch", return_value=BRANCH),
+                    patch("p_ases.owner_recovery.head_sha40", return_value=HEAD),
+                    patch("p_ases.owner_recovery.remote_branch_sha", return_value=HEAD),
+                    patch("p_ases.owner_recovery.verify_adc", return_value=adc),
+                    patch("p_ases.current_epoch.current_branch", return_value=BRANCH),
+                    patch("p_ases.current_epoch.head_sha40", return_value=HEAD),
+                    patch("p_ases.current_epoch.is_ancestor", return_value=True),
+                    patch("p_ases.current_epoch.verify_adc", return_value=adc),
+                    patch("p_ases.current_epoch._verify_recovery_owner_decision"),
+                    patch("p_ases.owner_recovery.worktree_clean", return_value=True),
+                    patch("p_ases.owner_recovery.read_verified_owner_decision",
+                          return_value=SimpleNamespace(comment_id=900)),
+                )
+            patches = live_patches()
+            for item in patches:
+                item.start()
+                self.addCleanup(item.stop)
+
+            initial_facts = _snapshot(github, root, ISSUE, PR)
+            with patch("p_ases.owner_recovery._snapshot", return_value=initial_facts):
+                details, subject, scope = build_recovery_details(
+                    github, root, issue_number=ISSUE, pr_number=PR,
+                    target_phase="requirements", allowed_paths=["runtime/p_ases/owner_recovery.py"],
+                    blockers=["a reproducible recovery prerequisite remains"],
+                    expires_at="2099-01-01T00:00:00Z",
+                    now=datetime(2026, 12, 4, tzinfo=timezone.utc),
+                )
+            details["scope_sha256"] = scope
+            plan_payload = {
+                "schema": PLAN_SCHEMA, "repository": REPOSITORY,
+                "repository_id": REPOSITORY_ID, "owner_id": OWNER_ID,
+                "issue_number": ISSUE, "operation": "OWNER_RECOVERY",
+                "subject_sha256": subject, "pr_number": PR, "pr_head_sha40": HEAD,
+                "target_issue_number": ISSUE, "source_head_sha40": HEAD, "details": details,
+            }
+            plan_payload["approval_scope_sha256"] = _approval_scope_sha256(plan_payload)
+            plan_payload["plan_sha256"] = hashlib.sha256(_canonical(plan_payload)).hexdigest()
+            plan = _validate_plan(plan_payload)
+
+            real_snapshot = _snapshot
+            snapshots = {"count": 0, "interrupted": False}
+            def interrupt_after_label_snapshot(*args, **kwargs):
+                result = real_snapshot(*args, **kwargs)
+                snapshots["count"] += 1
+                if snapshots["count"] == 3 and not snapshots["interrupted"]:
+                    snapshots["interrupted"] = True
+                    raise OwnerRecoveryError("simulated process interruption after label readback")
+                return result
+
+            with patch("p_ases.owner_recovery._snapshot", side_effect=interrupt_after_label_snapshot):
+                with self.assertRaisesRegex(OwnerRecoveryError, "simulated process interruption"):
+                    apply_recovery(github, root, plan, approval_comment_id=900)
+            self.assertEqual(github.labels, LABELS_AFTER)
+            recovery_rows = [row for row in github.comments
+                             if row["body"].startswith((f"<!-- {INTENT_SCHEMA}\n",
+                                                       f"<!-- {APPLIED_SCHEMA}\n"))]
+            self.assertEqual(len(recovery_rows), 1)
+            self.assertTrue(recovery_rows[0]["body"].startswith(f"<!-- {INTENT_SCHEMA}\n"))
+            self.assertEqual(len(github.label_writes), 1)
+
+            result = apply_recovery(github, root, plan, approval_comment_id=900)
+            self.assertEqual(result["status"], "RECOVERY_AUTHORIZED")
+            self.assertEqual(result["quality_status"], "NOT_RUN")
+            self.assertEqual(result["verification_status"], "NOT_RUN")
+            self.assertEqual(len(github.label_writes), 1)
+            self.assertEqual(len(github.comments), 5)
+            active = read_current_epoch(github, root, ISSUE)
+            self.assertEqual(active.epoch_id, EPOCH_ID)
+            self.assertEqual(active.applied_comment_id, result["applied_comment_id"])
+            self.assertNotIn(adc.pointer.comment_id, github.direct_comment_reads)
+            self.assertEqual(active.applied_body_sha256,
+                             hashlib.sha256(github.issue_comment(ISSUE, active.applied_comment_id)["body"].encode()).hexdigest())
+
+
+if __name__ == "__main__":
+    unittest.main()
