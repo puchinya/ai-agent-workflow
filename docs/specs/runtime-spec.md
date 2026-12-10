@@ -38,6 +38,14 @@
 - [14 Issue #71 successor-ADC Phase rework](#14-issue-71-successor-adc-phase-rework)
 - [15 Issue #71 main integration and effective-base evidence](#15-issue-71-main-integration-and-effective-base-evidence)
 - [16 Generic Owner Recovery plan and apply](#16-generic-owner-recovery-plan-and-apply)
+- [17 Issue #85 Owner Exception and Recovery](#17-issue-85-owner-exception-and-recovery)
+  - [17.1 REQ-OEX-001 Separate action plans](#171-req-oex-001-separate-action-plans)
+  - [17.2 REQ-OEX-002 Exact exception continuation](#172-req-oex-002-exact-exception-continuation)
+  - [17.3 REQ-OEX-003 Separated exception completion](#173-req-oex-003-separated-exception-completion)
+  - [17.4 REQ-REC-001 Independent read-only diagnostics](#174-req-rec-001-independent-read-only-diagnostics)
+  - [17.5 REQ-ADC-001 Authorized append-only pointer repair](#175-req-adc-001-authorized-append-only-pointer-repair)
+  - [17.6 REQ-JRN-001 Write-once recovery journals](#176-req-jrn-001-write-once-recovery-journals)
+  - [17.7 REQ-INT-001 Successive Base Advance continuation](#177-req-int-001-successive-base-advance-continuation)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -58,6 +66,13 @@
 - [REQ-F01-002](#req-f01-002) — 9.1 REQ-F01-002 Activation locator
 - [REQ-F01-004](#req-f01-004) — 9.2 REQ-F01-004 Setup request and verification
 - [REQ-F01-006](#req-f01-006) — 9.3 REQ-F01-006 Historical Activation pin
+- [REQ-OEX-001](#req-oex-001) — 17.1 REQ-OEX-001 Separate action plans
+- [REQ-OEX-002](#req-oex-002) — 17.2 REQ-OEX-002 Exact exception continuation
+- [REQ-OEX-003](#req-oex-003) — 17.3 REQ-OEX-003 Separated exception completion
+- [REQ-REC-001](#req-rec-001) — 17.4 REQ-REC-001 Independent read-only diagnostics
+- [REQ-ADC-001](#req-adc-001) — 17.5 REQ-ADC-001 Authorized append-only pointer repair
+- [REQ-JRN-001](#req-jrn-001) — 17.6 REQ-JRN-001 Write-once recovery journals
+- [REQ-INT-001](#req-int-001) — 17.7 REQ-INT-001 Successive Base Advance continuation
 <!-- heading-map:end -->
 
 
@@ -460,3 +475,51 @@ PR ensure, Verification, Acceptance, Readiness, Final Delivery, merge preflight,
 `python -m p_ases recovery apply --plan PATH --approval-comment-id ID` revalidates the exact canonical plan, direct Owner Decision V4, subject and scope digests, expiry/use limit, clean workspace, current Issue/PR/ADC/epoch/branch/HEAD/base/Phase/labels, and target. If current ADC verification or active-epoch readback fails, apply blocks before writing an Intent, changing labels, or appending an Applied root. Recovery apply does not restore or supersede an invalid ADC pointer/body; that requires a separately authorized canonical ADC repair route. The V4 decision may come from the in-process direct-chat channel (`operator_reported_chat_v1`, OWNER_RECOVERY only) or the standard-host operator channel (`operator_reported_cli_v1`); both bind the same plan, subject, scope and authenticated owner. A nonblocking OS lock serializes each operation ID across concurrent callers; a competing process stops before any GitHub write, and the kernel releases the lock if its holder exits. The current-epoch reader rejects every unmatched Recovery record by default. Only the Recovery writer may read through one newest unmatched Intent when its operation ID exactly matches the locked plan; the pending Intent does not become the active root. It appends one Intent, performs at most one exact authorized phase-label transition, and appends one Applied root with direct/list/direct readback. Local attempt-state bytes are flushed before atomic replacement; POSIX also flushes the parent directory, while Windows uses `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH`. A complete operation is a read-only NOOP; uniquely evidenced partial completion resumes only its next missing step. Ambiguous writes are never retried. The result is `RECOVERY_AUTHORIZED` with quality status `NOT_RUN`; it is not a Phase receipt or Verification, Acceptance, Self-Audit, Independent Review, Readiness, or User Review PASS. It cannot authorize merge, Ruleset/Admin, Setup PR merge, Activation, Issue close, release, or tag push.
 
 For every canonical ordinary Issue, the canonical `ADC_SUPERSEDE` route can repair a missing or changed named ADC comment when the current approved pointer journal itself is valid. A target must be an open same-repository non-PR Issue with exactly one `kind:single` or `kind:child` label and must not be a bootstrap Issue; the special #57/#63 routes remain separate. The exact owner plan binds the approved predecessor pointer, complete direct/list/direct observations of its pointer record and named comment, the observed body digest/length or missing state, the exact successor ADC bytes, plan digest, and approval-scope digest. A separate exact `ADC_SUPERSEDE` Owner Decision is required. Before each publication step, the runtime rechecks the observation; it appends the successor ADC and pointer record through the existing writer and never edits or deletes damaged comments or pointer history. Malformed, competing, edited, duplicated, incomplete, drifting, foreign-authored, or otherwise ineligible subjects block before publication. This route does not create an OWNER_RECOVERY root, change Phase labels, or grant a general force operation.
+<a id="issue-85-owner-exception-and-recovery"></a>
+## 17 Issue #85 Owner Exception and Recovery
+
+This section adds bounded exception operations and independent recovery diagnostics to the generic P-ASES runtime. It does not change ordinary Retry, `recovery plan/apply`, Verification, Acceptance, Independent Review, Readiness, User Review, Final Delivery, or the existing PR merge gate. All routes select their live repository, Issue, PR, branch, HEAD, base, ADC generation, and evidence from validated records; they do not route by fixed Issue number or branch name.
+
+<a id="req-oex-001"></a>
+<a id="req-oex-001-separate-action-plans"></a>
+### 17.1 REQ-OEX-001 Separate action plans
+
+At any supported active lifecycle Phase, the runtime can present independently executable, read-only plans for ordinary Retry, ordinary Recovery, exception continuation, exception completion with merge, and exception completion without merge. Each plan identifies the exact repository/Issue/PR/branch/HEAD/base and ADC generation, requested action and target Phase where applicable, affected gates and their observed results, reason, residual risks, allowed paths, expiry or one-use limit, and prohibited operations. Planning does not require Verification, Acceptance, Review, Readiness, or other quality gates to pass. A plan is a proposal and creates no authority or remote mutation. The existing ordinary Recovery plan retains its Phase-reentry meaning.
+
+<a id="req-oex-002"></a>
+<a id="req-oex-002-exact-exception-continuation"></a>
+### 17.2 REQ-OEX-002 Exact exception continuation
+
+Applying an exception-continuation plan requires one authenticated repository Owner decision through the existing versioned exact-plan Owner Decision path. The decision binds the canonical plan digest, approval-scope digest, live subject, operation, target Phase, gates being waived, and allowed paths; it expires or is consumed after one use. Missing, indirect, wrong-actor, wrong-operation, reused, expired, changed, or drifted authorization fails before mutation. A successful operation emits a typed exception record and resumes the ordinary workflow at the plan's exact re-entry point. Each waived gate remains `WAIVED` or `FAILED` in exception evidence and never becomes `PASS`; subsequent ordinary gates evaluate normally against the then-current subject. Historical ADCs, Bindings, Phase receipts, gate selections, reviews, and Owner decisions remain unchanged.
+
+<a id="req-oex-003"></a>
+<a id="req-oex-003-separated-exception-completion"></a>
+### 17.3 REQ-OEX-003 Separated exception completion
+
+Exception completion without merge records the exact PR disposition and residual risks, and does not report `DELIVERED`, User Review approval, or a normal quality PASS. Any PR close or Issue close is a separate operation with its own exact current-subject authorization.
+
+Exception completion with merge requires a separate exact `PR_MERGE` Owner Decision bound to the repository, Issue, PR, branch, HEAD, base, unmet gates, risks, and follow-up record. It uses the existing GitHub merge endpoint and preserves repository permissions, branch protection, required checks, and mergeability requirements; no force merge or Admin override is permitted. Issue close requires a further distinct explicit authorization and a fresh readback proving that the authorized PR merge succeeded for the same subject. A rejected write, ambiguous result, or subject drift blocks every later write; ambiguous merges are reconciled by reads and are never retried. The ordinary PR_MERGE plan and its full Final Delivery requirements remain unchanged.
+
+<a id="req-rec-001"></a>
+<a id="req-rec-001-independent-read-only-diagnostics"></a>
+### 17.4 REQ-REC-001 Independent read-only diagnostics
+
+A bounded recovery diagnostic remains available when ADC, Binding, active epoch, Verification, Acceptance, Independent Review, or Readiness evidence is missing, malformed, conflicting, or inaccessible. It probes independently readable sources and reports each item as verified, missing, invalid, conflicting, unavailable, or untrusted, with provenance and the smallest safe next Owner action when determinable. A failed normal validator cannot suppress the diagnostic. Diagnosis does not write Issues, PRs, refs, policy, files, labels, or evidence, and does not infer approval, repair authority, or a quality result.
+
+<a id="req-adc-001"></a>
+<a id="req-adc-001-authorized-append-only-pointer-repair"></a>
+### 17.5 REQ-ADC-001 Authorized append-only pointer repair
+
+Preserve the existing `ADC_SUPERSEDE` repair for a valid approved pointer whose named ADC comment is missing or changed. Add a distinct exact-plan repair for a damaged or untrusted pointer journal only when the runtime can establish a stable same-repository Issue identity, complete direct/list/direct observations of the relevant pointer history, and a last independently verifiable approved anchor. The repair plan binds those observations, the exact proposed successor ADC bytes and digest, the replacement pointer, and the exact append-only repair record. A separate authenticated Owner Decision authorizes this operation only. The writer rechecks the complete observation before each append, records durable intent, and verifies exact readback. Unknown identity, missing anchor, incomplete or competing history, unstable observations, candidate/scope drift, missing authorization, or ambiguous publication stops without claiming recovered approval. Existing comments and pointer history are never edited or deleted, and historical approval is never reconstructed.
+
+<a id="req-jrn-001"></a>
+<a id="req-jrn-001-write-once-recovery-journals"></a>
+### 17.6 REQ-JRN-001 Write-once recovery journals
+
+Every new remote write uses an operation-specific canonical plan, persistent append-only Intent/Applied evidence, a per-operation process lock, durable local attempt state, and direct/list/direct readback. An exact completed retry is a read-only `NOOP`. Only a uniquely proven partial operation may resume its next missing step. A possibly successful ambiguous write is reconciled by reads and never resent. Restart, concurrent process, exhausted retry budget, changed scope/subject/HEAD/base/ADC, and conflicting or duplicate records fail closed before dependent writes. Merge, close, pointer repair, and exception receipt writes cannot be duplicated.
+
+<a id="req-int-001"></a>
+<a id="req-int-001-successive-base-advance-continuation"></a>
+### 17.7 REQ-INT-001 Successive Base Advance continuation
+
+The generic Base Advance continuation supports multiple successive approved ADC generations and PR HEADs while preserving every prior Evidence comment and its original bytes. It distinguishes the ADC generation that created immutable evidence from the exact direct-predecessor ADC that authorizes a continuation; it does not rewrite or reinterpret historical proof. Effective base, PR, branch, commit lineage, path allowlist, and current binding are verified from live records for each continuation. Self-host recovery uses the same generic routes and cannot let a missing or broken gate approve its own repair. No Issue-specific exception or continuation writer is added.
