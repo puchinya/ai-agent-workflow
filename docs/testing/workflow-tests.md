@@ -27,6 +27,9 @@
     - [2.8.1 ORA-WF-008 Expected result](#281-ora-wf-008-expected-result)
   - [2.9 TST-WF-009 Phase evidence and Issue phase safety](#29-tst-wf-009-phase-evidence-and-issue-phase-safety)
     - [2.9.1 ORA-WF-009 Expected result](#291-ora-wf-009-expected-result)
+- [3 Issue #85 isolated consumer workflow tests](#3-issue-85-isolated-consumer-workflow-tests)
+  - [3.1 TST-E2E-001 Two-Issue consumer acceptance](#31-tst-e2e-001-two-issue-consumer-acceptance)
+    - [3.1.1 ORA-E2E-001 Two pairs and host provenance](#311-ora-e2e-001-two-pairs-and-host-provenance)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -49,6 +52,8 @@
 - [ORA-WF-008](#ora-wf-008) — 2.8.1 ORA-WF-008 Expected result
 - [TST-WF-009](#tst-wf-009) — 2.9 TST-WF-009 Phase evidence and Issue phase safety
 - [ORA-WF-009](#ora-wf-009) — 2.9.1 ORA-WF-009 Expected result
+- [TST-E2E-001](#tst-e2e-001) — 3.1 TST-E2E-001 Two-Issue consumer acceptance
+- [ORA-E2E-001](#ora-e2e-001) — 3.1.1 ORA-E2E-001 Two pairs and host provenance
 <!-- heading-map:end -->
 
 
@@ -167,3 +172,19 @@ Paths cannot escape the repo, credentials are not printed, and no network/servic
 #### 2.9.1 ORA-WF-009 Expected result
 
 Only a canonical receipt matching the current approved ADC generation, authenticated author, actual Issue kind, dedicated branch binding, current branch commit, and stage-appropriate committed artifact set can authorize a specification/design/ready label transition. Each downstream receipt must read back exactly one valid predecessor for the same ADC generation and preserve the predecessor's completed artifact hashes. A changed specification or design blocks the next stage until a newly approved ADC generation receives a new requirements-to-specification receipt. Ready requires real canonical links and anchors in the same committed tree, approved artifact paths (or explicit unchanged decisions), and every executable source link. Every ordinary single/child phase change also verifies the current Activation/Gate Selection and approved ADC; ready-to-execution requires the current ready receipt and binding. Two complete direct/list/direct snapshots must have identical stable comment identity and URLs tied to the exact repository, Issue, and comment. Missing, edited, deleted, duplicated, stale, non-canonical, or mismatched evidence leaves the full Issue label set unchanged. A lost label-write response succeeds only after exact complete-state readback. New children receive verified `kind:child` and `phase:requirements`; reused children retain their existing phase.
+<a id="issue-85-isolated-consumer-workflow-tests"></a>
+## 3 Issue #85 isolated consumer workflow tests
+
+<a id="tst-e2e-001"></a>
+<a id="tst-e2e-001-two-issue-consumer-acceptance"></a>
+### 3.1 TST-E2E-001 Two-Issue consumer acceptance
+
+Requirement: [REQ-E2E-001](../specs/workflow-spec.md#req-e2e-001). Design: [DES-E2E-001](../design/workflow-design.md#des-e2e-001).
+
+**Setup and action:** Use tests/test_p_ases_cli.py, tests/test_distribution.py, tests/test_final_delivery.py, and the isolated consumer fixture. In a disposable consumer/test repository, create two distinct ordinary Issue/PR pairs with separate exact ADCs. Under a separately verified Owner Decision for its exact plan, exercise Activation V2 setup or update on the fixture. Run ordinary Recovery, both ADC repair modes, exception continuation, merge/no-merge completion, and ordinary Delivery. Run the normal Codex and Claude Code host Skills independently through current-head Verification, Acceptance, Independent Review, Readiness, and User Review status; stop at a read-back PENDING result. Record repository ID, every Issue/PR/ADC/plan/decision identity and digest, branch/HEAD/base, Activation evidence, host/runtime versions, and readback. Do not use production policy, closed historical Issues, or fabricated evidence.
+
+<a id="ora-e2e-001"></a>
+<a id="ora-e2e-001-two-pairs-and-host-provenance"></a>
+#### 3.1.1 ORA-E2E-001 Two pairs and host provenance
+
+Two distinct Issue/PR subjects and all requested lifecycle outcomes are present in the isolated repository evidence. Activation is counted only after its exact Owner authorization and independent readback. Codex and Claude evidence is separate and each normal path ends at PENDING User Review, not approval. Any unavailable host or separately authorized scenario is UNVERIFIED; it is never inferred as PASS.

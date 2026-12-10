@@ -149,3 +149,10 @@ Parent label migration is preflight-only unless the explicit apply option is sup
 Stale evidence, missing required checks, wrong App ID, draft/foreign PR, blocked user review, or unavailable branch protection is not ready. Report the exact blocker and evidence refs. Never merge, tag, publish a Release, activate the parent, or close #26 under this Issue #32 contract.
 
 Next owners: integration-validation supplies parent gates; user-review supplies current feedback. See the [delivery design](../../../docs/design/workflow-design.md).
+## Exception completion
+
+Keep exception disposition, merge, and Issue close as separate operations. A no-merge completion records its exact PR disposition and risks; it does not merge, close the Issue, or report delivery/quality PASS.
+
+For merge completion, present the exact exception record and current PR subject, then obtain a separate current-subject PR_MERGE decision. Re-run mergeability, required checks, branch protection, permissions, Issue association, branch, HEAD, and base checks. Use the normal GitHub merge endpoint without force or Admin override. On a denied or ambiguous result, reconcile by reads and do not retry.
+
+Close an Issue only under a separate ISSUE_CLOSE plan and direct Owner Decision after a fresh readback proves that the same authorized PR merged at the authorized HEAD. Revalidate the Issue/PR/HEAD/base, write one close intent, close once, and verify the complete closed state. Any drift, denial, or ambiguous write blocks the next operation. Exception completion never creates a normal quality PASS or User Review approval.

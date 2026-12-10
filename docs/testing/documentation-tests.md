@@ -56,13 +56,13 @@ Define reproducible conditions and expected results independently of implementat
 <a id="tst-doc-001-document-role-separation"></a>
 ### 2.1 TST-DOC-001 Document role separation
 
-**Setup and action:** Validate a product spec, design, and test spec with the supported schemas.
+**Setup and action:** Validate a product spec, design, and test spec with the supported schemas. Also validate the complete Issue #85 requirement/design/Oracle/test/source graph, check both host Skills for operation/authorization parity, run documentation format/validation, and check the build-generated OpenAI, Claude Code, and Antigravity packages remain separate and agree with their canonical sources.
 
 <a id="ora-doc-001"></a>
 <a id="ora-doc-001-expected-result"></a>
 #### 2.1.1 ORA-DOC-001 Expected result
 
-Each role accepts its own required sections; a product spec without Verification Strategy is valid.
+Each role accepts its own required sections; a product spec without Verification Strategy is valid. Every Issue #85 requirement links to a design, independent Oracle, test, and existing source; all three host packages validate independently and no generated file is hand-edited.
 
 <a id="tst-doc-002"></a>
 <a id="tst-doc-002-stable-traceability-graph"></a>

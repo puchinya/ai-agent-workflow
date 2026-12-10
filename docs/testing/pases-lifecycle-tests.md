@@ -221,6 +221,9 @@
     - [4.22.1 ORA-F01-130 Expected result](#4221-ora-f01-130-expected-result)
   - [4.23 TST-F01-131 Direct-predecessor pins and canonical Recovery](#423-tst-f01-131-direct-predecessor-pins-and-canonical-recovery)
     - [4.23.1 ORA-F01-131 Expected result](#4231-ora-f01-131-expected-result)
+- [5 Issue #85 cumulative Base Advance continuation](#5-issue-85-cumulative-base-advance-continuation)
+  - [5.1 TST-INT-001 Successive ADC and HEAD edges](#51-tst-int-001-successive-adc-and-head-edges)
+    - [5.1.1 ORA-INT-001 Historical Evidence remains immutable](#511-ora-int-001-historical-evidence-remains-immutable)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -435,6 +438,8 @@
 - [ORA-F01-130](#ora-f01-130) — 4.22.1 ORA-F01-130 Expected result
 - [TST-F01-131](#tst-f01-131) — 4.23 TST-F01-131 Direct-predecessor pins and canonical Recovery
 - [ORA-F01-131](#ora-f01-131) — 4.23.1 ORA-F01-131 Expected result
+- [TST-INT-001](#tst-int-001) — 5.1 TST-INT-001 Successive ADC and HEAD edges
+- [ORA-INT-001](#ora-int-001) — 5.1.1 ORA-INT-001 Historical Evidence remains immutable
 <!-- heading-map:end -->
 
 
@@ -1624,3 +1629,19 @@ Requirement: [REQ-F01-199](../specs/workflow-spec.md#req-f01-199). Design: [DES-
 #### 4.23.1 ORA-F01-131 Expected result
 
 Only exact direct-predecessor pins are inherited, historical records and the epoch remain immutable, and Recovery uses the normal authorization boundary. No stale ADC chain is read and no ordinary Phase or quality gate is reported as passed by Recovery.
+<a id="issue-85-cumulative-base-advance-tests"></a>
+## 5 Issue #85 cumulative Base Advance continuation
+
+<a id="tst-int-001"></a>
+<a id="tst-int-001-successive-adc-and-head-edges"></a>
+### 5.1 TST-INT-001 Successive ADC and HEAD edges
+
+Requirement: [REQ-INT-001](../specs/runtime-spec.md#req-int-001). Design: [DES-INT-001](../design/runtime-design.md#des-int-001).
+
+**Setup and action:** Use tests/test_main_integration.py, tests/test_current_base_advance.py, tests/test_checkpoint_schema.py, and tests/test_work_execution.py. With real temporary Git commits and a fake GitHub boundary, create two or more successive approved ADC generations and PR HEADs. Bind each continuation to its direct predecessor while keeping the original Evidence V2 bytes and creator-ADC identity fixed. Exercise the full chain, exact partial resume, and current effective-base resolver. Mutate one ADC body, predecessor Binding, Evidence bytes, base edge, branch, path set, commit ancestry, or current HEAD. Also exercise the self-host repair path with a deliberately failing gate implementation and verify that the repaired gate cannot attest its own change.
+
+<a id="ora-int-001"></a>
+<a id="ora-int-001-historical-evidence-remains-immutable"></a>
+#### 5.1.1 ORA-INT-001 Historical Evidence remains immutable
+
+Each valid continuation appends only its exact current proof and Binding/Checkpoint edge. Historical evidence bytes and their original ADC provenance are identical before and after. Wrong, stale, issue-routed, or non-descendant subjects block without writes; no Issue-number-specific continuation route exists.
