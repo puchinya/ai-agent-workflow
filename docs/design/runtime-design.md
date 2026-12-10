@@ -53,6 +53,14 @@
   - [11.15 DES-F01-127 Ordinary-Issue ADC predecessor repair](#1115-des-f01-127-ordinary-issue-adc-predecessor-repair)
   - [11.16 DES-F01-128 Historical and current integration scope](#1116-des-f01-128-historical-and-current-integration-scope)
   - [11.17 DES-F01-129 Direct-predecessor pins and canonical Recovery](#1117-des-f01-129-direct-predecessor-pins-and-canonical-recovery)
+- [12 Issue #85 Owner Exception and Recovery](#12-issue-85-owner-exception-and-recovery)
+  - [12.1 DES-OEX-001 Action plan types](#121-des-oex-001-action-plan-types)
+  - [12.2 DES-OEX-002 Exact Owner application and quality separation](#122-des-oex-002-exact-owner-application-and-quality-separation)
+  - [12.3 DES-OEX-003 Separated completion, merge, and close](#123-des-oex-003-separated-completion-merge-and-close)
+  - [12.4 DES-REC-001 Independent diagnostic probes](#124-des-rec-001-independent-diagnostic-probes)
+  - [12.5 DES-ADC-001 Anchored pointer-journal repair](#125-des-adc-001-anchored-pointer-journal-repair)
+  - [12.6 DES-JRN-001 Durable at-most-once journal](#126-des-jrn-001-durable-at-most-once-journal)
+  - [12.7 DES-INT-001 Cumulative Base Advance evidence](#127-des-int-001-cumulative-base-advance-evidence)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -94,6 +102,13 @@
 - [DES-F01-127](#des-f01-127) — 11.15 DES-F01-127 Ordinary-Issue ADC predecessor repair
 - [DES-F01-128](#des-f01-128) — 11.16 DES-F01-128 Historical and current integration scope
 - [DES-F01-129](#des-f01-129) — 11.17 DES-F01-129 Direct-predecessor pins and canonical Recovery
+- [DES-OEX-001](#des-oex-001) — 12.1 DES-OEX-001 Action plan types
+- [DES-OEX-002](#des-oex-002) — 12.2 DES-OEX-002 Exact Owner application and quality separation
+- [DES-OEX-003](#des-oex-003) — 12.3 DES-OEX-003 Separated completion, merge, and close
+- [DES-REC-001](#des-rec-001) — 12.4 DES-REC-001 Independent diagnostic probes
+- [DES-ADC-001](#des-adc-001) — 12.5 DES-ADC-001 Anchored pointer-journal repair
+- [DES-JRN-001](#des-jrn-001) — 12.6 DES-JRN-001 Durable at-most-once journal
+- [DES-INT-001](#des-int-001) — 12.7 DES-INT-001 Cumulative Base Advance evidence
 <!-- heading-map:end -->
 
 
@@ -426,3 +441,53 @@ The historical `PASES_MAIN_INTEGRATION_AUTH_V3` marker and its 83-path digest de
 ### 11.17 DES-F01-129 Direct-predecessor pins and canonical Recovery
 
 Timestamp continuation pins are inherited byte-for-byte from the exact direct predecessor ADC; runtime does not reconstruct them by walking to an older ADC. The successor's ordinary Recovery work uses the existing `recovery plan/apply` route and separate OWNER_RECOVERY authorization. Historical bootstrap/Recovery records, epoch, and Phase receipts are read-only, and Recovery status never becomes a normal Phase receipt or quality PASS.
+<a id="issue-85-owner-exception-and-recovery"></a>
+## 12 Issue #85 Owner Exception and Recovery
+
+This design adds generic, exact-subject recovery operations to the existing P-ASES boundaries. owner_recovery.py owns plan construction, evidence records, process locking, durable local attempts, and independent diagnostic aggregation. owner_authorization.py and owner_consent.py own the existing canonical plan and versioned Owner Decision path. adc.py owns pointer observation, validation, and append-only publication. main_integration.py owns cumulative effective-base evidence. delivery.py owns merge and Issue-close preflights and writes. context.py and cli.py expose read-only diagnosis and one-shot commands. GitHub transport remains in github.py; Git reads/writes remain in git.py.
+
+<a id="des-oex-001"></a>
+<a id="des-oex-001-action-plan-types"></a>
+### 12.1 DES-OEX-001 Action plan types
+
+Action plans reuse the canonical P-ASES owner-plan envelope and exact repository/Issue/PR/branch/HEAD/base/ADC subject. They use distinct operations for ordinary Recovery, exception continuation, exception disposition, PR merge, and Issue close. Continuation details bind the exact target Phase, waived gates and observed gate states, rationale, residual risk, allowed paths, expiry, and one-use limit. Completion details bind the chosen merge/no-merge result and PR disposition. A plan builder reads the live subject and current gate evidence but never requires a quality PASS and never writes a remote record. A plan digest only identifies the proposal; it is not approval.
+
+<a id="des-oex-002"></a>
+<a id="des-oex-002-exact-owner-application-and-quality-separation"></a>
+### 12.2 DES-OEX-002 Exact Owner application and quality separation
+
+Exception continuation uses a new V4 Owner Decision operation, OWNER_EXCEPTION_CONTINUE, carried by the existing direct same-conversation Owner Decision path. It does not reuse OWNER_RECOVERY or infer a decision from text, labels, draft state, or earlier approvals. Its plan SHA, approval-scope SHA, Issue/PR identity, current HEAD/base/ADC, target Phase, waived gates, and allowed paths are re-read immediately before the first write. The writer uses a separately typed append-only Intent/Applied pair and a per-operation nonblocking lock. The Applied record says EXCEPTION_CONTINUED; each waived gate remains WAIVED or FAILED. The existing current-epoch reader may use this record only as an explicit new execution start and never as a Verification, Acceptance, Review, Readiness, User Review, or Delivery result. Subsequent ordinary gates bind the current subject.
+
+<a id="des-oex-003"></a>
+<a id="des-oex-003-separated-completion-merge-and-close"></a>
+### 12.3 DES-OEX-003 Separated completion, merge, and close
+
+No-merge completion records the exact PR disposition and residual risks under one OWNER_EXCEPTION_COMPLETE decision and performs no merge or Issue-close write. A merge completion first records the exact exception disposition, then builds a separate generic PR_MERGE plan that names the exception record and unmet gates. The exception-specific merge variant never satisfies or weakens ordinary Final Delivery. It revalidates live PR mergeability, repository permissions, current branch protection, required checks, repository/Issue association, branch, HEAD, and base before one existing GitHub merge call. GitHub remains the authority for its required-check and protection enforcement; force merge and Admin override are unavailable.
+
+Issue close has its own ISSUE_CLOSE plan and V4 decision. It binds the exact successful merge result and is created only after a fresh readback proves that the same PR merged at the authorized HEAD. Close records durable intent before one GitHub close call, then verifies the complete closed Issue state. A denied, ambiguous, or changed merge/close stops dependent writes. A no-merge completion cannot close the Issue through this route. The existing normal merge preflight and Final Delivery remain unchanged.
+
+<a id="des-rec-001"></a>
+<a id="des-rec-001-independent-diagnostic-probes"></a>
+### 12.4 DES-REC-001 Independent diagnostic probes
+
+recovery diagnose returns a versioned read-only result whose components are independently bounded probes: GitHub Issue/PR identity, ADC pointer journal and named body, local Binding, active epoch, Verification, Acceptance, Independent Review, and Readiness. Each component catches its own unavailable, malformed, conflicting, or untrusted input and emits a status plus provenance; one failed normal validator cannot abort the other probes. The result suggests a next Owner action only when its target and evidence are stable. Diagnostic code cannot call write methods, materialize or repair files, or produce a success/quality verdict.
+
+<a id="des-adc-001"></a>
+<a id="des-adc-001-anchored-pointer-journal-repair"></a>
+### 12.5 DES-ADC-001 Anchored pointer-journal repair
+
+The existing valid-pointer/missing-or-edited-comment ADC_SUPERSEDE route remains unchanged. A separate ADC_POINTER_REPAIR V4 plan starts with a complete immutable observation of the Issue, all pointer and publication records, named ADC comments, and stable repository/Issue identities. The scanner validates the uninterrupted pointer-history prefix and selects only its last independently verified approved pointer as the anchor. It records the exact malformed, missing, competing, or changed journal bytes/digests in the repair scope; it never treats that damaged state as authority.
+
+The repair plan includes the exact new successor ADC bytes, digest and byte length, the anchor identity, the full observation digest, the proposed active pointer, and a one-use approval scope. Under an exact Owner Decision, adc.py rechecks the full observation before each step; it appends a durable repair Intent, the successor ADC comment, and a PASES_ADC_POINTER_REPAIR_V1 record that names the anchor, observed damage, candidate, Owner Decision, and replacement pointer. The normal pointer reader accepts a repaired generation only when this record is unique, complete, append-only, and its decision and live observation revalidate. It preserves the damaged history as evidence and never edits the Issue body or old comments. Missing anchor, unstable identity, incomplete snapshots, competing candidates, any drift, or ambiguous writes stop without publication or reconstructed approval.
+
+<a id="des-jrn-001"></a>
+<a id="des-jrn-001-durable-at-most-once-journal"></a>
+### 12.6 DES-JRN-001 Durable at-most-once journal
+
+Every new write derives its operation ID from the canonical plan, exact subject, and scope. The nonblocking process lock covers reconciliation and all writes for that operation. A durable local stage is flushed before each remote attempt; each comment and complete label set receives exact direct/list/direct readback. Retries recognize only a unique prior exact record or one unambiguously missing next step. A transport error after a possible POST/PUT/merge/close triggers reads only. Another process, expired plan, stale subject, duplicate/edited record, exhausted retry, or unknown partial state returns a bounded blocked result with no dependent mutation. An operation that has completed returns read-only NOOP.
+
+<a id="des-int-001"></a>
+<a id="des-int-001-cumulative-base-advance-evidence"></a>
+### 12.7 DES-INT-001 Cumulative Base Advance evidence
+
+Each authorized continuation is one append-only edge from the latest verified PR Binding and direct-predecessor ADC to the next effective base and exact current PR HEAD. Historical Evidence remains pinned to the ADC that created it; a later ADC is only the continuation authority and cannot rewrite the evidence's original digest or predecessor. The resolver verifies every edge's exact repository/Issue/PR, ADC comment/body, operation marker, base ancestry, branch, first-parent path set, current ref, and resulting Binding/Checkpoint before accepting the new effective base. Multiple successor ADCs and HEADs form a validated generic chain, with no Issue-number branch. Self-host repairs are reviewed against the stable predecessor contract and tests; the runtime path being repaired cannot authorize its own change.
