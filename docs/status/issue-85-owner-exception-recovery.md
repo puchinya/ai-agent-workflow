@@ -29,7 +29,7 @@
 | requirements → specification | 7594372813 | ae83412f3f6c28ddad93719eede2351bc9a16dd5 |
 | specification → design | 7594762330 | e8fe0e4744debd71e430def94a29fe56c21114ca |
 
-現在のIssue Phaseはdesign。Oracleとtraceabilityは作成済み。design→ready receipt後に実装へ進む。実行可能テスト、Verification、Acceptance、Self-Audit、Independent Review、Readiness、User Reviewは未実施。
+現在のIssue Phaseはdesign。REQ-DOC-001のtraceability先が承認済みADCのArtifact Impact外として、P-ASESのdesign→ready evidenceが拒否された。receiptは未作成。後継ADCで既存spec/design/testを読み取り専用traceability依存として承認した後、requirements/specification/design証跡を再構成して進める。
 
 ## 2 設計状態
 
@@ -39,10 +39,11 @@
 
 ## 3 Verification evidence
 
-- docs format --check: PASS（Oracle追加後）
-- git diff --check: PASS（Oracle追加後）
+- docs format --check: PASS（Oracle追加後、再確認前）
+- git diff --check: PASS（Oracle追加後、再確認前）
 - Focused/unit/full tests: NOT RUN
-- docs validate: PASS（Oracle追加後）
+- docs validate: PASS（Oracle追加後、再確認前）
+- P-ASES design→ready evidence: BLOCKED（REQ-DOC-001のspecification targetが承認済みArtifact Impact外）
 - Consumer E2E / Codex / Claude Code: NOT RUN
 - Activation V2 setup/update: NOT RUN
 - PR: 未作成
