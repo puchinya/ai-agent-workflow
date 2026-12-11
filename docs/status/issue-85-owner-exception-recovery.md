@@ -10,6 +10,7 @@
 - 作業branch: feature/issue-85-owner-exception-recovery
 - base: main@7dd50071907600a6c62f941bed2ef8ddbca83736
 - worktree: /Users/nabeshimamasataka/.codex/worktrees/issue-85-owner-exception/ai-agent-workflow
+- read-only診断の実装commit: e378122b5ba4cf42f300792da6b6649e844d79c6（remote branchへpush済み）
 
 <!-- contents:start -->
 **Contents**
@@ -53,6 +54,7 @@
 - 後継ADC `adc verify`: PASS（comment 7637243491、approved）
 - 現行ADCで許可された実装: read-only recovery診断のみ
 - 追加変更を含む次期ADCのphase receipts: PENDING
+- 例外継続を実装するにはowner_consent.pyとcurrent_epoch.pyのExact changes追加が必要。次期ADC案とread-only ADC_SUPERSEDE planを準備中。
 - Consumer E2E / Codex / Claude Code: NOT RUN
 - Activation V2 setup/update: NOT RUN
 - PR: 未作成
