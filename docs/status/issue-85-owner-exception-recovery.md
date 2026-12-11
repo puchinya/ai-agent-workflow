@@ -2,8 +2,10 @@
 
 - 状態: 実装前の設計完了
 - Issue: https://github.com/puchinya/ai-agent-workflow/issues/85
-- 承認済みADC comment: 7593667725
-- ADC SHA-256: 7de55b3dc3e409b3e016d4368f0cb601c80bf42c5e129880414d479db54ac7ef
+- 承認済みADC comment: 7637243491
+- ADC SHA-256: 7ee5b8e5ad9aa9217aac9377ff6f497dab332f4b733ead363f8502a0eadd74fc
+- Predecessor ADC: comment 7593667725、SHA-256 7de55b3dc3e409b3e016d4368f0cb601c80bf42c5e129880414d479db54ac7ef
+- ADC_SUPERSEDE decision: comment 7637232152、plan SHA-256 b74ffe9123d0920962fccc242c277bfce51c1c2394c48ad659a851ef2429f5e5
 - Gate Selection: comment 7594292719、policy p-ases-v1
 - 作業branch: feature/issue-85-owner-exception-recovery
 - base: main@7dd50071907600a6c62f941bed2ef8ddbca83736
@@ -29,7 +31,7 @@
 | requirements → specification | 7594372813 | ae83412f3f6c28ddad93719eede2351bc9a16dd5 |
 | specification → design | 7594762330 | e8fe0e4744debd71e430def94a29fe56c21114ca |
 
-現在のIssue Phaseはdesign。REQ-DOC-001のtraceability先が承認済みADCのArtifact Impact外として、P-ASESのdesign→ready evidenceが拒否された。receiptは未作成。後継ADCで既存spec/design/testを読み取り専用traceability依存として承認した後、requirements/specification/design証跡を再構成して進める。
+現在のIssue Phase labelはdesign。旧ADC用のrequirements→specificationおよびspecification→design receiptは履歴として維持する。後継ADCはREQ-DOC-001の既存spec/design/test/sourceを読み取り専用traceability依存として含む。後継ADCに結び付いたrequirements/specification/design証跡をP-ASESで再構成し、readyへ進める。
 
 ## 2 設計状態
 
@@ -43,7 +45,9 @@
 - git diff --check: PASS（Oracle追加後、再確認前）
 - Focused/unit/full tests: NOT RUN
 - docs validate: PASS（Oracle追加後、再確認前）
-- P-ASES design→ready evidence: BLOCKED（REQ-DOC-001のspecification targetが承認済みArtifact Impact外）
+- P-ASES design→ready evidence（旧ADC）: BLOCKED（REQ-DOC-001のspecification targetが旧Artifact Impact外）
+- 後継ADC `adc verify`: PASS（comment 7637243491、approved）
+- 後継ADCのphase receipts: PENDING
 - Consumer E2E / Codex / Claude Code: NOT RUN
 - Activation V2 setup/update: NOT RUN
 - PR: 未作成
