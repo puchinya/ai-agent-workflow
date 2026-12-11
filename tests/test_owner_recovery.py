@@ -25,7 +25,7 @@ from p_ases.current_epoch import (
 from p_ases.owner_recovery import (
     APPLIED_SCHEMA, INTENT_SCHEMA, OwnerRecoveryError, _payload, _sha, _snapshot,
     _operation_lock, _read_state, _state_path, _write_state, apply_recovery, build_recovery_details,
-    _phase_after, validate_recovery_details, validate_recovery_plan,
+    _phase_after, diagnose_recovery, validate_recovery_details, validate_recovery_plan,
 )
 from p_ases.github import GitHubError
 from p_ases.phase_evidence import Phase
@@ -267,6 +267,40 @@ def install_live_epoch(root: Path, github: LiveEpochGitHub) -> SimpleNamespace:
 
 
 class OwnerRecoveryTests(unittest.TestCase):
+    def test_diagnostic_keeps_independent_probes_when_adc_and_gate_evidence_are_missing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            github = LiveEpochGitHub()
+            result = diagnose_recovery(github, root, issue_number=ISSUE)
+
+        self.assertEqual(result["schema"], "PASES_RECOVERY_DIAGNOSTIC_V1")
+        self.assertEqual(result["status"], "DIAGNOSED")
+        self.assertEqual(result["quality_status"], "NOT_RUN")
+        self.assertEqual(result["mutation"], "NONE")
+        self.assertEqual(result["components"]["issue"]["status"], "verified")
+        self.assertEqual(result["components"]["adc"]["status"], "invalid")
+        self.assertEqual(result["components"]["binding"]["status"], "missing")
+        self.assertEqual(result["components"]["active_epoch"]["status"], "missing")
+        for name in ("verification", "acceptance", "independent_review", "readiness"):
+            self.assertEqual(result["components"][name]["status"], "missing")
+        self.assertEqual(github.label_writes, [])
+        self.assertEqual(github.comments, [])
+
+    def test_diagnostic_reports_corrupt_gate_without_suppressing_other_probes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            corrupt = root / ".p_ases" / "verification" / str(ISSUE) / ("a" * 64) / "broken.json"
+            corrupt.parent.mkdir(parents=True)
+            corrupt.write_text("{not-json", encoding="utf-8")
+            github = LiveEpochGitHub()
+            result = diagnose_recovery(github, root, issue_number=ISSUE)
+
+        self.assertEqual(result["components"]["verification"]["status"], "invalid")
+        self.assertEqual(result["components"]["acceptance"]["status"], "missing")
+        self.assertEqual(result["components"]["issue"]["status"], "verified")
+        self.assertEqual(github.label_writes, [])
+        self.assertEqual(github.comments, [])
+
     def test_adc_pointer_body_mismatch_is_detected_by_real_adc_reader(self):
         payload = adc_bytes(repository=REPOSITORY, issue=ISSUE)
         github = ADCFakeGitHub(REPOSITORY, ISSUE)

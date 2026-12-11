@@ -6830,6 +6830,13 @@ def _parser() -> argparse.ArgumentParser:
 
     recovery = namespaces.add_parser("recovery", help="plan or apply a separately owner-authorized recovery")
     recovery_commands = recovery.add_subparsers(dest="verb", required=True)
+    recovery_diagnose = recovery_commands.add_parser(
+        "diagnose", help="read independently available recovery evidence without writes")
+    recovery_diagnose.add_argument("issue", type=_positive_number)
+    recovery_diagnose.add_argument("--pr", type=_positive_number,
+                                   help="exact PR number; defaults to the latest local PRBinding when available")
+    recovery_diagnose.add_argument("--repo", help="repository owner/name; defaults to origin")
+    recovery_diagnose.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
     recovery_plan = recovery_commands.add_parser("plan", help="create a read-only exact-subject Recovery authorization plan")
     recovery_plan.add_argument("issue", type=_positive_number)
     recovery_plan.add_argument("pr", type=_positive_number)
@@ -6876,7 +6883,12 @@ def main(argv: list[str] | None = None) -> int:
             repository = args.repo or discover_repository(root)
             github = GitHub(repository)
             if args.namespace == "recovery":
-                from .owner_recovery import apply_recovery, plan_recovery
+                from .owner_recovery import apply_recovery, diagnose_recovery, plan_recovery
+                if args.verb == "diagnose":
+                    _json(diagnose_recovery(
+                        github, root, issue_number=args.issue, pr_number=args.pr,
+                    ))
+                    return 0
                 if args.verb == "plan":
                     plan = plan_recovery(
                         github, root, issue_number=args.issue, pr_number=args.pr,

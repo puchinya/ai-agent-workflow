@@ -34,6 +34,8 @@ PLAN_SCHEMA = "PASES_OWNER_AUTHORIZATION_PLAN_V2"
 RECOVERY_SCOPE_SCHEMA = "PASES_OWNER_RECOVERY_SCOPE_V1"
 INTENT_SCHEMA = "PASES_OWNER_RECOVERY_INTENT_V1"
 APPLIED_SCHEMA = "PASES_OWNER_RECOVERY_ROOT_APPLIED_V1"
+DIAGNOSTIC_SCHEMA = "PASES_RECOVERY_DIAGNOSTIC_V1"
+DIAGNOSTIC_FILE_LIMIT = 64
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 SHA40 = re.compile(r"[0-9a-f]{40}\Z")
 UTC = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
@@ -1032,3 +1034,285 @@ def plan_recovery(github: Any, root: Path, *, issue_number: int, pr_number: int,
     validate_recovery_plan(plan)
     write_authorization_plan(output, plan)
     return plan
+
+
+def _diagnostic_result(status: str, provenance: Mapping[str, Any], **facts: Any) -> dict[str, Any]:
+    return {"status": status, "provenance": dict(provenance), **facts}
+
+
+def _diagnose_gate_files(root: Path, issue_number: int, area: str, reader: Any,
+                         *, filename_prefix: str | None = None) -> dict[str, Any]:
+    """Inspect one gate's bounded local record tree without invoking its evaluator."""
+    directory = Path(root) / ".p_ases" / area / str(issue_number)
+    try:
+        if path_has_symlink(directory, root=Path(root)):
+            return _diagnostic_result("untrusted", {"source": "local", "path": f".p_ases/{area}/{issue_number}"},
+                                      reason="evidence directory traverses a symbolic link")
+        if not directory.exists():
+            return _diagnostic_result("missing", {"source": "local", "path": f".p_ases/{area}/{issue_number}"})
+        if not directory.is_dir():
+            return _diagnostic_result("invalid", {"source": "local", "path": f".p_ases/{area}/{issue_number}"},
+                                      reason="evidence location is not a directory")
+        subject_dirs = sorted(directory.iterdir(), key=lambda item: item.name)
+        paths: list[Path] = []
+        for subject_dir in subject_dirs:
+            if subject_dir.is_symlink():
+                return _diagnostic_result("untrusted", {"source": "local", "path": f".p_ases/{area}/{issue_number}"},
+                                          reason="evidence tree contains a symbolic link")
+            if not subject_dir.is_dir():
+                continue
+            for path in sorted(subject_dir.glob("*.json"), key=lambda item: item.name):
+                if filename_prefix is not None and not path.name.startswith(filename_prefix):
+                    continue
+                paths.append(path)
+                if len(paths) > DIAGNOSTIC_FILE_LIMIT:
+                    return _diagnostic_result(
+                        "unavailable", {"source": "local", "path": f".p_ases/{area}/{issue_number}"},
+                        reason=f"evidence count exceeds the diagnostic limit of {DIAGNOSTIC_FILE_LIMIT}",
+                    )
+        if not paths:
+            return _diagnostic_result("missing", {"source": "local", "path": f".p_ases/{area}/{issue_number}"})
+        records: list[dict[str, Any]] = []
+        failures: list[dict[str, str]] = []
+        for path in paths:
+            relative = path.relative_to(Path(root)).as_posix()
+            try:
+                if path.is_symlink() or path_has_symlink(path, root=Path(root)) or not path.is_file():
+                    raise OwnerRecoveryError("evidence file is not a regular non-symlink file")
+                record = reader(path)
+                subject = getattr(record, "subject", None)
+                subject_digest = getattr(subject, "sha256", None)
+                record_digest = getattr(record, "sha256", None)
+                if (getattr(subject, "issue_number", None) != issue_number
+                        or not isinstance(subject_digest, str) or not SHA256.fullmatch(subject_digest)):
+                    raise OwnerRecoveryError("evidence has no validated subject digest")
+                if not isinstance(record_digest, str) or not SHA256.fullmatch(record_digest):
+                    raise OwnerRecoveryError("evidence has no validated record digest")
+                records.append({"path": relative, "subject_sha256": subject_digest,
+                                "record_sha256": record_digest,
+                                "result": getattr(record, "status", "VALIDATED")})
+            except (OSError, TypeError, ValueError) as exc:
+                failures.append({"path": relative, "reason": str(exc)[:240]})
+        if failures and records:
+            status = "conflicting"
+        elif failures:
+            status = "invalid"
+        else:
+            status = "verified"
+        return _diagnostic_result(status, {"source": "local", "path": f".p_ases/{area}/{issue_number}"},
+                                  records=records, failures=failures)
+    except OSError as exc:
+        return _diagnostic_result("unavailable", {"source": "local", "path": f".p_ases/{area}/{issue_number}"},
+                                  reason=str(exc)[:240])
+
+
+def diagnose_recovery(github: Any, root: Path, *, issue_number: int,
+                      pr_number: int | None = None) -> dict[str, Any]:
+    """Return independent read-only lifecycle probes even when a normal validator fails."""
+    from .acceptance import read_acceptance_result
+    from .adc import verify_adc
+    from .audits import read_independent_review
+    from .current_epoch import epoch_paths, read_current_epoch
+    from .delivery import read_readiness
+    from .execution import read_binding
+    from .verification import read_verification_result
+    from .work import execution_binding_path, read_pr_binding
+
+    root = Path(root).resolve()
+    repository = getattr(github, "repo", None)
+    if (type(issue_number) is not int or issue_number < 1
+            or (pr_number is not None and (type(pr_number) is not int or pr_number < 1))):
+        raise OwnerRecoveryError("diagnostic requires a positive Issue and optional PR number")
+    components: dict[str, Any] = {}
+
+    try:
+        metadata = github.repository_metadata()
+        issue = github.issue(issue_number)
+        owner = metadata.get("owner") if isinstance(metadata, dict) else None
+        full_name = metadata.get("full_name") if isinstance(metadata, dict) else None
+        if (not isinstance(metadata, dict) or not isinstance(full_name, str)
+                or full_name.casefold() != str(repository).casefold()
+                or metadata.get("id") != REPOSITORY_ID
+                or not isinstance(owner, dict) or owner.get("type") != "User" or owner.get("id") != OWNER_ID
+                or not isinstance(issue, dict) or issue.get("number") != issue_number
+                or issue.get("pull_request") is not None
+                or issue.get("repository_url") != f"https://api.github.com/repos/{repository}"
+                or type(issue.get("id")) is not int or issue["id"] < 1):
+            components["issue"] = _diagnostic_result("untrusted", {"source": "GitHub API"},
+                                                       reason="repository or Issue identity does not match the configured owner")
+        elif issue.get("state") not in {"open", "closed"}:
+            components["issue"] = _diagnostic_result("invalid", {"source": "GitHub API"},
+                                                       reason="Issue state is unavailable or malformed")
+        else:
+            components["issue"] = _diagnostic_result(
+                "verified", {"source": "GitHub API", "repository_id": metadata["id"]},
+                issue_number=issue_number, issue_id=issue["id"], state=issue["state"],
+                labels=_labels(issue),
+            )
+    except (GitHubError, OSError, TypeError, ValueError) as exc:
+        components["issue"] = _diagnostic_result("unavailable", {"source": "GitHub API"},
+                                                   reason=str(exc)[:240])
+
+    try:
+        adc = verify_adc(github, issue_number)
+        components["adc"] = _diagnostic_result(
+            "verified", {"source": "ADC pointer journal and named comment",
+                         "comment_id": adc.pointer.comment_id},
+            state=adc.pointer.state, sha256=adc.pointer.sha256,
+            byte_length=adc.pointer.byte_length,
+        )
+    except (ADCError, GitHubError, OSError, TypeError, ValueError) as exc:
+        components["adc"] = _diagnostic_result("invalid", {"source": "ADC pointer journal and named comment"},
+                                                reason=str(exc)[:240])
+
+    binding_path = execution_binding_path(root, issue_number)
+    try:
+        if path_has_symlink(binding_path, root=root):
+            components["binding"] = _diagnostic_result("untrusted", {"source": "local ExecutionBinding"},
+                                                         reason="binding path traverses a symbolic link")
+        elif not binding_path.exists():
+            components["binding"] = _diagnostic_result("missing", {"source": "local ExecutionBinding"})
+        else:
+            binding = read_binding(binding_path)
+            components["binding"] = _diagnostic_result(
+                "verified", {"source": "local canonical ExecutionBinding",
+                             "path": binding_path.relative_to(root).as_posix()},
+                adc_comment_id=binding.adc_comment_id, adc_sha256=binding.adc_sha256,
+                base_ref=binding.base_ref, base_sha40=binding.base_sha,
+                branch_ref=binding.branch_ref, initial_head_sha40=binding.initial_head_sha,
+            )
+    except (OSError, TypeError, ValueError) as exc:
+        components["binding"] = _diagnostic_result("invalid", {"source": "local ExecutionBinding"},
+                                                     reason=str(exc)[:240])
+
+    local_pr_binding = None
+    state_dir = root / ".p_ases" / "state" / str(issue_number)
+    try:
+        if path_has_symlink(state_dir, root=root):
+            raise OwnerRecoveryError("local PRBinding directory traverses a symbolic link")
+        if state_dir.exists() and not state_dir.is_dir():
+            raise OwnerRecoveryError("local execution state is not a directory")
+        legacy_pr_binding = state_dir / "pr-binding.json"
+        pr_files = ([legacy_pr_binding] if legacy_pr_binding.exists() else [])
+        pr_files.extend(sorted(state_dir.glob("pr-binding-*.json"), key=lambda path: path.name))
+        if any(path.is_symlink() for path in pr_files):
+            raise OwnerRecoveryError("local PRBinding history contains a symbolic link")
+        if pr_files:
+            local_pr_binding = read_pr_binding(pr_files[-1])
+    except FileNotFoundError:
+        pass
+    except (OSError, TypeError, ValueError) as exc:
+        components["pr_binding"] = _diagnostic_result("invalid", {"source": "local PRBinding history"},
+                                                        reason=str(exc)[:240])
+    if "pr_binding" not in components:
+        if local_pr_binding is None:
+            components["pr_binding"] = _diagnostic_result("missing", {"source": "local PRBinding history"})
+        else:
+            components["pr_binding"] = _diagnostic_result(
+                "untrusted", {"source": "local canonical PRBinding",
+                              "path": pr_files[-1].relative_to(root).as_posix()},
+                pr_number=local_pr_binding.pr_number, branch_ref=local_pr_binding.branch_ref,
+                head_sha40=local_pr_binding.pr_head_sha40, base_sha40=local_pr_binding.base_sha40,
+                adc_comment_id=local_pr_binding.adc_comment_id, adc_sha256=local_pr_binding.adc_sha256,
+                reason="local bytes validate structurally; no live PRBinding history readback was performed",
+            )
+
+    selected_pr = pr_number if pr_number is not None else getattr(local_pr_binding, "pr_number", None)
+    if selected_pr is None:
+        components["pr"] = _diagnostic_result("missing", {"source": "GitHub API"},
+                                               reason="no PR number was supplied or available in local PRBinding")
+    else:
+        try:
+            pr = github.pull_request(selected_pr)
+            head, base = pr.get("head"), pr.get("base")
+            head_repo = head.get("repo") if isinstance(head, dict) else None
+            base_repo = base.get("repo") if isinstance(base, dict) else None
+            if (not isinstance(pr, dict) or pr.get("number") != selected_pr
+                    or type(pr.get("id")) is not int or pr["id"] < 1
+                    or not isinstance(head_repo, dict) or head_repo.get("full_name", "").casefold() != str(repository).casefold()
+                    or not isinstance(base_repo, dict) or base_repo.get("full_name", "").casefold() != str(repository).casefold()
+                    or not isinstance(head.get("sha"), str) or SHA40.fullmatch(head["sha"]) is None
+                    or not isinstance(base.get("sha"), str) or SHA40.fullmatch(base["sha"]) is None):
+                components["pr"] = _diagnostic_result("untrusted", {"source": "GitHub API"},
+                                                        reason="PR identity or same-repository refs are invalid")
+            else:
+                live_matches_binding = (
+                    local_pr_binding is None
+                    or (selected_pr == local_pr_binding.pr_number
+                        and head.get("ref") == local_pr_binding.branch_ref
+                        and head.get("sha") == local_pr_binding.pr_head_sha40
+                        and base.get("sha") == (local_pr_binding.current_base_sha40
+                                                or local_pr_binding.base_sha40))
+                )
+                components["pr"] = _diagnostic_result(
+                    "verified" if live_matches_binding else "conflicting",
+                    {"source": "GitHub API", "pr_id": pr["id"]},
+                    pr_number=selected_pr, state=pr.get("state"), draft=pr.get("draft"),
+                    branch_ref=head.get("ref"), head_sha40=head["sha"],
+                    base_ref=base.get("ref"), base_sha40=base["sha"],
+                    **({} if live_matches_binding else {
+                        "reason": "live PR identity differs from the local canonical PRBinding",
+                    }),
+                )
+        except (GitHubError, OSError, TypeError, ValueError) as exc:
+            components["pr"] = _diagnostic_result("unavailable", {"source": "GitHub API"},
+                                                   pr_number=selected_pr, reason=str(exc)[:240])
+
+    try:
+        epoch_path, attachment_path = epoch_paths(root, issue_number)
+        epoch_files = (epoch_path, attachment_path)
+        if any(path_has_symlink(path, root=root) for path in epoch_files):
+            components["active_epoch"] = _diagnostic_result(
+                "untrusted", {"source": "active execution epoch journal"},
+                reason="epoch path traverses a symbolic link",
+            )
+        elif not any(path.exists() for path in epoch_files):
+            components["active_epoch"] = _diagnostic_result(
+                "missing", {"source": "active execution epoch journal"},
+            )
+        elif not all(path.is_file() for path in epoch_files):
+            components["active_epoch"] = _diagnostic_result(
+                "invalid", {"source": "active execution epoch journal"},
+                reason="epoch and attachment must both be regular files",
+            )
+        else:
+            epoch = read_current_epoch(github, root, issue_number)
+            components["active_epoch"] = _diagnostic_result(
+                "verified", {"source": "active execution epoch journal",
+                             "applied_comment_id": epoch.applied_comment_id},
+                epoch_id=epoch.epoch_id, sha256=epoch.sha256, adc_comment_id=epoch.adc_comment_id,
+                adc_sha256=epoch.adc_sha256, branch_ref=epoch.branch_ref, base_ref=epoch.base_ref,
+                base_sha40=epoch.base_sha40,
+            )
+    except (CurrentEpochError, GitHubError, OSError, TypeError, ValueError) as exc:
+        components["active_epoch"] = _diagnostic_result("invalid", {"source": "active execution epoch journal"},
+                                                         reason=str(exc)[:240])
+
+    components["verification"] = _diagnose_gate_files(
+        root, issue_number, "verification", read_verification_result,
+    )
+    components["acceptance"] = _diagnose_gate_files(
+        root, issue_number, "acceptance", read_acceptance_result,
+    )
+    components["independent_review"] = _diagnose_gate_files(
+        root, issue_number, "audits", read_independent_review, filename_prefix="independent-",
+    )
+    components["readiness"] = _diagnose_gate_files(
+        root, issue_number, "readiness", read_readiness,
+    )
+    stable_issue = components["issue"]["status"] == "verified"
+    next_action = None
+    if not stable_issue:
+        next_action = "Re-establish the exact repository and Issue identity from an authoritative readback before planning a write."
+    elif any(item["status"] in {"invalid", "conflicting", "untrusted", "unavailable"}
+             for item in components.values()):
+        next_action = "Review the listed evidence and use a separate exact Owner-authorized repair plan only when its trust anchor is verified."
+    elif any(item["status"] == "missing" for item in components.values()):
+        next_action = "Use the ordinary workflow to create missing evidence; this diagnostic grants no exception or repair authority."
+    result = {
+        "schema": DIAGNOSTIC_SCHEMA, "status": "DIAGNOSED", "repository": repository,
+        "issue_number": issue_number, "pr_number": selected_pr,
+        "components": components, "next_owner_action": next_action,
+        "quality_status": "NOT_RUN", "mutation": "NONE",
+    }
+    return result
