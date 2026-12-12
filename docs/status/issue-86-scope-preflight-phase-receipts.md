@@ -25,14 +25,15 @@
 - Full repository test profile: 950 tests, 2 failures and 5 errors. The failures are the distribution and parent-acceptance gates expecting 16 canonical skills while the approved self-review skill makes 17. Four distribution/release test errors fail at the same pinned 16-skill check. The remaining error is the Issue #71 owner-authorization fixture, which does not provide the Git repository metadata now required by the approved ADC preflight.
 - `python tools/build_dist.py` was run and stopped before writing outputs because its pinned skill inventory expects 16 entries but finds 17, including `self-review`.
 - No changes were made to `tools/build_dist.py`, `tests/test_distribution.py`, `tests/test_parent_acceptance.py`, or `tests/test_owner_authorization.py`; these paths are outside this ADC's editable set.
-- Candidate and current-worktree scope reports are pending a clean implementation commit. Candidate preflight is read-only and binds the exact ADC SHA and source HEAD.
+- Candidate preflight: PASS, candidate SHA `4359af7254a781b97a13d88fb20fd7d2c3c78d53c91b534d01b41e2c74ae2f04`, clean source HEAD `e3637e074892be26144ad31736ceb4493e329e76`, report SHA-256 `fc96248f87566eae189cc2c3d7d8b3c527933e994f2386e5348354544deeac95`, zero writes.
+- Current-worktree scope audit at `e3637e074892be26144ad31736ceb4493e329e76`: BLOCKED because the local Git HEAD does not match the Issue branch commit on GitHub; zero writes. No branch push was performed.
 - External CI, host IDE validation, consumer E2E, and activation are NOT RUN.
 
 <a id="remaining-gates"></a>
 ## 2 Remaining gates
 
 - Run documentation validation, formatting, and `git diff --check`; commit only paths authorized by this ADC.
-- After the authorized commit, record candidate preflight and current-worktree scope audit results against the exact source HEAD.
+- Update the remote Issue branch before a current-worktree audit can pass. The branch is not being pushed while the contracted local test and distribution gates are blocked.
 - A successor ADC is required before reconciling the 17-skill canonical inventory with `tools/build_dist.py` and the distribution/parent-acceptance tests, or updating the legacy owner-authorization fixture. The present ADC authorizes none of those paths.
 - Distribution generation and independent OpenAI, Claude Code, and Antigravity package checks remain BLOCKED by that scope gap. Do not claim the full profile as passing.
 - External CI, host IDE validation, consumer E2E, and activation are NOT RUN.
