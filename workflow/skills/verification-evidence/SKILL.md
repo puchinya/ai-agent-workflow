@@ -19,6 +19,16 @@ Owner: runtime/p_ases/verification_plan.py, oracle_trace.py, verification.py, an
 
 For Issue #71, verify the active `PASES_ISSUE_EXECUTION_EPOCH_V3` execution epoch and fresh current-generation Phase receipts before accepting evidence. The epoch-2 V2 record is immutable predecessor history, not the active identity. PRBinding V4 must name the current epoch digest; historical READY, verification, review, or readiness artifacts from the retired generation cannot produce PASS.
 
+## Approved path-scope gate
+
+Run the current-worktree ADC scope audit before accepting Verification evidence and report its exact ADC SHA, Binding initial HEAD, current source HEAD, changed paths, and result:
+
+~~~sh
+python -m p_ases adc preflight ISSUE --current-worktree --root ROOT --repo OWNER/REPO
+~~~
+
+The audit must also run before the normal transition to phase:verification and inside Readiness. Any read-only, unclassified, unapproved, deleted, or ambiguous changed path keeps Verification blocked.
+
 ## CLI
 
 ~~~sh

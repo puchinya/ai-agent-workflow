@@ -19,6 +19,23 @@ State the user-visible problem, change kind, boundaries, and implementation owne
 
 Record fixed module/data ownership, runtime boundaries, and any decisions that cannot change during execution.
 
+## Requirement path map
+
+| REQ | Specification | Design | Oracle | Test | Executable test source | Runtime implementation modules |
+|---|---|---|---|---|---|---|
+| REQ-AREA-001 | docs/specs/example.md#req-area-001 | docs/design/example.md#des-area-001 | docs/testing/example-tests.md#ora-area-001 | docs/testing/example-tests.md#tst-area-001 | tests/test_example.py | runtime/p_ases/example.py |
+
+List every matching traceability row for existing requirements. For a new Issue-specific requirement with no committed row yet, this is its explicit pre-approval map. Use semicolon-separated paths when one cell contains multiple links.
+
+## Path impact classification
+
+| Path | Classification | Reason |
+|---|---|---|
+| runtime/p_ases/example.py | edit | <why this path changes> |
+| docs/specs/shared.md | read-only | <why this dependency is read-only> |
+
+Classify every path in the requirement path map and every Exact changes path exactly once as edit or read-only. Editable paths must appear in Exact changes; read-only paths must not.
+
 ## Artifact impact
 
 - Specification: <create/update docs/specs/<file>.md; or unchanged/not applicable: <reason>>

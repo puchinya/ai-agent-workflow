@@ -95,6 +95,12 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [4.1.1 2.34.1 ORA-RT-034 Expected result](#411-2341-ora-rt-034-expected-result)
   - [4.2 3.7 TST-OAC-011 Exact Owner Recovery decision scope](#42-37-tst-oac-011-exact-owner-recovery-decision-scope)
     - [4.2.1 3.7.1 ORA-OAC-011 Expected result](#421-371-ora-oac-011-expected-result)
+  - [4.3 TST-F01-200 Candidate ADC path-closure preflight](#43-tst-f01-200-candidate-adc-path-closure-preflight)
+    - [4.3.1 ORA-F01-200 Expected result](#431-ora-f01-200-expected-result)
+  - [4.4 TST-F01-201 Editable/read-only classification and diff audit](#44-tst-f01-201-editableread-only-classification-and-diff-audit)
+    - [4.4.1 ORA-F01-201 Expected result](#441-ora-f01-201-expected-result)
+  - [4.5 TST-F01-203 ADC preflight and scope-gate CLI behavior](#45-tst-f01-203-adc-preflight-and-scope-gate-cli-behavior)
+    - [4.5.1 ORA-F01-203 Expected result](#451-ora-f01-203-expected-result)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -179,6 +185,12 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
 - [ORA-RT-034](#ora-rt-034) — 4.1.1 2.34.1 ORA-RT-034 Expected result
 - [TST-OAC-011](#tst-oac-011) — 4.2 3.7 TST-OAC-011 Exact Owner Recovery decision scope
 - [ORA-OAC-011](#ora-oac-011) — 4.2.1 3.7.1 ORA-OAC-011 Expected result
+- [TST-F01-200](#tst-f01-200) — 4.3 TST-F01-200 Candidate ADC path-closure preflight
+- [ORA-F01-200](#ora-f01-200) — 4.3.1 ORA-F01-200 Expected result
+- [TST-F01-201](#tst-f01-201) — 4.4 TST-F01-201 Editable/read-only classification and diff audit
+- [ORA-F01-201](#ora-f01-201) — 4.4.1 ORA-F01-201 Expected result
+- [TST-F01-203](#tst-f01-203) — 4.5 TST-F01-203 ADC preflight and scope-gate CLI behavior
+- [ORA-F01-203](#ora-f01-203) — 4.5.1 ORA-F01-203 Expected result
 <!-- heading-map:end -->
 
 
@@ -677,3 +689,44 @@ Requirement: [REQ-OAC-011](../specs/workflow-spec.md#req-oac-011) and [REQ-OAC-0
 #### 4.2.1 3.7.1 ORA-OAC-011 Expected result
 
 Only a direct same-conversation V4 decision matching the exact canonical OWNER_RECOVERY plan, subject, and scope is accepted. The decision authorizes only the operation/paths/Phase/use/expiry in that plan; every other operation remains separately authorized and cannot use this carrier.
+<a id="tst-f01-200"></a>
+<a id="tst-f01-200-candidate-adc-path-closure-preflight"></a>
+### 4.3 TST-F01-200 Candidate ADC path-closure preflight
+
+Requirement: [REQ-F01-200](../specs/workflow-spec.md#req-f01-200). Design: [DES-F01-130](../design/runtime-design.md#des-f01-130).
+
+**Setup and action:** Use tests/test_adc_intake.py and tests/test_p_ases_cli.py with a temporary repository tree, exact ADC candidate bytes, a committed traceability matrix, and a fake GitHub writer. Give one requirement multiple matching rows, then vary each specification/design/Oracle/test/source/module link, anchor, path class, candidate digest, and source HEAD. Include planned Issue-specific requirements with no committed rows, existing generic requirements with all rows present, missing module files, unsupported roots, and a source outside the repository.
+
+<a id="ora-f01-200"></a>
+<a id="ora-f01-200-expected-result"></a>
+#### 4.3.1 ORA-F01-200 Expected result
+
+The report contains the exact candidate SHA and source HEAD and the union of every matching row. A complete candidate passes; any missing or inconsistent committed dependency blocks. A planned requirement is accepted only from its explicit candidate map and its planned paths remain in the approved edit set. Every blocked candidate creates no Owner plan, comment, pointer, label, or phase write.
+
+<a id="tst-f01-201"></a>
+<a id="tst-f01-201-editableread-only-classification-and-diff-audit"></a>
+### 4.4 TST-F01-201 Editable/read-only classification and diff audit
+
+Requirement: [REQ-F01-201](../specs/workflow-spec.md#req-f01-201). Design: [DES-F01-131](../design/runtime-design.md#des-f01-131).
+
+**Setup and action:** Use tests/test_adc_intake.py, tests/test_p_ases_cli.py, tests/test_verification_cli.py, and tests/test_final_delivery.py. Exercise exact candidate tables with a path omitted from Exact changes, a read-only path included in Exact changes, duplicates, conflicts, unsupported roots, and unclassified dependencies. Read a legacy approved ADC containing explicit Exact changes and read-only Artifact impact declarations and assert its bytes remain unchanged. Create a binding and committed changes that are within scope, read-only, unclassified, deleted, or renamed; invoke the audit and each Verification/phase/Readiness gate.
+
+<a id="ora-f01-201"></a>
+<a id="ora-f01-201-expected-result"></a>
+#### 4.4.1 ORA-F01-201 Expected result
+
+Only the complete, disjoint approved edit set passes. Legacy parsing uses only explicit immutable declarations. Any out-of-scope path or dirty/ambiguous source state blocks before Verification acceptance, phase:verification, or Readiness and performs no write.
+
+<a id="tst-f01-203"></a>
+<a id="tst-f01-203-adc-preflight-and-scope-gate-cli-behavior"></a>
+### 4.5 TST-F01-203 ADC preflight and scope-gate CLI behavior
+
+Requirement: [REQ-RT-014](../specs/runtime-spec.md#req-rt-014). Design: [DES-F01-130](../design/runtime-design.md#des-f01-130), [DES-F01-131](../design/runtime-design.md#des-f01-131), and [DES-F01-132](../design/runtime-design.md#des-f01-132).
+
+**Setup and action:** Use tests/test_p_ases_cli.py, tests/test_adc_intake.py, tests/test_issue_phases.py, tests/test_verification_cli.py, and tests/test_final_delivery.py. Exercise both adc preflight modes, stable bounded JSON and exit codes, exact argument combinations, report digest and source-HEAD staleness between owner plan and commit, and the shared audit before Verification, phase advancement, and Readiness. Count fake GitHub writes on every blocked path.
+
+<a id="ora-f01-203"></a>
+<a id="ora-f01-203-expected-result"></a>
+#### 4.5.1 ORA-F01-203 Expected result
+
+Candidate mode is read-only and reports exact bytes, source HEAD, map coverage, path classes, and missing reasons. Current-worktree mode binds the approved ADC and immutable Binding. A stale report or any scope failure returns nonzero before dependent writes; a valid subject preserves existing CLI output schemas and invokes the same audit at all three gates.

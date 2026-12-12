@@ -27,6 +27,8 @@
     - [2.8.1 ORA-WF-008 Expected result](#281-ora-wf-008-expected-result)
   - [2.9 TST-WF-009 Phase evidence and Issue phase safety](#29-tst-wf-009-phase-evidence-and-issue-phase-safety)
     - [2.9.1 ORA-WF-009 Expected result](#291-ora-wf-009-expected-result)
+  - [2.10 TST-F01-202 Successor ADC Phase receipt reissue](#210-tst-f01-202-successor-adc-phase-receipt-reissue)
+    - [2.10.1 ORA-F01-202 Expected result](#2101-ora-f01-202-expected-result)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -49,6 +51,8 @@
 - [ORA-WF-008](#ora-wf-008) — 2.8.1 ORA-WF-008 Expected result
 - [TST-WF-009](#tst-wf-009) — 2.9 TST-WF-009 Phase evidence and Issue phase safety
 - [ORA-WF-009](#ora-wf-009) — 2.9.1 ORA-WF-009 Expected result
+- [TST-F01-202](#tst-f01-202) — 2.10 TST-F01-202 Successor ADC Phase receipt reissue
+- [ORA-F01-202](#ora-f01-202) — 2.10.1 ORA-F01-202 Expected result
 <!-- heading-map:end -->
 
 
@@ -167,3 +171,16 @@ Paths cannot escape the repo, credentials are not printed, and no network/servic
 #### 2.9.1 ORA-WF-009 Expected result
 
 Only a canonical receipt matching the current approved ADC generation, authenticated author, actual Issue kind, dedicated branch binding, current branch commit, and stage-appropriate committed artifact set can authorize a specification/design/ready label transition. Each downstream receipt must read back exactly one valid predecessor for the same ADC generation and preserve the predecessor's completed artifact hashes. A changed specification or design blocks the next stage until a newly approved ADC generation receives a new requirements-to-specification receipt. Ready requires real canonical links and anchors in the same committed tree, approved artifact paths (or explicit unchanged decisions), and every executable source link. Every ordinary single/child phase change also verifies the current Activation/Gate Selection and approved ADC; ready-to-execution requires the current ready receipt and binding. Two complete direct/list/direct snapshots must have identical stable comment identity and URLs tied to the exact repository, Issue, and comment. Missing, edited, deleted, duplicated, stale, non-canonical, or mismatched evidence leaves the full Issue label set unchanged. A lost label-write response succeeds only after exact complete-state readback. New children receive verified `kind:child` and `phase:requirements`; reused children retain their existing phase.
+<a id="tst-f01-202"></a>
+<a id="tst-f01-202-successor-adc-phase-receipt-reissue"></a>
+### 2.10 TST-F01-202 Successor ADC Phase receipt reissue
+
+Requirement: [REQ-F01-202](../specs/workflow-spec.md#req-f01-202). Design: [DES-F01-132](../design/workflow-design.md#des-f01-132).
+
+**Setup and action:** Use tests/test_issue_phases.py and tests/test_p_ases_cli.py with a fake Issue whose live Phase is design, an exact current Binding, and three approved ADC generations. Give the oldest generation a complete chain through design, leave an intermediate successor without receipts, and make the newest generation current. Reissue and vary current ADC/SHA, Binding, branch, HEAD, Phase generation, prior history completeness, duplicate/edited/deleted comments, malformed receipts, and lost/partial write responses. Capture every old comment byte and count label updates.
+
+<a id="ora-f01-202"></a>
+<a id="ora-f01-202-expected-result"></a>
+#### 2.10.1 ORA-F01-202 Expected result
+
+The newest complete valid predecessor chain proves only historical Phase progress. The writer appends the complete missing chain for the exact current ADC and HEAD in predecessor order, keeps all prior bytes and labels unchanged, and direct/list/direct reads back each result. Exact retry is NOOP; a confirmed partial chain resumes only its suffix. Missing predecessor proof or any malformed/conflicting subject blocks further writes.
