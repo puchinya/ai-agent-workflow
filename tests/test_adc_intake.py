@@ -1517,9 +1517,10 @@ class ADCPreflightTests(unittest.TestCase):
             subprocess.run(command, cwd=root, check=True, capture_output=True)
 
     def test_tools_root_is_supported_but_unknown_roots_stay_fail_closed(self):
-        from p_ases.adc_preflight import _safe_repo_path
+        from p_ases.adc_preflight import _extract_inline_paths, _safe_repo_path
 
         self.assertEqual(_safe_repo_path("tools/build_dist.py"), "tools/build_dist.py")
+        self.assertEqual(_extract_inline_paths("Update `tools/build_dist.py`."), ("tools/build_dist.py",))
         with self.assertRaisesRegex(ADCPreflightError, "unsupported repository path"):
             _safe_repo_path("vendor/build_dist.py")
 

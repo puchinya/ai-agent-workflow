@@ -21,7 +21,7 @@
 
 - Approved ADC SHA-256: `4359af7254a781b97a13d88fb20fd7d2c3c78d53c91b534d01b41e2c74ae2f04`; its Owner Decision, approved ADC comment, and pointer were verified on Issue #86.
 - Focused tests pass: ADC intake (81), Issue phase evidence (49), P-ASES CLI (64), and Verification CLI (6).
-- The path validator recognizes `tools/` as a repository root while still rejecting unknown roots; the ADC intake suite covers both outcomes. This does not grant edit permission for any unclassified path.
+- The path validator and Exact changes parser recognize `tools/` while still rejecting unknown roots; the ADC intake suite covers both outcomes. This does not grant edit permission for any unclassified path.
 - Documentation validation: VALID with no errors; documentation format check: CLEAN; `git diff --check`: PASS.
 - Full repository test profile: 950 tests, 2 failures and 5 errors. It ran with worktree HEAD `f8a6757528c99310232b028667efe899cdc89049` and the complete Issue #86 implementation diff present; that implementation was subsequently committed as `e3637e074892be26144ad31736ceb4493e329e76`. The failures are the distribution and parent-acceptance gates expecting 16 canonical skills while the approved self-review skill makes 17. Four distribution/release test errors fail at the same pinned 16-skill check. The remaining error is the Issue #71 owner-authorization fixture, which does not provide the Git repository metadata now required by the approved ADC preflight.
 - `python tools/build_dist.py` was run and stopped before writing outputs because its pinned skill inventory expects 16 entries but finds 17, including `self-review`.

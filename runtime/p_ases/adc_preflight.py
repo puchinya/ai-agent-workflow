@@ -186,7 +186,7 @@ def _path_class(path: str, classifications: Mapping[str, Mapping[str, str]]) -> 
 
 
 def _extract_inline_paths(text: str) -> tuple[str, ...]:
-    return tuple(dict.fromkeys(re.findall(r"`((?:runtime|tests|docs|workflow|adapters|dist)/[^`]+)`", text)))
+    return tuple(dict.fromkeys(re.findall(r"`((?:runtime|tests|docs|workflow|adapters|dist|tools)/[^`]+)`", text)))
 
 
 def _validate_exact_changes(contract: ADC, classifications: Mapping[str, Mapping[str, str]]) -> None:
