@@ -15,7 +15,8 @@ from urllib.parse import urlsplit
 
 from .adc import (
     ADCError, VerifiedADC, adc_forward_generation_session,
-    refresh_adc_forward_generation_session, verify_adc,
+    refresh_adc_forward_generation_session, verify_adc, verify_adc_generation, parse_pointer,
+    _pointer_snapshot,
 )
 from .gate_policy import BOOTSTRAP_REPOSITORY, GatePolicyError, read_gate_selection, select_gate
 from .consumer_activation import ConsumerActivationError, read_consumer_activation_history
@@ -971,7 +972,7 @@ def _collect_payload(github: GitHub, root: Path, issue_number: int, source: Phas
 def verify_historical_phase_decision(github: GitHub, root: Path, issue_number: int,
                                      decision: PhaseDecision, *, verified_adc: VerifiedADC,
                                      issue_kind: IssueKind, branch_ref: str, current_sha40: str,
-                                     phase_generation: tuple[int, str]) -> None:
+                                     phase_generation: tuple[int, str] | None) -> None:
     """Validate an immutable historical receipt without relying on the Issue's current phase label.
 
     This deliberately rechecks the same ADC artifact allowlist, skip rules, committed blobs,
@@ -980,9 +981,11 @@ def verify_historical_phase_decision(github: GitHub, root: Path, issue_number: i
     """
     payload = decision.payload
     source, target = Phase(payload["from_phase"]), Phase(payload["to_phase"])
-    if (payload.get("schema") != SENTINEL_V2
-            or payload.get("phase_generation_comment_id") != phase_generation[0]
-            or payload.get("phase_generation_sha256") != phase_generation[1]
+    expected_schema = SENTINEL if phase_generation is None else SENTINEL_V2
+    if (payload.get("schema") != expected_schema
+            or (phase_generation is not None and (
+                payload.get("phase_generation_comment_id") != phase_generation[0]
+                or payload.get("phase_generation_sha256") != phase_generation[1]))
             or payload.get("repository", "").casefold() != github.repo.casefold()
             or payload.get("issue_number") != issue_number
             or payload.get("issue_kind") != issue_kind.value
@@ -1544,10 +1547,14 @@ def publish_phase_evidence(github: GitHub, root: Path, issue_number: int,
 
 def _publish_phase_evidence(github: GitHub, root: Path, issue_number: int,
                             source: Phase, target: Phase,
-                            skip_reasons: Mapping[str, str] | None = None) -> tuple[int, PhaseDecision]:
+                            skip_reasons: Mapping[str, str] | None = None, *,
+                            check_source_phase: bool = True,
+                            predecessor_receipts: Mapping[tuple[Phase, Phase], tuple[int, PhaseDecision]] | None = None
+                            ) -> tuple[int, PhaseDecision]:
     skips = skip_reasons or {}
     decision, issue, verified, branch_ref, commit_sha = _collect_payload(
         github, root, issue_number, source, target, skips,
+        check_source_phase=check_source_phase, predecessor_receipts=predecessor_receipts,
     )
     comment_count = issue.get("comments") if isinstance(issue, dict) else None
     if type(comment_count) is not int or comment_count < 0:
@@ -1576,6 +1583,7 @@ def _publish_phase_evidence(github: GitHub, root: Path, issue_number: int,
             refresh_adc_forward_generation_session(github, issue_number)
             latest_decision, latest_issue, latest_adc, latest_branch, latest_sha = _collect_payload(
                 github, root, issue_number, source, target, skips,
+                check_source_phase=check_source_phase, predecessor_receipts=predecessor_receipts,
             )
             live_issue = github.issue(issue_number)
             if (not isinstance(live_issue, dict)
@@ -1616,6 +1624,327 @@ def _publish_phase_evidence(github: GitHub, root: Path, issue_number: int,
     refresh_adc_forward_generation_session(github, issue_number)
     result = _readback(github, issue_number, comment_id, body)
     return comment_id, result
+
+
+def _completed_receipt_chains(phase: Phase) -> tuple[tuple[tuple[Phase, Phase], ...], ...]:
+    if phase is Phase.REQUIREMENTS:
+        return ()
+    if phase is Phase.SPECIFICATION:
+        return (((Phase.REQUIREMENTS, Phase.SPECIFICATION),),)
+    if phase is Phase.DESIGN:
+        return (
+            ((Phase.REQUIREMENTS, Phase.SPECIFICATION),
+             (Phase.SPECIFICATION, Phase.DESIGN)),
+            ((Phase.REQUIREMENTS, Phase.DESIGN),),
+        )
+    if phase in {Phase.READY, Phase.EXECUTION, Phase.VERIFICATION,
+                 Phase.INTEGRATION, Phase.USER_REVIEW}:
+        return (
+            ((Phase.REQUIREMENTS, Phase.SPECIFICATION),
+             (Phase.SPECIFICATION, Phase.DESIGN),
+             (Phase.DESIGN, Phase.READY)),
+            ((Phase.REQUIREMENTS, Phase.DESIGN), (Phase.DESIGN, Phase.READY)),
+            ((Phase.SPECIFICATION, Phase.READY),),
+            ((Phase.REQUIREMENTS, Phase.READY),),
+        )
+    raise PhaseEvidenceError("phase-reissue requires an open Issue at a nonterminal Phase")
+
+
+def _verified_adc_history(github: GitHub, issue_number: int,
+                          current: VerifiedADC) -> tuple[VerifiedADC, ...]:
+    try:
+        before_issue = github.issue(issue_number)
+        before_comments = github.issue_comments(issue_number)
+        rows, pointer, _operation, _record = _pointer_snapshot(
+            github, issue_number, before_issue.get("body") or "", before_comments,
+        )
+        pointers = []
+        legacy = parse_pointer(before_issue.get("body") or "")
+        if legacy is not None:
+            pointers.append(legacy)
+        pointers.extend(row[3] for row in rows)
+        if pointer != current.pointer or not pointers:
+            raise PhaseEvidenceError("current ADC pointer differs from the complete ADC history")
+        verified = tuple(
+            verify_adc_generation(github, issue_number, item.comment_id, item.sha256, state=item.state)
+            for item in pointers
+        )
+        after_issue = github.issue(issue_number)
+        after_comments = github.issue_comments(issue_number)
+        after_rows, after_pointer, after_operation, after_record = _pointer_snapshot(
+            github, issue_number, after_issue.get("body") or "", after_comments,
+        )
+        if (before_issue.get("body") != after_issue.get("body")
+                or before_issue.get("state") != after_issue.get("state")
+                or before_issue.get("comments") != after_issue.get("comments")
+                or rows != after_rows or pointer != after_pointer
+                or _operation != after_operation or _record != after_record
+                or [row.get("id") for row in before_comments] != [row.get("id") for row in after_comments]):
+            raise PhaseEvidenceError("ADC history changed during complete direct/list/direct verification")
+        final = verify_adc(github, issue_number)
+        if final.pointer != current.pointer or final.contract.content != current.contract.content:
+            raise PhaseEvidenceError("current ADC changed during complete history verification")
+        return verified
+    except (ADCError, GitHubError) as exc:
+        raise PhaseEvidenceError(f"complete ADC generation history is invalid: {exc}") from exc
+
+
+def _phase_history(github: GitHub, issue_number: int):
+    try:
+        from .phase_restart import PhaseRestartError, _read_history
+        return _read_history(github, issue_number)
+    except PhaseRestartError as exc:
+        raise PhaseEvidenceError(f"complete Phase history is invalid: {exc}") from exc
+
+
+def _group_phase_decisions(decisions: tuple[tuple[int, PhaseDecision, str, int], ...],
+                           verified_generations: tuple[VerifiedADC, ...]
+                           ) -> dict[tuple[int, str, tuple[int, str] | None], dict[tuple[Phase, Phase], tuple[int, PhaseDecision]]]:
+    known = {(row.pointer.comment_id, row.contract.sha256): row for row in verified_generations}
+    result: dict[tuple[int, str, tuple[int, str] | None],
+                 dict[tuple[Phase, Phase], tuple[int, PhaseDecision]]] = {}
+    for comment_id, decision, _body, _actor_id in decisions:
+        payload = decision.payload
+        identity = (payload["adc_comment_id"], payload["adc_sha256"])
+        verified = known.get(identity)
+        if verified is None or verified.pointer.state != "approved":
+            raise PhaseEvidenceError("Phase history references an unknown or non-approved ADC generation")
+        generation = _decision_phase_generation(decision)
+        key = (identity[0], identity[1], generation)
+        edge = (Phase(payload["from_phase"]), Phase(payload["to_phase"]))
+        group = result.setdefault(key, {})
+        if edge in group:
+            raise PhaseEvidenceError("Phase history duplicates a transition for one ADC/Phase generation")
+        group[edge] = (comment_id, decision)
+    return result
+
+
+def _verify_receipt_chain(github: GitHub, root: Path, issue_number: int,
+                          verified_adc: VerifiedADC, kind: IssueKind, branch_ref: str,
+                          current_sha40: str, generation: tuple[int, str] | None,
+                          receipts: Mapping[tuple[Phase, Phase], tuple[int, PhaseDecision]],
+                          chain: tuple[tuple[Phase, Phase], ...], *, current_generation: bool = False
+                          ) -> list[tuple[int, PhaseDecision]]:
+    if set(receipts) != set(chain):
+        raise PhaseEvidenceError("Phase receipt chain is incomplete or contains conflicting transitions")
+    ordered = [receipts[edge] for edge in chain]
+    if [row[0] for row in ordered] != sorted(row[0] for row in ordered):
+        raise PhaseEvidenceError("Phase receipt chain is not append-only in predecessor order")
+    previous_commit: str | None = None
+    for _comment_id, decision in ordered:
+        verify_historical_phase_decision(
+            github, root, issue_number, decision, verified_adc=verified_adc,
+            issue_kind=kind, branch_ref=branch_ref, current_sha40=current_sha40,
+            phase_generation=generation,
+        )
+        commit = decision.payload["commit_sha40"]
+        if current_generation and commit != current_sha40:
+            raise PhaseEvidenceError("current-generation Phase receipt is stale from a previous HEAD")
+        if previous_commit is not None:
+            try:
+                if not is_ancestor(root, previous_commit, commit):
+                    raise PhaseEvidenceError("Phase receipt commits are not in predecessor order")
+            except GitError as exc:
+                raise PhaseEvidenceError(f"Phase receipt ancestry cannot be verified: {exc}") from exc
+        previous_commit = commit
+    return ordered
+
+
+def _skip_reasons_for_chain(verified: VerifiedADC,
+                            chain: tuple[tuple[Phase, Phase], ...]) -> dict[tuple[Phase, Phase], dict[str, str]]:
+    _declared, reasons = _artifact_impacts(verified)
+    result: dict[tuple[Phase, Phase], dict[str, str]] = {}
+    for source, target in chain:
+        skips: dict[str, str] = {}
+        if source is Phase.REQUIREMENTS and target is Phase.DESIGN:
+            skips["specification"] = reasons.get("specification", "")
+        elif source is Phase.SPECIFICATION and target is Phase.READY:
+            skips["design"] = reasons.get("design", "")
+        elif source is Phase.REQUIREMENTS and target is Phase.READY:
+            skips = {name: reasons.get(name, "") for name in ("specification", "design")}
+        result[(source, target)] = skips
+    return result
+
+
+def reissue_phase_receipts(github: GitHub, root: Path, issue_number: int) -> dict[str, Any]:
+    """Append missing current-ADC Phase receipts without changing Issue labels."""
+    with adc_forward_generation_session(github, issue_number):
+        context = verify_ordinary_issue_context(github, root, issue_number, require_binding=True)
+        issue, current_adc, kind, branch_ref, current_sha, _binding_verified = context
+        labels = [row.get("name") for row in issue.get("labels", []) if isinstance(row, dict)]
+        phase = parse_phase_labels(labels)
+        chains = _completed_receipt_chains(phase)
+        if not chains:
+            return {
+                "status": "NOOP", "issue": issue_number, "phase": phase.value,
+                "adc_comment_id": current_adc.pointer.comment_id,
+                "adc_sha256": current_adc.contract.sha256,
+                "phase_generation": None, "verified_comment_ids": [], "appended_comment_ids": [],
+                "writes_performed": 0,
+            }
+
+        generations = _verified_adc_history(github, issue_number, current_adc)
+        try:
+            from .phase_restart import PhaseRestartError, current_phase_generation
+            active_generation = current_phase_generation(github, root, issue_number, current_adc)
+        except PhaseRestartError as exc:
+            raise PhaseEvidenceError(f"current Phase generation is invalid: {exc}") from exc
+        active_subject = ((active_generation.comment_id, active_generation.sha256)
+                          if active_generation is not None else None)
+        history = _phase_history(github, issue_number)
+        groups = _group_phase_decisions(history.decisions, generations)
+
+        for _comment_id, decision, _body, _actor_id in history.decisions:
+            generation_adc = next(
+                row for row in generations
+                if row.pointer.comment_id == decision.payload["adc_comment_id"]
+                and row.contract.sha256 == decision.payload["adc_sha256"]
+            )
+            verify_historical_phase_decision(
+                github, root, issue_number, decision, verified_adc=generation_adc,
+                issue_kind=kind, branch_ref=branch_ref, current_sha40=current_sha,
+                phase_generation=_decision_phase_generation(decision),
+            )
+
+        current_key = (current_adc.pointer.comment_id, current_adc.contract.sha256, active_subject)
+        current_receipts = groups.get(current_key, {})
+        matching_current = [chain for chain in chains if set(current_receipts) == set(chain)]
+        if matching_current:
+            if len(matching_current) != 1:
+                raise PhaseEvidenceError("current ADC Phase history has ambiguous complete receipt chains")
+            selected_chain = matching_current[0]
+            ordered = _verify_receipt_chain(
+                github, root, issue_number, current_adc, kind, branch_ref, current_sha,
+                active_subject, current_receipts, selected_chain, current_generation=True,
+            )
+            return {
+                "status": "NOOP", "issue": issue_number, "phase": phase.value,
+                "adc_comment_id": current_adc.pointer.comment_id,
+                "adc_sha256": current_adc.contract.sha256,
+                "phase_generation": active_subject,
+                "verified_comment_ids": [row[0] for row in ordered],
+                "appended_comment_ids": [], "writes_performed": 0,
+            }
+
+        compatible_chains = [chain for chain in chains
+                             if tuple(edge for edge in chain if edge in current_receipts)
+                             == tuple(current_receipts.keys())]
+        if not compatible_chains:
+            raise PhaseEvidenceError("current ADC receipt history is not a resumable missing suffix")
+        if len(current_receipts) > 0:
+            current_options = compatible_chains
+        else:
+            current_options = list(chains)
+
+        selected_adc: VerifiedADC | None = None
+        selected_generation: tuple[int, str] | None = None
+        selected_chain: tuple[tuple[Phase, Phase], ...] | None = None
+        selected_old: list[tuple[int, PhaseDecision]] = []
+        older = [row for row in generations
+                 if row.pointer.comment_id < current_adc.pointer.comment_id
+                 and row.pointer.state == "approved"]
+        for predecessor_adc in reversed(older):
+            candidate_groups = [
+                (key[2], value) for key, value in groups.items()
+                if key[0] == predecessor_adc.pointer.comment_id
+                and key[1] == predecessor_adc.contract.sha256
+            ]
+            if not candidate_groups:
+                continue
+            candidate_groups.sort(
+                key=lambda item: max((comment for comment, _decision in item[1].values()), default=0),
+                reverse=True,
+            )
+            found_for_generation = False
+            for old_generation, old_receipts in candidate_groups:
+                full = [chain for chain in current_options if set(old_receipts) == set(chain)]
+                if len(full) > 1:
+                    raise PhaseEvidenceError("historical Phase generation has ambiguous complete receipt chains")
+                if not full:
+                    raise PhaseEvidenceError(
+                        "an intermediate predecessor ADC generation contains an incomplete or conflicting Phase chain"
+                    )
+                candidate_chain = full[0]
+                ordered = _verify_receipt_chain(
+                    github, root, issue_number, predecessor_adc, kind, branch_ref, current_sha,
+                    old_generation, old_receipts, candidate_chain,
+                )
+                selected_adc, selected_generation, selected_chain = predecessor_adc, old_generation, candidate_chain
+                selected_old = ordered
+                found_for_generation = True
+                break
+            if found_for_generation:
+                break
+        if selected_adc is None or selected_chain is None:
+            raise PhaseEvidenceError("no earlier approved ADC generation proves the complete Phase chain through live Phase")
+
+        if current_receipts and selected_chain not in current_options:
+            raise PhaseEvidenceError("partial current-generation receipts conflict with the verified predecessor chain")
+        current_prefix = tuple(edge for edge in selected_chain if edge in current_receipts)
+        if current_prefix != tuple(current_receipts.keys()):
+            raise PhaseEvidenceError("partial current-generation receipt chain is not a complete prefix")
+        if current_receipts:
+            _verify_receipt_chain(
+                github, root, issue_number, current_adc, kind, branch_ref, current_sha,
+                active_subject, current_receipts, current_prefix, current_generation=True,
+            )
+
+        latest = verify_ordinary_issue_context(github, root, issue_number, require_binding=True)
+        latest_labels = [row.get("name") for row in latest.issue.get("labels", []) if isinstance(row, dict)]
+        if (latest.verified_adc.pointer != current_adc.pointer
+                or latest.commit_sha40 != current_sha or latest.branch_ref != branch_ref
+                or parse_phase_labels(latest_labels) is not phase):
+            raise PhaseEvidenceError("current ADC, binding, branch, HEAD or Phase changed before receipt reissue")
+
+        receipts: dict[tuple[Phase, Phase], tuple[int, PhaseDecision]] = dict(current_receipts)
+        appended: list[int] = []
+        skip_map = _skip_reasons_for_chain(current_adc, selected_chain)
+        for edge in selected_chain[len(current_receipts):]:
+            before_append = verify_ordinary_issue_context(github, root, issue_number, require_binding=True)
+            before_labels = [row.get("name") for row in before_append.issue.get("labels", [])
+                             if isinstance(row, dict)]
+            if (before_append.verified_adc.pointer != current_adc.pointer
+                    or before_append.commit_sha40 != current_sha
+                    or before_append.branch_ref != branch_ref
+                    or parse_phase_labels(before_labels) is not phase):
+                raise PhaseEvidenceError("current subject changed before a Phase receipt append")
+            comment_id, decision = _publish_phase_evidence(
+                github, root, issue_number, edge[0], edge[1], skip_map[edge],
+                check_source_phase=False, predecessor_receipts=receipts,
+            )
+            if (decision.payload["adc_comment_id"] != current_adc.pointer.comment_id
+                    or decision.payload["adc_sha256"] != current_adc.contract.sha256
+                    or decision.payload["commit_sha40"] != current_sha
+                    or _decision_phase_generation(decision) != active_subject):
+                raise PhaseEvidenceError("reissued Phase receipt does not bind the exact current generation/HEAD")
+            receipts[edge] = (comment_id, decision)
+            appended.append(comment_id)
+
+        final_context = verify_ordinary_issue_context(github, root, issue_number, require_binding=True)
+        final_labels = [row.get("name") for row in final_context.issue.get("labels", [])
+                        if isinstance(row, dict)]
+        if (final_context.verified_adc.pointer != current_adc.pointer
+                or final_context.commit_sha40 != current_sha
+                or final_context.branch_ref != branch_ref
+                or parse_phase_labels(final_labels) is not phase):
+            raise PhaseEvidenceError("current subject changed during Phase receipt reissue")
+        ordered = _verify_receipt_chain(
+            github, root, issue_number, current_adc, kind, branch_ref, current_sha,
+            active_subject, receipts, selected_chain, current_generation=True,
+        )
+        return {
+            "status": "REISSUED" if appended else "NOOP",
+            "issue": issue_number, "phase": phase.value,
+            "adc_comment_id": current_adc.pointer.comment_id,
+            "adc_sha256": current_adc.contract.sha256,
+            "phase_generation": active_subject,
+            "predecessor_adc_comment_id": selected_adc.pointer.comment_id,
+            "predecessor_adc_sha256": selected_adc.contract.sha256,
+            "predecessor_phase_generation": selected_generation,
+            "verified_comment_ids": [row[0] for row in ordered],
+            "appended_comment_ids": appended,
+            "writes_performed": len(appended),
+        }
 
 
 def verify_phase_evidence(github: GitHub, root: Path, issue_number: int, comment_id: int,

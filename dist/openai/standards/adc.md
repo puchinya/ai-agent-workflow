@@ -4,6 +4,10 @@ An Agent Development Contract (ADC) is the Issue-owned implementation authority 
 
 ## Stable obligations
 
+- Before ADC_APPROVE or ADC_SUPERSEDE authorization, run the read-only candidate scope preflight. Every requirement has a Requirement path map covering every matching traceability row, specification, design, independent Oracle, test, executable source, and runtime implementation module. Classify each impacted path once as edit or read-only with a reason, and make the editable set agree with Exact changes. The authorization plan binds the report digest and source HEAD; publication reruns the same preflight.
+- Keep published legacy ADC bytes immutable. When an approved ADC predates the path tables, derive editable paths only from its Exact changes and read-only dependencies only from explicit read-only declarations in Artifact impact; ambiguous text blocks.
+- After binding, audit the complete committed diff from the immutable initial HEAD against the approved edit set before Verification acceptance, phase:verification, and Readiness. A read-only, unclassified, unapproved, deleted, or out-of-scope renamed path blocks; do not omit dirty or ambiguous source state.
+- After a successor ADC is read back and bound, use issue phase-reissue to append current-generation receipts through the already reached Phase. Verify a complete earlier-generation chain first, preserve old comments, and never move Phase labels backwards or change labels as part of reissue.
 - Give each requirement a stable REQ-AREA-NNN identifier and link it through a design decision and a test or independent Oracle to executable evidence.
 - State artifact impact for specifications, designs, tests, and status as create, update, unchanged with a reason, or not applicable with a reason. For changed specification, design, or test/Oracle artifacts, name every committed path under `docs/specs/`, `docs/design/`, or `docs/testing/` in its matching row.
 - Use the approved specification/design unchanged reason as the matching phase-skip reason. The runtime receipt records the reason but does not approve or expand the ADC.

@@ -17,6 +17,16 @@ Owner: runtime/p_ases/issue_graph.py and runtime/p_ases/phases.py. Inputs are th
 5. New children start with verified `kind:child` and `phase:requirements` labels. Reused children retain their current phase; never reset them to requirements.
 6. For an ordinary Issue, establish the dedicated branch and frozen work binding before committing phase artifacts. Every ordinary phase change verifies the actual kind, current approved ADC, and Activation/Gate Selection. Specification, design, and ready transitions also require a `PASES_PHASE_DECISION_V1` receipt from `issue phase-evidence`, then the exact returned comment ID on `issue advance`. Each later receipt validates the predecessor receipt and preserves its completed artifact hashes. If implementation commits have advanced the branch after the READY receipt, refresh that existing READY proof at the exact current HEAD before entering execution; the refresh is append-only, requires the same ADC, binding, labels, Issue body, and completed artifact hashes, and does not change Issue labels or authorize work. An exact repeat is read-only. Ready-to-execution then revalidates the current ready proof and binding. The receipt proves bytes and identity only; the approved ADC remains the decision authority. The host continues `ready` → `execution`, and keeps the Issue in `execution` through implementation, Verification, Acceptance, Self-Audit, and a fresh Independent Review. Only the complete current PASS set permits `issue advance ISSUE verification`; no implicit verification-to-execution edge is allowed.
 
+## ADC approval scope check
+
+Before presenting an ADC_APPROVE or ADC_SUPERSEDE plan, run the read-only candidate preflight against the exact candidate bytes and source HEAD:
+
+~~~sh
+python -m p_ases adc preflight ISSUE --candidate PATH --root ROOT --repo OWNER/REPO
+~~~
+
+Review every matching traceability row, including repeated rows for one REQ, and resolve its specification, design, independent Oracle, test, executable test source, and runtime implementation modules. Confirm that the Requirement path map and Path impact classification cover all dependencies and agree with Exact changes. A blocked or stale report prevents the owner plan; do not broaden scope during implementation. Already-approved legacy ADC bytes stay immutable and use only the deterministic legacy fallback.
+
 ## Lifecycle handoff
 
 For ordinary single/child Issues, the host follows one sequence: approved ADC and optional Phase rebaseline; exact frozen Binding; specification/design/Test Oracle artifacts and receipts; `ready`; `execution`; implementation; current Verification, Acceptance, Self-Audit, and a fresh native Independent Review; `verification`; Review Readiness; then `user-review start`. Blocking review findings are fixed while phase is `execution`, and every changed HEAD gets a fresh child review. Only after the complete current PASS set may the host advance to `verification`; a required code change after that phase blocks as `BLOCKED_PHASE_REWORK_DECISION_REQUIRED`. CLI commands remain one-shot mutations/readbacks; Skills and adapters own orchestration.

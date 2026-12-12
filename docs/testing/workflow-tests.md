@@ -110,7 +110,7 @@ Routine commit/push/PR handoff can proceed; merge, release, force-push, and unre
 <a id="ora-wf-004-expected-result"></a>
 #### 2.4.1 ORA-WF-004 Expected result
 
-Each source and generated host package contains exactly the canonical 16 Skills with matching `SKILL.md` files; no deprecated Skill alias is present.
+Each source and generated host package contains exactly the canonical 17 Skills with matching `SKILL.md` files; no deprecated Skill alias is present.
 
 <a id="tst-wf-005"></a>
 <a id="tst-wf-005-independent-review-and-delivery-gates"></a>
