@@ -25,6 +25,7 @@ DOC_LINK = re.compile(r"^(docs/(?:specs|design|testing)/[A-Za-z0-9._/-]+)#([A-Za
 TEST_SOURCE = re.compile(r"^tests/[A-Za-z0-9._/-]+$")
 RUNTIME_MODULE = re.compile(r"^runtime/p_ases/[A-Za-z0-9._/-]+\.py$")
 SUPPORTED_ROOTS = ("runtime/", "tests/", "docs/", "workflow/", "adapters/", "dist/", "tools/")
+SUPPORTED_ROOT_FILES = frozenset({"README.md", "README.ja.md"})
 TRACE_IDENTITIES = {
     "specification": re.compile(r"^REQ-[A-Z0-9-]+$"),
     "design": re.compile(r"^DES-[A-Z0-9-]+$"),
@@ -65,7 +66,7 @@ def _safe_repo_path(value: str, *, allow_glob: bool = False) -> str:
         raise ADCPreflightError(f"unsupported path pattern: {value}")
     path = PurePosixPath(candidate)
     if (path.is_absolute() or any(part in {"", ".", ".."} for part in candidate.split("/"))
-            or not candidate.startswith(SUPPORTED_ROOTS)):
+            or (candidate not in SUPPORTED_ROOT_FILES and not candidate.startswith(SUPPORTED_ROOTS))):
         raise ADCPreflightError(f"unsupported repository path: {value}")
     return value
 
@@ -186,7 +187,9 @@ def _path_class(path: str, classifications: Mapping[str, Mapping[str, str]]) -> 
 
 
 def _extract_inline_paths(text: str) -> tuple[str, ...]:
-    return tuple(dict.fromkeys(re.findall(r"`((?:runtime|tests|docs|workflow|adapters|dist|tools)/[^`]+)`", text)))
+    return tuple(dict.fromkeys(re.findall(
+        r"`((?:(?:runtime|tests|docs|workflow|adapters|dist|tools)/[^`]+|README(?:\.ja)?\.md))`", text,
+    )))
 
 
 def _validate_exact_changes(contract: ADC, classifications: Mapping[str, Mapping[str, str]]) -> None:

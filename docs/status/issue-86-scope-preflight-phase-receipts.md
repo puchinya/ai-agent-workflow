@@ -21,15 +21,15 @@
 ## 1 Verification evidence
 
 - The approved candidate preflight for SHA `92992776e8cb94e15ee30cebe0cf4e0acaafa6d80aea76e60cb92a880e4ccbe2` passed at source HEAD `5a836d47b2a892ac7f0bc13390f7d78905a9f3f5`; report SHA-256 `9891b807819ee1dc071c92714da09a9a7eca39e413193502b57aca4a288b880f`; zero writes.
-- Focused tests pass: ADC intake (81), Issue phase evidence (49), P-ASES CLI (64), Verification CLI (6), and the updated owner-authorization plan fixture (1).
+- Focused tests pass: ADC intake (82), Issue phase evidence (49), P-ASES CLI (64), Verification CLI (6), and the updated owner-authorization plan fixture (1).
+- The preflight path parser recognizes `tools/` and the exact root files `README.md` and `README.ja.md`; unknown roots and root files still fail closed. ADC intake tests cover both outcomes. This does not grant edit permission for any unclassified path.
 - Documentation validation: VALID with no errors; documentation format check: CLEAN; `git diff --check`: PASS.
 - `python tools/build_dist.py` generated 305 files across the three independent host packages; `python tools/build_dist.py --check` passed.
-- Distribution tests: 12 tests, 1 failure and 1 error under unsandboxed local execution. `tools/validate_dist.py` still pins 16 skills and rejects the newly approved `adc preflight` CLI examples.
+- Distribution tests: 12 tests, 1 failure and 1 error with sandbox escalation. `tools/validate_dist.py` still pins 16 skills and rejects the newly approved `adc preflight` CLI examples.
 - Parent acceptance tests: 4 tests, 1 failure because `tools/validate_parent_acceptance.py` still pins 16 skills.
 - The earlier full profile ran 950 tests with 2 failures and 5 errors before the distribution integration changes. It is not a verification result for the current source. The focused distribution and parent acceptance runs above identify the remaining path gaps.
 - `issue phase-reissue` is BLOCKED before writing because local Git HEAD does not match the Issue branch commit on GitHub. No comments or labels were written by that attempt.
 - No changes were made to `tools/validate_dist.py` or `tools/validate_parent_acceptance.py`; neither path is in the approved successor ADC.
-- External CI, host IDE validation, consumer E2E, and activation are NOT RUN.
 - External CI, host IDE validation, consumer E2E, and activation are NOT RUN.
 
 <a id="remaining-gates"></a>

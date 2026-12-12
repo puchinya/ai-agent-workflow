@@ -1524,6 +1524,18 @@ class ADCPreflightTests(unittest.TestCase):
         with self.assertRaisesRegex(ADCPreflightError, "unsupported repository path"):
             _safe_repo_path("vendor/build_dist.py")
 
+    def test_only_canonical_root_readmes_are_supported_repository_root_files(self):
+        from p_ases.adc_preflight import _extract_inline_paths, _safe_repo_path
+
+        self.assertEqual(_safe_repo_path("README.md"), "README.md")
+        self.assertEqual(_safe_repo_path("README.ja.md"), "README.ja.md")
+        self.assertEqual(
+            _extract_inline_paths("Update `README.md` and `README.ja.md`."),
+            ("README.md", "README.ja.md"),
+        )
+        with self.assertRaisesRegex(ADCPreflightError, "unsupported repository path"):
+            _safe_repo_path("AGENTS.md")
+
     def test_candidate_report_binds_exact_sha_and_head_and_performs_no_writes(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
