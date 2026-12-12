@@ -171,6 +171,9 @@
   - [10.25 9.135 REQ-F01-197 Repair ADC predecessors for ordinary Issues](#1025-9135-req-f01-197-repair-adc-predecessors-for-ordinary-issues)
   - [10.26 9.136 REQ-F01-198 Separate historical and current integration scopes](#1026-9136-req-f01-198-separate-historical-and-current-integration-scopes)
   - [10.27 9.137 REQ-F01-199 Use direct predecessor pins and canonical Recovery](#1027-9137-req-f01-199-use-direct-predecessor-pins-and-canonical-recovery)
+  - [10.28 9.138 REQ-F01-200 Preflight ADC scope before owner authorization](#1028-9138-req-f01-200-preflight-adc-scope-before-owner-authorization)
+  - [10.29 9.139 REQ-F01-201 Enforce approved editable path scope](#1029-9139-req-f01-201-enforce-approved-editable-path-scope)
+  - [10.30 9.140 REQ-F01-202 Re-establish predecessor receipts for a successor ADC](#1030-9140-req-f01-202-re-establish-predecessor-receipts-for-a-successor-adc)
 - [11 Issue #81 — standard-host Owner authorization](#11-issue-81-standard-host-owner-authorization)
   - [11.1 REQ-OAC-001 Direct same-conversation approval](#111-req-oac-001-direct-same-conversation-approval)
   - [11.2 REQ-OAC-002 Operator-reported evidence boundary](#112-req-oac-002-operator-reported-evidence-boundary)
@@ -342,6 +345,9 @@
 - [REQ-F01-197](#req-f01-197) — 10.25 9.135 REQ-F01-197 Repair ADC predecessors for ordinary Issues
 - [REQ-F01-198](#req-f01-198) — 10.26 9.136 REQ-F01-198 Separate historical and current integration scopes
 - [REQ-F01-199](#req-f01-199) — 10.27 9.137 REQ-F01-199 Use direct predecessor pins and canonical Recovery
+- [REQ-F01-200](#req-f01-200) — 10.28 9.138 REQ-F01-200 Preflight ADC scope before owner authorization
+- [REQ-F01-201](#req-f01-201) — 10.29 9.139 REQ-F01-201 Enforce approved editable path scope
+- [REQ-F01-202](#req-f01-202) — 10.30 9.140 REQ-F01-202 Re-establish predecessor receipts for a successor ADC
 - [REQ-OAC-001](#req-oac-001) — 11.1 REQ-OAC-001 Direct same-conversation approval
 - [REQ-OAC-002](#req-oac-002) — 11.2 REQ-OAC-002 Operator-reported evidence boundary
 - [REQ-OAC-003](#req-oac-003) — 11.3 REQ-OAC-003 Exact plan and live subject validation
@@ -1403,6 +1409,27 @@ The historical `PASES_MAIN_INTEGRATION_AUTH_V3` marker and its 83-path digest re
 ### 10.27 9.137 REQ-F01-199 Use direct predecessor pins and canonical Recovery
 
 For this successor only, the inherited instruction to reread ADC #6979392757 for timestamp-pin reconstruction is replaced by exact byte-for-byte inheritance from direct predecessor #7418631147. The inherited external-only Recovery evaluator method is replaced by the existing canonical `recovery plan/apply` runtime and its separate OWNER_RECOVERY decision. Historical Recovery/bootstrap events, the epoch, and Phase evidence remain immutable; no normal Phase receipt or quality-gate PASS is implied.
+
+<a id="req-f01-200"></a>
+### 10.28 9.138 REQ-F01-200 Preflight ADC scope before owner authorization
+
+Before an ADC_APPROVE or ADC_SUPERSEDE owner plan is created or committed, the runtime MUST inspect the exact candidate bytes and every requirement ID they declare. For each requirement, it MUST consider every matching row in docs/testing/traceability.md and resolve the specification, design, independent Oracle, test case, executable test source, and runtime implementation-module paths. The candidate MUST provide a requirement path map and path-impact classification that closes those dependencies. A new Issue-specific requirement that has no committed traceability row may use its explicit candidate mapping as the pre-approval plan; READY later requires the committed row, anchors, and sources to match.
+
+The read-only preflight MUST report candidate SHA-256, source HEAD, mapped paths, and missing or inconsistent items. Missing links, anchors, executable sources, or module mappings block plan creation and publication before a GitHub write. The authorization plan binds the deterministic report digest and source HEAD. Publication reruns preflight against the same candidate bytes and rejects drift. Previously approved ADC generations remain immutable; the new mapping format is not a reason to republish an existing approval.
+
+<a id="req-f01-201"></a>
+### 10.29 9.139 REQ-F01-201 Enforce approved editable path scope
+
+An ADC classifies each affected path exactly once as edit or read-only and gives a reason. The edit set and Exact changes list MUST match, and read-only dependencies MUST not appear in Exact changes. Missing, duplicated, conflicting, unclassified, or unsupported paths fail closed. For a previously approved ADC without these tables, the runtime derives editable paths from its immutable Exact changes section and read-only paths only from explicit read-only declarations in its immutable Artifact impact section; ambiguous legacy text blocks.
+
+For a bound worktree, the runtime compares every committed changed path from ExecutionBinding.initial_head_sha through the exact current HEAD with the current approved edit set. Read-only, unclassified, and unapproved changes block before Verification acceptance, transition to phase:verification, and Readiness. Dirty or ambiguous source state also blocks. The audit is read-only and does not change files, comments, pointers, labels, or phase state.
+
+<a id="req-f01-202"></a>
+### 10.30 9.140 REQ-F01-202 Re-establish predecessor receipts for a successor ADC
+
+After a successor ADC is approved and the current generation is appended to the frozen work binding, issue phase-reissue MAY append the missing current-generation receipt chain through the Issue's already reached Phase. It MUST verify the open ordinary Issue, current approved ADC, binding, branch, exact committed HEAD, Phase, and complete ADC/Phase histories. It searches verified earlier ADC generations newest to oldest for a complete valid historical receipt chain through the live Phase. An intermediate successor generation may have no receipt chain. Historical receipts prove only that the Phase was previously reached; they never satisfy the current ADC generation.
+
+New receipts use the existing canonical format and bind to the current ADC comment/SHA, current Phase generation when applicable, and exact source commit. Receipt writes are append-only and never update labels or alter prior comments. Exact retries are read-only; a confirmed partial chain resumes only its missing suffix. Malformed, duplicated, edited, deleted, conflicting, or stale history; no complete earlier chain; subject drift; or an ambiguous write blocks further writes and leaves the Phase labels unchanged.
 
 <a id="issue-81-standard-host-owner-authorization"></a>
 ## 11 Issue #81 — standard-host Owner authorization
