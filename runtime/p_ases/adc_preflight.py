@@ -24,7 +24,7 @@ REQ = re.compile(r"^REQ-(?:[0-9]+|[A-Z][A-Z0-9]*-[0-9]{3})$")
 DOC_LINK = re.compile(r"^(docs/(?:specs|design|testing)/[A-Za-z0-9._/-]+)#([A-Za-z0-9._-]+)$")
 TEST_SOURCE = re.compile(r"^tests/[A-Za-z0-9._/-]+$")
 RUNTIME_MODULE = re.compile(r"^runtime/p_ases/[A-Za-z0-9._/-]+\.py$")
-SUPPORTED_ROOTS = ("runtime/", "tests/", "docs/", "workflow/", "adapters/", "dist/")
+SUPPORTED_ROOTS = ("runtime/", "tests/", "docs/", "workflow/", "adapters/", "dist/", "tools/")
 TRACE_IDENTITIES = {
     "specification": re.compile(r"^REQ-[A-Z0-9-]+$"),
     "design": re.compile(r"^DES-[A-Z0-9-]+$"),
