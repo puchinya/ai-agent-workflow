@@ -8,6 +8,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import nullcontext
+from types import SimpleNamespace
 from unittest.mock import patch
 from pathlib import Path
 
@@ -38,7 +40,8 @@ from p_ases.phase_evidence import (
     _artifact_impacts, _check_activation, _collect_payload, _readback,
     _markdown_anchors, _receipt_subject, _validate_ready_traceability,
     publish_phase_evidence, refresh_ready_phase_evidence,
-    verify_ordinary_issue_context, verify_phase_evidence, verify_ready_preparation,
+    reissue_phase_receipts, verify_ordinary_issue_context, verify_phase_evidence,
+    verify_ready_preparation,
 )
 from p_ases.phase_restart import PhaseGeneration
 from p_ases.phases import (
@@ -1309,6 +1312,134 @@ class PhaseEvidenceCollectionTests(unittest.TestCase):
             )
             self.assertEqual(github.comments[0]["body"], old_receipt.body())
             self.assertEqual(pr_binding_path.read_bytes(), original_pr_binding_bytes)
+
+    def test_phase_reissue_resumes_partial_current_chain_after_two_empty_successors(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            repository, original = self.make_repository(root)
+            head = "c" * 40
+            old = original
+            intermediate_bytes = original.contract.content.replace(
+                b"Add the scoped core modules.", b"Add the first successor implementation.",
+            )
+            current_bytes = original.contract.content.replace(
+                b"Add the scoped core modules.", b"Add the current successor implementation.",
+            )
+
+            def generation(comment_id: int, data: bytes) -> VerifiedADC:
+                contract = parse_adc(data, repository, 40)
+                return VerifiedADC(
+                    contract, ADCPointer(comment_id, contract.sha256, len(data), "approved"),
+                )
+
+            intermediate = generation(89, intermediate_bytes)
+            current = generation(90, current_bytes)
+            issue = {
+                "number": 40, "state": "open", "pull_request": None,
+                "labels": [{"name": "kind:single"}, {"name": "phase:design"}],
+            }
+            context = VerifiedOrdinaryIssueContext(
+                issue, current, IssueKind.SINGLE, "issues/40", head, True,
+            )
+
+            def decision(verified: VerifiedADC, source: Phase, target: Phase) -> PhaseDecision:
+                specification = "docs/specs/product.md"
+                design = "docs/design/system.md"
+                paths = [specification] if target is Phase.SPECIFICATION else [specification, design]
+                documents = sorted([{
+                    "role": "specification" if path == specification else "design",
+                    "path": path,
+                    "sha256": hashlib.sha256((root / path).read_bytes()).hexdigest(),
+                } for path in paths], key=lambda row: row["path"])
+                return PhaseDecision({
+                    "schema": "PASES_PHASE_DECISION_V1",
+                    "repository": repository,
+                    "issue_number": 40,
+                    "issue_kind": IssueKind.SINGLE.value,
+                    "from_phase": source.value,
+                    "to_phase": target.value,
+                    "adc_comment_id": verified.pointer.comment_id,
+                    "adc_sha256": verified.contract.sha256,
+                    "branch_ref": "issues/40",
+                    "commit_sha40": head,
+                    "documents": documents,
+                    "skip_reasons": {},
+                })
+
+            edges = (
+                (Phase.REQUIREMENTS, Phase.SPECIFICATION),
+                (Phase.SPECIFICATION, Phase.DESIGN),
+            )
+            history_rows = [
+                (201, decision(old, *edges[0])),
+                (202, decision(old, *edges[1])),
+            ]
+            github = SimpleNamespace(repo=repository, issue_update_calls=0)
+            publication_ids = iter((301, 302))
+            publish_calls = 0
+            fail_second_publish = True
+
+            def publish(_github, _root, _issue, source, target, _skips, **_kwargs):
+                nonlocal publish_calls
+                publish_calls += 1
+                if fail_second_publish and publish_calls == 2:
+                    raise PhaseEvidenceError("simulated partial receipt publication")
+                comment_id = next(publication_ids)
+                receipt = decision(current, source, target)
+                history_rows.append((comment_id, receipt))
+                return comment_id, receipt
+
+            def history(_github, _issue):
+                return SimpleNamespace(decisions=tuple(
+                    (comment_id, receipt, receipt.body(), 101)
+                    for comment_id, receipt in history_rows
+                ))
+
+            def verify_chain(_github, _root, _issue, _verified, _kind, _branch, _head,
+                             _generation, receipts, chain, **_kwargs):
+                return [receipts[edge] for edge in chain]
+
+            common_patches = (
+                patch("p_ases.phase_evidence.adc_forward_generation_session",
+                      side_effect=lambda *_args, **_kwargs: nullcontext()),
+                patch("p_ases.phase_evidence.verify_ordinary_issue_context", return_value=context),
+                patch("p_ases.phase_evidence._verified_adc_history",
+                      return_value=(old, intermediate, current)),
+                patch("p_ases.phase_evidence._phase_history", side_effect=history),
+                patch("p_ases.phase_evidence.verify_historical_phase_decision"),
+                patch("p_ases.phase_evidence._verify_receipt_chain", side_effect=verify_chain),
+                patch("p_ases.phase_restart.current_phase_generation", return_value=None),
+                patch("p_ases.phase_evidence._publish_phase_evidence", side_effect=publish),
+            )
+            with common_patches[0], common_patches[1], common_patches[2], common_patches[3], \
+                    common_patches[4], common_patches[5], common_patches[6], common_patches[7] as write:
+                with self.assertRaisesRegex(PhaseEvidenceError, "partial receipt publication"):
+                    reissue_phase_receipts(github, root, 40)
+                self.assertEqual([row[0] for row in history_rows], [201, 202, 301])
+
+                fail_second_publish = False
+                publish_calls = 0
+                result = reissue_phase_receipts(github, root, 40)
+                self.assertEqual(result["status"], "REISSUED")
+                self.assertEqual(result["predecessor_adc_comment_id"], old.pointer.comment_id)
+                self.assertEqual(result["appended_comment_ids"], [302])
+                self.assertEqual(result["verified_comment_ids"], [301, 302])
+                self.assertEqual(result["writes_performed"], 1)
+                self.assertEqual(write.call_count, 3)
+
+                write.reset_mock()
+                retry = reissue_phase_receipts(github, root, 40)
+                self.assertEqual(retry["status"], "NOOP")
+                self.assertEqual(retry["verified_comment_ids"], [301, 302])
+                self.assertEqual(retry["appended_comment_ids"], [])
+                self.assertEqual(retry["writes_performed"], 0)
+                write.assert_not_called()
+
+            self.assertEqual(issue["labels"], [{"name": "kind:single"}, {"name": "phase:design"}])
+            self.assertEqual(github.issue_update_calls, 0)
+            self.assertEqual([row[0] for row in history_rows], [201, 202, 301, 302])
+            self.assertEqual(history_rows[0][1].payload["adc_comment_id"], old.pointer.comment_id)
+            self.assertEqual(history_rows[1][1].payload["adc_comment_id"], old.pointer.comment_id)
 
     def test_uncommitted_document_change_blocks_phase_evidence(self):
         with tempfile.TemporaryDirectory() as temporary:

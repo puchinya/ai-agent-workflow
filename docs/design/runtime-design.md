@@ -444,6 +444,9 @@ Timestamp continuation pins are inherited byte-for-byte from the exact direct pr
 
 Issue #86 adds adc_preflight.py as the owner of candidate-map parsing, traceability closure, path classification, and deterministic report construction. adc.py continues to own ADC section structure and exact bytes; it does not read the repository matrix. The preflight reads every matching traceability row for every declared REQ, validates local paths and anchors, and unions repeated rows before comparing them with the candidate Requirement path map. New Issue-specific REQs without committed rows are represented by the explicit candidate mapping; later READY validation remains responsible for their committed anchors, sources, and rows.
 
+- Implementation modules for REQ-F01-200: `runtime/p_ases/adc.py`; `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/cli.py`; `runtime/p_ases/owner_authorization.py`.
+- Implementation modules for REQ-RT-014: `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/cli.py`.
+
 For a new candidate, the preflight report binds repository, Issue, candidate SHA-256, source HEAD, requirement/path coverage, classifications, and blockers. owner-authorize-plan stores its report digest and source HEAD in the immutable ADC_APPROVE or ADC_SUPERSEDE plan. owner-authorize-commit recomputes the report from the same regular source file and rejects any digest or HEAD drift before publishing either the Owner Decision or ADC. GitHub operations remain in github.py, and commit/ref/diff reads remain in git.py.
 
 The canonical ADC template carries a per-REQ Requirement path map and one Path impact classification per path. Each runtime-affecting Design entry names its implementation modules so an existing design can be compared with the candidate. Compatibility never rewrites old approval bytes: a legacy candidate/approved ADC without those tables gets an edit set from its Exact changes section and read-only dependencies only from explicit read-only Artifact impact declarations. Ambiguous legacy text blocks.
@@ -454,6 +457,9 @@ The canonical ADC template carries a per-REQ Requirement path map and one Path i
 
 The same preflight module derives the approved edit set from the current exact ADC. Candidate tables must classify every declared path once, and their edit paths must close over Exact changes. Historical ADC parsing stays immutable and uses the explicit legacy fallback. It does not infer editable paths from narrative or treat a generic Artifact impact as permission to edit.
 
+- Implementation modules for REQ-F01-201: `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/cli.py`.
+- Implementation modules for REQ-RT-014: `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/cli.py`.
+
 Current-worktree mode verifies the exact live ADC and ExecutionBinding, requires a clean worktree, and asks the Git boundary for all committed changed paths from initial_head_sha to the exact current HEAD. It rejects unsupported roots, unsafe paths, deletions or renames that cannot be represented within the approved set, and every read-only/unclassified/unapproved path. One shared CLI check runs before Verification acceptance, before the phase:verification label transition, and during Readiness. It is read-only and does not alter phase or evidence state.
 
 <a id="des-f01-132"></a>
@@ -463,5 +469,8 @@ Current-worktree mode verifies the exact live ADC and ExecutionBinding, requires
 phase_evidence.py owns issue phase-reissue; the command reuses the canonical Phase Decision format and ordinary append/readback path. It verifies current Issue, ADC pointer/history, binding, branch, exact HEAD, live Phase, and current Phase generation before selecting any write.
 
 The resolver checks earlier approved ADC generations newest to oldest. Each candidate chain is validated against that generation's exact ADC and each historical Phase Decision's immutable commit/artifact snapshot. The newest complete chain through the live Phase is the proof that advancement already occurred; gaps in intermediate successor generations do not count as corruption, while malformed or conflicting history blocks. The old chain is never presented as current evidence.
+
+- Implementation modules for REQ-F01-202: `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`.
+- Implementation modules for REQ-RT-014: `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`.
 
 The writer derives the completed edges from the current ADC impact and live Phase, then appends the current-generation chain in predecessor order. It re-reads the full subject before every missing append, uses direct/list/direct readback, and verifies exact retries without writes. A unique confirmed partial suffix resumes only its missing edge. No label mutation or prior-comment edit/delete path is called.

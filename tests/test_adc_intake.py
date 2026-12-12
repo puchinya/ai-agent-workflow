@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import sys
+import subprocess
 import tempfile
 import threading
 import time
@@ -15,9 +16,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
 
 from p_ases.adc import (
-    ADCPointer, ADCError, adc_forward_generation_session, parse_adc, publish_adc, restore_adc,
+    ADCPointer, ADCError, VerifiedADC, adc_forward_generation_session, parse_adc, publish_adc, restore_adc,
     inspect_adc_supersede_repair, refresh_adc_forward_generation_session, validate_approval_ready_adc, verify_adc,
     verify_adc_forward_generations, verify_adc_generation,
+)
+from p_ases.adc_preflight import (
+    ADCPreflightError, _build_scoped_paths, approved_path_scope, candidate_preflight,
 )
 from p_ases.github import GitHub, GitHubError
 from p_ases.intake import (
@@ -1423,6 +1427,202 @@ class ADCPublicationTests(unittest.TestCase):
             restored = restore_adc(self.github, 1, destination)
             self.assertEqual(destination.read_bytes(), self.payload)
             self.assertEqual(restored.contract.sha256, hashlib.sha256(self.payload).hexdigest())
+
+
+class ADCPreflightTests(unittest.TestCase):
+    def candidate(self, *, sources: tuple[str, ...] = ("tests/test_feature.py",),
+                  include_second_row: bool = False, secondary_design: bool = False) -> bytes:
+        data = adc_bytes().replace(
+            b"Runtime and tests are created; product behavior is unchanged.",
+            b"- Specification: docs/specs/product.md\n"
+            b"- Design: docs/design/system.md\n"
+            b"- Testing: docs/testing/oracle.md, docs/testing/traceability.md",
+        ).replace(
+            b"Add the scoped core modules.",
+            b"Update `runtime/p_ases/feature.py` for the scoped behavior.",
+        )
+        source_cell = "; ".join(sources).encode()
+        design_cell = b"docs/design/system.md#des-wf-001"
+        if secondary_design:
+            design_cell += b"; docs/design/workflow-design.md#des-wf-002"
+        tables = (
+            b"## Requirement path map\n\n"
+            b"| REQ | Specification | Design | Oracle | Test | Executable test source | Runtime implementation modules |\n"
+            b"|---|---|---|---|---|---|---|\n"
+            b"| REQ-01 | docs/specs/product.md#req-01 | " + design_cell + b" | "
+            b"docs/testing/runtime-tests.md#ora-wf-001 | docs/testing/runtime-tests.md#tst-wf-001 | "
+            + source_cell + b" | runtime/p_ases/feature.py |\n\n"
+            b"## Path impact classification\n\n"
+            b"| Path | Classification | Reason |\n|---|---|---|\n"
+            b"| docs/specs/product.md | read-only | Existing specification dependency. |\n"
+            b"| docs/design/system.md | read-only | Existing design dependency. |\n"
+            + (b"| docs/design/workflow-design.md | read-only | Linked workflow design context. |\n"
+               if secondary_design else b"")
+            + b"| docs/testing/runtime-tests.md | read-only | Existing Oracle and test dependency. |\n"
+            b"| tests/test_feature.py | read-only | Existing executable test source. |\n"
+            + (b"| tests/test_feature_extra.py | read-only | Additional executable test source. |\n"
+               if "tests/test_feature_extra.py" in sources else b"")
+            + b"| runtime/p_ases/feature.py | edit | Implements the approved behavior. |\n\n"
+        )
+        marker = b"## Exact changes\n"
+        return data.replace(marker, tables + marker)
+
+    def repository(self, root: Path, *, include_second_row: bool = False,
+                   missing_anchor: bool = False, missing_source: bool = False,
+                   secondary_design: bool = False) -> None:
+        design_anchor = "des-wf-999" if missing_anchor else "des-wf-001"
+        files = {
+            "docs/specs/product.md": b'<a id="req-01"></a>\n# Product specification\n',
+            "docs/design/system.md": (
+                f'<a id="{design_anchor}"></a>\n# Technical design\n\n'
+                "Implementation modules for REQ-01: `runtime/p_ases/feature.py`\n"
+            ).encode(),
+            "docs/testing/runtime-tests.md": (
+                b'<a id="ora-wf-001"></a>\n<a id="tst-wf-001"></a>\n# Independent Oracle\n'
+            ),
+        }
+        if secondary_design:
+            files["docs/design/workflow-design.md"] = (
+                b'<a id="des-wf-002"></a>\n# Workflow design\n\n'
+                b"Runtime design: [DES-WF-001](system.md#des-wf-001)\n"
+                b"Implementation modules for REQ-01: `runtime/p_ases/feature.py`\n"
+            )
+        sources = ["tests/test_feature.py"]
+        if include_second_row:
+            sources.append("tests/test_feature_extra.py")
+        rows = []
+        for source in sources:
+            if not (missing_source and source == "tests/test_feature_extra.py"):
+                files[source] = b"def test_feature():\n    assert True\n"
+            rows.append(
+                "| [REQ-01](../specs/product.md#req-01) | "
+                "[DES-WF-001](../design/system.md#des-wf-001) | "
+                "[ORA-WF-001](runtime-tests.md#ora-wf-001) | [TST-WF-001](runtime-tests.md#tst-wf-001) | "
+                f"[test source](../../{source}) |"
+            )
+        files["docs/testing/traceability.md"] = (
+            "# Traceability\n\n| REQ | DES | Oracle | Test | Evidence |\n|---|---|---|---|---|\n"
+            + "\n".join(rows) + "\n"
+        ).encode()
+        for relative, content in files.items():
+            path = root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        for command in (
+            ["git", "init", "-b", "issues/1"],
+            ["git", "add", "."],
+            ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+             "commit", "-m", "preflight fixture"],
+        ):
+            subprocess.run(command, cwd=root, check=True, capture_output=True)
+
+    def test_candidate_report_binds_exact_sha_and_head_and_performs_no_writes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.repository(root)
+            before = subprocess.run(["git", "status", "--porcelain"], cwd=root, check=True,
+                                    capture_output=True, text=True).stdout
+            data = self.candidate()
+            report = candidate_preflight(root, data, "octo/repo", 1)
+            self.assertEqual(report["status"], "PASS")
+            self.assertEqual(report["candidate_sha256"], hashlib.sha256(data).hexdigest())
+            self.assertEqual(report["source_head_sha40"], subprocess.run(
+                ["git", "rev-parse", "HEAD"], cwd=root, check=True,
+                capture_output=True, text=True,
+            ).stdout.strip())
+            self.assertEqual(report["writes_performed"], 0)
+            self.assertEqual(report["requirements"][0]["requirement"], "REQ-01")
+            after = subprocess.run(["git", "status", "--porcelain"], cwd=root, check=True,
+                                   capture_output=True, text=True).stdout
+            self.assertEqual(after, before)
+
+    def test_all_matching_traceability_rows_contribute_executable_sources(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.repository(root, include_second_row=True)
+            report = candidate_preflight(
+                root, self.candidate(sources=("tests/test_feature.py", "tests/test_feature_extra.py"),
+                                     include_second_row=True),
+                "octo/repo", 1,
+            )
+            self.assertEqual(report["status"], "PASS")
+            self.assertEqual(report["requirements"][0]["traceability_rows"], 2)
+
+    def test_secondary_design_requires_explicit_link_to_traceability_owner(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.repository(root, secondary_design=True)
+            report = candidate_preflight(
+                root, self.candidate(secondary_design=True), "octo/repo", 1,
+            )
+            self.assertEqual(report["status"], "PASS", report["blockers"])
+            self.assertTrue(any(
+                value.startswith("docs/design/workflow-design.md#")
+                for value in report["requirements"][0]["paths"]["design"]
+            ))
+
+    def test_missing_anchor_or_source_blocks_candidate_preflight(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.repository(root, include_second_row=True, missing_anchor=True, missing_source=True)
+            report = candidate_preflight(
+                root, self.candidate(sources=("tests/test_feature.py", "tests/test_feature_extra.py"),
+                                     include_second_row=True),
+                "octo/repo", 1,
+            )
+            self.assertEqual(report["status"], "BLOCKED")
+            text = " ".join(report["blockers"])
+            self.assertIn("anchor missing", text)
+            self.assertIn("test_feature_extra.py", text)
+
+    def test_exact_changes_cannot_reference_read_only_path(self):
+        data = self.candidate().replace(
+            b"Update `runtime/p_ases/feature.py` for the scoped behavior.",
+            b"Update `runtime/p_ases/feature.py` and `docs/specs/product.md`.",
+        )
+        contract = parse_adc(data, "octo/repo", 1)
+        with self.assertRaisesRegex(ADCPreflightError, "read-only path"):
+            _build_scoped_paths(contract, allow_legacy=False)
+
+    def test_approved_scope_allows_declared_edit_and_blocks_read_only_change(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.repository(root)
+            data = self.candidate()
+            contract = parse_adc(data, "octo/repo", 1)
+            verified = VerifiedADC(
+                contract, ADCPointer(100, contract.sha256, len(data), "approved"),
+            )
+            initial = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, check=True,
+                                     capture_output=True, text=True).stdout.strip()
+            module = root / "runtime/p_ases/feature.py"
+            module.parent.mkdir(parents=True)
+            module.write_text("IMPLEMENTED = True\n", encoding="utf-8")
+            subprocess.run(["git", "add", "runtime/p_ases/feature.py"], cwd=root, check=True,
+                           capture_output=True)
+            subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                            "commit", "-m", "approved edit"], cwd=root, check=True,
+                           capture_output=True)
+            binding = SimpleNamespace(
+                repository="octo/repo", issue_number=1, adc_comment_id=100,
+                adc_sha256=contract.sha256, observed_start_head_sha40=initial,
+            )
+            allowed = approved_path_scope(root, verified, binding)
+            self.assertEqual(allowed["status"], "PASS")
+            self.assertEqual(allowed["changed_paths"], ["runtime/p_ases/feature.py"])
+
+            specification = root / "docs/specs/product.md"
+            specification.write_text(
+                '<a id="req-01"></a>\n# Changed but read-only specification\n', encoding="utf-8",
+            )
+            subprocess.run(["git", "add", "docs/specs/product.md"], cwd=root, check=True,
+                           capture_output=True)
+            subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                            "commit", "-m", "read-only dependency change"], cwd=root, check=True,
+                           capture_output=True)
+            blocked = approved_path_scope(root, verified, binding)
+            self.assertEqual(blocked["status"], "BLOCKED")
+            self.assertEqual(blocked["outside_paths"], ["docs/specs/product.md"])
 
 
 class IntakeTests(unittest.TestCase):

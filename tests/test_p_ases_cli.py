@@ -19,7 +19,8 @@ sys.path.insert(0, str(ROOT / "runtime"))
 from p_ases.adc import publish_adc
 from p_ases.cli import (
     CLI_ADVANCE_TARGETS, CLIError, OwnerAuthorizationError, _activation_v2_proof,
-    _audit_independent, _delivery_final, _owner_merge_gate, _parser, _work_command, main,
+    _advance_issue_with_adc_session, _audit_independent, _delivery_final, _delivery_readiness,
+    _owner_merge_gate, _parser, _work_command, main,
     _read_user_review_relay_approval, _verify_adc_control_comment_readback,
     _user_review_rework_targets, _validate_owner_authorization_source,
     _owner_authorization_commit_command, _require_current_user_review_authority,
@@ -27,11 +28,15 @@ from p_ases.cli import (
 from p_ases.delivery import ReadinessResult
 from p_ases.audits import AuditError, IndependentReviewV3, read_independent_review
 from p_ases.evidence_store import VerificationSubject
+from p_ases.execution import ExecutionBinding
+from p_ases.checkpoint import PRBinding
 from p_ases.github import GitHubError, ReadOnlyGitHub
 from p_ases.git import GitError, push_bootstrap_commit_exact
 from p_ases.owner_consent import OwnerDecisionError
+from p_ases.owner_authorization import bind_adc_candidate_preflight, verify_adc_candidate_preflight
+from p_ases.profile import ProfileError
 from p_ases.phase_evidence import PhaseEvidenceError, VerifiedOrdinaryIssueContext
-from p_ases.phases import IssueKind
+from p_ases.phases import IssueKind, Phase
 from p_ases.user_review import (
     FeedbackEvent, FeedbackSnapshot, UserReviewResult, UserReviewSession, UserReviewSubject,
 )
@@ -70,6 +75,195 @@ def child_review_context(root, subject, provenance=""):
 
 
 class PasesCLITests(unittest.TestCase):
+    def test_scope_block_prevents_phase_verification_and_readiness_pass(self):
+        repository = "octo/repo"
+        issue_row = {
+            "number": 40, "state": "open", "pull_request": None,
+            "labels": [{"name": "kind:single"}, {"name": "phase:execution"}],
+        }
+        context = SimpleNamespace(verified_adc=verified_adc(), commit_sha40="b" * 40)
+        scope_report = {
+            "status": "BLOCKED", "blockers": ["docs/spec.md is read-only"],
+        }
+        github = Mock()
+        github.issue.return_value = issue_row
+        advance_args = SimpleNamespace(
+            issue=40, target="verification", kind="single", skip_phase=[], root=ROOT,
+            phase_evidence_comment_id=None,
+        )
+        advance_output = io.StringIO()
+        with patch("p_ases.cli._repo_root", return_value=ROOT), \
+                patch("p_ases.cli.verify_ordinary_issue_context", return_value=context), \
+                patch("p_ases.cli._read_execution_identity", return_value=object()), \
+                patch("p_ases.cli.approved_path_scope", return_value=scope_report), \
+                contextlib.redirect_stdout(advance_output):
+            advance_status = _advance_issue_with_adc_session(advance_args, repository, github)
+        advance_result = json.loads(advance_output.getvalue())
+        self.assertEqual(advance_status, 2)
+        self.assertEqual(advance_result["status"], "BLOCKED")
+        self.assertIn("docs/spec.md", " ".join(advance_result["reasons"]))
+        github.update_issue.assert_not_called()
+
+        contract = SimpleNamespace(
+            sha256="a" * 64, requirement_ids=(), section=lambda _name: "",
+        )
+        approved = SimpleNamespace(
+            pointer=SimpleNamespace(comment_id=77, sha256="a" * 64, state="approved"),
+            contract=contract,
+        )
+        subject = VerificationSubject(repository, 40, 64, 100, "1" * 64, "2" * 64, "b" * 40).validate()
+        binding = ExecutionBinding(
+            repository, 40, 77, "a" * 64, "main", "b" * 40,
+            "issues/40", str(ROOT), "b" * 40,
+        )
+        pr_binding = PRBinding(
+            repository, 40, 77, "a" * 64, "b" * 40, "issues/40", 64, "b" * 40,
+        )
+        result = SimpleNamespace(
+            status="BLOCKED", subject=subject, sha256="e" * 64,
+            ready_for_user_review=False, reasons=("scope blocked",),
+        )
+        readiness_args = SimpleNamespace(
+            issue=40, plan=Path("plan.json"), pr=64, head="b" * 40,
+            verification=Path("verification.json"), acceptance=Path("acceptance.json"),
+            self_audit=Path("self-audit.json"), independent_review=Path("review.json"),
+        )
+        readiness_output: dict[str, object] = {}
+        github = Mock()
+        github.issue.return_value = {
+            "number": 40, "state": "open", "pull_request": None,
+            "labels": [{"name": "kind:single"}, {"name": "phase:verification"}],
+        }
+        with ExitStack() as stack:
+            patches = (
+                patch("p_ases.cli._approved_issue_adc", return_value=(github.issue.return_value, approved)),
+                patch("p_ases.cli._issue_kind_phase", return_value=(
+                    IssueKind.SINGLE, Phase.VERIFICATION, frozenset(),
+                )),
+                patch("p_ases.cli._load_plan", return_value=(object(), (), (), ())),
+                patch("p_ases.cli._subject", return_value=subject),
+                patch("p_ases.cli._readback_readiness_pr", return_value=None),
+                patch("p_ases.cli._read_execution_identity", return_value=binding),
+                patch("p_ases.cli.read_pr_binding", return_value=pr_binding),
+                patch("p_ases.cli._identity_evidence_paths", return_value=()),
+                patch("p_ases.cli.approved_path_scope", return_value=scope_report),
+                patch("p_ases.cli.read_verification_result", side_effect=FileNotFoundError("missing")),
+                patch("p_ases.cli.read_acceptance_result", side_effect=FileNotFoundError("missing")),
+                patch("p_ases.cli.read_self_audit", side_effect=FileNotFoundError("missing")),
+                patch("p_ases.cli.read_independent_review", side_effect=FileNotFoundError("missing")),
+                patch("p_ases.cli._unaccepted_dependencies", return_value=()),
+                patch("p_ases.cli.load_profile", side_effect=ProfileError("missing")),
+                patch("p_ases.cli.refresh_adc_forward_generation_session"),
+                patch("p_ases.cli.verify_adc", return_value=approved),
+                patch("p_ases.cli.current_branch", return_value="issues/40"),
+                patch("p_ases.cli.head_sha40", return_value="b" * 40),
+                patch("p_ases.cli.worktree_clean", return_value=True),
+                patch("p_ases.cli.execution_identity_digest", return_value="f" * 64),
+                patch("p_ases.cli.evaluate_readiness", return_value=result),
+                patch("p_ases.cli._readiness_phase_blocker", return_value=None),
+                patch("p_ases.cli.readiness_path", return_value=ROOT / "readiness.json"),
+                patch("p_ases.cli.write_readiness"),
+                patch("p_ases.cli._json", side_effect=lambda value: readiness_output.update(value)),
+            )
+            scope_audit = None
+            readiness_eval = None
+            for item in patches:
+                active = stack.enter_context(item)
+                if item.attribute == "approved_path_scope":
+                    scope_audit = active
+                elif item.attribute == "evaluate_readiness":
+                    readiness_eval = active
+            _delivery_readiness(readiness_args, repository, ROOT, github)
+        self.assertTrue(any("approved ADC scope audit failed" in reason
+                            for reason in readiness_eval.call_args.kwargs["blocker_reasons"]))
+        self.assertEqual(readiness_output["status"], "BLOCKED")
+        scope_audit.assert_called_once()
+
+    def test_adc_scope_preflight_and_phase_reissue_cli_routes(self):
+        candidate_report = {
+            "schema": "PASES_ADC_SCOPE_PREFLIGHT_V1", "status": "BLOCKED",
+            "repository": "puchinya/ai-agent-workflow", "issue": 86,
+            "candidate_sha256": "a" * 64, "source_head_sha40": "b" * 40,
+            "requirements": [], "path_classes": [], "edit_paths": [],
+            "read_only_paths": [], "blockers": ["missing path"], "writes_performed": 0,
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            candidate = Path(temporary) / "candidate.md"
+            candidate.write_bytes(b"exact candidate bytes")
+            output: dict[str, object] = {}
+            with patch("p_ases.cli._repo_root", return_value=ROOT), \
+                    patch("p_ases.cli.candidate_preflight", return_value=candidate_report) as preflight, \
+                    patch("p_ases.cli.GitHub") as github_factory, \
+                    patch("p_ases.cli._json", side_effect=lambda value: output.update(value)):
+                status = main([
+                    "adc", "preflight", "86", "--candidate", str(candidate),
+                    "--repo", "puchinya/ai-agent-workflow", "--root", str(ROOT),
+                ])
+            self.assertEqual(status, 2)
+            self.assertEqual(output["candidate_sha256"], "a" * 64)
+            self.assertEqual(output["writes_performed"], 0)
+            preflight.assert_called_once_with(ROOT, b"exact candidate bytes", "puchinya/ai-agent-workflow", 86)
+            github_factory.assert_not_called()
+
+            current_report = {
+                "schema": "PASES_ADC_SCOPE_AUDIT_V1", "status": "BLOCKED",
+                "repository": "puchinya/ai-agent-workflow", "issue": 86,
+                "candidate_sha256": "a" * 64, "source_head_sha40": "c" * 40,
+                "initial_head_sha40": "b" * 40, "edit_paths": [], "read_only_paths": [],
+                "changed_paths": [], "outside_paths": ["docs/spec.md"],
+                "blockers": ["read-only path changed"], "writes_performed": 0,
+            }
+            output.clear()
+            context = SimpleNamespace(verified_adc=verified_adc())
+            github = Mock()
+            with patch("p_ases.cli._repo_root", return_value=ROOT), \
+                    patch("p_ases.cli.GitHub", return_value=github), \
+                    patch("p_ases.cli.verify_ordinary_issue_context", return_value=context), \
+                    patch("p_ases.cli._read_execution_identity", return_value=object()), \
+                    patch("p_ases.cli.approved_path_scope", return_value=current_report), \
+                    patch("p_ases.cli._json", side_effect=lambda value: output.update(value)):
+                status = main([
+                    "adc", "preflight", "86", "--current-worktree",
+                    "--repo", "puchinya/ai-agent-workflow", "--root", str(ROOT),
+                ])
+            self.assertEqual(status, 2)
+            self.assertEqual(output["outside_paths"], ["docs/spec.md"])
+            github.issue_comment.assert_not_called()
+            github.update_issue.assert_not_called()
+
+            output.clear()
+            with patch("p_ases.cli._repo_root", return_value=ROOT), \
+                    patch("p_ases.cli.GitHub", return_value=github), \
+                    patch("p_ases.cli.reissue_phase_receipts", return_value={
+                        "status": "NOOP", "issue": 86, "phase": "design",
+                        "adc_comment_id": 900, "adc_sha256": "d" * 64,
+                        "verified_comment_ids": [901, 902], "appended_comment_ids": [],
+                        "writes_performed": 0,
+                    }) as reissue, \
+                    patch("p_ases.cli._json", side_effect=lambda value: output.update(value)):
+                status = main([
+                    "issue", "phase-reissue", "86", "--repo", "puchinya/ai-agent-workflow",
+                    "--root", str(ROOT),
+                ])
+            self.assertEqual(status, 0)
+            self.assertEqual(output["status"], "NOOP")
+            reissue.assert_called_once()
+
+    def test_adc_authorization_plan_binds_preflight_digest_and_source_head(self):
+        report = {
+            "schema": "PASES_ADC_SCOPE_PREFLIGHT_V1", "status": "PASS",
+            "candidate_sha256": "a" * 64, "source_head_sha40": "b" * 40,
+            "report_sha256": "c" * 64,
+        }
+        details = bind_adc_candidate_preflight({"publish_state": "approved"}, report)
+        plan = {
+            "details": details, "subject_sha256": report["candidate_sha256"],
+            "source_head_sha40": report["source_head_sha40"],
+        }
+        verify_adc_candidate_preflight(plan, report)
+        with self.assertRaisesRegex(OwnerAuthorizationError, "changed after plan creation"):
+            verify_adc_candidate_preflight(plan, report | {"report_sha256": "d" * 64})
+
     def test_generic_owner_recovery_cli_routes_and_keeps_quality_not_run(self):
         plan = _parser().parse_args([
             "recovery", "plan", "71", "75", "requirements",
@@ -1088,11 +1282,13 @@ class PasesCLITests(unittest.TestCase):
             args = SimpleNamespace(subject_file=subject)
             parsed = SimpleNamespace(issue_number=81)
             with patch("p_ases.cli.parse_adc", return_value=parsed), \
-                    patch("p_ases.cli._validate_ordinary_adc_authorization_subject") as validate:
+                    patch("p_ases.cli._validate_ordinary_adc_authorization_subject") as validate, \
+                    patch("p_ases.cli._verify_adc_candidate_preflight_binding") as preflight:
                 _validate_owner_authorization_source(
                     args, plan, "puchinya/ai-agent-workflow", github,
                 )
         validate.assert_called_once_with(github, plan, raw)
+        preflight.assert_called_once()
 
     def test_activation_setup_pending_stage_is_not_a_success_exit_code(self):
         fake_github = SimpleNamespace(repo="puchinya/ai-agent-workflow")
@@ -1443,6 +1639,7 @@ class PasesCLITests(unittest.TestCase):
         )
         decisions = SimpleNamespace(comment_id=1234)
         with patch("p_ases.cli.GitHub", return_value=github), \
+                patch("p_ases.cli.candidate_preflight", return_value={"status": "PASS"}) as preflight, \
                 patch("p_ases.cli.parse_adc", return_value=SimpleNamespace(sha256="a" * 64)), \
                 patch("p_ases.cli.read_verified_owner_decision", return_value=decisions) as authorization, \
                 patch("p_ases.cli.verify_adc", return_value=SimpleNamespace(pointer=previous)), \
@@ -1454,6 +1651,7 @@ class PasesCLITests(unittest.TestCase):
                 "--supersede", "--approval-comment-id", str(decisions.comment_id),
             ])
         self.assertEqual(status, 0)
+        preflight.assert_called_once()
         self.assertEqual(authorization.call_args.kwargs["issue_number"], issue_number)
         self.assertEqual(publisher.call_args.args[1], issue_number)
 
@@ -1571,6 +1769,8 @@ class PasesCLITests(unittest.TestCase):
         with patch("p_ases.cli.GitHub", return_value=github), \
                 patch("p_ases.cli.verify_ordinary_issue_context",
                       side_effect=lambda *_args, **_kwargs: ordinary_context(github)), \
+                patch("p_ases.cli._read_execution_identity", return_value=object()), \
+                patch("p_ases.cli.approved_path_scope", return_value={"status": "PASS", "blockers": []}), \
                 contextlib.redirect_stdout(stdout):
             status = main(["issue", "advance", "1", "verification", "--kind", "child",
                            "--root", str(ROOT), "--repo", "octo/repo"])
@@ -1614,6 +1814,8 @@ class PasesCLITests(unittest.TestCase):
                     patch("p_ases.cli.GitHub", return_value=github), \
                     patch("p_ases.cli.verify_ordinary_issue_context",
                           side_effect=lambda *_args, **_kwargs: ordinary_context(github)), \
+                    patch("p_ases.cli._read_execution_identity", return_value=object()), \
+                    patch("p_ases.cli.approved_path_scope", return_value={"status": "PASS", "blockers": []}), \
                     contextlib.redirect_stderr(stderr):
                 status = main(["issue", "advance", "1", "verification", "--kind", "child",
                                "--root", str(ROOT), "--repo", "octo/repo"])
@@ -1651,6 +1853,8 @@ class PasesCLITests(unittest.TestCase):
         with patch("p_ases.cli.GitHub", return_value=github), \
                 patch("p_ases.cli.verify_ordinary_issue_context",
                       side_effect=lambda *_args, **_kwargs: ordinary_context(github)), \
+                patch("p_ases.cli._read_execution_identity", return_value=object()), \
+                patch("p_ases.cli.approved_path_scope", return_value={"status": "PASS", "blockers": []}), \
                 contextlib.redirect_stderr(stderr):
             status = main(["issue", "advance", "1", "verification", "--kind", "child",
                            "--root", str(ROOT), "--repo", "octo/repo"])
@@ -1691,6 +1895,8 @@ class PasesCLITests(unittest.TestCase):
         stderr = io.StringIO()
         with patch("p_ases.cli.GitHub", return_value=github), \
                 patch("p_ases.cli.verify_ordinary_issue_context", side_effect=context_after_current_read), \
+                patch("p_ases.cli._read_execution_identity", return_value=object()), \
+                patch("p_ases.cli.approved_path_scope", return_value={"status": "PASS", "blockers": []}), \
                 contextlib.redirect_stderr(stderr):
             status = main(["issue", "advance", "1", "verification", "--kind", "child",
                            "--root", str(ROOT), "--repo", "octo/repo"])

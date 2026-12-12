@@ -751,6 +751,9 @@ Runtime design: [DES-F01-132](runtime-design.md#des-f01-132)
 <a id="des-f01-132"></a>
 ### 14.1 Successor receipt sequence
 
+- Implementation modules for REQ-F01-202: `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`.
+- Implementation modules for REQ-RT-014: `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`.
+
 An ADC successor changes the subject of Phase receipts but does not undo a Phase the Issue has already reached. The runtime first verifies that the current ADC is approved and that the frozen Binding has appended that generation without changing its original base, branch, worktree, or initial HEAD. It then searches the verified pointer history backwards for the newest earlier generation with a complete valid receipt chain through the live Phase. Any intermediate generation with no chain is skipped; malformed, duplicated, edited, deleted, or conflicting history stops the operation.
 
 The prior chain proves historical progress only. The runtime derives all completed edges for the current generation, binds each to its exact ADC comment/SHA, current Phase generation when present, and exact committed source SHA, then appends missing receipts in order. It leaves Phase labels and all previous comment bytes untouched. An exact retry is read-only; after a verified partial append, retry writes only the missing suffix. Normal issue advance still owns every label transition and requires the new current-generation receipt for its next edge.
