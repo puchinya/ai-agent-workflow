@@ -35,7 +35,8 @@
 <a id="remaining-gates"></a>
 ## 2 Remaining gates
 
-- Complete and commit only the remaining edits authorized by ADC `92992776...`, then prepare a successor ADC for the two uncovered validators before changing them.
+- A successor ADC is required before changing `tools/validate_dist.py` and `tools/validate_parent_acceptance.py`; these are the remaining validator blockers for the 17-skill package and the new CLI examples.
+- To keep current package instructions consistent after adding `self-review`, the successor ADC should also cover `README.md`, `README.ja.md`, `adapters/openai/README.md`, `adapters/claude/README.md`, `docs/design/distribution-design.md`, and `docs/testing/distribution-tests.md`. Historical Issue #63/parent evidence and the stable `16-skills-package` gate identifier remain unchanged.
 - After all contracted validators and tests pass, synchronize the Issue branch with its exact local HEAD, rerun the current-worktree audit, and retry `issue phase-reissue`.
 - Distribution validation and parent acceptance remain BLOCKED by the two unapproved validator paths. Do not claim the full profile as passing.
 - External CI, host IDE validation, consumer E2E, and activation are NOT RUN.
