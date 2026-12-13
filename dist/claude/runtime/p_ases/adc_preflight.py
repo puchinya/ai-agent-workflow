@@ -7,7 +7,7 @@ import json
 import posixpath
 import re
 from pathlib import Path, PurePosixPath
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from .adc import ADC, ADCError, VerifiedADC, parse_adc
 from .execution import ExecutionBinding
@@ -273,10 +273,10 @@ def boundary_allows(contract: ADC, path: str, classification: str) -> bool:
         return False
     if classification not in rules[0]["classes"]:
         return False
-    explicit = {key: value for key, value in _parse_tables(contract)[1].items()}
-    exact = _path_class(path, explicit)
-    if exact is not None and (exact["classification"] == "read-only" or classification != "edit"):
-        return classification == "read-only" and exact["classification"] == "read-only"
+    explicit = _parse_tables(contract)[1]
+    exact = explicit.get(_path_base(path))
+    if exact is not None:
+        return exact["classification"] == classification
     return True
 
 
@@ -414,11 +414,31 @@ def _anchor_section(text: str, anchor: str) -> str | None:
     return following[start:end]
 
 
-def _traceability_rows(root: Path, requirement: str) -> list[list[str]]:
-    matrix_path = root / "docs/testing/traceability.md"
-    if not matrix_path.is_file() or matrix_path.is_symlink():
-        raise ADCPreflightError("canonical traceability matrix is missing or unsafe")
-    text = matrix_path.read_text(encoding="utf-8")
+def _repo_bytes(root: Path, path: str, content_reader: Callable[[str], bytes] | None = None) -> bytes:
+    path = _safe_repo_path(path)
+    if content_reader is not None:
+        try:
+            content = content_reader(path)
+        except Exception as exc:
+            raise ADCPreflightError(f"repository file is missing or unsafe: {path}") from exc
+        if not isinstance(content, bytes):
+            raise ADCPreflightError(f"repository file reader returned non-bytes for {path}")
+        return content
+    local = root / path
+    if local.is_symlink() or not local.is_file():
+        raise ADCPreflightError(f"repository file is missing or unsafe: {path}")
+    try:
+        return local.read_bytes()
+    except OSError as exc:
+        raise ADCPreflightError(f"repository file is unreadable: {path}") from exc
+
+
+def _traceability_rows(root: Path, requirement: str,
+                       content_reader: Callable[[str], bytes] | None = None) -> list[list[str]]:
+    try:
+        text = _repo_bytes(root, "docs/testing/traceability.md", content_reader).decode("utf-8", errors="strict")
+    except UnicodeError as exc:
+        raise ADCPreflightError("canonical traceability matrix is not valid UTF-8") from exc
     rows: list[list[str]] = []
     for line in text.splitlines():
         if not line.lstrip().startswith("|"):
@@ -429,16 +449,24 @@ def _traceability_rows(root: Path, requirement: str) -> list[list[str]]:
     return rows
 
 
+def _repo_text(root: Path, path: str, content_reader: Callable[[str], bytes] | None = None) -> str:
+    try:
+        return _repo_bytes(root, path, content_reader).decode("utf-8", errors="strict")
+    except UnicodeError as exc:
+        raise ADCPreflightError(f"repository Markdown is not valid UTF-8: {path}") from exc
+
+
 def _links_in_cell(cell: str) -> list[tuple[str, str]]:
     return re.findall(r"\[([^]]+)\]\(([^)]+)\)", cell)
 
 
-def _local_design_links(root: Path, target: str) -> set[str]:
+def _local_design_links(root: Path, target: str,
+                        content_reader: Callable[[str], bytes] | None = None) -> set[str]:
     path, _anchor = target.split("#", 1)
-    source = root / path
-    if source.is_symlink() or not source.is_file():
+    try:
+        text = _repo_bytes(root, path, content_reader).decode("utf-8", errors="strict")
+    except (ADCPreflightError, UnicodeError):
         return set()
-    text = source.read_text(encoding="utf-8")
     links: set[str] = set()
     for _label, destination in _links_in_cell(text):
         if destination.startswith(("http://", "https://", "/")) or "#" not in destination:
@@ -456,35 +484,39 @@ def _normalize_matrix_link(destination: str, role: str) -> str:
             return "tests/" + destination.removeprefix("../../tests/")
         return destination
     if destination.startswith("#"):
-        filename = {"specification": "", "design": "", "oracle": "", "test": ""}[role]
-        return filename + destination
+        return "docs/testing/traceability.md" + destination
     if destination.startswith(("http://", "https://", "/")):
         return destination
-    if destination.startswith("../specs/") or destination.startswith("../design/") or destination.startswith("../testing/"):
-        path = "docs/" + destination.removeprefix("../")
-    elif destination.startswith(("workflow-tests.md", "runtime-tests.md", "pases-lifecycle-tests.md")):
-        path = "docs/testing/" + destination
-    else:
+    if destination.startswith("docs/"):
         path = destination
-    if "#" not in path and role in {"oracle", "test"}:
+    else:
+        file_path, separator, anchor = destination.partition("#")
+        if not file_path:
+            file_path = "traceability.md"
+        path = posixpath.normpath(posixpath.join("docs/testing", file_path))
+        if separator:
+            return f"{path}#{anchor}"
         return path
     if "#" not in path:
         return path
     file_path, anchor = path.split("#", 1)
-    if not file_path:
-        file_path = "docs/testing/traceability.md"
     return f"{file_path}#{anchor}"
 
 
 def _validate_traceability(root: Path, requirement: str, mapping: Mapping[str, tuple[str, ...]],
                            classifications: Mapping[str, Mapping[str, str]],
-                           scoped_modules: Mapping[str, set[str]] | None = None) -> tuple[list[str], list[str]]:
-    rows = _traceability_rows(root, requirement)
+                           scoped_modules: Mapping[str, set[str]] | None = None,
+                           content_reader: Callable[[str], bytes] | None = None) -> tuple[list[str], list[str]]:
+    rows = _traceability_rows(root, requirement, content_reader)
     mapped = {role: set(_relative_link_set(mapping[role], requirement=requirement, role=role))
               for role in ("specification", "design", "oracle", "test", "sources", "modules")}
     if not rows:
-        missing_sources = [source for source in mapped["sources"]
-                           if (root / source).is_symlink() or not (root / source).is_file()]
+        missing_sources: list[str] = []
+        for source in mapped["sources"]:
+            try:
+                _repo_bytes(root, source, content_reader)
+            except ADCPreflightError:
+                missing_sources.append(source)
         if missing_sources:
             raise ADCPreflightError(
                 f"{requirement} executable test source missing or unsafe: {', '.join(sorted(missing_sources))}"
@@ -494,11 +526,12 @@ def _validate_traceability(root: Path, requirement: str, mapping: Mapping[str, t
         missing_plan_anchor = False
         for target in doc_paths:
             path, anchor = target.split("#", 1)
-            local = root / path
-            if not local.is_file() or local.is_symlink():
+            try:
+                text = _repo_text(root, path, content_reader)
+            except ADCPreflightError:
                 missing_plan_anchor = True
                 continue
-            if anchor not in _markdown_anchors(local.read_text(encoding="utf-8")):
+            if anchor not in _markdown_anchors(text):
                 missing_plan_anchor = True
         if not missing_plan_anchor:
             raise ADCPreflightError(f"{requirement} has no traceability row although all mapped anchors already exist")
@@ -542,7 +575,7 @@ def _validate_traceability(root: Path, requirement: str, mapping: Mapping[str, t
         missing = sorted(actual["design"] - mapped["design"])
         raise ADCPreflightError(f"{requirement} design path map omits traceability owners: {missing}")
     for secondary in sorted(mapped["design"] - actual["design"]):
-        if not (_local_design_links(root, secondary) & actual["design"]):
+        if not (_local_design_links(root, secondary, content_reader) & actual["design"]):
             raise ADCPreflightError(
                 f"{requirement} secondary design path has no explicit link to a traceability-owned design: {secondary}"
             )
@@ -551,31 +584,41 @@ def _validate_traceability(root: Path, requirement: str, mapping: Mapping[str, t
     for role in ("specification", "design", "oracle", "test"):
         for target in sorted(mapped[role]):
             path, anchor = target.split("#", 1)
-            local = root / path
-            if local.is_symlink() or not local.is_file():
+            try:
+                text = _repo_text(root, path, content_reader)
+            except ADCPreflightError:
                 blockers.append(f"{requirement} {role} file missing or unsafe: {path}")
                 continue
-            if anchor not in _markdown_anchors(local.read_text(encoding="utf-8")):
+            if anchor not in _markdown_anchors(text):
                 blockers.append(f"{requirement} {role} anchor missing: {target}")
     for source in sorted(mapped["sources"]):
-        local = root / source
-        if local.is_symlink() or not local.is_file():
+        try:
+            _repo_bytes(root, source, content_reader)
+        except ADCPreflightError:
             blockers.append(f"{requirement} executable test source missing or unsafe: {source}")
     for module in sorted(mapped["modules"]):
-        local = root / module
         classification = _path_class(module, classifications)
         if classification is None:
             blockers.append(f"{requirement} runtime module is unclassified: {module}")
-        elif (local.is_symlink() or not local.is_file()) and classification["classification"] != "edit":
-            blockers.append(f"{requirement} read-only runtime module missing or unsafe: {module}")
+        elif content_reader is None:
+            local = root / module
+            if ((local.is_symlink() or not local.is_file())
+                    and classification["classification"] != "edit"):
+                blockers.append(f"{requirement} read-only runtime module missing or unsafe: {module}")
+        else:
+            try:
+                _repo_bytes(root, module, content_reader)
+            except ADCPreflightError:
+                blockers.append(f"{requirement} runtime module missing or unsafe: {module}")
 
     design_modules: set[str] = set()
     for target in sorted(mapped["design"]):
         path, anchor = target.split("#", 1)
-        local = root / path
-        if not local.is_file() or local.is_symlink():
+        try:
+            text = _repo_text(root, path, content_reader)
+        except ADCPreflightError:
             continue
-        section = _anchor_section(local.read_text(encoding="utf-8"), anchor)
+        section = _anchor_section(text, anchor)
         if section is None:
             continue
         pattern = re.compile(rf"(?im)^\s*[-*]?\s*Implementation modules for {re.escape(requirement)}:\s*(.*?)\s*$")
@@ -642,6 +685,108 @@ def _build_scoped_paths(contract: ADC, *, allow_legacy: bool) -> tuple[
     maps = {requirement: {key: () for key in ("specification", "design", "oracle", "test", "sources", "modules")}
             for requirement in contract.requirement_ids}
     return maps, classifications, True
+
+
+def effective_requirement_scope(
+    root: Path,
+    contract: ADC,
+    entries: Any,
+    *,
+    content_reader: Callable[[str], bytes] | None = None,
+) -> tuple[dict[str, dict[str, tuple[str, ...]]], dict[str, dict[str, str]]]:
+    """Combine the immutable ADC maps with verified scope-record entries.
+
+    Documentation and test-source entries must resolve to exact links in every
+    matching traceability row. Runtime modules are resolved by the mapped Design
+    anchor's implementation-module declaration. Other artifact roles contribute
+    path classes but do not impersonate traceability artifacts.
+    """
+    maps, raw_classes, legacy = _build_scoped_paths(contract, allow_legacy=True)
+    if legacy and entries:
+        raise ADCPreflightError("legacy ADCs cannot consume implementation-scope records")
+    effective_maps = {
+        requirement: {role: tuple(values) for role, values in mapping.items()}
+        for requirement, mapping in maps.items()
+    }
+    classifications = {path: dict(row) for path, row in raw_classes.items()}
+    if not isinstance(entries, (list, tuple)):
+        raise ADCPreflightError("verified scope-record entries must be a sequence")
+    seen_paths: set[str] = set()
+    role_targets = {
+        "specification": ("specification",),
+        "design": ("design",),
+        "test-oracle": ("oracle", "test"),
+        "test-source": ("sources",),
+        "runtime-module": ("modules",),
+    }
+
+    def resolve_matrix_targets(requirement: str, map_role: str, path: str) -> set[str]:
+        role_index = {"specification": 0, "design": 1, "oracle": 2, "test": 3, "sources": 4}[map_role]
+        targets: set[str] = set()
+        for row in _traceability_rows(root, requirement, content_reader):
+            if len(row) < 5:
+                raise ADCPreflightError(f"traceability row for {requirement} is malformed")
+            for label, destination in _links_in_cell(row[role_index]):
+                if map_role == "specification" and label != requirement:
+                    continue
+                if map_role == "sources":
+                    if not destination.startswith("../../tests/"):
+                        continue
+                elif not TRACE_IDENTITIES[map_role].fullmatch(label):
+                    continue
+                normalized = _normalize_matrix_link(destination, map_role)
+                if _path_base(normalized) == path:
+                    targets.add(normalized)
+        return targets
+
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            raise ADCPreflightError("verified scope-record entry is malformed")
+        requirement, artifact_role = entry.get("requirement"), entry.get("artifact_role")
+        classification, raw_path = entry.get("classification"), entry.get("path")
+        if (not isinstance(requirement, str) or requirement not in effective_maps
+                or not isinstance(artifact_role, str) or artifact_role not in ARTIFACT_ROLES
+                or classification not in RECORD_CLASSIFICATIONS):
+            raise ADCPreflightError("verified scope-record entry has an unknown REQ, role, or classification")
+        path = _safe_repo_path(raw_path)
+        if path in seen_paths:
+            raise ADCPreflightError(f"verified scope-record path is duplicated: {path}")
+        seen_paths.add(path)
+        if not boundary_allows(contract, path, classification):
+            raise ADCPreflightError(f"verified scope-record class conflicts with ADC boundaries: {path}")
+        existing = raw_classes.get(path)
+        if existing is not None and existing["classification"] != classification:
+            raise ADCPreflightError(f"verified scope-record class conflicts with ADC path class: {path}")
+        classifications[path] = {
+            "classification": classification,
+            "reason": str(entry.get("reason", "verified implementation-scope record")),
+            "qualifier": "",
+        }
+
+        resolved_roles: dict[str, set[str]] = {}
+        for map_role in role_targets.get(artifact_role, ()):
+            targets = ({path} if map_role == "modules" else
+                       resolve_matrix_targets(requirement, map_role, path))
+            if len(targets) > 1:
+                raise ADCPreflightError(
+                    f"scope-record {artifact_role} path has ambiguous {map_role} anchors in traceability: {path}"
+                )
+            resolved_roles[map_role] = targets
+        if artifact_role == "test-oracle":
+            resolved_roles = {role: targets for role, targets in resolved_roles.items() if targets}
+            if not resolved_roles:
+                raise ADCPreflightError(
+                    f"scope-record test-oracle path is not linked by the matching traceability rows: {path}"
+                )
+        elif any(not targets for targets in resolved_roles.values()):
+            raise ADCPreflightError(
+                f"scope-record {artifact_role} path is not linked by the matching traceability rows: {path}"
+            )
+        for map_role, additions in resolved_roles.items():
+            effective_maps[requirement][map_role] = tuple(sorted(
+                set(effective_maps[requirement][map_role]) | additions,
+            ))
+    return effective_maps, classifications
 
 
 def _scope_summary(classifications: Mapping[str, Mapping[str, str]]) -> tuple[list[str], list[str]]:
@@ -753,7 +898,6 @@ def approved_path_scope(root: Path, verified_adc: VerifiedADC, binding: Any,
             raise ADCPreflightError("current HEAD does not descend from the immutable execution start")
         maps, classifications, legacy = _build_scoped_paths(contract, allow_legacy=True)
         boundaries = _parse_implementation_boundaries(contract, required=False)
-        scope_modules: dict[str, set[str]] = {}
         if boundaries:
             if github is None:
                 raise ADCPreflightError("bounded implementation scope requires GitHub record verification")
@@ -762,17 +906,14 @@ def approved_path_scope(root: Path, verified_adc: VerifiedADC, binding: Any,
             record_edit_paths = set(history.edit_paths)
             record_readonly_paths = set(history.readonly_paths)
             scope_record_sha256 = history.chain_sha256
-            scope_modules = {}
-            for entry in history.entries:
-                if entry["classification"] == "edit" and entry["artifact_role"] == "runtime-module":
-                    scope_modules.setdefault(entry["requirement"], set()).add(entry["path"])
+            maps, classifications = effective_requirement_scope(root, contract, history.entries)
         if legacy:
             edits, readonly = _scope_summary(classifications)
         else:
             edits, readonly = _scope_summary(classifications)
             for requirement in contract.requirement_ids:
                 _planned, req_blockers = _validate_traceability(
-                    root, requirement, maps[requirement], classifications, scope_modules,
+                    root, requirement, maps[requirement], classifications,
                 )
                 blockers.extend(req_blockers)
         if boundaries:

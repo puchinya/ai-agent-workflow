@@ -386,6 +386,58 @@ def _artifact_impacts(verified: VerifiedADC) -> tuple[dict[str, tuple[str, ...]]
     return paths, reasons
 
 
+def _effective_artifact_impacts(root: Path, github: GitHub, verified: VerifiedADC,
+                                scope_history: Any, commit_sha40: str,
+                                before_comment_id: int | None = None
+                                ) -> tuple[dict[str, tuple[str, ...]], dict[str, str]]:
+    """Resolve phase artifacts from the ADC plus scope records effective at a receipt subject."""
+    declared, reasons = _artifact_impacts(verified)
+    if not _has_implementation_boundaries(verified):
+        return declared, reasons
+    if scope_history is None:
+        raise PhaseEvidenceError("bounded ADC artifact collection requires verified scope-record history")
+    from .adc_preflight import ADCPreflightError, _validate_traceability, effective_requirement_scope
+    from .implementation_scope import ScopeRecordError, scope_entries_for_commit
+
+    try:
+        entries = scope_entries_for_commit(root, scope_history, commit_sha40, before_comment_id)
+        cache: dict[str, bytes] = {}
+
+        def read_at_commit(path: str) -> bytes:
+            if path not in cache:
+                cache[path] = github.regular_content_at_ref(path, commit_sha40)
+            return cache[path]
+
+        maps, classifications = effective_requirement_scope(
+            root, verified.contract, entries, content_reader=read_at_commit,
+        )
+        for requirement in verified.contract.requirement_ids:
+            _planned, blockers = _validate_traceability(
+                root, requirement, maps[requirement], classifications,
+                content_reader=read_at_commit,
+            )
+            if blockers:
+                raise PhaseEvidenceError(
+                    f"effective traceability for {requirement} is invalid: {'; '.join(blockers)}"
+                )
+        for entry in entries:
+            role = entry["artifact_role"]
+            mapped_role = {
+                "specification": "specification",
+                "design": "design",
+                "test-oracle": "test-oracle",
+            }.get(role)
+            if mapped_role is not None:
+                path = entry["path"]
+                if not path.startswith(DOCUMENT_ROOTS[mapped_role]):
+                    raise PhaseEvidenceError(f"scope-record {role} artifact is outside its document root: {path}")
+                declared[mapped_role] = tuple(sorted(set(declared[mapped_role]) | {path}))
+                reasons.pop(mapped_role, None)
+        return declared, reasons
+    except (ADCPreflightError, ScopeRecordError, GitHubError, OSError, UnicodeError) as exc:
+        raise PhaseEvidenceError(f"effective ADC/scope artifact map is invalid: {exc}") from exc
+
+
 def _expected_skip_reasons(source: Phase, target: Phase, supplied: Mapping[str, str], adc_reasons: Mapping[str, str]) -> dict[str, str]:
     expected = ({"specification"} if source is Phase.REQUIREMENTS and target is Phase.DESIGN else
                 {"specification", "design"} if source is Phase.REQUIREMENTS and target is Phase.READY else
@@ -828,7 +880,8 @@ def _verify_predecessor_receipt(github: GitHub, root: Path, issue_number: int,
                                 phase_generation: tuple[int, str] | None,
                                 receipt_override: tuple[int, PhaseDecision] | None = None,
                                 binding_sha256: str | None = None,
-                                scope_record_sha256: str | None = None
+                                scope_record_sha256: str | None = None,
+                                scope_history: Any = None,
                                 ) -> tuple[PhaseDecision, str]:
     source, target = edge
     if receipt_override is None:
@@ -859,6 +912,13 @@ def _verify_predecessor_receipt(github: GitHub, root: Path, issue_number: int,
             or payload.get("scope_record_sha256") != scope_record_sha256):
         raise PhaseEvidenceError("predecessor receipt does not bind the current work Binding and affected scope records")
 
+    if binding_sha256 is None and scope_history is None:
+        receipt_declared_paths, receipt_reasons = declared_paths, adc_reasons
+    else:
+        receipt_declared_paths, receipt_reasons = _effective_artifact_impacts(
+            root, github, verified, scope_history, payload["commit_sha40"], _comment_id,
+        )
+
     if target is Phase.SPECIFICATION:
         expected_roles = {"specification"}
     elif target is Phase.DESIGN and source is Phase.REQUIREMENTS:
@@ -870,14 +930,15 @@ def _verify_predecessor_receipt(github: GitHub, root: Path, issue_number: int,
     expected_paths = {
         path: role
         for role in expected_roles
-        for path in declared_paths.get(role, ())
+        for path in receipt_declared_paths.get(role, ())
     }
     rows = {row["path"]: row for row in payload["documents"]}
     if set(rows) != set(expected_paths) or any(rows[path]["role"] != role for path, role in expected_paths.items()):
         raise PhaseEvidenceError("predecessor receipt artifact set does not match the approved ADC")
 
-    expected_skips = ({"specification": adc_reasons["specification"]}
-                      if source is Phase.REQUIREMENTS and target is Phase.DESIGN else {})
+    expected_skips = ({"specification": receipt_reasons["specification"]}
+                      if source is Phase.REQUIREMENTS and target is Phase.DESIGN
+                      and "specification" in receipt_reasons else {})
     if payload["skip_reasons"] != expected_skips:
         raise PhaseEvidenceError("predecessor receipt skip reason does not match the approved ADC")
     for path, role in expected_paths.items():
@@ -937,13 +998,10 @@ def _scope_digest_for_commit(root: Path, verified: VerifiedADC, source: Phase, t
                              scope_history: Any, commit_sha40: str,
                              before_comment_id: int | None = None) -> str:
     from .implementation_scope import ScopeRecordError, phase_scope_digest_for_edge
+    from .implementation_scope import scope_records_for_commit
 
-    records = []
     try:
-        for record in scope_history.records:
-            if (is_ancestor(root, record["evidence_head_sha40"], commit_sha40)
-                    and (before_comment_id is None or record["applied_comment_id"] < before_comment_id)):
-                records.append(record)
+        records = scope_records_for_commit(root, scope_history, commit_sha40, before_comment_id)
         return phase_scope_digest_for_edge(
             SimpleNamespace(records=tuple(records)), verified.contract, source.value, target.value,
         )
@@ -968,7 +1026,6 @@ def _collect_payload(github: GitHub, root: Path, issue_number: int, source: Phas
     labels = [row.get("name") for row in issue.get("labels", []) if isinstance(row, dict)]
     if check_source_phase and parse_phase_labels(labels) is not source:
         raise PhaseEvidenceError("Issue phase label differs from the requested evidence source phase")
-    declared_paths, adc_reasons = _artifact_impacts(verified)
     generation_subject = _active_phase_generation_subject(github, root, issue_number, verified)
     boundary_adc = _has_implementation_boundaries(verified)
     binding_sha256: str | None = None
@@ -977,6 +1034,9 @@ def _collect_payload(github: GitHub, root: Path, issue_number: int, source: Phas
         binding_sha256, scope_history = _binding_and_scope_history(
             github, root, issue_number, verified, branch_ref,
         )
+    declared_paths, adc_reasons = _effective_artifact_impacts(
+        root, github, verified, scope_history, local_sha,
+    )
     skip_reasons = _expected_skip_reasons(source, target, skips, adc_reasons)
     if source is Phase.REQUIREMENTS and target is Phase.DESIGN and "specification" not in skip_reasons:
         raise PhaseEvidenceError("requirements to design requires an approved specification skip reason")
@@ -1043,7 +1103,7 @@ def _collect_payload(github: GitHub, root: Path, issue_number: int, source: Phas
             github, Path(root), issue_number, edge, verified, kind, branch_ref, local_sha,
             declared_paths, adc_reasons, documents_by_path, previous_sha, generation_subject,
             (predecessor_receipts or {}).get(edge), binding_sha256=binding_sha256,
-            scope_record_sha256=edge_scope_digest,
+            scope_record_sha256=edge_scope_digest, scope_history=scope_history,
         )
 
     documents = sorted(documents_by_path.values(), key=lambda row: row["path"])
@@ -1107,6 +1167,7 @@ def verify_historical_phase_decision(github: GitHub, root: Path, issue_number: i
     except GitError as exc:
         raise PhaseEvidenceError(f"historical Phase Decision commit ancestry cannot be verified: {exc}") from exc
 
+    scope_history = None
     if schema == SENTINEL_V3:
         try:
             binding_file = execution_binding_path(Path(root).resolve(), issue_number)
@@ -1136,10 +1197,29 @@ def verify_historical_phase_decision(github: GitHub, root: Path, issue_number: i
             if isinstance(exc, PhaseEvidenceError):
                 raise
             raise PhaseEvidenceError(f"historical Phase Decision scope records are invalid: {exc}") from exc
+    elif boundary_adc:
+        try:
+            binding_file = execution_binding_path(Path(root).resolve(), issue_number)
+            binding = read_binding(binding_file)
+            if (binding.repository.casefold() != github.repo.casefold()
+                    or binding.issue_number != issue_number
+                    or binding.adc_comment_id != verified_adc.pointer.comment_id
+                    or binding.adc_sha256 != verified_adc.contract.sha256
+                    or binding.branch_ref != branch_ref):
+                raise PhaseEvidenceError("historical Phase Decision current Binding identity differs from its ADC/branch")
+            from .implementation_scope import verify_scope_record_history
+            scope_history = verify_scope_record_history(github, root, verified_adc, binding,
+                                                        allow_pending=False)
+        except (ExecutionError, GitHubError, OSError, ValueError) as exc:
+            if isinstance(exc, PhaseEvidenceError):
+                raise
+            raise PhaseEvidenceError(f"historical Phase Decision Binding cannot be verified: {exc}") from exc
     elif schema == SENTINEL_V3 or (not boundary_adc and schema == SENTINEL_V3):
         raise PhaseEvidenceError("Phase Decision V3 is not supported by this ADC scope")
 
-    declared_paths, adc_reasons = _artifact_impacts(verified_adc)
+    declared_paths, adc_reasons = _effective_artifact_impacts(
+        root, github, verified_adc, scope_history, payload["commit_sha40"], comment_id,
+    )
     expected_skips = _expected_skip_reasons(source, target, payload["skip_reasons"], adc_reasons)
     if payload["skip_reasons"] != expected_skips:
         raise PhaseEvidenceError("historical Phase Decision skip reasons differ from the approved ADC")
@@ -1255,8 +1335,11 @@ def verify_historical_phase_decision(github: GitHub, root: Path, issue_number: i
         )
 
 
-def _ready_source_and_skips(verified: VerifiedADC) -> tuple[Phase, dict[str, str]]:
-    declared_paths, adc_reasons = _artifact_impacts(verified)
+def _ready_source_and_skips(verified: VerifiedADC,
+                            declared_paths: Mapping[str, tuple[str, ...]] | None = None,
+                            adc_reasons: Mapping[str, str] | None = None) -> tuple[Phase, dict[str, str]]:
+    if declared_paths is None or adc_reasons is None:
+        declared_paths, adc_reasons = _artifact_impacts(verified)
     if declared_paths.get("design"):
         return Phase.DESIGN, {}
     if declared_paths.get("specification"):
@@ -1463,7 +1546,15 @@ def _ready_refresh_payload(*, repository: str, issue_number: int, kind: IssueKin
 
 def _ready_decision_for_context(github: GitHub, root: Path, issue_number: int,
                                 context: VerifiedOrdinaryIssueContext) -> tuple[Phase, dict[str, str], PhaseDecision]:
-    source, skips = _ready_source_and_skips(context.verified_adc)
+    scope_history = None
+    if _has_implementation_boundaries(context.verified_adc):
+        _binding_sha256, scope_history = _binding_and_scope_history(
+            github, root, issue_number, context.verified_adc, context.branch_ref,
+        )
+    declared_paths, adc_reasons = _effective_artifact_impacts(
+        root, github, context.verified_adc, scope_history, context.commit_sha40,
+    )
+    source, skips = _ready_source_and_skips(context.verified_adc, declared_paths, adc_reasons)
     decision, _issue, _adc, _branch, _commit = _collect_payload(
         github, root, issue_number, source, Phase.READY, skips, check_source_phase=False,
         verified_context=context,
@@ -1900,17 +1991,20 @@ def _verify_receipt_chain(github: GitHub, root: Path, issue_number: int,
 
 
 def _skip_reasons_for_chain(verified: VerifiedADC,
-                            chain: tuple[tuple[Phase, Phase], ...]) -> dict[tuple[Phase, Phase], dict[str, str]]:
-    _declared, reasons = _artifact_impacts(verified)
+                            chain: tuple[tuple[Phase, Phase], ...],
+                            adc_reasons: Mapping[str, str] | None = None
+                            ) -> dict[tuple[Phase, Phase], dict[str, str]]:
+    if adc_reasons is None:
+        _declared, adc_reasons = _artifact_impacts(verified)
     result: dict[tuple[Phase, Phase], dict[str, str]] = {}
     for source, target in chain:
         skips: dict[str, str] = {}
         if source is Phase.REQUIREMENTS and target is Phase.DESIGN:
-            skips["specification"] = reasons.get("specification", "")
+            skips["specification"] = adc_reasons.get("specification", "")
         elif source is Phase.SPECIFICATION and target is Phase.READY:
-            skips["design"] = reasons.get("design", "")
+            skips["design"] = adc_reasons.get("design", "")
         elif source is Phase.REQUIREMENTS and target is Phase.READY:
-            skips = {name: reasons.get(name, "") for name in ("specification", "design")}
+            skips = {name: adc_reasons.get(name, "") for name in ("specification", "design")}
         result[(source, target)] = skips
     return result
 
@@ -2131,7 +2225,10 @@ def reissue_phase_receipts(github: GitHub, root: Path, issue_number: int) -> dic
 
         receipts: dict[tuple[Phase, Phase], tuple[int, PhaseDecision]] = dict(current_receipts)
         appended: list[int] = []
-        skip_map = _skip_reasons_for_chain(current_adc, selected_chain)
+        _effective_paths, effective_reasons = _effective_artifact_impacts(
+            root, github, current_adc, scope_history, current_sha,
+        )
+        skip_map = _skip_reasons_for_chain(current_adc, selected_chain, effective_reasons)
         for edge in selected_chain[len(current_receipts):]:
             before_append = verify_ordinary_issue_context(github, root, issue_number, require_binding=True)
             before_labels = [row.get("name") for row in before_append.issue.get("labels", [])

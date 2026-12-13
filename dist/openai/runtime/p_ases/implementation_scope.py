@@ -12,7 +12,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
-from .adc import ADCError, VerifiedADC, adc_forward_generation_session
+from .adc import (
+    ADCError, VerifiedADC, adc_forward_generation_session, _check_comment,
+    _comment_carrier_role, _repository_owner_id, _require_carrier_role,
+    _require_current_publisher,
+)
 from .adc_preflight import (
     ARTIFACT_ROLES, ADCPreflightError, PROTECTED_RECORD_PATHS,
     _extract_inline_paths, _matches_family, _parse_implementation_boundaries, _parse_tables,
@@ -152,10 +156,30 @@ def _fingerprint(row: Mapping[str, Any]) -> tuple[Any, ...]:
 
 def _read_record_comments(github: GitHub, issue_number: int) -> list[tuple[int, str, dict[str, Any]]]:
     try:
+        owner_id = _repository_owner_id(github)
+        permission_cache: dict[str, tuple[int, str | None]] = {}
+
+        def candidates_from(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            candidates: list[dict[str, Any]] = []
+            for row in rows:
+                body = row.get("body") if isinstance(row, dict) else None
+                if not isinstance(body, str) or body.split("\n", 1)[0] not in {PLAN_SCHEMA, APPLIED_SCHEMA}:
+                    continue
+                role = _comment_carrier_role(github, row, owner_id, permission_cache)
+                if role is None:
+                    # Public comments remain visible, but an authenticated outsider
+                    # cannot create or invalidate P-ASES scope history.
+                    continue
+                comment_id = row.get("id")
+                if type(comment_id) is not int or comment_id < 1:
+                    raise ScopeRecordError("trusted scope-record comment has no valid Comment ID")
+                _require_carrier_role(role, "proposal", "scope-record")
+                _check_comment(row, github.repo, issue_number, comment_id)
+                candidates.append(row)
+            return candidates
+
         first = github.issue_comments(issue_number)
-        candidates = [row for row in first if isinstance(row, dict)
-                      and isinstance(row.get("body"), str)
-                      and row["body"].split("\n", 1)[0] in {PLAN_SCHEMA, APPLIED_SCHEMA}]
+        candidates = candidates_from(first)
         ids = [row.get("id") for row in candidates]
         if (any(type(value) is not int or value < 1 for value in ids)
                 or ids != sorted(ids) or len(ids) != len(set(ids))):
@@ -170,23 +194,30 @@ def _read_record_comments(github: GitHub, issue_number: int) -> list[tuple[int, 
 
         before = direct()
         second = github.issue_comments(issue_number)
-        second_rows = [row for row in second if isinstance(row, dict)
-                       and isinstance(row.get("body"), str)
-                       and row["body"].split("\n", 1)[0] in {PLAN_SCHEMA, APPLIED_SCHEMA}]
+        second_rows = candidates_from(second)
         second_ids = [row.get("id") for row in second_rows]
         if second_ids != ids:
             raise ScopeRecordError("scope-record history changed during direct/list/direct readback")
         after = direct()
-    except GitHubError as exc:
+    except (ADCError, GitHubError) as exc:
         raise ScopeRecordError(f"scope-record history readback failed: {exc}") from exc
 
     parsed: list[tuple[int, str, dict[str, Any]]] = []
-    for listed, second_row in zip(candidates, second_rows, strict=True):
-        comment_id = listed["id"]
-        if (_fingerprint(before[comment_id]) != _fingerprint(second_row)
-                or _fingerprint(second_row) != _fingerprint(after[comment_id])):
+    for first_row, second_row in zip(candidates, second_rows, strict=True):
+        comment_id = first_row["id"]
+        direct_before, direct_after = before[comment_id], after[comment_id]
+        for observed in (first_row, direct_before, second_row, direct_after):
+            _check_comment(observed, github.repo, issue_number, comment_id)
+            if (not isinstance(observed.get("created_at"), str)
+                    or not isinstance(observed.get("updated_at"), str)
+                    or observed["created_at"] != observed["updated_at"]):
+                raise ScopeRecordError("scope-record comment is edited or lacks immutable timestamps")
+        if not (
+            _fingerprint(first_row) == _fingerprint(direct_before)
+            == _fingerprint(second_row) == _fingerprint(direct_after)
+        ):
             raise ScopeRecordError("scope-record identity changed during direct/list/direct readback")
-        body = listed["body"]
+        body = second_row["body"]
         schema = body.split("\n", 1)[0]
         payload = _parse_body(body, schema, PLAN_FIELDS if schema == PLAN_SCHEMA else APPLIED_FIELDS)
         parsed.append((comment_id, schema, payload))
@@ -341,7 +372,14 @@ def _record_history(github: GitHub, root: Path, verified_adc: VerifiedADC,
         if not relevant:
             return ScopeRecordHistory(EMPTY_CHAIN_SHA256, (), (), (), (), (), ())
 
+        current_head = head_sha40(root)
+        initial_head = binding.initial_head_sha
+        if (not SHA40.fullmatch(current_head) or not SHA40.fullmatch(initial_head)
+                or not is_ancestor(root, initial_head, current_head)):
+            raise ScopeRecordError("current audit HEAD does not descend from the immutable Binding start")
+
         previous_comment_id: int | None = None
+        previous_evidence_head = initial_head
         previous_digest = EMPTY_CHAIN_SHA256
         pending: tuple[int, dict[str, Any]] | None = None
         plans: list[int] = []
@@ -362,10 +400,13 @@ def _record_history(github: GitHub, root: Path, verified_adc: VerifiedADC,
             if schema == PLAN_SCHEMA:
                 if pending is not None:
                     raise ScopeRecordError("scope-record history has overlapping pending plans")
+                basis = payload.get("basis_head_sha40")
                 if (payload.get("predecessor_comment_id") != previous_comment_id
                         or payload.get("predecessor_chain_sha256") != previous_digest
-                        or not isinstance(payload.get("basis_head_sha40"), str)
-                        or not SHA40.fullmatch(payload["basis_head_sha40"])):
+                        or not isinstance(basis, str) or not SHA40.fullmatch(basis)
+                        or not is_ancestor(root, initial_head, basis)
+                        or not is_ancestor(root, previous_evidence_head, basis)
+                        or not is_ancestor(root, basis, current_head)):
                     raise ScopeRecordError("scope-record plan predecessor or basis is invalid")
                 try:
                     entries = _validate_entries(contract, payload.get("entries"), used_paths)
@@ -389,8 +430,13 @@ def _record_history(github: GitHub, root: Path, verified_adc: VerifiedADC,
                 evidence = payload.get("evidence_head_sha40")
                 basis = plan.get("basis_head_sha40")
                 if (not isinstance(evidence, str) or not SHA40.fullmatch(evidence)
-                        or not is_ancestor(root, basis, evidence)):
-                    raise ScopeRecordError("scope-record evidence commit is not a descendant of its basis")
+                        or not is_ancestor(root, initial_head, basis)
+                        or not is_ancestor(root, previous_evidence_head, basis)
+                        or not is_ancestor(root, basis, evidence)
+                        or not is_ancestor(root, evidence, current_head)):
+                    raise ScopeRecordError(
+                        "scope-record basis/evidence is discontinuous or evidence is outside the current audit HEAD"
+                    )
                 changed = _changed_set(root, basis, evidence)
                 expected = {entry["path"] for entry in plan["entries"] if entry["classification"] == "edit"}
                 readonly = {entry["path"] for entry in plan["entries"] if entry["classification"] == "read-only"}
@@ -422,6 +468,7 @@ def _record_history(github: GitHub, root: Path, verified_adc: VerifiedADC,
                 pending = None
                 previous_comment_id = comment_id
                 previous_digest = expected_digest
+                previous_evidence_head = evidence
                 applied_ids.append(comment_id)
         if pending is not None and not allow_pending:
             raise ScopeRecordError("scope-record history ends with an unapplied plan")
@@ -472,6 +519,32 @@ def verify_scope_record_history(github: GitHub, root: Path, verified_adc: Verifi
                            allow_pending=allow_pending)
 
 
+def scope_records_for_commit(root: Path, history: ScopeRecordHistory, commit_sha40: str,
+                             before_comment_id: int | None = None) -> tuple[dict[str, Any], ...]:
+    """Return only completed scope records effective at one exact commit/receipt cutoff."""
+    if not SHA40.fullmatch(commit_sha40):
+        raise ScopeRecordError("scope-record target commit is invalid")
+    if before_comment_id is not None and (type(before_comment_id) is not int or before_comment_id < 1):
+        raise ScopeRecordError("scope-record cutoff comment ID is invalid")
+    try:
+        return tuple(
+            record for record in history.records
+            if (before_comment_id is None or record["applied_comment_id"] < before_comment_id)
+            and is_ancestor(root, record["evidence_head_sha40"], commit_sha40)
+        )
+    except (GitError, KeyError, TypeError) as exc:
+        raise ScopeRecordError(f"scope-record commit filter could not be verified: {exc}") from exc
+
+
+def scope_entries_for_commit(root: Path, history: ScopeRecordHistory, commit_sha40: str,
+                             before_comment_id: int | None = None) -> tuple[dict[str, str], ...]:
+    return tuple(
+        entry
+        for record in scope_records_for_commit(root, history, commit_sha40, before_comment_id)
+        for entry in record["entries"]
+    )
+
+
 def _current_history(github: GitHub, root: Path, issue_number: int,
                      *, allow_pending: bool) -> tuple[dict[str, Any], ExecutionBinding, ScopeRecordHistory, Any]:
     subject, binding, context = _current_subject(github, root, issue_number)
@@ -489,6 +562,7 @@ def _compare_subject(before: Any, after: Any) -> None:
 
 def _append_exact(github: GitHub, issue_number: int, body: str,
                   schema: str, fields: set[str]) -> int:
+    _require_current_publisher(github, "proposal")
     try:
         created = github.create_issue_comment(issue_number, body)
         comment_id = created.get("id")
