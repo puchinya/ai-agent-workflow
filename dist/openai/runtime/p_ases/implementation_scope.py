@@ -352,7 +352,8 @@ def _validate_entries(contract: Any, entries: Any,
 
 def _validate_effective_entries_at_commit(github: GitHub, root: Path, contract: Any,
                                           entries: Any, commit_sha40: str, *,
-                                          allow_missing_edit_modules: bool = False) -> None:
+                                          allow_missing_edit_modules: bool = False,
+                                          allow_missing_edit_paths: bool = False) -> None:
     """Require new scope entries to resolve through committed traceability at their basis."""
     if not SHA40.fullmatch(commit_sha40):
         raise ScopeRecordError("scope-record traceability basis commit is invalid")
@@ -368,11 +369,17 @@ def _validate_effective_entries_at_commit(github: GitHub, root: Path, contract: 
         entry["path"] for entry in entries
         if entry["artifact_role"] == "runtime-module" and entry["classification"] == "edit"
     )
+    planned_edit_paths = {
+        entry["path"] for entry in entries if entry["classification"] == "edit"
+    }
 
     def content_reader(path: str) -> bytes:
         try:
             return reader(path, commit_sha40)
         except Exception:
+            if (allow_missing_edit_paths and path in planned_edit_paths
+                    and not run_git(root, "ls-tree", "-r", "--name-only", commit_sha40, "--", path)):
+                return b""
             if (allow_missing_edit_modules and path in editable_modules
                     and not run_git(root, "ls-tree", "-r", "--name-only", commit_sha40, "--", path)):
                 return b""
@@ -394,6 +401,24 @@ def _validate_effective_entries_at_commit(github: GitHub, root: Path, contract: 
                 )
     except ADCPreflightError as exc:
         raise ScopeRecordError(f"scope-record entry does not resolve through effective traceability: {exc}") from exc
+
+
+def _validate_plan_entries_at_basis(github: GitHub, root: Path, contract: Any,
+                                    completed_entries: Any, planned_entries: Any,
+                                    basis_sha40: str) -> None:
+    """Validate completed history and any planned additions already represented at the basis."""
+    try:
+        _validate_effective_entries_at_commit(
+            github, root, contract, [*completed_entries, *planned_entries], basis_sha40,
+            allow_missing_edit_modules=True, allow_missing_edit_paths=True,
+        )
+    except ScopeRecordError:
+        # New core links may be supplied by the planned evidence commit. Keep the
+        # earlier completed map valid at the basis, then require the full map at evidence.
+        _validate_effective_entries_at_commit(
+            github, root, contract, completed_entries, basis_sha40,
+            allow_missing_edit_modules=True,
+        )
 
 
 def _commit_times_after_plan(root: Path, basis: str, evidence: str, plan_created_at: str) -> None:
@@ -527,9 +552,8 @@ def _record_history(github: GitHub, root: Path, verified_adc: VerifiedADC,
                 except ScopeRecordError:
                     raise
                 if schema == PLAN_SCHEMA_V2:
-                    _validate_effective_entries_at_commit(
-                        github, root, contract, all_entries, basis,
-                        allow_missing_edit_modules=True,
+                    _validate_plan_entries_at_basis(
+                        github, root, contract, all_entries, entries, basis,
                     )
                 pending = (comment_id, payload, created_at, schema)
                 plans.append(comment_id)
@@ -768,9 +792,9 @@ def prepare_scope_record(github: GitHub, root: Path, issue_number: int,
             entries = _validate_entries(
                 context.verified_adc.contract, raw_entries, prior_paths, strict_scope=True,
             )
-            _validate_effective_entries_at_commit(
+            _validate_plan_entries_at_basis(
                 github, root, context.verified_adc.contract,
-                history.entries, basis, allow_missing_edit_modules=True,
+                history.entries, entries, basis,
             )
             if history.pending_plan is not None:
                 existing_id, existing = history.pending_plan

@@ -2059,17 +2059,30 @@ class ADCPreflightTests(unittest.TestCase):
 
 
 class ScopeRecordCurrentHeadTests(unittest.TestCase):
-    def _new_context(self, root: Path):
+    def _new_context(self, root: Path, *, extra_source: str | None = None):
         from p_ases.adc import ADCPointer, VerifiedADC, parse_adc
         from p_ases.execution import ExecutionBinding, binding_digest, write_binding
         from p_ases.work import execution_binding_path
 
         fixture = ADCPreflightTests()
         fixture.repository(root)
+        if extra_source is not None:
+            traceability = root / "docs/testing/traceability.md"
+            traceability.write_text(
+                traceability.read_text(encoding="utf-8").replace(
+                    "[test source](../../tests/test_feature.py)",
+                    "[test source](../../tests/test_feature.py); "
+                    f"[planned test source](../../{extra_source})",
+                ),
+                encoding="utf-8",
+            )
         module = root / "runtime/p_ases/feature.py"
         module.parent.mkdir(parents=True, exist_ok=True)
         module.write_text("IMPLEMENTED = True\n", encoding="utf-8")
-        subprocess.run(["git", "add", "runtime/p_ases/feature.py"], cwd=root, check=True,
+        paths = ["runtime/p_ases/feature.py"]
+        if extra_source is not None:
+            paths.append("docs/testing/traceability.md")
+        subprocess.run(["git", "add", *paths], cwd=root, check=True,
                        capture_output=True)
         subprocess.run(
             ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
@@ -2268,6 +2281,70 @@ class ScopeRecordCurrentHeadTests(unittest.TestCase):
             self.assertEqual(verified_result["status"], "VERIFIED")
             self.assertEqual(verified_result["edit_paths"], [entry["path"]])
             self.assertEqual(github.issue_update_calls, 0)
+
+    def test_prepare_and_finalize_new_traceability_linked_test_source(self):
+        from contextlib import nullcontext
+        from p_ases import implementation_scope
+        from p_ases.implementation_scope import (
+            INPUT_SCHEMA, finalize_scope_record, prepare_scope_record, verify_scope_records,
+        )
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source_path = "tests/test_feature_extra.py"
+            github, verified, binding, binding_sha256, initial = self._new_context(
+                root, extra_source=source_path,
+            )
+            subject = {
+                "repository": "octo/repo", "repository_id": 55, "issue_number": 1,
+                "issue_id": 1001, "adc_comment_id": verified.pointer.comment_id,
+                "adc_sha256": verified.contract.sha256, "binding_generation": 1,
+                "binding_sha256": binding_sha256, "branch_ref": binding.branch_ref,
+            }
+            entry = {
+                "requirement": "REQ-01", "artifact_role": "test-source",
+                "path": source_path, "classification": "edit",
+                "reason": "Add the planned executable test source linked by traceability.",
+            }
+            plan_path = root / "plan.json"
+            plan_path.write_text(implementation_scope._canonical({
+                "schema": INPUT_SCHEMA, "basis_head_sha40": initial, "entries": [entry],
+            }), encoding="utf-8")
+
+            def current_subject(_github, _root, _issue_number, verified_adc=None):
+                commit = subprocess.run(
+                    ["git", "rev-parse", "HEAD"], cwd=root, check=True,
+                    capture_output=True, text=True,
+                ).stdout.strip()
+                context = SimpleNamespace(
+                    verified_adc=verified if verified_adc is None else verified_adc,
+                    commit_sha40=commit, branch_ref=binding.branch_ref,
+                    issue={"labels": [{"name": "phase:execution"}], "body": ""},
+                )
+                return subject, binding, context
+
+            with patch.object(implementation_scope, "adc_forward_generation_session",
+                              return_value=nullcontext()), \
+                    patch.object(implementation_scope, "_current_subject", side_effect=current_subject):
+                prepared = prepare_scope_record(github, root, 1, plan_path)
+                source = root / source_path
+                source.write_text("def test_extra():\n    assert True\n", encoding="utf-8")
+                subprocess.run(["git", "add", source_path], cwd=root, check=True,
+                               capture_output=True)
+                subprocess.run(
+                    ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                     "commit", "-m", "Add the planned executable test source\n\n"
+                     f"PASES-Scope-Plan: {prepared['comment_id']}\n"
+                     f"PASES-Scope-Nonce: {prepared['plan_nonce']}"],
+                    cwd=root, check=True, capture_output=True,
+                )
+                finalized = finalize_scope_record(github, root, 1, prepared["comment_id"])
+                verified_result = verify_scope_records(github, root, 1)
+
+            self.assertEqual(finalized["status"], "FINALIZED")
+            self.assertEqual(finalized["changed_paths"], [source_path])
+            self.assertEqual(verified_result["status"], "VERIFIED")
+            self.assertEqual(verified_result["edit_paths"], [source_path])
 
     def test_scope_record_core_mapping_is_checked_at_evidence_before_applied_write(self):
         from contextlib import nullcontext
