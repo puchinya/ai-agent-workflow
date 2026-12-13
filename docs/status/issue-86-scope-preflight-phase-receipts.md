@@ -31,20 +31,20 @@
 - Scope history requires continuous basis/evidence ancestry from the immutable Binding start and rejects completed evidence outside the exact current audit HEAD. Per-commit Phase filtering uses the same ancestry rule.
 - V3 Phase Decisions bind the current ADC, Binding, source commit, and relevant per-edge scope digest. Phase restart accepts nullable V3 generation identity and validates post-restart V3 records against the exact Applied generation and historical comment cutoff.
 - Canonical distribution and package documentation describe seventeen skills for OpenAI, Claude Code, and Antigravity. The restart-binding test source is linked from the REQ-F01-202 traceability row and covered by V2 scope plan [#7677441605](https://github.com/puchinya/ai-agent-workflow/issues/86#issuecomment-7677441605), whose exact evidence commit is `9b77c3d909333af3061c8ffd09702a13d4879917`. Basis validation includes planned links already present there while allowing the planned edit blob to be absent; evidence validation requires the complete mapping and actual file.
-- Scope-plan finalization accepts an explicitly selected prior evidence commit only when it descends from the plan basis, is an ancestor of current clean HEAD, and its exact diff/trailers/mapping satisfy the plan. Historical evidence with `dist/**` is blocked so generated-output validation runs at current HEAD.
+- Scope-plan finalization uses the exact current HEAD as its evidence commit and requires the full basis-to-HEAD diff to equal planned edit entries. The unlisted historical `--evidence-head` selector was removed to match the approved ADC command surface.
 
 <a id="verification-evidence"></a>
 ## 3 Verification evidence
 
-- Full repository profile after the review-fix implementation: `rtk proxy env PYTHONPATH=runtime:tests python3 -m unittest discover -s tests` — 985 tests, PASS (94.692s).
-- Focused regression suites: ADC intake 105 PASS; CLI 64 PASS; Issue phase 57 PASS; Phase restart 47 PASS.
+- Corrective source-tree profile: `rtk proxy env PYTHONPATH=runtime:tests python3 -m unittest discover -s tests` — 986 tests, PASS (95.664s); log SHA-256 `060f403937bace9437465f5120b136af76beef6950c09e8efc7ec30128df2bd8`.
+- Focused scope-record and CLI suites: `test_adc_intake` + `test_p_ases_cli` — 169 tests, PASS (10.234s).
 - `python tools/build_dist.py` generated 308 files across the three packages; `python tools/build_dist.py --check`: PASS. Independent distribution validation: PASS for OpenAI, Claude Code, and Antigravity.
 - Parent `16-skills-package` acceptance validator: PASS. `python -m p_ases docs validate --root .`: VALID. `compileall -q runtime tests tools` with a temporary cache directory: PASS. `git diff --check`: PASS.
-- These local results were captured on the PR branch worktree. The exact-HEAD Verification/Acceptance/Self-Audit/Independent Review/Readiness and refreshed GitHub checks must be re-evaluated after the scope-recorded commits; NOT RUN at this report snapshot.
+- At this report snapshot, the current-only finalize correction is still uncommitted. After its final commit, NOT RUN: PRBinding refresh, scope-record verification/current-worktree audit, current-HEAD V3 Phase reissue, exact-HEAD GitHub checks, Verification, Acceptance, Self-Audit, fresh Independent Review, Readiness, and User Review start.
 
 <a id="final-delivery-sequence"></a>
 ## 4 Final delivery sequence
 
-- Finalize plan #7677441605 against its exact evidence commit `9b77c3d909333af3061c8ffd09702a13d4879917` after the corrective implementation commit is clean and descends from it.
-- Recheck the complete scope-record history and current committed-path audit on the final clean Issue branch, then refresh current-HEAD V3 phase receipts and run the PR-bound review/readiness gates.
+- Plan #7677441605 is finalized at evidence commit `9b77c3d909333af3061c8ffd09702a13d4879917`; its scope record remains immutable.
+- After the current-only finalize correction is committed, refresh PRBinding, verify the scope chain/current-worktree audit, reissue current-HEAD V3 Phase receipts, and run the exact-subject PR gates through User Review.
 - PR #87 stays open for User Review. This ADC does not authorize merge, Issue close, release/tag, parent activation, or manual Phase-label changes.

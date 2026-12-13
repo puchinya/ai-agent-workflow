@@ -6574,7 +6574,6 @@ def _parser() -> argparse.ArgumentParser:
     scope_finalize = scope_record_commands.add_parser("finalize", help="append the exact post-commit applied record")
     scope_finalize.add_argument("issue", type=_positive_number)
     scope_finalize.add_argument("--plan-comment-id", type=_positive_number, required=True)
-    scope_finalize.add_argument("--evidence-head", help="exact planned evidence commit; defaults to current HEAD")
     scope_finalize.add_argument("--root", type=Path, required=True, help="bound Issue worktree")
     scope_finalize.add_argument("--repo", help="repository owner/name; defaults to origin")
     scope_verify = scope_record_commands.add_parser("verify", help="read and validate the complete scope-record chain")
@@ -7483,7 +7482,7 @@ def main(argv: list[str] | None = None) -> int:
                     result = prepare_scope_record(github, root, args.issue, args.plan)
                 elif args.scope_record_verb == "finalize":
                     result = finalize_scope_record(
-                        github, root, args.issue, args.plan_comment_id, args.evidence_head,
+                        github, root, args.issue, args.plan_comment_id,
                     )
                 else:
                     result = verify_scope_records(github, root, args.issue)

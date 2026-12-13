@@ -2261,22 +2261,18 @@ class ScopeRecordCurrentHeadTests(unittest.TestCase):
                      f"PASES-Scope-Nonce: {json.loads(github.comments[first['comment_id']]['body'].splitlines()[1])['plan_nonce']}"],
                     cwd=root, check=True, capture_output=True,
                 )
-                planned_evidence = subprocess.run(
+                current_head = subprocess.run(
                     ["git", "rev-parse", "HEAD"], cwd=root, check=True,
                     capture_output=True, text=True,
                 ).stdout.strip()
-                self._commit_file(
-                    root, "runtime/p_ases/feature.py", "IMPLEMENTED = True\n# later approved change\n",
-                    "Commit a later approved path",
-                )
                 finalized = finalize_scope_record(
-                    github, root, 1, first["comment_id"], planned_evidence,
+                    github, root, 1, first["comment_id"],
                 )
                 finalized_retry = finalize_scope_record(github, root, 1, first["comment_id"])
                 verified_result = verify_scope_records(github, root, 1)
 
             self.assertEqual(finalized["writes_performed"], 1)
-            self.assertEqual(finalized["evidence_head_sha40"], planned_evidence)
+            self.assertEqual(finalized["evidence_head_sha40"], current_head)
             self.assertEqual(finalized_retry["writes_performed"], 0)
             self.assertEqual(verified_result["status"], "VERIFIED")
             self.assertEqual(verified_result["edit_paths"], [entry["path"]])

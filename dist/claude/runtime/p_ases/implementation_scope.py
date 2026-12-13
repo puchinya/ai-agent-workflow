@@ -838,8 +838,7 @@ def prepare_scope_record(github: GitHub, root: Path, issue_number: int,
 
 
 def finalize_scope_record(github: GitHub, root: Path, issue_number: int,
-                          plan_comment_id: int,
-                          evidence_head_sha40: str | None = None) -> dict[str, Any]:
+                          plan_comment_id: int) -> dict[str, Any]:
     root = Path(root).resolve()
     try:
         with adc_forward_generation_session(github, issue_number):
@@ -860,16 +859,13 @@ def finalize_scope_record(github: GitHub, root: Path, issue_number: int,
             plan_id, plan = history.pending_plan
             applied_schema = (APPLIED_SCHEMA_V2 if plan["schema"] == PLAN_SCHEMA_V2 else APPLIED_SCHEMA)
             current_head = context.commit_sha40
-            evidence_head = current_head if evidence_head_sha40 is None else evidence_head_sha40
-            if not isinstance(evidence_head, str) or not SHA40.fullmatch(evidence_head):
-                raise ScopeRecordError("scope-record evidence HEAD must be a full commit SHA")
+            if not isinstance(current_head, str) or not SHA40.fullmatch(current_head):
+                raise ScopeRecordError("scope-record current HEAD must be a full commit SHA")
+            evidence_head = current_head
             basis = plan["basis_head_sha40"]
-            if (not is_ancestor(root, basis, evidence_head)
-                    or not is_ancestor(root, evidence_head, current_head)):
-                raise ScopeRecordError(
-                    "scope-record evidence HEAD must descend from the plan basis and be an ancestor of current HEAD"
-                )
-            changed = _changed_set(root, basis, evidence_head)
+            if not is_ancestor(root, basis, current_head):
+                raise ScopeRecordError("scope-record basis must be an ancestor of current HEAD")
+            changed = _changed_set(root, basis, current_head)
             if plan["schema"] == PLAN_SCHEMA_V2 and changed:
                 created = next((row[3] for row in _read_record_comments(github, issue_number)
                                 if row[0] == plan_id and row[1] == PLAN_SCHEMA_V2), None)
@@ -886,11 +882,7 @@ def finalize_scope_record(github: GitHub, root: Path, issue_number: int,
             readonly = {entry["path"] for entry in plan["entries"] if entry["classification"] == "read-only"}
             if changed != expected or changed & readonly:
                 raise ScopeRecordError("committed changed paths do not exactly match the planned edit entries")
-            if evidence_head != current_head and any(path.startswith("dist/") for path in changed):
-                raise ScopeRecordError(
-                    "historical evidence HEAD cannot validate generated distribution; finalize at current HEAD"
-                )
-            generated = _generated_tree_provenance(root, evidence_head) if any(
+            generated = _generated_tree_provenance(root, current_head) if any(
                 path.startswith("dist/") for path in changed
             ) else None
             plan_sha = hashlib.sha256(_canonical(plan).encode("utf-8")).hexdigest()

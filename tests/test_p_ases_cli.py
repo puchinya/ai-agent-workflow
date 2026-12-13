@@ -253,7 +253,7 @@ class PasesCLITests(unittest.TestCase):
             plan_file.write_text("{}", encoding="utf-8")
             routes = (
                 ("prepare", "PREPARED", "prepare_scope_record", ["--plan", str(plan_file)]),
-                ("finalize", "FINALIZED", "finalize_scope_record", ["--plan-comment-id", "909", "--evidence-head", "a" * 40]),
+                ("finalize", "FINALIZED", "finalize_scope_record", ["--plan-comment-id", "909"]),
                 ("verify", "VERIFIED", "verify_scope_records", []),
             )
             for verb, expected, function, extra in routes:
@@ -270,6 +270,13 @@ class PasesCLITests(unittest.TestCase):
                         self.assertEqual(main(args), 0)
                     self.assertEqual(output["status"], expected)
                     route.assert_called_once()
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
+                _parser().parse_args([
+                    "issue", "scope-record", "finalize", "86", "--plan-comment-id", "909",
+                    "--evidence-head", "a" * 40, "--repo", "puchinya/ai-agent-workflow",
+                    "--root", str(ROOT),
+                ])
+            self.assertEqual(raised.exception.code, 2)
             github.issue_comment.assert_not_called()
             github.update_issue.assert_not_called()
 
