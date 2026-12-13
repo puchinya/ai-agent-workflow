@@ -50,6 +50,33 @@ ARTIFACT_ROLES = frozenset({
 })
 
 
+def artifact_role_matches_path(artifact_role: str, path: str) -> bool:
+    """Keep each scope-record role tied to the repository path type it describes."""
+    if artifact_role == "specification":
+        return path.startswith("docs/specs/")
+    if artifact_role == "design":
+        return path.startswith("docs/design/")
+    if artifact_role == "test-oracle":
+        return path.startswith("docs/testing/")
+    if artifact_role == "test-source":
+        return re.fullmatch(r"tests/(?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+\.py", path) is not None
+    if artifact_role == "runtime-module":
+        return RUNTIME_MODULE.fullmatch(path) is not None
+    if artifact_role == "workflow-guidance":
+        return path.startswith(("workflow/skills/", "workflow/standards/", "workflow/templates/"))
+    if artifact_role == "distribution":
+        return path.startswith("dist/")
+    if artifact_role == "documentation":
+        return path in SUPPORTED_ROOT_FILES
+    if artifact_role == "status":
+        return path.startswith("docs/status/")
+    if artifact_role == "adapter":
+        return path.startswith(("adapters/openai/", "adapters/claude/", "adapters/antigravity/"))
+    if artifact_role == "tool":
+        return path.startswith("tools/")
+    return False
+
+
 def _canonical(value: Any) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
@@ -626,9 +653,18 @@ def _validate_traceability(root: Path, requirement: str, mapping: Mapping[str, t
         if not lines:
             blockers.append(f"{requirement} design anchor has no implementation-module mapping: {target}")
         for line in lines:
-            design_modules.update(re.findall(r"`(runtime/p_ases/[A-Za-z0-9._/-]+\.py)`", line))
+            declared = re.findall(r"`([^`]+)`", line)
+            if not declared and line.strip().casefold() not in {"none", "n/a"}:
+                blockers.append(f"{requirement} design implementation-module mapping is malformed: {target}")
+            for value in declared:
+                if not RUNTIME_MODULE.fullmatch(value):
+                    blockers.append(
+                        f"{requirement} design implementation-module mapping contains an invalid path: {target}"
+                    )
+                else:
+                    design_modules.add(value)
     expected_modules = mapped["modules"] | set((scoped_modules or {}).get(requirement, set()))
-    if design_modules and design_modules != expected_modules:
+    if design_modules != expected_modules:
         blockers.append(
             f"{requirement} design implementation modules differ from ADC map "
             f"(design={sorted(design_modules)}, approved={sorted(expected_modules)})"
@@ -749,6 +785,8 @@ def effective_requirement_scope(
                 or classification not in RECORD_CLASSIFICATIONS):
             raise ADCPreflightError("verified scope-record entry has an unknown REQ, role, or classification")
         path = _safe_repo_path(raw_path)
+        if not artifact_role_matches_path(artifact_role, path):
+            raise ADCPreflightError(f"scope-record artifact role {artifact_role} does not match path type: {path}")
         if path in seen_paths:
             raise ADCPreflightError(f"verified scope-record path is duplicated: {path}")
         seen_paths.add(path)
@@ -763,8 +801,15 @@ def effective_requirement_scope(
             "qualifier": "",
         }
 
+        mapped_roles = role_targets.get(artifact_role)
+        if mapped_roles is None:
+            effective_maps[requirement][artifact_role] = tuple(sorted(
+                set(effective_maps[requirement].get(artifact_role, ())) | {path},
+            ))
+            continue
+
         resolved_roles: dict[str, set[str]] = {}
-        for map_role in role_targets.get(artifact_role, ()):
+        for map_role in mapped_roles:
             targets = ({path} if map_role == "modules" else
                        resolve_matrix_targets(requirement, map_role, path))
             if len(targets) > 1:

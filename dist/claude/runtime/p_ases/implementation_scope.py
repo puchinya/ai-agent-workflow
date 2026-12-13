@@ -20,6 +20,7 @@ from .adc import (
 from .adc_preflight import (
     ARTIFACT_ROLES, ADCPreflightError, PROTECTED_RECORD_PATHS,
     _extract_inline_paths, _matches_family, _parse_implementation_boundaries, _parse_tables,
+    artifact_role_matches_path,
     _path_base, _path_class, _safe_repo_path, boundary_allows,
 )
 from .execution import (
@@ -302,6 +303,8 @@ def _validate_entries(contract: Any, entries: Any,
             path = _safe_repo_path(path)
         except ADCPreflightError as exc:
             raise ScopeRecordError(str(exc)) from exc
+        if not artifact_role_matches_path(role, path):
+            raise ScopeRecordError(f"scope-record artifact role {role} does not match path type: {path}")
         if path in paths:
             raise ScopeRecordError(f"scope-record path is duplicated: {path}")
         paths.add(path)
@@ -783,7 +786,7 @@ def phase_scope_digest_for_edge(history: ScopeRecordHistory, contract: Any,
         record_roles = {"specification", "design", "runtime-module"}
     else:
         map_roles = {"specification", "design", "oracle", "test", "sources", "modules"}
-        record_roles = {"specification", "design", "test-oracle", "test-source", "runtime-module"}
+        record_roles = set(ARTIFACT_ROLES)
     try:
         maps, _classifications = _parse_tables(contract)
     except ADCPreflightError as exc:

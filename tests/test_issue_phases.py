@@ -663,6 +663,40 @@ class PhaseEvidenceSchemaTests(unittest.TestCase):
             {"docs/design/runtime-design.md"}, design_roles,
         ))
 
+    def test_ready_phase_scope_digest_binds_auxiliary_artifact_roles(self):
+        from test_adc_intake import ADCPreflightTests
+
+        contract = parse_adc(ADCPreflightTests().candidate(), "octo/repo", 1)
+        module_record = {
+            "basis_head_sha40": "a" * 40, "evidence_head_sha40": "b" * 40,
+            "applied_comment_id": 301,
+            "entries": ({"requirement": "REQ-01", "artifact_role": "runtime-module",
+                         "path": "runtime/p_ases/feature.py", "classification": "edit",
+                         "reason": "Track the implementation module."},),
+        }
+        status_record = {
+            "basis_head_sha40": "a" * 40, "evidence_head_sha40": "b" * 40,
+            "applied_comment_id": 302,
+            "entries": ({"requirement": "REQ-01", "artifact_role": "status",
+                         "path": "docs/status/issue.md", "classification": "edit",
+                         "reason": "Track the delivery status."},),
+        }
+        without_status = SimpleNamespace(records=(module_record,))
+        with_status = SimpleNamespace(records=(module_record, status_record))
+
+        self.assertEqual(
+            implementation_scope.phase_scope_digest_for_edge(
+                without_status, contract, "requirements", "specification",
+            ),
+            implementation_scope.phase_scope_digest_for_edge(
+                with_status, contract, "requirements", "specification",
+            ),
+        )
+        self.assertNotEqual(
+            implementation_scope.phase_scope_digest_for_edge(without_status, contract, "design", "ready"),
+            implementation_scope.phase_scope_digest_for_edge(with_status, contract, "design", "ready"),
+        )
+
     def test_phase_decision_rejects_boolean_numbers_unsafe_paths_and_wrong_skip_edges(self):
         for change in (
             {"issue_number": True},

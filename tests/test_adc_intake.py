@@ -1737,6 +1737,9 @@ class ADCPreflightTests(unittest.TestCase):
             {"requirement": "REQ-01", "artifact_role": "documentation",
              "path": "adapters/openai/README.md", "classification": "edit",
              "reason": "Outside the declared families."},
+            {"requirement": "REQ-01", "artifact_role": "documentation",
+             "path": "runtime/p_ases/scope_extra.py", "classification": "edit",
+             "reason": "A generic role cannot classify a runtime module."},
         )
         for entry in invalid_entries:
             with self.subTest(path=entry["path"]), self.assertRaises(ScopeRecordError):
@@ -1911,6 +1914,12 @@ class ADCPreflightTests(unittest.TestCase):
                     "path": "docs/specs/extra.md", "classification": "read-only",
                     "reason": "The role is not part of the scope-record schema.",
                 }])
+            with self.assertRaisesRegex(ADCPreflightError, "artifact role documentation does not match path type"):
+                effective_requirement_scope(root, contract, [{
+                    "requirement": "REQ-01", "artifact_role": "documentation",
+                    "path": "runtime/p_ases/unmapped.py", "classification": "edit",
+                    "reason": "A generic role cannot bypass runtime traceability.",
+                }])
             matrix.write_text(
                 matrix.read_text(encoding="utf-8").replace(
                     "[REQ-01](../specs/extra.md#req-02)",
@@ -1920,6 +1929,28 @@ class ADCPreflightTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(ADCPreflightError, "ambiguous specification anchors"):
                 effective_requirement_scope(root, contract, entries)
+
+    def test_design_runtime_module_mapping_must_be_parseable_and_exact(self):
+        from p_ases.adc_preflight import _parse_tables, _validate_traceability
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.repository(root)
+            design = root / "docs/design/system.md"
+            text = design.read_text(encoding="utf-8")
+            text = text.replace(
+                "Implementation modules for REQ-01: `runtime/p_ases/feature.py`",
+                "Implementation modules for REQ-01: runtime/p_ases/feature.py",
+            )
+            design.write_text(text, encoding="utf-8")
+            contract = parse_adc(self.candidate(), "octo/repo", 1)
+            maps, classifications = _parse_tables(contract)
+
+            _planned, blockers = _validate_traceability(
+                root, "REQ-01", maps["REQ-01"], classifications,
+            )
+
+            self.assertTrue(any("malformed" in row or "differ from ADC map" in row for row in blockers))
 
     def test_missing_anchor_or_source_blocks_candidate_preflight(self):
         with tempfile.TemporaryDirectory() as temporary:

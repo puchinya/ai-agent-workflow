@@ -713,13 +713,13 @@ The report contains the exact candidate SHA and source HEAD and the union of eve
 
 Requirement: [REQ-F01-201](../specs/workflow-spec.md#req-f01-201). Design: [DES-F01-131](../design/runtime-design.md#des-f01-131).
 
-**Setup and action:** Use tests/test_adc_intake.py, tests/test_p_ases_cli.py, tests/test_verification_cli.py, and tests/test_final_delivery.py. Exercise exact candidate tables with a path omitted from Exact changes, a read-only path included in Exact changes, duplicates, conflicts, unsupported roots, and unclassified dependencies. Read a legacy approved ADC containing explicit Exact changes and read-only Artifact impact declarations and assert its bytes remain unchanged. Create a binding and committed changes that are within scope, read-only, unclassified, deleted, or renamed; invoke the audit and each Verification/phase/Readiness gate.
+**Setup and action:** Use tests/test_adc_intake.py, tests/test_p_ases_cli.py, tests/test_verification_cli.py, and tests/test_final_delivery.py. Exercise exact candidate tables with a path omitted from Exact changes, a read-only path included in Exact changes, duplicates, conflicts, unsupported roots, and unclassified dependencies. For each scope-record role, test a matching path root and reject a generic role applied to runtime, tests, specification, design, or testing paths. Include a Design module declaration with an expected runtime path that is missing, malformed, or unparseable. Read a legacy approved ADC containing explicit Exact changes and read-only Artifact impact declarations and assert its bytes remain unchanged. Create a binding and committed changes that are within scope, read-only, unclassified, deleted, or renamed; invoke the audit and each Verification/phase/Readiness gate.
 
 <a id="ora-f01-201"></a>
 <a id="ora-f01-201-expected-result"></a>
 #### 4.4.1 ORA-F01-201 Expected result
 
-Only the complete, disjoint approved edit set passes. Legacy parsing uses only explicit immutable declarations. Any out-of-scope path or dirty/ambiguous source state blocks before Verification acceptance, phase:verification, or Readiness and performs no write.
+Only the complete, disjoint approved edit set passes. Scope-record roles match their path type, and core traceability paths cannot be registered under an auxiliary role. A nonempty approved runtime-module map must equal the parseable set in its Design declarations. Legacy parsing uses only explicit immutable declarations. Any out-of-scope path or dirty/ambiguous source state blocks before Verification acceptance, phase:verification, or Readiness and performs no write.
 
 <a id="tst-f01-203"></a>
 <a id="tst-f01-203-adc-preflight-and-scope-gate-cli-behavior"></a>
@@ -741,10 +741,10 @@ Candidate mode is read-only and reports exact bytes, source HEAD, map coverage, 
 
 Requirement: [REQ-F01-203](../specs/workflow-spec.md#req-f01-203). Design: [DES-F01-133](../design/runtime-design.md#des-f01-133).
 
-**Setup and action:** Use tests/test_adc_intake.py, tests/test_p_ases_cli.py, tests/test_distribution.py, tests/test_issue_phases.py, tests/test_verification_cli.py, and tests/test_final_delivery.py. Validate canonical plan/applied schemas, exact ADC and Binding identity, clean basis and ancestry, REQ/role/path/class/reason fields, permitted boundary families and protected exclusions, plan-before-edit, exact committed-path equality, unchanged read-only paths, generated-output provenance, record predecessor/digest integrity, and direct/list/direct readback. Inject malformed, duplicate, edited, deleted, reordered, ambiguous, partial, and stale comments; include idempotent retries and per-phase relevant-record digest changes.
+**Setup and action:** Use tests/test_adc_intake.py, tests/test_p_ases_cli.py, tests/test_distribution.py, tests/test_issue_phases.py, tests/test_verification_cli.py, and tests/test_final_delivery.py. Validate canonical plan/applied schemas, exact ADC and Binding identity, clean basis and ancestry, REQ/role/path/class/reason fields, role-to-path constraints, matching traceability targets for core roles, permitted boundary families and protected exclusions, plan-before-edit, exact committed-path equality, unchanged read-only paths, generated-output provenance, record predecessor/digest integrity, and direct/list/direct readback. Inject malformed, duplicate, edited, deleted, reordered, ambiguous, partial, and stale comments; include idempotent retries and per-phase relevant-record digest changes, including auxiliary roles on the final ready edge.
 
 <a id="ora-f01-204"></a>
 <a id="ora-f01-204-expected-result"></a>
 #### 4.6.1 ORA-F01-204 Expected result
 
-Only complete verified applied records inside the immutable ADC boundary authorize added paths. A plan alone authorizes no changed path. Finalize succeeds only when the exact Git diff matches planned edit entries and read-only entries are unchanged. Any malformed history or subject drift blocks before a technical comment; no Owner Decision, ADC pointer, Phase, or label write occurs. Receipt digests change only for edges intersecting the modified REQ/artifact-role mapping.
+Only complete verified applied records inside the immutable ADC boundary authorize added paths. A plan alone authorizes no changed path. Every artifact role matches its designated path type, and core roles resolve to their traceability targets. Finalize succeeds only when the exact Git diff matches planned edit entries and read-only entries are unchanged. Any malformed history or subject drift blocks before a technical comment; no Owner Decision, ADC pointer, Phase, or label write occurs. Receipt digests change only for edges intersecting the modified REQ/artifact-role mapping, with auxiliary roles included on the final ready edge.
