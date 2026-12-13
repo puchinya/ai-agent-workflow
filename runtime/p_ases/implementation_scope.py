@@ -5,8 +5,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import secrets
 import subprocess
 import sys
+from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +22,7 @@ from .adc import (
 from .adc_preflight import (
     ARTIFACT_ROLES, ADCPreflightError, PROTECTED_RECORD_PATHS,
     _extract_inline_paths, _matches_family, _parse_implementation_boundaries, _parse_tables,
+    _validate_traceability, effective_requirement_scope,
     artifact_role_matches_path,
     _path_base, _path_class, _safe_repo_path, boundary_allows,
 )
@@ -39,6 +42,8 @@ class ScopeRecordError(ValueError):
 
 PLAN_SCHEMA = "PASES_IMPLEMENTATION_SCOPE_PLAN_V1"
 APPLIED_SCHEMA = "PASES_IMPLEMENTATION_SCOPE_APPLIED_V1"
+PLAN_SCHEMA_V2 = "PASES_IMPLEMENTATION_SCOPE_PLAN_V2"
+APPLIED_SCHEMA_V2 = "PASES_IMPLEMENTATION_SCOPE_APPLIED_V2"
 INPUT_SCHEMA = "PASES_IMPLEMENTATION_SCOPE_INPUT_V1"
 EMPTY_CHAIN_SHA256 = hashlib.sha256(b"PASES_IMPLEMENTATION_SCOPE_EMPTY_V1").hexdigest()
 SHA40 = re.compile(r"^[0-9a-f]{40}$")
@@ -49,6 +54,7 @@ PLAN_FIELDS = {
     "branch_ref", "basis_head_sha40", "predecessor_comment_id",
     "predecessor_chain_sha256", "entries",
 }
+PLAN_FIELDS_V2 = PLAN_FIELDS | {"plan_nonce"}
 APPLIED_FIELDS = {
     "schema", "repository", "repository_id", "issue_number", "issue_id",
     "adc_comment_id", "adc_sha256", "binding_generation", "binding_sha256",
@@ -110,10 +116,14 @@ def _validate_payload_types(schema: str, payload: Mapping[str, Any]) -> None:
     predecessor_digest = payload.get("predecessor_chain_sha256")
     if not isinstance(predecessor_digest, str) or not SHA256.fullmatch(predecessor_digest):
         raise ScopeRecordError("scope-record predecessor chain digest is invalid")
-    if schema == PLAN_SCHEMA:
+    if schema in {PLAN_SCHEMA, PLAN_SCHEMA_V2}:
         basis = payload.get("basis_head_sha40")
         if not isinstance(basis, str) or not SHA40.fullmatch(basis):
             raise ScopeRecordError("scope-record basis HEAD is invalid")
+        if schema == PLAN_SCHEMA_V2 and (
+                not isinstance(payload.get("plan_nonce"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", payload["plan_nonce"])):
+            raise ScopeRecordError("scope-record V2 plan nonce is invalid")
         entries = payload.get("entries")
         if not isinstance(entries, list) or not entries:
             raise ScopeRecordError("scope-record plan entries must be a non-empty array")
@@ -155,7 +165,7 @@ def _fingerprint(row: Mapping[str, Any]) -> tuple[Any, ...]:
     )) + (author.get("id"), author.get("login"), author.get("type"))
 
 
-def _read_record_comments(github: GitHub, issue_number: int) -> list[tuple[int, str, dict[str, Any]]]:
+def _read_record_comments(github: GitHub, issue_number: int) -> list[tuple[int, str, dict[str, Any], str]]:
     try:
         owner_id = _repository_owner_id(github)
         permission_cache: dict[str, tuple[int, str | None]] = {}
@@ -164,7 +174,8 @@ def _read_record_comments(github: GitHub, issue_number: int) -> list[tuple[int, 
             candidates: list[dict[str, Any]] = []
             for row in rows:
                 body = row.get("body") if isinstance(row, dict) else None
-                if not isinstance(body, str) or body.split("\n", 1)[0] not in {PLAN_SCHEMA, APPLIED_SCHEMA}:
+                if not isinstance(body, str) or body.split("\n", 1)[0] not in {
+                        PLAN_SCHEMA, APPLIED_SCHEMA, PLAN_SCHEMA_V2, APPLIED_SCHEMA_V2}:
                     continue
                 role = _comment_carrier_role(github, row, owner_id, permission_cache)
                 if role is None:
@@ -220,8 +231,10 @@ def _read_record_comments(github: GitHub, issue_number: int) -> list[tuple[int, 
             raise ScopeRecordError("scope-record identity changed during direct/list/direct readback")
         body = second_row["body"]
         schema = body.split("\n", 1)[0]
-        payload = _parse_body(body, schema, PLAN_FIELDS if schema == PLAN_SCHEMA else APPLIED_FIELDS)
-        parsed.append((comment_id, schema, payload))
+        fields = (PLAN_FIELDS_V2 if schema == PLAN_SCHEMA_V2 else
+                  PLAN_FIELDS if schema == PLAN_SCHEMA else APPLIED_FIELDS)
+        payload = _parse_body(body, schema, fields)
+        parsed.append((comment_id, schema, payload, second_row["created_at"]))
     return parsed
 
 
@@ -271,12 +284,13 @@ def _current_subject(github: GitHub, root: Path, issue_number: int,
 
 
 def _validate_entries(contract: Any, entries: Any,
-                      prior_paths: set[str] | None = None) -> tuple[dict[str, str], ...]:
+                      prior_paths: set[str] | None = None, *,
+                      strict_scope: bool = False) -> tuple[dict[str, str], ...]:
     if not isinstance(entries, list) or not entries:
         raise ScopeRecordError("scope-record plan requires at least one entry")
     try:
         _parse_implementation_boundaries(contract, required=True)
-        maps, _classifications = _parse_tables(contract)
+        maps, classifications = _parse_tables(contract)
     except ADCPreflightError as exc:
         raise ScopeRecordError(str(exc)) from exc
     requirements = set(contract.requirement_ids)
@@ -312,6 +326,12 @@ def _validate_entries(contract: Any, entries: Any,
             raise ScopeRecordError(f"scope-record path was already classified by an earlier record: {path}")
         if not boundary_allows(contract, path, classification):
             raise ScopeRecordError(f"scope-record path is outside its permitted boundary/class: {path}")
+        existing_class = _path_class(path, classifications)
+        if (strict_scope and existing_class is not None
+                and existing_class["classification"] != classification):
+            raise ScopeRecordError(
+                f"scope-record path cannot change its immutable ADC classification: {path}"
+            )
         if path.startswith("dist/") and role != "distribution":
             raise ScopeRecordError("dist/** scope records must use the distribution artifact role")
         if classification == "edit":
@@ -330,6 +350,94 @@ def _validate_entries(contract: Any, entries: Any,
     return tuple(sorted(normalized, key=lambda row: (row["path"], row["requirement"], row["artifact_role"])))
 
 
+def _validate_effective_entries_at_commit(github: GitHub, root: Path, contract: Any,
+                                          entries: Any, commit_sha40: str, *,
+                                          allow_missing_edit_modules: bool = False) -> None:
+    """Require new scope entries to resolve through committed traceability at their basis."""
+    if not SHA40.fullmatch(commit_sha40):
+        raise ScopeRecordError("scope-record traceability basis commit is invalid")
+    reader = getattr(github, "regular_content_at_ref", None)
+    if not callable(reader):
+        raise ScopeRecordError("scope-record requires exact GitHub commit-content readback")
+    maps_from_adc, classes_from_adc = _parse_tables(contract)
+    editable_modules = {
+        path for requirement_map in maps_from_adc.values() for path in requirement_map["modules"]
+        if (_path_class(path, classes_from_adc) or {}).get("classification") == "edit"
+    }
+    editable_modules.update(
+        entry["path"] for entry in entries
+        if entry["artifact_role"] == "runtime-module" and entry["classification"] == "edit"
+    )
+
+    def content_reader(path: str) -> bytes:
+        try:
+            return reader(path, commit_sha40)
+        except Exception:
+            if (allow_missing_edit_modules and path in editable_modules
+                    and not run_git(root, "ls-tree", "-r", "--name-only", commit_sha40, "--", path)):
+                return b""
+            raise
+    try:
+        maps, classifications = effective_requirement_scope(
+            root, contract, entries, content_reader=content_reader,
+        )
+        requirements = sorted({entry["requirement"] for entry in entries})
+        for requirement in requirements:
+            _planned, blockers = _validate_traceability(
+                root, requirement, maps[requirement], classifications,
+                content_reader=content_reader,
+            )
+            if blockers:
+                raise ScopeRecordError(
+                    f"scope-record REQ {requirement} is not fully mapped at {commit_sha40}: "
+                    + "; ".join(blockers)
+                )
+    except ADCPreflightError as exc:
+        raise ScopeRecordError(f"scope-record entry does not resolve through effective traceability: {exc}") from exc
+
+
+def _commit_times_after_plan(root: Path, basis: str, evidence: str, plan_created_at: str) -> None:
+    """Require every commit between the immutable plan and evidence to postdate its GitHub comment."""
+    try:
+        plan_time = datetime.fromisoformat(plan_created_at.replace("Z", "+00:00"))
+        commits = run_git(root, "rev-list", "--reverse", f"{basis}..{evidence}").splitlines()
+        for commit in commits:
+            if not SHA40.fullmatch(commit):
+                raise ScopeRecordError("scope-record evidence commit history is malformed")
+            value = run_git(root, "show", "-s", "--format=%cI", commit)
+            commit_time = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if commit_time <= plan_time:
+                raise ScopeRecordError(
+                    "scope-record plan comment does not precede every evidence commit"
+                )
+    except ScopeRecordError:
+        raise
+    except ValueError as exc:
+        raise ScopeRecordError("scope-record plan or commit timestamp is invalid") from exc
+    except GitError as exc:
+        raise ScopeRecordError(f"scope-record evidence commit timestamps cannot be verified: {exc}") from exc
+
+
+def _commit_plan_binding(root: Path, basis: str, evidence: str,
+                         plan_comment_id: int, plan_nonce: str) -> None:
+    """Bind every V2 evidence commit to the plan ID and nonce unavailable before publication."""
+    try:
+        commits = run_git(root, "rev-list", "--reverse", f"{basis}..{evidence}").splitlines()
+        plan_trailer = f"PASES-Scope-Plan: {plan_comment_id}"
+        nonce_trailer = f"PASES-Scope-Nonce: {plan_nonce}"
+        for commit in commits:
+            message = run_git(root, "show", "-s", "--format=%B", commit)
+            lines = [line.strip() for line in message.splitlines() if line.strip()]
+            if len(lines) < 2 or lines[-2:] != [plan_trailer, nonce_trailer]:
+                raise ScopeRecordError(
+                    "scope-record V2 evidence commit lacks the exact plan ID and nonce trailers"
+                )
+    except ScopeRecordError:
+        raise
+    except GitError as exc:
+        raise ScopeRecordError(f"scope-record V2 commit-to-plan binding cannot be verified: {exc}") from exc
+
+
 @dataclass(frozen=True)
 class ScopeRecordHistory:
     chain_sha256: str
@@ -340,6 +448,7 @@ class ScopeRecordHistory:
     plan_comment_ids: tuple[int, ...]
     applied_comment_ids: tuple[int, ...]
     pending_plan: tuple[int, dict[str, Any]] | None = None
+    strict_entries: tuple[dict[str, str], ...] = ()
 
 
 def _record_history(github: GitHub, root: Path, verified_adc: VerifiedADC,
@@ -365,7 +474,7 @@ def _record_history(github: GitHub, root: Path, verified_adc: VerifiedADC,
         binding_generation = matching_binding_generations[0]
         subject = (contract.repository.casefold(), verified_adc.pointer.comment_id,
                    contract.sha256, binding_hash)
-        relevant: list[tuple[int, str, dict[str, Any]]] = []
+        relevant: list[tuple[int, str, dict[str, Any], str]] = []
         for row in rows:
             payload = row[2]
             key = (str(payload.get("repository", "")).casefold(), payload.get("adc_comment_id"),
@@ -384,13 +493,14 @@ def _record_history(github: GitHub, root: Path, verified_adc: VerifiedADC,
         previous_comment_id: int | None = None
         previous_evidence_head = initial_head
         previous_digest = EMPTY_CHAIN_SHA256
-        pending: tuple[int, dict[str, Any]] | None = None
+        pending: tuple[int, dict[str, Any], str, str] | None = None
         plans: list[int] = []
         applied_ids: list[int] = []
         records: list[dict[str, Any]] = []
         all_entries: list[dict[str, str]] = []
+        strict_entries: list[dict[str, str]] = []
         used_paths: set[str] = set()
-        for comment_id, schema, payload in relevant:
+        for comment_id, schema, payload, created_at in relevant:
             if payload.get("repository_id") != repository_id or payload.get("issue_id") != issue_id:
                 raise ScopeRecordError("scope-record repository or Issue identity is inconsistent")
             if (payload.get("issue_number") != contract.issue_number
@@ -400,7 +510,7 @@ def _record_history(github: GitHub, root: Path, verified_adc: VerifiedADC,
                     or payload.get("branch_ref") != binding.branch_ref
                     or payload.get("binding_generation") != binding_generation):
                 raise ScopeRecordError("scope-record comment does not bind the current ADC and Binding")
-            if schema == PLAN_SCHEMA:
+            if schema in {PLAN_SCHEMA, PLAN_SCHEMA_V2}:
                 if pending is not None:
                     raise ScopeRecordError("scope-record history has overlapping pending plans")
                 basis = payload.get("basis_head_sha40")
@@ -412,22 +522,32 @@ def _record_history(github: GitHub, root: Path, verified_adc: VerifiedADC,
                         or not is_ancestor(root, basis, current_head)):
                     raise ScopeRecordError("scope-record plan predecessor or basis is invalid")
                 try:
-                    entries = _validate_entries(contract, payload.get("entries"), used_paths)
+                    entries = _validate_entries(
+                        contract, payload.get("entries"), used_paths,
+                        strict_scope=schema == PLAN_SCHEMA_V2,
+                    )
                 except ScopeRecordError:
                     raise
-                pending = (comment_id, payload)
+                if schema == PLAN_SCHEMA_V2:
+                    _validate_effective_entries_at_commit(
+                        github, root, contract, strict_entries, basis,
+                        allow_missing_edit_modules=True,
+                    )
+                pending = (comment_id, payload, created_at, schema)
                 plans.append(comment_id)
                 if tuple(payload["entries"]) != entries:
                     raise ScopeRecordError("scope-record plan entries are not canonical or sorted")
             else:
                 if pending is None:
                     raise ScopeRecordError("scope-record applied record has no preceding plan")
-                plan_id, plan = pending
+                plan_id, plan, plan_created_at, plan_schema = pending
                 plan_sha = hashlib.sha256(_canonical(plan).encode("utf-8")).hexdigest()
                 if (payload.get("plan_comment_id") != plan_id
                         or payload.get("plan_sha256") != plan_sha
                         or payload.get("predecessor_comment_id") != previous_comment_id
                         or payload.get("predecessor_chain_sha256") != previous_digest
+                        or (plan_schema == PLAN_SCHEMA_V2 and schema != APPLIED_SCHEMA_V2)
+                        or (plan_schema == PLAN_SCHEMA and schema != APPLIED_SCHEMA)
                         or comment_id <= plan_id):
                     raise ScopeRecordError("scope-record applied record does not match its exact plan")
                 evidence = payload.get("evidence_head_sha40")
@@ -441,6 +561,11 @@ def _record_history(github: GitHub, root: Path, verified_adc: VerifiedADC,
                         "scope-record basis/evidence is discontinuous or evidence is outside the current audit HEAD"
                     )
                 changed = _changed_set(root, basis, evidence)
+                _commit_times_after_plan(root, basis, evidence, plan_created_at)
+                if plan_schema == PLAN_SCHEMA_V2 and changed:
+                    _commit_plan_binding(
+                        root, basis, evidence, plan_id, plan["plan_nonce"],
+                    )
                 expected = {entry["path"] for entry in plan["entries"] if entry["classification"] == "edit"}
                 readonly = {entry["path"] for entry in plan["entries"] if entry["classification"] == "read-only"}
                 if changed != expected or changed & readonly or payload.get("changed_paths") != sorted(changed):
@@ -460,9 +585,15 @@ def _record_history(github: GitHub, root: Path, verified_adc: VerifiedADC,
                 if payload.get("chain_sha256") != expected_digest:
                     raise ScopeRecordError("scope-record chain digest is invalid")
                 entries = tuple(plan["entries"])
+                if plan_schema == PLAN_SCHEMA_V2:
+                    _validate_effective_entries_at_commit(
+                        github, root, contract, [*strict_entries, *entries], evidence,
+                    )
+                    strict_entries.extend(entries)
                 records.append({"plan_comment_id": plan_id, "applied_comment_id": comment_id,
                                 "basis_head_sha40": basis, "evidence_head_sha40": evidence,
-                                "entries": entries, "chain_sha256": expected_digest})
+                                "entries": entries, "strict": plan_schema == PLAN_SCHEMA_V2,
+                                "chain_sha256": expected_digest})
                 for entry in entries:
                     if entry["path"] in used_paths:
                         raise ScopeRecordError("scope-record history reclassifies a previously recorded path")
@@ -479,8 +610,10 @@ def _record_history(github: GitHub, root: Path, verified_adc: VerifiedADC,
                                   if entry["classification"] == "edit"))
         readonly_paths = tuple(sorted(entry["path"] for entry in all_entries
                                        if entry["classification"] == "read-only"))
+        public_pending = None if pending is None else (pending[0], pending[1])
         return ScopeRecordHistory(previous_digest, edit_paths, readonly_paths, tuple(all_entries),
-                                  tuple(records), tuple(plans), tuple(applied_ids), pending)
+                                  tuple(records), tuple(plans), tuple(applied_ids), public_pending,
+                                  tuple(strict_entries))
     except (ADCError, ADCPreflightError, ExecutionError, GitError, GitHubError, OSError) as exc:
         if isinstance(exc, ScopeRecordError):
             raise
@@ -540,10 +673,12 @@ def scope_records_for_commit(root: Path, history: ScopeRecordHistory, commit_sha
 
 
 def scope_entries_for_commit(root: Path, history: ScopeRecordHistory, commit_sha40: str,
-                             before_comment_id: int | None = None) -> tuple[dict[str, str], ...]:
+                             before_comment_id: int | None = None, *,
+                             strict_only: bool = False) -> tuple[dict[str, str], ...]:
     return tuple(
         entry
         for record in scope_records_for_commit(root, history, commit_sha40, before_comment_id)
+        if not strict_only or record.get("strict", True)
         for entry in record["entries"]
     )
 
@@ -571,7 +706,7 @@ def _append_exact(github: GitHub, issue_number: int, body: str,
         comment_id = created.get("id")
     except GitHubError as exc:
         rows = _read_record_comments(github, issue_number)
-        matches = [comment_id for comment_id, marker, payload in rows
+        matches = [comment_id for comment_id, marker, payload, _created_at in rows
                    if marker == schema and _record_body(schema, payload) == body]
         if len(matches) == 1:
             return matches[0]
@@ -608,16 +743,19 @@ def _plan_input(path: Path) -> tuple[str, Any]:
     return basis, value["entries"]
 
 
-def _prepare_payload(subject: Mapping[str, Any], basis: str, entries: tuple[dict[str, str], ...],
-                     history: ScopeRecordHistory) -> dict[str, Any]:
-    return {
-        "schema": PLAN_SCHEMA,
+def _prepare_payload(schema: str, subject: Mapping[str, Any], basis: str, entries: tuple[dict[str, str], ...],
+                     history: ScopeRecordHistory, *, plan_nonce: str | None = None) -> dict[str, Any]:
+    payload = {
+        "schema": schema,
         **subject,
         "basis_head_sha40": basis,
         "predecessor_comment_id": (history.applied_comment_ids[-1] if history.applied_comment_ids else None),
         "predecessor_chain_sha256": history.chain_sha256,
         "entries": list(entries),
     }
+    if schema == PLAN_SCHEMA_V2:
+        payload["plan_nonce"] = plan_nonce or secrets.token_hex(32)
+    return payload
 
 
 def prepare_scope_record(github: GitHub, root: Path, issue_number: int,
@@ -634,25 +772,37 @@ def prepare_scope_record(github: GitHub, root: Path, issue_number: int,
             if basis != context.commit_sha40:
                 raise ScopeRecordError("scope-record basis SHA differs from the exact current HEAD")
             prior_paths = set(history.edit_paths) | set(history.readonly_paths)
-            entries = _validate_entries(context.verified_adc.contract, raw_entries, prior_paths)
-            payload = _prepare_payload(subject, basis, entries, history)
-            body = _record_body(PLAN_SCHEMA, payload)
+            entries = _validate_entries(
+                context.verified_adc.contract, raw_entries, prior_paths, strict_scope=True,
+            )
+            _validate_effective_entries_at_commit(
+                github, root, context.verified_adc.contract,
+                history.strict_entries, basis, allow_missing_edit_modules=True,
+            )
             if history.pending_plan is not None:
                 existing_id, existing = history.pending_plan
+                payload = _prepare_payload(
+                    PLAN_SCHEMA_V2, subject, basis, entries, history,
+                    plan_nonce=existing.get("plan_nonce"),
+                )
                 if existing == payload:
                     return {"status": "PREPARED", "issue": issue_number, "comment_id": existing_id,
+                            "plan_nonce": payload["plan_nonce"],
                             "scope_record_sha256": history.chain_sha256, "writes_performed": 0}
                 raise ScopeRecordError("an earlier scope-record plan is pending finalization")
+            payload = _prepare_payload(PLAN_SCHEMA_V2, subject, basis, entries, history)
+            body = _record_body(PLAN_SCHEMA_V2, payload)
             existing = [row for row in _read_record_comments(github, issue_number)
-                        if row[1] == PLAN_SCHEMA and row[2] == payload]
+                        if row[1] == PLAN_SCHEMA_V2 and row[2] == payload]
             if existing:
                 if len(existing) != 1:
                     raise ScopeRecordError("exact scope-record plan comment is duplicated")
                 return {"status": "PREPARED", "issue": issue_number, "comment_id": existing[0][0],
+                        "plan_nonce": payload["plan_nonce"],
                         "scope_record_sha256": history.chain_sha256, "writes_performed": 0}
             latest = _current_subject(github, root, issue_number, context.verified_adc)[2]
             _compare_subject(context, latest)
-            comment_id = _append_exact(github, issue_number, body, PLAN_SCHEMA, PLAN_FIELDS)
+            comment_id = _append_exact(github, issue_number, body, PLAN_SCHEMA_V2, PLAN_FIELDS_V2)
             _, after_binding, verified, after = _current_history(
                 github, root, issue_number, allow_pending=True,
             )
@@ -662,6 +812,7 @@ def prepare_scope_record(github: GitHub, root: Path, issue_number: int,
             if verified.pending_plan is None or verified.pending_plan[0] != comment_id:
                 raise ScopeRecordError("scope-record plan append did not become the unique pending record")
             return {"status": "PREPARED", "issue": issue_number, "comment_id": comment_id,
+                    "plan_nonce": payload["plan_nonce"],
                     "scope_record_sha256": verified.chain_sha256, "writes_performed": 1}
     except (ADCError, ADCPreflightError, ExecutionError, GitError, GitHubError, OSError, ValueError) as exc:
         if isinstance(exc, ScopeRecordError):
@@ -681,18 +832,32 @@ def finalize_scope_record(github: GitHub, root: Path, issue_number: int,
                 raise ScopeRecordError("plan-comment-id must be a positive comment ID")
             if history.pending_plan is None or history.pending_plan[0] != plan_comment_id:
                 applied = [row for row in _read_record_comments(github, issue_number)
-                           if row[1] == APPLIED_SCHEMA and row[2].get("plan_comment_id") == plan_comment_id]
+                           if row[1] in {APPLIED_SCHEMA, APPLIED_SCHEMA_V2}
+                           and row[2].get("plan_comment_id") == plan_comment_id]
                 if len(applied) == 1:
                     return {"status": "FINALIZED", "issue": issue_number,
                             "comment_id": applied[0][0], "scope_record_sha256": history.chain_sha256,
                             "writes_performed": 0}
                 raise ScopeRecordError("plan-comment-id is not the unique pending current scope plan")
             plan_id, plan = history.pending_plan
+            applied_schema = (APPLIED_SCHEMA_V2 if plan["schema"] == PLAN_SCHEMA_V2 else APPLIED_SCHEMA)
             current_head = context.commit_sha40
             basis = plan["basis_head_sha40"]
             if not is_ancestor(root, basis, current_head):
                 raise ScopeRecordError("scope-record basis HEAD is not an ancestor of current HEAD")
             changed = _changed_set(root, basis, current_head)
+            if plan["schema"] == PLAN_SCHEMA_V2 and changed:
+                created = next((row[3] for row in _read_record_comments(github, issue_number)
+                                if row[0] == plan_id and row[1] == PLAN_SCHEMA_V2), None)
+                if not isinstance(created, str):
+                    raise ScopeRecordError("scope-record V2 plan creation timestamp is unavailable")
+                _commit_times_after_plan(root, basis, current_head, created)
+                _commit_plan_binding(root, basis, current_head, plan_id, plan["plan_nonce"])
+            if plan["schema"] == PLAN_SCHEMA_V2:
+                _validate_effective_entries_at_commit(
+                    github, root, context.verified_adc.contract,
+                    [*history.strict_entries, *plan["entries"]], current_head,
+                )
             expected = {entry["path"] for entry in plan["entries"] if entry["classification"] == "edit"}
             readonly = {entry["path"] for entry in plan["entries"] if entry["classification"] == "read-only"}
             if changed != expected or changed & readonly:
@@ -702,7 +867,7 @@ def finalize_scope_record(github: GitHub, root: Path, issue_number: int,
             ) else None
             plan_sha = hashlib.sha256(_canonical(plan).encode("utf-8")).hexdigest()
             applied_base = {
-                "schema": APPLIED_SCHEMA,
+                "schema": applied_schema,
                 **subject,
                 "plan_comment_id": plan_id,
                 "plan_sha256": plan_sha,
@@ -717,10 +882,10 @@ def finalize_scope_record(github: GitHub, root: Path, issue_number: int,
                 (history.chain_sha256 + "\n" + _canonical(applied_base)).encode("utf-8")
             ).hexdigest()
             payload = {**applied_base, "chain_sha256": next_chain}
-            body = _record_body(APPLIED_SCHEMA, payload)
+            body = _record_body(applied_schema, payload)
             latest = _current_subject(github, root, issue_number, context.verified_adc)[2]
             _compare_subject(context, latest)
-            comment_id = _append_exact(github, issue_number, body, APPLIED_SCHEMA, APPLIED_FIELDS)
+            comment_id = _append_exact(github, issue_number, body, applied_schema, APPLIED_FIELDS)
             _, after_binding, verified, after = _current_history(
                 github, root, issue_number, allow_pending=False,
             )
@@ -774,7 +939,7 @@ def phase_scope_digest(history: ScopeRecordHistory, requirements: set[str],
 
 
 def phase_scope_digest_for_edge(history: ScopeRecordHistory, contract: Any,
-                                source: str, target: str) -> str:
+                                source: str, target: str, *, legacy: bool = False) -> str:
     if target == "specification":
         map_roles = {"specification"}
         record_roles = {"specification"}
@@ -786,7 +951,8 @@ def phase_scope_digest_for_edge(history: ScopeRecordHistory, contract: Any,
         record_roles = {"specification", "design", "runtime-module"}
     else:
         map_roles = {"specification", "design", "oracle", "test", "sources", "modules"}
-        record_roles = set(ARTIFACT_ROLES)
+        record_roles = ({"specification", "design", "test-oracle", "test-source", "runtime-module"}
+                        if legacy else set(ARTIFACT_ROLES))
     try:
         maps, _classifications = _parse_tables(contract)
     except ADCPreflightError as exc:

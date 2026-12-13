@@ -401,6 +401,9 @@ def _effective_artifact_impacts(root: Path, github: GitHub, verified: VerifiedAD
 
     try:
         entries = scope_entries_for_commit(root, scope_history, commit_sha40, before_comment_id)
+        strict_entries = scope_entries_for_commit(
+            root, scope_history, commit_sha40, before_comment_id, strict_only=True,
+        )
         cache: dict[str, bytes] = {}
 
         def read_at_commit(path: str) -> bytes:
@@ -409,7 +412,7 @@ def _effective_artifact_impacts(root: Path, github: GitHub, verified: VerifiedAD
             return cache[path]
 
         maps, classifications = effective_requirement_scope(
-            root, verified.contract, entries, content_reader=read_at_commit,
+            root, verified.contract, strict_entries, content_reader=read_at_commit,
         )
         for requirement in verified.contract.requirement_ids:
             _planned, blockers = _validate_traceability(
@@ -421,6 +424,18 @@ def _effective_artifact_impacts(root: Path, github: GitHub, verified: VerifiedAD
                     f"effective traceability for {requirement} is invalid: {'; '.join(blockers)}"
                 )
         for entry in entries:
+            path = entry["path"]
+            existing = classifications.get(path)
+            if (existing is not None
+                    and existing["classification"] != entry["classification"]):
+                raise PhaseEvidenceError(
+                    f"scope-record path conflicts with an immutable ADC classification: {path}"
+                )
+            classifications[path] = {
+                "classification": entry["classification"],
+                "reason": entry["reason"],
+                "qualifier": "",
+            }
             role = entry["artifact_role"]
             mapped_role = {
                 "specification": "specification",
@@ -428,7 +443,6 @@ def _effective_artifact_impacts(root: Path, github: GitHub, verified: VerifiedAD
                 "test-oracle": "test-oracle",
             }.get(role)
             if mapped_role is not None:
-                path = entry["path"]
                 if not path.startswith(DOCUMENT_ROOTS[mapped_role]):
                     raise PhaseEvidenceError(f"scope-record {role} artifact is outside its document root: {path}")
                 declared[mapped_role] = tuple(sorted(set(declared[mapped_role]) | {path}))
@@ -996,7 +1010,7 @@ def _binding_and_scope_history(github: GitHub, root: Path, issue_number: int,
 
 def _scope_digest_for_commit(root: Path, verified: VerifiedADC, source: Phase, target: Phase,
                              scope_history: Any, commit_sha40: str,
-                             before_comment_id: int | None = None) -> str:
+                             before_comment_id: int | None = None, *, legacy: bool = False) -> str:
     from .implementation_scope import ScopeRecordError, phase_scope_digest_for_edge
     from .implementation_scope import scope_records_for_commit
 
@@ -1004,6 +1018,7 @@ def _scope_digest_for_commit(root: Path, verified: VerifiedADC, source: Phase, t
         records = scope_records_for_commit(root, scope_history, commit_sha40, before_comment_id)
         return phase_scope_digest_for_edge(
             SimpleNamespace(records=tuple(records)), verified.contract, source.value, target.value,
+            legacy=legacy,
         )
     except (GitError, ScopeRecordError) as exc:
         raise PhaseEvidenceError(f"Phase Decision scope-record digest cannot be verified: {exc}") from exc
@@ -1190,7 +1205,12 @@ def verify_historical_phase_decision(github: GitHub, root: Path, issue_number: i
                 root, verified_adc, source, target, scope_history, payload["commit_sha40"], comment_id,
             )
             if payload["scope_record_sha256"] != expected_scope:
-                raise PhaseEvidenceError("historical Phase Decision scope-record digest is stale or invalid")
+                legacy_scope = _scope_digest_for_commit(
+                    root, verified_adc, source, target, scope_history, payload["commit_sha40"], comment_id,
+                    legacy=True,
+                )
+                if payload["scope_record_sha256"] != legacy_scope:
+                    raise PhaseEvidenceError("historical Phase Decision scope-record digest is stale or invalid")
         except (ExecutionError, GitHubError, OSError) as exc:
             raise PhaseEvidenceError(f"historical Phase Decision Binding cannot be verified: {exc}") from exc
         except ValueError as exc:

@@ -21,29 +21,29 @@
 - Candidate preflight passed with zero writes at source HEAD `44769b499843d28d3b8629aed68524b8958c975e`; report SHA-256 `f7c47d9a1ba822b2ce0ddc29c3aa6eee68156c902585ce03429b14f0e324fe67`.
 - The two later paths were planned in comment [#7664377450](https://github.com/puchinya/ai-agent-workflow/issues/86#issuecomment-7664377450) and finalized in [#7664422559](https://github.com/puchinya/ai-agent-workflow/issues/86#issuecomment-7664422559). The Applied record binds evidence HEAD `9f746c761fe0527eb2727be67856337fa8066fda` and scope-chain SHA-256 `59e42e25fe1b47d071e3c2c9a8c9d133779c09619752cf5e034b5633b981632e`.
 - Earlier V1 Phase comments [#7663121090](https://github.com/puchinya/ai-agent-workflow/issues/86#issuecomment-7663121090) and [#7663140819](https://github.com/puchinya/ai-agent-workflow/issues/86#issuecomment-7663140819) remain unchanged. They cover only requirements-to-specification and specification-to-design at the original candidate HEAD.
+- PR #87 is the single delivery carrier. The live PR is open, non-draft, targets `main`, and its body contains `Closes #86`; the live Issue remains at `phase:execution` until its exact-HEAD gates complete.
 
 <a id="implementation"></a>
 ## 2 Implementation
 
-- Candidate preflight validates requirement traceability, explicit path-family boundaries, protected exclusions, exact initial edits, and generated-only distribution edits.
-- Append-only scope-record prepare/finalize/verify binds each new path to a REQ, role, class, reason, ADC, Binding, basis, and exact evidence diff.
+- Addressed the current Issue #86 review findings: scope journal readers verify the current owner/publisher identity, ignore verified outsiders before parsing, and compare immutable same-Issue bodies across every direct/list/direct observation. Writers check current authenticated publishing permission before posting.
+- Current-worktree audit and Phase artifact collection now use the effective REQ/artifact/classification map formed from the approved ADC plus completed strict V2 scope entries. New core entries are resolved at the exact evidence commit and rejected before the Applied write if links are missing or ambiguous. Read-only entries participate in traceability and Phase artifacts; immutable V1 history keeps its original structural validation and still contributes path classifications.
+- Scope history requires continuous basis/evidence ancestry from the immutable Binding start and rejects completed evidence outside the exact current audit HEAD. Per-commit Phase filtering uses the same ancestry rule.
 - V3 Phase Decisions bind the current ADC, Binding, source commit, and relevant per-edge scope digest. Phase restart accepts nullable V3 generation identity and validates post-restart V3 records against the exact Applied generation and historical comment cutoff.
-- Canonical distribution and package documentation now describe seventeen skills for OpenAI, Claude Code, and Antigravity.
+- Canonical distribution and package documentation describe seventeen skills for OpenAI, Claude Code, and Antigravity. The new restart-binding test source is added to the REQ-F01-202 traceability row and is recorded as a separate planned scope edit.
 
 <a id="verification-evidence"></a>
 ## 3 Verification evidence
 
-- Full repository profile: 963 tests passed. The sandbox run produced three permission errors when distribution tests temporarily altered `dist/**`; the same suite passed when run outside the sandbox, and subsequent builder check confirmed complete restoration.
-- Focused tests: ADC intake 88; P-ASES CLI 64; Issue phase 54; Phase restart 45; owner authorization 56. All passed.
-- Candidate preflight: PASS, zero writes. Scope-record Applied record: exact two planned paths and exact committed diff.
-- `python tools/build_dist.py` generated 308 files across the three packages; `python tools/build_dist.py --check`: PASS.
-- Independent distribution validation: PASS for OpenAI, Claude Code, and Antigravity. Parent `16-skills-package` acceptance validator: PASS.
-- Documentation validation: VALID. Documentation format check: CLEAN. `git diff --check`: PASS.
-- GitHub CI/required checks, fresh independent review, host IDE validation, consumer E2E, activation, and User Review are NOT RUN.
+- Full repository profile after the review-fix implementation: `rtk proxy env PYTHONPATH=runtime python3 -m unittest discover -s tests` — 984 tests, PASS (108.100s).
+- Focused regression suites: ADC intake 104 PASS; Issue phase 57 PASS; Phase restart 47 PASS.
+- `python tools/build_dist.py` generated 308 files across the three packages; `python tools/build_dist.py --check`: PASS. Independent distribution validation: PASS for OpenAI, Claude Code, and Antigravity.
+- Parent `16-skills-package` acceptance validator: PASS. `python -m p_ases docs validate --root .`: VALID. `python -m compileall -q runtime tests tools`: PASS. `git diff --check`: PASS.
+- These local results were captured on the PR branch worktree. The exact-HEAD Verification/Acceptance/Self-Audit/Independent Review/Readiness and refreshed GitHub checks must be re-evaluated after the scope-recorded commits; NOT RUN at this report snapshot.
 
 <a id="final-delivery-sequence"></a>
 ## 4 Final delivery sequence
 
-- Verify the complete scope-record history and current committed-path audit on the final clean Issue branch.
-- Run `issue phase-reissue 86` on that exact committed HEAD. Its append-only V3 receipt comments are the final source-bound evidence; no source commit follows the reissue.
-- The Issue remains open at `phase:execution`. This ADC does not authorize PR creation or merge, Issue close, release/tag, parent activation, or manual Phase-label changes.
+- Publish a V2 scope plan for `tests/test_phase_restart.py` after the traceability row is committed, then commit that test with its exact plan-ID/nonce trailers and finalize the record.
+- Recheck the complete scope-record history and current committed-path audit on the final clean Issue branch, then refresh current-HEAD V3 phase receipts and run the PR-bound review/readiness gates.
+- PR #87 stays open for User Review. This ADC does not authorize merge, Issue close, release/tag, parent activation, or manual Phase-label changes.

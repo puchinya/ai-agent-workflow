@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 import sys
 import subprocess
 import tempfile
@@ -1902,6 +1903,30 @@ class ADCPreflightTests(unittest.TestCase):
             self.assertIn("docs/design/addendum.md", declared["design"])
             self.assertIn("docs/testing/additional-tests.md", declared["test-oracle"])
 
+            # The same verified record must extend the real current-worktree
+            # audit map, including read-only dependencies and executable sources.
+            audit_history = SimpleNamespace(
+                chain_sha256="e" * 64,
+                edit_paths=(),
+                readonly_paths=tuple(sorted(entry["path"] for entry in entries)),
+                entries=tuple(entries),
+                strict_entries=tuple(entries),
+            )
+            binding = SimpleNamespace(
+                repository="octo/repo", issue_number=1, adc_comment_id=100,
+                adc_sha256=contract.sha256, observed_start_head_sha40=head,
+            )
+            with patch("p_ases.implementation_scope.verify_scope_record_history",
+                       return_value=audit_history):
+                audit = approved_path_scope(root, verified, binding, github)
+            self.assertEqual(audit["status"], "PASS", audit["blockers"])
+            self.assertEqual(audit["read_only_paths"], sorted(
+                ["docs/specs/product.md", "docs/specs/extra.md",
+                 "docs/design/system.md", "docs/design/addendum.md",
+                 "docs/testing/runtime-tests.md", "docs/testing/additional-tests.md",
+                 "tests/test_feature.py", "tests/test_feature_extra.py"],
+            ))
+
             with self.assertRaisesRegex(ADCPreflightError, "not linked"):
                 effective_requirement_scope(root, contract, [{
                     "requirement": "REQ-01", "artifact_role": "specification",
@@ -2024,6 +2049,16 @@ class ScopeRecordCurrentHeadTests(unittest.TestCase):
 
         fixture = ADCPreflightTests()
         fixture.repository(root)
+        module = root / "runtime/p_ases/feature.py"
+        module.parent.mkdir(parents=True, exist_ok=True)
+        module.write_text("IMPLEMENTED = True\n", encoding="utf-8")
+        subprocess.run(["git", "add", "runtime/p_ases/feature.py"], cwd=root, check=True,
+                       capture_output=True)
+        subprocess.run(
+            ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+             "commit", "-m", "add mapped runtime module"],
+            cwd=root, check=True, capture_output=True,
+        )
         data = fixture.candidate()
         contract = parse_adc(data, "octo/repo", 1)
         initial = subprocess.run(
@@ -2045,6 +2080,10 @@ class ScopeRecordCurrentHeadTests(unittest.TestCase):
             "full_name": "octo/repo",
             "owner": {"id": 101, "login": "octo", "type": "User"},
         }
+        github.regular_content_at_ref = lambda path, ref: subprocess.run(
+            ["git", "show", f"{ref}:{path}"], cwd=root, check=True,
+            capture_output=True,
+        ).stdout
         return github, verified, binding, binding_digest(binding), initial
 
     @staticmethod
@@ -2065,17 +2104,22 @@ class ScopeRecordCurrentHeadTests(unittest.TestCase):
 
     @staticmethod
     def _append_record(github, verified, binding, binding_sha256, basis, evidence,
-                       path, plan_id, applied_id, predecessor_id, predecessor_digest):
+                       path, plan_id, applied_id, predecessor_id, predecessor_digest,
+                       created_at="2026-10-18T08:00:00Z", artifact_role="runtime-module",
+                       plan_nonce=None):
         from p_ases.implementation_scope import (
-            APPLIED_SCHEMA, PLAN_SCHEMA, _canonical, _record_body,
+            APPLIED_SCHEMA, APPLIED_SCHEMA_V2, PLAN_SCHEMA, PLAN_SCHEMA_V2,
+            _canonical, _record_body,
         )
 
+        plan_schema = PLAN_SCHEMA_V2 if plan_nonce is not None else PLAN_SCHEMA
+        applied_schema = APPLIED_SCHEMA_V2 if plan_nonce is not None else APPLIED_SCHEMA
         entries = [{
-            "requirement": "REQ-01", "artifact_role": "runtime-module",
+            "requirement": "REQ-01", "artifact_role": artifact_role,
             "path": path, "classification": "edit", "reason": "Add the mapped runtime helper.",
         }]
         plan = {
-            "schema": PLAN_SCHEMA,
+            "schema": plan_schema,
             "repository": "octo/repo", "repository_id": 55,
             "issue_number": 1, "issue_id": 1001,
             "adc_comment_id": verified.pointer.comment_id,
@@ -2087,8 +2131,10 @@ class ScopeRecordCurrentHeadTests(unittest.TestCase):
             "predecessor_chain_sha256": predecessor_digest,
             "entries": entries,
         }
+        if plan_nonce is not None:
+            plan["plan_nonce"] = plan_nonce
         applied_without_digest = {
-            "schema": APPLIED_SCHEMA,
+            "schema": applied_schema,
             "repository": "octo/repo", "repository_id": 55,
             "issue_number": 1, "issue_id": 1001,
             "adc_comment_id": verified.pointer.comment_id,
@@ -2109,12 +2155,12 @@ class ScopeRecordCurrentHeadTests(unittest.TestCase):
         applied = {**applied_without_digest, "chain_sha256": chain_sha256}
         author = {"id": 101, "login": "octo", "type": "User"}
         for comment_id, schema, payload in (
-                (plan_id, PLAN_SCHEMA, plan), (applied_id, APPLIED_SCHEMA, applied)):
+                (plan_id, plan_schema, plan), (applied_id, applied_schema, applied)):
             github.comments[comment_id] = {
                 "id": comment_id,
                 "body": _record_body(schema, payload),
-                "created_at": "2026-10-18T08:00:00Z",
-                "updated_at": "2026-10-18T08:00:00Z",
+                "created_at": created_at,
+                "updated_at": created_at,
                 "url": f"https://api.github.com/repos/octo/repo/issues/comments/{comment_id}",
                 "issue_url": "https://api.github.com/repos/octo/repo/issues/1",
                 "html_url": f"https://github.com/octo/repo/issues/1#issuecomment-{comment_id}",
@@ -2122,6 +2168,135 @@ class ScopeRecordCurrentHeadTests(unittest.TestCase):
                 "author_association": "OWNER",
             }
         return applied_id, chain_sha256
+
+    def test_prepare_finalize_verify_scope_record_v2_and_exact_retries(self):
+        from contextlib import nullcontext
+        from p_ases import implementation_scope
+        from p_ases.implementation_scope import (
+            EMPTY_CHAIN_SHA256, INPUT_SCHEMA, ScopeRecordHistory, finalize_scope_record,
+            prepare_scope_record, verify_scope_records,
+        )
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            github, verified, binding, binding_sha256, initial = self._new_context(root)
+            subject = {
+                "repository": "octo/repo", "repository_id": 55, "issue_number": 1,
+                "issue_id": 1001, "adc_comment_id": verified.pointer.comment_id,
+                "adc_sha256": verified.contract.sha256, "binding_generation": 1,
+                "binding_sha256": binding_sha256, "branch_ref": binding.branch_ref,
+            }
+            entry = {
+                "requirement": "REQ-01", "artifact_role": "status",
+                "path": "docs/status/scope-lifecycle.md", "classification": "edit",
+                "reason": "Record the scoped lifecycle evidence.",
+            }
+            plan_path = root / "plan.json"
+            plan_path.write_text(implementation_scope._canonical({
+                "schema": INPUT_SCHEMA, "basis_head_sha40": initial, "entries": [entry],
+            }), encoding="utf-8")
+
+            def current_subject(_github, _root, _issue_number, verified_adc=None):
+                commit = subprocess.run(
+                    ["git", "rev-parse", "HEAD"], cwd=root, check=True,
+                    capture_output=True, text=True,
+                ).stdout.strip()
+                context = SimpleNamespace(
+                    verified_adc=verified if verified_adc is None else verified_adc,
+                    commit_sha40=commit, branch_ref=binding.branch_ref,
+                    issue={"labels": [{"name": "phase:execution"}], "body": ""},
+                )
+                return subject, binding, context
+
+            with patch.object(implementation_scope, "adc_forward_generation_session",
+                              return_value=nullcontext()), \
+                    patch.object(implementation_scope, "_current_subject", side_effect=current_subject):
+                first = prepare_scope_record(github, root, 1, plan_path)
+                retry = prepare_scope_record(github, root, 1, plan_path)
+                self.assertEqual(first["writes_performed"], 1)
+                self.assertEqual(retry["writes_performed"], 0)
+                self.assertEqual(first["comment_id"], retry["comment_id"])
+                self.assertEqual(first["plan_nonce"], retry["plan_nonce"])
+                self.assertEqual(len(first["plan_nonce"]), 64)
+
+                destination = root / entry["path"]
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_text("# Scope lifecycle\n", encoding="utf-8")
+                subprocess.run(["git", "add", entry["path"]], cwd=root, check=True,
+                               capture_output=True)
+                subprocess.run(
+                    ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                     "commit", "-m", "Record scope lifecycle\n\n"
+                     f"PASES-Scope-Plan: {first['comment_id']}\n"
+                     f"PASES-Scope-Nonce: {json.loads(github.comments[first['comment_id']]['body'].splitlines()[1])['plan_nonce']}"],
+                    cwd=root, check=True, capture_output=True,
+                )
+                finalized = finalize_scope_record(github, root, 1, first["comment_id"])
+                finalized_retry = finalize_scope_record(github, root, 1, first["comment_id"])
+                verified_result = verify_scope_records(github, root, 1)
+
+            self.assertEqual(finalized["writes_performed"], 1)
+            self.assertEqual(finalized_retry["writes_performed"], 0)
+            self.assertEqual(verified_result["status"], "VERIFIED")
+            self.assertEqual(verified_result["edit_paths"], [entry["path"]])
+            self.assertEqual(github.issue_update_calls, 0)
+
+    def test_scope_record_core_mapping_is_checked_at_evidence_before_applied_write(self):
+        from contextlib import nullcontext
+        from p_ases import implementation_scope
+        from p_ases.implementation_scope import INPUT_SCHEMA, ScopeRecordError, finalize_scope_record, prepare_scope_record
+
+        for entry, content, expected in (
+            ({"requirement": "REQ-01", "artifact_role": "runtime-module",
+              "path": "runtime/p_ases/unmapped.py", "classification": "edit",
+              "reason": "Add a runtime path and map it at the evidence commit."},
+             "IMPLEMENTED = True\n", "not fully mapped"),
+            ({"requirement": "REQ-01", "artifact_role": "specification",
+              "path": "docs/specs/unlinked.md", "classification": "edit",
+              "reason": "Add a specification and map it at the evidence commit."},
+             '<a id="req-02"></a>\n# Unlinked specification\n',
+             "does not resolve through effective traceability"),
+        ):
+            with self.subTest(path=entry["path"]), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                github, verified, binding, binding_sha256, initial = self._new_context(root)
+                subject = {
+                    "repository": "octo/repo", "repository_id": 55, "issue_number": 1,
+                    "issue_id": 1001, "adc_comment_id": verified.pointer.comment_id,
+                    "adc_sha256": verified.contract.sha256, "binding_generation": 1,
+                    "binding_sha256": binding_sha256, "branch_ref": binding.branch_ref,
+                }
+                plan_path = root / "plan.json"
+                plan_path.write_text(implementation_scope._canonical({
+                    "schema": INPUT_SCHEMA, "basis_head_sha40": initial, "entries": [entry],
+                }), encoding="utf-8")
+                context = SimpleNamespace(
+                    verified_adc=verified, commit_sha40=initial, branch_ref=binding.branch_ref,
+                    issue={"labels": [{"name": "phase:execution"}], "body": ""},
+                )
+
+                with patch.object(implementation_scope, "adc_forward_generation_session",
+                                  return_value=nullcontext()), \
+                        patch.object(implementation_scope, "_current_subject",
+                                     return_value=(subject, binding, context)):
+                    prepared = prepare_scope_record(github, root, 1, plan_path)
+                    self.assertEqual(prepared["writes_performed"], 1)
+                    destination = root / entry["path"]
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    destination.write_text(content, encoding="utf-8")
+                    subprocess.run(["git", "add", entry["path"]], cwd=root, check=True,
+                                   capture_output=True)
+                    subprocess.run(
+                        ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                         "commit", "-m", "Add planned scope path\n\n"
+                         f"PASES-Scope-Plan: {prepared['comment_id']}\n"
+                         f"PASES-Scope-Nonce: {prepared['plan_nonce']}"],
+                        cwd=root, check=True, capture_output=True,
+                    )
+                    with self.assertRaisesRegex(ScopeRecordError, expected):
+                        finalize_scope_record(github, root, 1, prepared["comment_id"])
+
+                self.assertEqual(len(github.comments), 1)
 
     def test_diverged_evidence_cannot_authorize_the_current_audit_head(self):
         from p_ases.implementation_scope import EMPTY_CHAIN_SHA256, ScopeRecordError, _record_history
@@ -2171,6 +2346,42 @@ class ScopeRecordCurrentHeadTests(unittest.TestCase):
             self.assertEqual(history.edit_paths, (
                 "runtime/p_ases/scoped_one.py", "runtime/p_ases/scoped_two.py",
             ))
+
+    def test_history_rejects_plan_comment_created_after_evidence_commit(self):
+        from p_ases.implementation_scope import EMPTY_CHAIN_SHA256, ScopeRecordError, _record_history
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            github, verified, binding, binding_sha256, initial = self._new_context(root)
+            evidence = self._commit_file(
+                root, "runtime/p_ases/scoped_one.py", "VALUE = 1\n", "commit before scope plan",
+            )
+            self._append_record(
+                github, verified, binding, binding_sha256, initial, evidence,
+                "runtime/p_ases/scoped_one.py", 2001, 2002, None, EMPTY_CHAIN_SHA256,
+                created_at="2099-01-01T00:00:00Z",
+            )
+
+            with self.assertRaisesRegex(ScopeRecordError, "does not precede every evidence commit"):
+                _record_history(github, root, verified, binding, allow_pending=False)
+
+    def test_v2_history_requires_commit_trailers_bound_to_its_posted_plan(self):
+        from p_ases.implementation_scope import EMPTY_CHAIN_SHA256, ScopeRecordError, _record_history
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            github, verified, binding, binding_sha256, initial = self._new_context(root)
+            evidence = self._commit_file(
+                root, "docs/status/late-scope.md", "# Late plan\n", "post hoc scope change",
+            )
+            self._append_record(
+                github, verified, binding, binding_sha256, initial, evidence,
+                "docs/status/late-scope.md", 2001, 2002, None, EMPTY_CHAIN_SHA256,
+                artifact_role="status", plan_nonce="a" * 64,
+            )
+
+            with self.assertRaisesRegex(ScopeRecordError, "lacks the exact plan ID and nonce trailers"):
+                _record_history(github, root, verified, binding, allow_pending=False)
 
 
 class IntakeTests(unittest.TestCase):

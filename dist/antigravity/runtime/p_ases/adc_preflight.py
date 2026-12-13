@@ -951,7 +951,25 @@ def approved_path_scope(root: Path, verified_adc: VerifiedADC, binding: Any,
             record_edit_paths = set(history.edit_paths)
             record_readonly_paths = set(history.readonly_paths)
             scope_record_sha256 = history.chain_sha256
-            maps, classifications = effective_requirement_scope(root, contract, history.entries)
+            # V2 entries carry strict requirement-to-artifact linkage. Historical V1
+            # entries keep their original structural validation and still contribute
+            # path classifications, but cannot retroactively impose V2 traceability.
+            maps, classifications = effective_requirement_scope(
+                root, contract, history.strict_entries,
+            )
+            for entry in history.entries:
+                path = entry["path"]
+                classification = entry["classification"]
+                existing = classifications.get(path)
+                if existing is not None and existing["classification"] != classification:
+                    raise ADCPreflightError(
+                        f"scope-record path class conflicts with ADC or verified records: {path}"
+                    )
+                classifications[path] = {
+                    "classification": classification,
+                    "reason": entry["reason"],
+                    "qualifier": "",
+                }
         if legacy:
             edits, readonly = _scope_summary(classifications)
         else:
