@@ -193,22 +193,23 @@ def _parse_tables(contract: ADC) -> tuple[dict[str, dict[str, tuple[str, ...]]],
 
 
 def _path_tokens(text: str) -> tuple[str, ...]:
-    return tuple(dict.fromkeys(re.findall(
+    matches = re.findall(
         r"(?<![A-Za-z0-9_.-])(?:\.(?:github|p_ases)/(?:[A-Za-z0-9_.-]+/)*(?:[A-Za-z0-9_.-]+|\*\*)|"
         r"(?:runtime|tests|docs|workflow|adapters|dist|tools)/(?:[A-Za-z0-9_.-]+/)*(?:[A-Za-z0-9_.-]+|\*\*))",
         text,
-    )))
+    )
+    return tuple(dict.fromkeys(value.rstrip(".,;:") for value in matches))
 
 
 def _parse_implementation_boundaries(contract: ADC, *, required: bool = False) -> tuple[dict[str, Any], ...]:
     text = contract.content.decode("utf-8", errors="strict")
     sections = _outside_fence_sections(text)
-    section = sections.get("Implementation change boundaries")
-    if section is None:
+    boundary_section = sections.get("Implementation change boundaries")
+    if boundary_section is None:
         if required:
             raise ADCPreflightError("new candidate ADC must include an Implementation change boundaries table")
         return ()
-    _header, rows = _table_rows(section, "Implementation change boundaries")
+    _header, rows = _table_rows(boundary_section, "Implementation change boundaries")
     if not rows:
         raise ADCPreflightError("Implementation change boundaries table is empty")
     result: list[dict[str, Any]] = []
@@ -242,7 +243,7 @@ def _parse_implementation_boundaries(contract: ADC, *, required: bool = False) -
             if any(word in line.lower() for word in ("protected", "excluded", "outside")):
                 protected.update(_path_tokens(line))
     # Global protected roots/paths are stated separately from the boundary table.
-    for line in text.splitlines():
+    for line in boundary_section.splitlines():
         lower = line.lower()
         if "outside the editable record boundary" in lower or "protected exclusions" in lower:
             protected.update(_path_tokens(line))

@@ -1581,6 +1581,17 @@ class ADCPreflightTests(unittest.TestCase):
         contract = parse_adc(data, "octo/repo", 1)
         self.assertFalse(boundary_allows(contract, "docs/contracts/issue-63.md", "edit"))
 
+    def test_requirement_prose_does_not_create_protected_path_exclusions(self):
+        from p_ases.adc_preflight import boundary_allows
+
+        data = self.candidate().replace(
+            b"- REQ-01: Accept the explicit supported input paths.\n",
+            b"- REQ-01: Accept the explicit supported input paths.\n"
+            b"  Context mentions protected exclusions and tests/test_extra.py as an example.\n",
+        )
+        contract = parse_adc(data, "octo/repo", 1)
+        self.assertTrue(boundary_allows(contract, "tests/test_extra.py", "edit"))
+
     def test_scope_record_entries_are_bounded_and_keep_initial_and_read_only_paths(self):
         from p_ases.implementation_scope import ScopeRecordError, _validate_entries
 
