@@ -1431,7 +1431,8 @@ class ADCPublicationTests(unittest.TestCase):
 
 class ADCPreflightTests(unittest.TestCase):
     def candidate(self, *, sources: tuple[str, ...] = ("tests/test_feature.py",),
-                  include_second_row: bool = False, secondary_design: bool = False) -> bytes:
+                  include_second_row: bool = False, secondary_design: bool = False,
+                  include_boundaries: bool = True) -> bytes:
         data = adc_bytes().replace(
             b"Runtime and tests are created; product behavior is unchanged.",
             b"- Specification: docs/specs/product.md\n"
@@ -1463,6 +1464,11 @@ class ADCPreflightTests(unittest.TestCase):
             + (b"| tests/test_feature_extra.py | read-only | Additional executable test source. |\n"
                if "tests/test_feature_extra.py" in sources else b"")
             + b"| runtime/p_ases/feature.py | edit | Implements the approved behavior. |\n\n"
+            + (b"## Implementation change boundaries\n\n"
+               b"| Family | Record classes | Restrictions |\n"
+               b"|---|---|---|\n"
+               b"| runtime/p_ases/**; tests/**; docs/** | edit; read-only | Approved mapped paths only; keep GitHub and Git adapters read-only. |\n\n"
+               if include_boundaries else b"")
         )
         marker = b"## Exact changes\n"
         return data.replace(marker, tables + marker)
@@ -1536,6 +1542,73 @@ class ADCPreflightTests(unittest.TestCase):
         with self.assertRaisesRegex(ADCPreflightError, "unsupported repository path"):
             _safe_repo_path("AGENTS.md")
 
+    def test_implementation_boundary_families_match_only_concrete_subtree_paths(self):
+        from p_ases.adc_preflight import _matches_family, _safe_repo_path
+
+        self.assertEqual(_safe_repo_path("tests/**", allow_glob=True), "tests/**")
+        self.assertTrue(_matches_family("tests/test_feature.py", "tests/**"))
+        self.assertFalse(_matches_family("tests-extra/test_feature.py", "tests/**"))
+
+    def test_generated_only_boundary_cannot_authorize_read_only_records(self):
+        from p_ases.adc_preflight import _parse_implementation_boundaries
+
+        data = self.candidate()
+        data = data.replace(
+            b"| runtime/p_ases/**; tests/**; docs/** | edit; read-only | Approved mapped paths only; keep GitHub and Git adapters read-only. |",
+            b"| runtime/p_ases/**; tests/**; docs/** | edit; read-only | Approved mapped paths only; keep GitHub and Git adapters read-only. |\n"
+            b"| dist/** | edit (generated only); read-only | Builder output only. |",
+        )
+        contract = parse_adc(data, "octo/repo", 1)
+        with self.assertRaisesRegex(ADCPreflightError, "generated-only boundary can authorize edit records only"):
+            _parse_implementation_boundaries(contract, required=True)
+
+    def test_declared_protected_exclusion_overrides_an_allowed_family(self):
+        from p_ases.adc_preflight import boundary_allows
+
+        data = self.candidate().replace(
+            b"Approved mapped paths only; keep GitHub and Git adapters read-only.",
+            b"Approved mapped paths only; protected exclusions: docs/contracts/**; keep Git adapters read-only.",
+        )
+        contract = parse_adc(data, "octo/repo", 1)
+        self.assertFalse(boundary_allows(contract, "docs/contracts/issue-63.md", "edit"))
+
+    def test_scope_record_entries_are_bounded_and_keep_initial_and_read_only_paths(self):
+        from p_ases.implementation_scope import ScopeRecordError, _validate_entries
+
+        contract = parse_adc(self.candidate(), "octo/repo", 1)
+        allowed = _validate_entries(contract, [{
+            "requirement": "REQ-01", "artifact_role": "runtime-module",
+            "path": "runtime/p_ases/phase_restart.py", "classification": "edit",
+            "reason": "Include V3 receipt generation validation.",
+        }])
+        self.assertEqual(allowed[0]["path"], "runtime/p_ases/phase_restart.py")
+        invalid_entries = (
+            {"requirement": "REQ-01", "artifact_role": "runtime-module",
+             "path": "runtime/p_ases/feature.py", "classification": "edit",
+             "reason": "Duplicate an initial path."},
+            {"requirement": "REQ-01", "artifact_role": "design",
+             "path": "docs/specs/product.md", "classification": "edit",
+             "reason": "Promote a read-only dependency."},
+            {"requirement": "REQ-01", "artifact_role": "documentation",
+             "path": "adapters/openai/README.md", "classification": "edit",
+             "reason": "Outside the declared families."},
+        )
+        for entry in invalid_entries:
+            with self.subTest(path=entry["path"]), self.assertRaises(ScopeRecordError):
+                _validate_entries(contract, [entry])
+
+    def test_initial_scope_does_not_accept_arbitrary_wildcard_paths(self):
+        from p_ases.adc_preflight import _parse_tables, _validate_initial_boundary_scope
+
+        data = self.candidate().replace(
+            b"Update `runtime/p_ases/feature.py` for the scoped behavior.",
+            b"Update `runtime/p_ases/**` for the scoped behavior.",
+        )
+        contract = parse_adc(data, "octo/repo", 1)
+        _maps, classifications = _parse_tables(contract)
+        with self.assertRaisesRegex(ADCPreflightError, "pattern is not permitted"):
+            _validate_initial_boundary_scope(contract, classifications)
+
     def test_candidate_report_binds_exact_sha_and_head_and_performs_no_writes(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -1608,7 +1681,7 @@ class ADCPreflightTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             self.repository(root)
-            data = self.candidate()
+            data = self.candidate(include_boundaries=False)
             contract = parse_adc(data, "octo/repo", 1)
             verified = VerifiedADC(
                 contract, ADCPointer(100, contract.sha256, len(data), "approved"),

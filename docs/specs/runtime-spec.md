@@ -350,13 +350,18 @@ The public CLI exposes candidate and current-worktree ADC scope checks:
 python -m p_ases adc preflight ISSUE --candidate PATH --root ROOT [--repo OWNER/REPO]
 python -m p_ases adc preflight ISSUE --current-worktree --root ROOT [--repo OWNER/REPO]
 python -m p_ases issue phase-reissue ISSUE --root ROOT [--repo OWNER/REPO]
+python -m p_ases issue scope-record prepare ISSUE --plan FILE --root ROOT [--repo OWNER/REPO]
+python -m p_ases issue scope-record finalize ISSUE --plan-comment-id ID --root ROOT [--repo OWNER/REPO]
+python -m p_ases issue scope-record verify ISSUE --root ROOT [--repo OWNER/REPO]
 ~~~
 
 Candidate mode reads the exact ADC source bytes and the current committed traceability matrix. It emits bounded machine-readable PASS or BLOCKED JSON containing the Issue, candidate SHA-256, source HEAD, per-requirement mapping coverage, classified paths, missing-path reasons, and a deterministic report digest. It performs no file, GitHub, pointer, label, comment, or Phase write. New requirement IDs without committed traceability rows use the candidate's explicit planned mapping; committed requirements must resolve every matching matrix row and all actual anchors, sources, and implementation modules.
 
-Current-worktree mode reads the exact approved ADC and frozen ExecutionBinding, requires a clean unambiguous source tree, and compares every committed changed path from the immutable initial HEAD through current HEAD with the approved edit set. The same check runs before Verification accepts evidence, before the ordinary Issue advances to phase:verification, and during Readiness.
+Current-worktree mode reads the exact approved ADC and frozen ExecutionBinding, requires a clean unambiguous source tree, and compares every committed changed path from the immutable initial HEAD through current HEAD with the approved edit set. ADCs with an explicit Implementation change boundaries table add only the edit entries of a completely verified scope-record chain; legacy ADCs retain exact-path-only behavior. The same check runs before Verification accepts evidence, before the ordinary Issue advances to phase:verification, and during Readiness.
 
-phase-reissue validates the open ordinary Issue, current approved ADC generation, exact Binding/branch/HEAD/current Phase, and complete ADC/Phase histories. It may append the missing current-generation receipts through the live Phase only after finding a complete valid earlier-generation chain that proves the Phase was reached. The earlier chain is not current evidence. The command reports the current ADC generation and verified/appended comment IDs, uses normal direct/list/direct readback, and never updates Issue labels.
+scope-record prepare validates the current approved ADC, binding, branch, exact clean basis HEAD, boundary families, path classifications, and complete record predecessor before appending a plan comment. Finalize verifies a clean commit descendant and the exact changed-path set, then appends the applied record. Verify reads the entire append-only chain. All three return bounded JSON; only prepare/finalize write technical comments, and none writes an Owner Decision, ADC pointer, Phase receipt, or label.
+
+phase-reissue validates the open ordinary Issue, current approved ADC generation, exact Binding/branch/HEAD/current Phase, and complete ADC/Phase histories. For an ADC with implementation boundaries, it writes `PASES_PHASE_DECISION_V3` receipts with nullable restart identity, exact Binding SHA-256, exact source commit, and only the completed scope records relevant to each edge. It finds a complete valid earlier-generation chain proving that the Phase was reached and appends a fresh current-subject receipt chain. V1/V2 receipts remain immutable historical evidence and do not satisfy a new V3 subject. Prior comments remain unchanged. A stale or partial chain for an earlier source subject does not satisfy the current subject; confirmed partial current-subject chains resume only their missing suffix. The command reports verified/appended comment IDs and never updates Issue labels.
 
 | Condition | Result |
 |---|---|
@@ -364,6 +369,8 @@ phase-reissue validates the open ordinary Issue, current approved ADC generation
 | Authorization report or source HEAD changes between plan and publication | Reject the stale plan before publishing. |
 | Approved edit/read-only declarations are ambiguous or changed paths exceed scope | Block Verification, phase:verification, and Readiness. |
 | ADC, Binding, branch, HEAD, Phase, or prior history changes during receipt reissue | Stop before the next comment; preserve all existing labels and comments. |
+| A scope plan is malformed, out of boundary, read-only, or based on stale/dirty state | Block before comment creation or before applying any authorization; preserve all labels and prior comments. |
+| Finalize observes a changed path not listed as edit, a modified read-only path, or missing generated provenance | Do not append the applied record; the planned paths remain unauthorized. |
 | No complete verified earlier-generation receipt chain exists | Fail closed; do not synthesize historical progress or write a receipt. |
 | A confirmed current-generation receipt suffix already exists | Verify it and append only missing successors; exact retry performs no duplicate write. |
 

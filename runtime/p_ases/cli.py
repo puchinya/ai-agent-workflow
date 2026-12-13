@@ -129,6 +129,9 @@ from .phase_evidence import (
     verify_ready_preparation,
     verify_phase_evidence,
 )
+from .implementation_scope import (
+    ScopeRecordError, finalize_scope_record, prepare_scope_record, verify_scope_records,
+)
 from .phase_restart import PhaseRestartError, restart_issue_phase
 from .epoch_lifecycle import EpochLifecycleError, reset_execution_epoch
 from .current_epoch import (
@@ -707,7 +710,7 @@ def _calculate_verification(args: argparse.Namespace, repository: str, root: Pat
     subject = _subject(repository, args.issue, args.pr, args.head, verified_adc, plan)
     pr_readback = _readback_current_pr(github, subject)
     execution_identity = _read_execution_identity(github, root, repository, args.issue, verified_adc)
-    scope_report = approved_path_scope(root, verified_adc, execution_identity)
+    scope_report = approved_path_scope(root, verified_adc, execution_identity, github)
     if scope_report["status"] != "PASS":
         raise CLIError("approved ADC scope audit blocked Verification: "
                        + "; ".join(scope_report.get("blockers", ())))
@@ -1485,6 +1488,7 @@ def _advance_issue_with_adc_session(
             scope_report = approved_path_scope(
                 root, approved_adc,
                 _read_execution_identity(github, root, repository, args.issue, approved_adc),
+                github,
             )
             if scope_report["status"] != "PASS":
                 return _blocked_result(("approved ADC scope audit blocked phase:verification: "
@@ -1527,6 +1531,7 @@ def _advance_issue_with_adc_session(
             scope_report = approved_path_scope(
                 root, latest_adc,
                 _read_execution_identity(github, root, repository, args.issue, latest_adc),
+                github,
             )
             if scope_report["status"] != "PASS":
                 return _blocked_result(("approved ADC scope audit blocked phase:verification: "
@@ -2345,7 +2350,7 @@ def _delivery_readiness(args: argparse.Namespace, repository: str, root: Path, g
 
     if (verified_adc is not None and issue_kind in {IssueKind.SINGLE, IssueKind.CHILD}
             and binding is not None):
-        scope_report = approved_path_scope(root, verified_adc, binding)
+        scope_report = approved_path_scope(root, verified_adc, binding, github)
         if scope_report["status"] != "PASS":
             blockers.extend("approved ADC scope audit failed: " + item
                             for item in scope_report.get("blockers", ()))
@@ -6557,6 +6562,24 @@ def _parser() -> argparse.ArgumentParser:
     phase_reissue.add_argument("--repo", help="repository owner/name; defaults to origin")
     phase_reissue.add_argument("--root", type=Path, required=True,
                                help="bound Issue worktree containing its current execution binding")
+    scope_record = issue_commands.add_parser(
+        "scope-record", help="prepare, finalize, or verify bounded implementation-scope records",
+    )
+    scope_record_commands = scope_record.add_subparsers(dest="scope_record_verb", required=True)
+    scope_prepare = scope_record_commands.add_parser("prepare", help="append a pre-edit scope plan")
+    scope_prepare.add_argument("issue", type=_positive_number)
+    scope_prepare.add_argument("--plan", type=Path, required=True, help="canonical scope-record input JSON")
+    scope_prepare.add_argument("--root", type=Path, required=True, help="bound Issue worktree")
+    scope_prepare.add_argument("--repo", help="repository owner/name; defaults to origin")
+    scope_finalize = scope_record_commands.add_parser("finalize", help="append the exact post-commit applied record")
+    scope_finalize.add_argument("issue", type=_positive_number)
+    scope_finalize.add_argument("--plan-comment-id", type=_positive_number, required=True)
+    scope_finalize.add_argument("--root", type=Path, required=True, help="bound Issue worktree")
+    scope_finalize.add_argument("--repo", help="repository owner/name; defaults to origin")
+    scope_verify = scope_record_commands.add_parser("verify", help="read and validate the complete scope-record chain")
+    scope_verify.add_argument("issue", type=_positive_number)
+    scope_verify.add_argument("--root", type=Path, required=True, help="bound Issue worktree")
+    scope_verify.add_argument("--repo", help="repository owner/name; defaults to origin")
     phase_refresh_ready = issue_commands.add_parser(
         "phase-refresh-ready",
         help="append an exact current-HEAD READY receipt refresh without changing Issue labels",
@@ -7326,7 +7349,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.repo:
             repository = args.repo
         else:
-            repository = discover_repository(_repo_root(None))
+            root_arg = getattr(args, "root", None)
+            repository = discover_repository(
+                _repo_root(str(root_arg)) if root_arg is not None else _repo_root(None),
+            )
         if args.namespace == "adc":
             if args.verb == "validate":
                 contract = parse_adc(args.source.read_bytes(), repository, args.issue)
@@ -7357,7 +7383,7 @@ def main(argv: list[str] | None = None) -> int:
                         identity = _read_execution_identity(
                             github, root, repository, args.issue, context.verified_adc,
                         )
-                        report = approved_path_scope(root, context.verified_adc, identity)
+                        report = approved_path_scope(root, context.verified_adc, identity, github)
                     except (ADCError, ADCPreflightError, ExecutionError, GitError, GitHubError,
                             PhaseEvidenceError, OSError, ValueError) as exc:
                         report = {
@@ -7446,6 +7472,21 @@ def main(argv: list[str] | None = None) -> int:
                 _json(result)
                 return 0 if result.get("status") in {"REISSUED", "NOOP"} else 2
             except (PhaseEvidenceError, ADCError, GitError, GitHubError, OSError, ValueError) as exc:
+                return _blocked_result((str(exc),))
+
+        if args.verb == "scope-record":
+            root = _repo_root(str(args.root)).resolve()
+            github = GitHub(repository)
+            try:
+                if args.scope_record_verb == "prepare":
+                    result = prepare_scope_record(github, root, args.issue, args.plan)
+                elif args.scope_record_verb == "finalize":
+                    result = finalize_scope_record(github, root, args.issue, args.plan_comment_id)
+                else:
+                    result = verify_scope_records(github, root, args.issue)
+                _json(result)
+                return 0 if result.get("status") in {"PREPARED", "FINALIZED", "VERIFIED"} else 2
+            except (ScopeRecordError, ADCError, GitError, GitHubError, OSError, ValueError) as exc:
                 return _blocked_result((str(exc),))
 
         if args.verb in {"phase-rebaseline", "phase-restart"}:

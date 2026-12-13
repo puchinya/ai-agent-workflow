@@ -101,6 +101,8 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [4.4.1 ORA-F01-201 Expected result](#441-ora-f01-201-expected-result)
   - [4.5 TST-F01-203 ADC preflight and scope-gate CLI behavior](#45-tst-f01-203-adc-preflight-and-scope-gate-cli-behavior)
     - [4.5.1 ORA-F01-203 Expected result](#451-ora-f01-203-expected-result)
+  - [4.6 TST-F01-204 Implementation-scope records](#46-tst-f01-204-implementation-scope-records)
+    - [4.6.1 ORA-F01-204 Expected result](#461-ora-f01-204-expected-result)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -191,6 +193,8 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
 - [ORA-F01-201](#ora-f01-201) — 4.4.1 ORA-F01-201 Expected result
 - [TST-F01-203](#tst-f01-203) — 4.5 TST-F01-203 ADC preflight and scope-gate CLI behavior
 - [ORA-F01-203](#ora-f01-203) — 4.5.1 ORA-F01-203 Expected result
+- [TST-F01-204](#tst-f01-204) — 4.6 TST-F01-204 Implementation-scope records
+- [ORA-F01-204](#ora-f01-204) — 4.6.1 ORA-F01-204 Expected result
 <!-- heading-map:end -->
 
 
@@ -721,12 +725,26 @@ Only the complete, disjoint approved edit set passes. Legacy parsing uses only e
 <a id="tst-f01-203-adc-preflight-and-scope-gate-cli-behavior"></a>
 ### 4.5 TST-F01-203 ADC preflight and scope-gate CLI behavior
 
-Requirement: [REQ-RT-014](../specs/runtime-spec.md#req-rt-014). Design: [DES-F01-130](../design/runtime-design.md#des-f01-130), [DES-F01-131](../design/runtime-design.md#des-f01-131), and [DES-F01-132](../design/runtime-design.md#des-f01-132).
+Requirement: [REQ-RT-014](../specs/runtime-spec.md#req-rt-014). Design: [DES-F01-130](../design/runtime-design.md#des-f01-130), [DES-F01-131](../design/runtime-design.md#des-f01-131), [DES-F01-132](../design/runtime-design.md#des-f01-132), and [DES-F01-133](../design/runtime-design.md#des-f01-133).
 
-**Setup and action:** Use tests/test_p_ases_cli.py, tests/test_adc_intake.py, tests/test_issue_phases.py, tests/test_verification_cli.py, and tests/test_final_delivery.py. Exercise both adc preflight modes, stable bounded JSON and exit codes, exact argument combinations, report digest and source-HEAD staleness between owner plan and commit, and the shared audit before Verification, phase advancement, and Readiness. Count fake GitHub writes on every blocked path.
+**Setup and action:** Use tests/test_p_ases_cli.py, tests/test_adc_intake.py, tests/test_issue_phases.py, tests/test_verification_cli.py, tests/test_final_delivery.py, and tests/test_distribution.py. Exercise both adc preflight modes and all three issue scope-record routes, stable bounded JSON and exit codes, exact argument combinations, report digest and source-HEAD staleness between owner plan and commit, and the shared audit before Verification, phase advancement, and Readiness. Count fake GitHub writes on every blocked path.
 
 <a id="ora-f01-203"></a>
 <a id="ora-f01-203-expected-result"></a>
 #### 4.5.1 ORA-F01-203 Expected result
 
-Candidate mode is read-only and reports exact bytes, source HEAD, map coverage, path classes, and missing reasons. Current-worktree mode binds the approved ADC and immutable Binding. A stale report or any scope failure returns nonzero before dependent writes; a valid subject preserves existing CLI output schemas and invokes the same audit at all three gates.
+Candidate mode is read-only and reports exact bytes, source HEAD, map coverage, path classes, and missing reasons. Current-worktree mode binds the approved ADC and immutable Binding and consumes only completed verified scope records. Prepare/finalize append technical comments only after exact validation and direct/list/direct readback; verify is read-only. A stale report or any scope failure returns nonzero before dependent writes; a valid subject invokes the same audit at all three gates.
+
+<a id="tst-f01-204"></a>
+<a id="tst-f01-204-implementation-scope-records"></a>
+### 4.6 TST-F01-204 Implementation-scope records
+
+Requirement: [REQ-F01-203](../specs/workflow-spec.md#req-f01-203). Design: [DES-F01-133](../design/runtime-design.md#des-f01-133).
+
+**Setup and action:** Use tests/test_adc_intake.py, tests/test_p_ases_cli.py, tests/test_distribution.py, tests/test_issue_phases.py, tests/test_verification_cli.py, and tests/test_final_delivery.py. Validate canonical plan/applied schemas, exact ADC and Binding identity, clean basis and ancestry, REQ/role/path/class/reason fields, permitted boundary families and protected exclusions, plan-before-edit, exact committed-path equality, unchanged read-only paths, generated-output provenance, record predecessor/digest integrity, and direct/list/direct readback. Inject malformed, duplicate, edited, deleted, reordered, ambiguous, partial, and stale comments; include idempotent retries and per-phase relevant-record digest changes.
+
+<a id="ora-f01-204"></a>
+<a id="ora-f01-204-expected-result"></a>
+#### 4.6.1 ORA-F01-204 Expected result
+
+Only complete verified applied records inside the immutable ADC boundary authorize added paths. A plan alone authorizes no changed path. Finalize succeeds only when the exact Git diff matches planned edit entries and read-only entries are unchanged. Any malformed history or subject drift blocks before a technical comment; no Owner Decision, ADC pointer, Phase, or label write occurs. Receipt digests change only for edges intersecting the modified REQ/artifact-role mapping.

@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
 
 from p_ases.adc import ADCPointer, VerifiedADC, parse_adc, publish_adc
+from p_ases import implementation_scope
 from p_ases.cli import main as cli_main
 from p_ases.checkpoint import PRBinding, write_pr_binding
 from p_ases.execution import (
@@ -37,7 +38,7 @@ from p_ases.issue_graph import (
 )
 from p_ases.phase_evidence import (
     PhaseDecision, PhaseEvidenceError, ReadyPhaseRefresh, VerifiedOrdinaryIssueContext,
-    _artifact_impacts, _check_activation, _collect_payload, _readback,
+    _artifact_impacts, _check_activation, _collect_payload, _group_phase_decisions, _readback,
     _markdown_anchors, _receipt_subject, _validate_ready_traceability,
     publish_phase_evidence, refresh_ready_phase_evidence,
     reissue_phase_receipts, verify_ordinary_issue_context, verify_phase_evidence,
@@ -514,6 +515,89 @@ class PhaseEvidenceSchemaTests(unittest.TestCase):
         ):
             with self.assertRaises(PhaseEvidenceError):
                 PhaseDecision(payload | change).body()
+
+    def test_phase_decision_v3_binds_binding_scope_and_nullable_restart_generation(self):
+        payload = self.payload() | {
+            "schema": "PASES_PHASE_DECISION_V3",
+            "phase_generation_comment_id": None,
+            "phase_generation_sha256": None,
+            "binding_sha256": "d" * 64,
+            "scope_record_sha256": "e" * 64,
+        }
+        decision = PhaseDecision(payload)
+        self.assertEqual(decision.body().splitlines()[0], "PASES_PHASE_DECISION_V3")
+        self.assertEqual(PhaseDecision.from_body(decision.body()), decision)
+        for change in (
+            {"phase_generation_comment_id": 91},
+            {"binding_sha256": "invalid"},
+            {"scope_record_sha256": "invalid"},
+        ):
+            with self.subTest(change=change), self.assertRaises(PhaseEvidenceError):
+                PhaseDecision(payload | change).body()
+
+    def test_phase_decision_groups_separate_head_and_per_edge_scope_digest(self):
+        base = self.payload() | {
+            "schema": "PASES_PHASE_DECISION_V3",
+            "phase_generation_comment_id": None,
+            "phase_generation_sha256": None,
+            "binding_sha256": "d" * 64,
+            "scope_record_sha256": "e" * 64,
+        }
+
+        def row(comment_id: int, commit: str, scope: str):
+            decision = PhaseDecision({**base, "commit_sha40": commit, "scope_record_sha256": scope})
+            return comment_id, decision, decision.body(), 7
+
+        pointer = SimpleNamespace(comment_id=base["adc_comment_id"], state="approved")
+        verified = SimpleNamespace(pointer=pointer, contract=SimpleNamespace(sha256=base["adc_sha256"]))
+        rows = (row(201, "b" * 40, "e" * 64), row(202, "b" * 40, "f" * 64),
+                row(203, "c" * 40, "e" * 64))
+        groups = _group_phase_decisions(rows, (verified,))
+        self.assertEqual(len(groups), 1)
+        current = groups[(base["adc_comment_id"], base["adc_sha256"], None, base["binding_sha256"])]
+        self.assertEqual(set(current[(Phase.REQUIREMENTS, Phase.DESIGN)]["b" * 40]),
+                         {"e" * 64, "f" * 64})
+        self.assertEqual(set(current[(Phase.REQUIREMENTS, Phase.DESIGN)]["c" * 40]), {"e" * 64})
+        with self.assertRaisesRegex(PhaseEvidenceError, "duplicates"):
+            _group_phase_decisions((rows[0], row(204, "b" * 40, "e" * 64)), (verified,))
+
+    def test_scope_record_digest_filters_unrelated_artifact_roles(self):
+        module_record = {
+            "basis_head_sha40": "a" * 40, "evidence_head_sha40": "b" * 40,
+            "applied_comment_id": 301,
+            "entries": ({"requirement": "REQ-F01-202", "artifact_role": "runtime-module",
+                          "path": "runtime/p_ases/phase_restart.py", "classification": "edit",
+                          "reason": "Track V3 Phase subjects."},),
+        }
+        guidance_record = {
+            "basis_head_sha40": "a" * 40, "evidence_head_sha40": "b" * 40,
+            "applied_comment_id": 302,
+            "entries": ({"requirement": "REQ-F01-202", "artifact_role": "workflow-guidance",
+                          "path": "workflow/skills/delivery-control/SKILL.md", "classification": "edit",
+                          "reason": "Clarify receipt lifecycle."},),
+        }
+        spec_roles = {"specification"}
+        design_roles = {"design", "runtime-module"}
+        spec_digest = implementation_scope.phase_scope_digest(
+            SimpleNamespace(records=(module_record,)), {"REQ-F01-202"},
+            {"docs/specs/workflow-spec.md"}, spec_roles,
+        )
+        self.assertEqual(spec_digest, implementation_scope.phase_scope_digest(
+            SimpleNamespace(records=(module_record, guidance_record)), {"REQ-F01-202"},
+            {"docs/specs/workflow-spec.md"}, spec_roles,
+        ))
+        design_digest = implementation_scope.phase_scope_digest(
+            SimpleNamespace(records=(module_record,)), {"REQ-F01-202"},
+            {"docs/design/runtime-design.md"}, design_roles,
+        )
+        self.assertEqual(design_digest, implementation_scope.phase_scope_digest(
+            SimpleNamespace(records=(module_record, guidance_record)), {"REQ-F01-202"},
+            {"docs/design/runtime-design.md"}, design_roles,
+        ))
+        self.assertNotEqual(design_digest, implementation_scope.phase_scope_digest(
+            SimpleNamespace(records=()), {"REQ-F01-202"},
+            {"docs/design/runtime-design.md"}, design_roles,
+        ))
 
     def test_phase_decision_rejects_boolean_numbers_unsafe_paths_and_wrong_skip_edges(self):
         for change in (
@@ -1342,7 +1426,8 @@ class PhaseEvidenceCollectionTests(unittest.TestCase):
                 issue, current, IssueKind.SINGLE, "issues/40", head, True,
             )
 
-            def decision(verified: VerifiedADC, source: Phase, target: Phase) -> PhaseDecision:
+            def decision(verified: VerifiedADC, source: Phase, target: Phase,
+                         commit: str = head) -> PhaseDecision:
                 specification = "docs/specs/product.md"
                 design = "docs/design/system.md"
                 paths = [specification] if target is Phase.SPECIFICATION else [specification, design]
@@ -1361,7 +1446,7 @@ class PhaseEvidenceCollectionTests(unittest.TestCase):
                     "adc_comment_id": verified.pointer.comment_id,
                     "adc_sha256": verified.contract.sha256,
                     "branch_ref": "issues/40",
-                    "commit_sha40": head,
+                    "commit_sha40": commit,
                     "documents": documents,
                     "skip_reasons": {},
                 })
@@ -1371,8 +1456,8 @@ class PhaseEvidenceCollectionTests(unittest.TestCase):
                 (Phase.SPECIFICATION, Phase.DESIGN),
             )
             history_rows = [
-                (201, decision(old, *edges[0])),
-                (202, decision(old, *edges[1])),
+                (201, decision(old, *edges[0], commit="b" * 40)),
+                (202, decision(old, *edges[1], commit=head)),
             ]
             github = SimpleNamespace(repo=repository, issue_update_calls=0)
             publication_ids = iter((301, 302))
@@ -1410,9 +1495,11 @@ class PhaseEvidenceCollectionTests(unittest.TestCase):
                 patch("p_ases.phase_evidence._verify_receipt_chain", side_effect=verify_chain),
                 patch("p_ases.phase_restart.current_phase_generation", return_value=None),
                 patch("p_ases.phase_evidence._publish_phase_evidence", side_effect=publish),
+                patch("p_ases.phase_evidence.is_ancestor", return_value=True),
             )
             with common_patches[0], common_patches[1], common_patches[2], common_patches[3], \
-                    common_patches[4], common_patches[5], common_patches[6], common_patches[7] as write:
+                    common_patches[4], common_patches[5], common_patches[6], common_patches[7] as write, \
+                    common_patches[8]:
                 with self.assertRaisesRegex(PhaseEvidenceError, "partial receipt publication"):
                     reissue_phase_receipts(github, root, 40)
                 self.assertEqual([row[0] for row in history_rows], [201, 202, 301])

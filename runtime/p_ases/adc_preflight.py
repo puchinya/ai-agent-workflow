@@ -36,7 +36,18 @@ TABLE_HEADINGS = {
     "Requirement path map": ("REQ", "Specification", "Design", "Oracle", "Test",
                              "Executable test source", "Runtime implementation modules"),
     "Path impact classification": ("Path", "Classification", "Reason"),
+    "Implementation change boundaries": ("Family", "Record classes", "Restrictions"),
 }
+BASE_TABLE_HEADINGS = frozenset({"Requirement path map", "Path impact classification"})
+PROTECTED_RECORD_PATHS = frozenset({
+    ".github/**", ".p_ases/**", "docs/contracts/**",
+    "runtime/p_ases/github.py", "runtime/p_ases/git.py", "runtime/p_ases/parent_gate.py",
+})
+RECORD_CLASSIFICATIONS = frozenset({"edit", "read-only"})
+ARTIFACT_ROLES = frozenset({
+    "specification", "design", "test-oracle", "test-source", "runtime-module",
+    "workflow-guidance", "distribution", "documentation", "status", "adapter", "tool",
+})
 
 
 def _canonical(value: Any) -> bytes:
@@ -60,13 +71,17 @@ def _safe_repo_path(value: str, *, allow_glob: bool = False) -> str:
     if allow_glob and value == "dist/**":
         return value
     candidate = value
+    family_root = False
     if allow_glob and candidate.endswith("/**"):
         candidate = candidate[:-3]
+        family_root = True
     if "*" in candidate or "?" in candidate or "[" in candidate or "]" in candidate:
         raise ADCPreflightError(f"unsupported path pattern: {value}")
     path = PurePosixPath(candidate)
+    supported = (candidate in SUPPORTED_ROOT_FILES or candidate.startswith(SUPPORTED_ROOTS)
+                 or (family_root and any((candidate + "/").startswith(root) for root in SUPPORTED_ROOTS)))
     if (path.is_absolute() or any(part in {"", ".", ".."} for part in candidate.split("/"))
-            or (candidate not in SUPPORTED_ROOT_FILES and not candidate.startswith(SUPPORTED_ROOTS))):
+            or not supported):
         raise ADCPreflightError(f"unsupported repository path: {value}")
     return value
 
@@ -87,7 +102,7 @@ def _outside_fence_sections(text: str) -> dict[str, str]:
             if fenced and (fenced.group(1)[0] == "~" or "`" not in fenced.group(2)):
                 fence = (fenced.group(1)[0], len(fenced.group(1)))
             else:
-                heading = re.match(r"^ {0,3}##[ \t]+(.+?)[ \t]*#*[ \t]*$", raw)
+                heading = re.match(r"^ {0,3}#{2,6}[ \t]+(.+?)[ \t]*#*[ \t]*$", raw)
                 if heading:
                     title = re.sub(r"[ \t]+#+[ \t]*$", "", heading.group(1)).strip()
                     headings.append((offset, offset + len(line), title))
@@ -134,8 +149,8 @@ def _list_cell(value: str) -> tuple[str, ...]:
 def _parse_tables(contract: ADC) -> tuple[dict[str, dict[str, tuple[str, ...]]], dict[str, dict[str, str]]]:
     text = contract.content.decode("utf-8", errors="strict")
     sections = _outside_fence_sections(text)
-    if set(TABLE_HEADINGS) - sections.keys():
-        missing = sorted(set(TABLE_HEADINGS) - sections.keys())
+    if BASE_TABLE_HEADINGS - sections.keys():
+        missing = sorted(BASE_TABLE_HEADINGS - sections.keys())
         raise ADCPreflightError("candidate ADC is missing required table(s): " + ", ".join(missing))
     _header, map_rows = _table_rows(sections["Requirement path map"], "Requirement path map")
     maps: dict[str, dict[str, tuple[str, ...]]] = {}
@@ -173,7 +188,125 @@ def _parse_tables(contract: ADC) -> tuple[dict[str, dict[str, tuple[str, ...]]],
         classifications[normalized] = {"classification": kind, "reason": reason.strip(), "qualifier": qualifier}
     if not classifications:
         raise ADCPreflightError("Path impact classification table is empty")
+    _parse_implementation_boundaries(contract, required=False)
     return maps, classifications
+
+
+def _path_tokens(text: str) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(re.findall(
+        r"(?<![A-Za-z0-9_.-])(?:\.(?:github|p_ases)/(?:[A-Za-z0-9_.-]+/)*(?:[A-Za-z0-9_.-]+|\*\*)|"
+        r"(?:runtime|tests|docs|workflow|adapters|dist|tools)/(?:[A-Za-z0-9_.-]+/)*(?:[A-Za-z0-9_.-]+|\*\*))",
+        text,
+    )))
+
+
+def _parse_implementation_boundaries(contract: ADC, *, required: bool = False) -> tuple[dict[str, Any], ...]:
+    text = contract.content.decode("utf-8", errors="strict")
+    sections = _outside_fence_sections(text)
+    section = sections.get("Implementation change boundaries")
+    if section is None:
+        if required:
+            raise ADCPreflightError("new candidate ADC must include an Implementation change boundaries table")
+        return ()
+    _header, rows = _table_rows(section, "Implementation change boundaries")
+    if not rows:
+        raise ADCPreflightError("Implementation change boundaries table is empty")
+    result: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    protected: set[str] = set()
+    for raw_family, raw_classes, restrictions in rows:
+        families = _list_cell(raw_family)
+        classes_raw = tuple(item.strip().lower() for item in raw_classes.split(";") if item.strip())
+        classes: set[str] = set()
+        generated_only = False
+        for value in classes_raw:
+            if value == "edit (generated only)":
+                classes.add("edit")
+                generated_only = True
+            elif value in RECORD_CLASSIFICATIONS:
+                classes.add(value)
+            else:
+                raise ADCPreflightError(f"unsupported scope-record class: {value}")
+        if not classes or not restrictions.strip():
+            raise ADCPreflightError("each implementation boundary needs record classes and restrictions")
+        for family in families:
+            _safe_repo_path(family, allow_glob=True)
+            if family != "dist/**" and not family.endswith("/**") and family not in SUPPORTED_ROOT_FILES:
+                raise ADCPreflightError(f"implementation boundary is not an exact path family: {family}")
+            if family in seen:
+                raise ADCPreflightError(f"implementation boundary is duplicated: {family}")
+            seen.add(family)
+            result.append({"family": family, "classes": tuple(sorted(classes)),
+                           "generated_only": generated_only, "restrictions": restrictions.strip()})
+        for line in restrictions.splitlines():
+            if any(word in line.lower() for word in ("protected", "excluded", "outside")):
+                protected.update(_path_tokens(line))
+    # Global protected roots/paths are stated separately from the boundary table.
+    for line in text.splitlines():
+        lower = line.lower()
+        if "outside the editable record boundary" in lower or "protected exclusions" in lower:
+            protected.update(_path_tokens(line))
+    protected.update(path for path in PROTECTED_RECORD_PATHS if path in text)
+    for path in protected:
+        if path in PROTECTED_RECORD_PATHS:
+            continue
+        _safe_repo_path(path, allow_glob=True)
+    for path in sorted(seen):
+        allowed = next(row for row in result if row["family"] == path)
+        prefix = path[:-2] if path.endswith("/**") else path
+        if any(item != path and item.startswith(prefix) for item in seen):
+            raise ADCPreflightError("Implementation change boundary families overlap")
+        if allowed["generated_only"] and path != "dist/**":
+            raise ADCPreflightError("generated-only classification is valid only for dist/**")
+        if allowed["generated_only"] and allowed["classes"] != ("edit",):
+            raise ADCPreflightError("dist/** generated-only boundary can authorize edit records only")
+    protected_paths = tuple(sorted(protected))
+    return tuple({**row, "protected_paths": protected_paths} for row in result)
+
+
+def boundary_allows(contract: ADC, path: str, classification: str) -> bool:
+    boundaries = _parse_implementation_boundaries(contract, required=True)
+    protected_paths = set(boundaries[0].get("protected_paths", PROTECTED_RECORD_PATHS))
+    if any(_matches_family(path, protected) for protected in protected_paths):
+        return False
+    rules = [row for row in boundaries if _matches_family(path, row["family"])]
+    if len(rules) != 1:
+        return False
+    if classification not in rules[0]["classes"]:
+        return False
+    explicit = {key: value for key, value in _parse_tables(contract)[1].items()}
+    exact = _path_class(path, explicit)
+    if exact is not None and (exact["classification"] == "read-only" or classification != "edit"):
+        return classification == "read-only" and exact["classification"] == "read-only"
+    return True
+
+
+def _matches_family(path: str, family: str) -> bool:
+    if family.endswith("/**"):
+        return path.startswith(family[:-2])
+    return path == family
+
+
+def _validate_initial_boundary_scope(contract: ADC, classifications: Mapping[str, Mapping[str, str]]) -> None:
+    boundaries = _parse_implementation_boundaries(contract, required=True)
+    initial_edits = set(_extract_inline_paths(contract.section("exact_changes")))
+    for path in sorted(initial_edits):
+        if not any(_matches_family(path, row["family"]) for row in boundaries):
+            raise ADCPreflightError(f"initial edit path is outside implementation boundaries: {path}")
+        if path == "dist/**":
+            continue
+        if "*" in path:
+            raise ADCPreflightError(f"initial edit path pattern is not permitted: {path}")
+        if _path_base(path) != path:
+            raise ADCPreflightError(f"initial edit path must be exact: {path}")
+        protected_paths = set(boundaries[0].get("protected_paths", PROTECTED_RECORD_PATHS))
+        if any(_matches_family(path, protected) for protected in protected_paths):
+            raise ADCPreflightError(f"initial edit path is protected: {path}")
+        classification = _path_class(path, classifications)
+        if classification is None or classification["classification"] != "edit":
+            raise ADCPreflightError(f"initial edit path is not classified as edit: {path}")
+        if not boundary_allows(contract, path, "edit"):
+            raise ADCPreflightError(f"initial edit path is not permitted by its boundary family: {path}")
 
 
 def _path_class(path: str, classifications: Mapping[str, Mapping[str, str]]) -> Mapping[str, str] | None:
@@ -345,7 +478,8 @@ def _normalize_matrix_link(destination: str, role: str) -> str:
 
 
 def _validate_traceability(root: Path, requirement: str, mapping: Mapping[str, tuple[str, ...]],
-                           classifications: Mapping[str, Mapping[str, str]]) -> tuple[list[str], list[str]]:
+                           classifications: Mapping[str, Mapping[str, str]],
+                           scoped_modules: Mapping[str, set[str]] | None = None) -> tuple[list[str], list[str]]:
     rows = _traceability_rows(root, requirement)
     mapped = {role: set(_relative_link_set(mapping[role], requirement=requirement, role=role))
               for role in ("specification", "design", "oracle", "test", "sources", "modules")}
@@ -451,10 +585,11 @@ def _validate_traceability(root: Path, requirement: str, mapping: Mapping[str, t
             blockers.append(f"{requirement} design anchor has no implementation-module mapping: {target}")
         for line in lines:
             design_modules.update(re.findall(r"`(runtime/p_ases/[A-Za-z0-9._/-]+\.py)`", line))
-    if design_modules and design_modules != mapped["modules"]:
+    expected_modules = mapped["modules"] | set((scoped_modules or {}).get(requirement, set()))
+    if design_modules and design_modules != expected_modules:
         blockers.append(
             f"{requirement} design implementation modules differ from ADC map "
-            f"(design={sorted(design_modules)}, adc={sorted(mapped['modules'])})"
+            f"(design={sorted(design_modules)}, approved={sorted(expected_modules)})"
         )
     return [], blockers
 
@@ -463,9 +598,11 @@ def _build_scoped_paths(contract: ADC, *, allow_legacy: bool) -> tuple[
         dict[str, dict[str, tuple[str, ...]]], dict[str, dict[str, str]], bool]:
     text = contract.content.decode("utf-8", errors="strict")
     table_presence = set(_outside_fence_sections(text))
-    if set(TABLE_HEADINGS).issubset(table_presence):
+    if BASE_TABLE_HEADINGS.issubset(table_presence):
         maps, classifications = _parse_tables(contract)
         _validate_exact_changes(contract, classifications)
+        if "Implementation change boundaries" in table_presence:
+            _validate_initial_boundary_scope(contract, classifications)
         for requirement, mapping in maps.items():
             for role in ("specification", "design", "oracle", "test", "sources", "modules"):
                 _relative_link_set(mapping[role], requirement=requirement, role=role)
@@ -533,11 +670,17 @@ def candidate_preflight(root: Path, raw: bytes, repository: str, issue_number: i
         blockers.append(f"source worktree status unavailable: {exc}")
     req_reports: list[dict[str, Any]] = []
     path_classes: list[dict[str, str]] = []
+    boundary_reports: list[dict[str, Any]] = []
     try:
         contract = parse_adc(raw, repository, issue_number)
         maps, classifications, legacy = _build_scoped_paths(contract, allow_legacy=False)
         edits, readonly = _scope_summary(classifications)
         _validate_exact_changes(contract, classifications)
+        boundaries = _parse_implementation_boundaries(contract, required=True)
+        _validate_initial_boundary_scope(contract, classifications)
+        boundary_reports = [{"family": row["family"], "classes": list(row["classes"]),
+                             "generated_only": row["generated_only"],
+                             "restrictions": row["restrictions"]} for row in boundaries]
         for path, row in sorted(classifications.items()):
             path_classes.append({"path": path, **row})
         for requirement in contract.requirement_ids:
@@ -566,6 +709,7 @@ def candidate_preflight(root: Path, raw: bytes, repository: str, issue_number: i
         "source_head_sha40": source_head,
         "requirements": req_reports,
         "path_classes": path_classes,
+        "implementation_boundaries": boundary_reports,
         "edit_paths": edits,
         "read_only_paths": readonly,
         "blockers": sorted(set(blockers)),
@@ -574,11 +718,15 @@ def candidate_preflight(root: Path, raw: bytes, repository: str, issue_number: i
     return _report(base)
 
 
-def approved_path_scope(root: Path, verified_adc: VerifiedADC, binding: Any) -> dict[str, Any]:
+def approved_path_scope(root: Path, verified_adc: VerifiedADC, binding: Any,
+                        github: Any | None = None) -> dict[str, Any]:
     """Audit the complete committed diff from the immutable V1 binding start."""
     root = Path(root).resolve()
     blockers: list[str] = []
     initial_head: str | None = None
+    record_edit_paths: set[str] = set()
+    record_readonly_paths: set[str] = set()
+    scope_record_sha256 = hashlib.sha256(b"PASES_IMPLEMENTATION_SCOPE_EMPTY_V1").hexdigest()
     try:
         contract = verified_adc.contract
         if (not isinstance(getattr(binding, "repository", None), str)
@@ -605,16 +753,41 @@ def approved_path_scope(root: Path, verified_adc: VerifiedADC, binding: Any) -> 
         if not is_ancestor(root, initial_head, current_head):
             raise ADCPreflightError("current HEAD does not descend from the immutable execution start")
         maps, classifications, legacy = _build_scoped_paths(contract, allow_legacy=True)
+        boundaries = _parse_implementation_boundaries(contract, required=False)
+        scope_modules: dict[str, set[str]] = {}
+        if boundaries:
+            if github is None:
+                raise ADCPreflightError("bounded implementation scope requires GitHub record verification")
+            from .implementation_scope import verify_scope_record_history
+            history = verify_scope_record_history(github, root, verified_adc, binding)
+            record_edit_paths = set(history.edit_paths)
+            record_readonly_paths = set(history.readonly_paths)
+            scope_record_sha256 = history.chain_sha256
+            scope_modules = {}
+            for entry in history.entries:
+                if entry["classification"] == "edit" and entry["artifact_role"] == "runtime-module":
+                    scope_modules.setdefault(entry["requirement"], set()).add(entry["path"])
         if legacy:
             edits, readonly = _scope_summary(classifications)
         else:
             edits, readonly = _scope_summary(classifications)
             for requirement in contract.requirement_ids:
-                _planned, req_blockers = _validate_traceability(root, requirement, maps[requirement], classifications)
+                _planned, req_blockers = _validate_traceability(
+                    root, requirement, maps[requirement], classifications, scope_modules,
+                )
                 blockers.extend(req_blockers)
+        if boundaries:
+            if set(edits) & record_readonly_paths or set(readonly) & record_edit_paths:
+                raise ADCPreflightError("scope records conflict with immutable ADC path classifications")
+            edits = sorted(set(edits) | record_edit_paths)
+            readonly = sorted(set(readonly) | record_readonly_paths)
         forward = set(changed_paths_between(root, initial_head, current_head))
         reverse = set(changed_paths_between(root, current_head, initial_head))
         changed = sorted(forward | reverse)
+        initial_paths = set(_extract_inline_paths(contract.section("exact_changes")))
+        generated_initial = ("dist/**" in initial_paths and any(
+            row["family"] == "dist/**" and row["generated_only"] for row in boundaries
+        ))
         outside: list[str] = []
         for path in changed:
             try:
@@ -623,10 +796,19 @@ def approved_path_scope(root: Path, verified_adc: VerifiedADC, binding: Any) -> 
                 outside.append(path)
                 continue
             row = _path_class(path, classifications)
-            if row is None or row["classification"] != "edit":
+            if row is not None and row["classification"] == "read-only":
+                outside.append(path)
+                continue
+            initial_edit = path in initial_paths or generated_initial and path.startswith("dist/")
+            registered_edit = path in record_edit_paths
+            boundary_ok = not boundaries or boundary_allows(contract, path, "edit")
+            if not (initial_edit or registered_edit) or path in record_readonly_paths or not boundary_ok:
                 outside.append(path)
         if outside:
             blockers.append("committed changed paths are outside the approved edit set: " + ", ".join(outside))
+        if any(path.startswith("dist/") for path in changed):
+            from .implementation_scope import verify_generated_distribution
+            verify_generated_distribution(root)
     except (ADCError, ADCPreflightError, GitError, OSError, UnicodeError) as exc:
         current_head = None
         edits, readonly, changed, outside = [], [], [], []
@@ -643,6 +825,9 @@ def approved_path_scope(root: Path, verified_adc: VerifiedADC, binding: Any) -> 
         "read_only_paths": readonly,
         "changed_paths": changed,
         "outside_paths": outside,
+        "scope_record_sha256": scope_record_sha256,
+        "scope_record_edit_paths": sorted(record_edit_paths),
+        "scope_record_read_only_paths": sorted(record_readonly_paths),
         "blockers": sorted(set(blockers)),
         "writes_performed": 0,
     }

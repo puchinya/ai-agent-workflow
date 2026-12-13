@@ -177,10 +177,12 @@ Only a canonical receipt matching the current approved ADC generation, authentic
 
 Requirement: [REQ-F01-202](../specs/workflow-spec.md#req-f01-202). Design: [DES-F01-132](../design/workflow-design.md#des-f01-132).
 
-**Setup and action:** Use tests/test_issue_phases.py and tests/test_p_ases_cli.py with a fake Issue whose live Phase is design, an exact current Binding, and three approved ADC generations. Give the oldest generation a complete chain through design, leave an intermediate successor without receipts, and make the newest generation current. Reissue and vary current ADC/SHA, Binding, branch, HEAD, Phase generation, prior history completeness, duplicate/edited/deleted comments, malformed receipts, and lost/partial write responses. Capture every old comment byte and count label updates.
+**Setup and action:** Use tests/test_issue_phases.py and tests/test_p_ases_cli.py with a fake Issue whose live Phase is design or execution, an exact current Binding, and three approved ADC generations. Give the oldest generation a complete chain through the live Phase, leave an intermediate successor without receipts, and make the newest generation current. Include stale and partial current-ADC receipts at an earlier HEAD, then advance HEAD and reissue. Vary current ADC/SHA, Binding, branch, HEAD, Phase generation, relevant scope-record digest, prior history completeness, duplicate/edited/deleted comments, malformed receipts, and lost/partial write responses. Capture every old comment byte and count label updates.
 
 <a id="ora-f01-202"></a>
 <a id="ora-f01-202-expected-result"></a>
 #### 2.10.1 ORA-F01-202 Expected result
 
-The newest complete valid predecessor chain proves only historical Phase progress. The writer appends the complete missing chain for the exact current ADC and HEAD in predecessor order, keeps all prior bytes and labels unchanged, and direct/list/direct reads back each result. Exact retry is NOOP; a confirmed partial chain resumes only its suffix. Missing predecessor proof or any malformed/conflicting subject blocks further writes.
+The newest complete valid predecessor chain proves only historical Phase progress. The writer appends the complete missing chain for the exact current ADC, binding, HEAD, and per-edge scope digest in predecessor order. Stale and partial chains for a different source subject remain immutable and do not block a fresh subject. Exact retry is NOOP; a confirmed partial chain for the current subject resumes only its suffix. Every old byte and label stays unchanged, and missing predecessor proof or malformed/conflicting history blocks further writes.
+
+Scope-record tests prepare a plan before edits, finalize only the exact clean diff, and verify the full append-only chain. Added, read-only, generated, and protected entries are varied across valid and invalid histories; fake GitHub transport asserts direct/list/direct readback and zero Owner Decision, pointer, Phase, or label writes.

@@ -192,6 +192,7 @@ Legacy design note: detailed procedures below that still mention the former flat
 | [REQ-F01-198](../specs/workflow-spec.md#req-f01-198) | [DES-F01-128](runtime-design.md#des-f01-128): Historical integration authorization and current-ADC continuation remain separate evidence scopes. |
 | [REQ-F01-199](../specs/workflow-spec.md#req-f01-199) | [DES-F01-129](runtime-design.md#des-f01-129): Successor behavior inherits timestamp pins from its direct predecessor and uses canonical Recovery. |
 | [REQ-F01-202](../specs/workflow-spec.md#req-f01-202) | [DES-F01-132](runtime-design.md#des-f01-132): A successor ADC receives a new append-only receipt chain only after prior Phase progress is verified. |
+| [REQ-F01-203](../specs/workflow-spec.md#req-f01-203) | [DES-F01-133](runtime-design.md#des-f01-133): A bounded pre-edit plan and exact post-commit record track additions within the ADC boundary. |
 | [REQ-RT-014](../specs/runtime-spec.md#req-rt-014) | [DES-F01-132](runtime-design.md#des-f01-132): CLI receipt reissue is technical evidence; it never changes phase labels. |
 
 <a id="des-wf-001"></a>
@@ -746,6 +747,10 @@ The recovery sequence for REQ-OAC-010 is specified by [DES-OAC-008](runtime-desi
 
 Owning Issue: [Issue #86](https://github.com/puchinya/ai-agent-workflow/issues/86)
 Normative requirements: [REQ-F01-202](../specs/workflow-spec.md#req-f01-202), [REQ-RT-014](../specs/runtime-spec.md#req-rt-014)
+
+The implementation ledger separates immutable ADC policy from concrete path additions. Before editing a path outside the ADC's exact initial set, the host prepares an append-only scope plan for that exact ADC generation, binding, branch, and basis HEAD. After commit, finalize proves the exact diff and appends the applied record. Verification, phase:verification, and Readiness consume only complete verified records; planned-only paths do not authorize changes. A record can never change the requirement set, acceptance thresholds, security boundary, compatibility, non-goals, or protected exclusions.
+
+Phase receipt recovery first proves historical progress from the newest valid predecessor generation, then appends current-subject receipts with exact HEAD and per-edge scope digest. A source or relevant record change creates a new receipt subject and invalidates only intersecting evidence. Old and partial receipts remain unchanged, exact retries do not write, and the Issue Phase label never moves backward.
 Runtime design: [DES-F01-132](runtime-design.md#des-f01-132)
 
 <a id="des-f01-132"></a>

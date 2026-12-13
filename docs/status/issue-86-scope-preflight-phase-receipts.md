@@ -1,15 +1,15 @@
 # Issue 86 status
 
-- Governing ADC SHA-256: `92992776e8cb94e15ee30cebe0cf4e0acaafa6d80aea76e60cb92a880e4ccbe2`, superseding approved ADC `4359af7254a781b97a13d88fb20fd7d2c3c78d53c91b534d01b41e2c74ae2f04`.
-- The successor Owner Decision is comment #7652613945 and the approved ADC is comment #7652620173. Its exact bytes were read back as approved.
-- Work remains on the dedicated Issue #86 branch and preserves the original base, branch, worktree, and initial HEAD. The new ADC generation is appended to the binding history.
-- Current implementation adds exact-byte candidate scope preflight, approved edit/read-only path auditing at Verification, `phase:verification`, and Readiness, and append-only predecessor receipt re-establishment for the current ADC generation.
-- Receipt re-establishment preserves Issue labels and historical comments. It requires a verified earlier complete receipt chain and resumes only an exact current-generation prefix.
+- Governing ADC: approved comment [#7663023396](https://github.com/puchinya/ai-agent-workflow/issues/86#issuecomment-7663023396), SHA-256 `7b2ecab7e0e7ab530ef1ef617dea721c4c241aa36380ac63dd33ed933f2d3a7c`.
+- The ADC separates immutable requirements and bounded path families from append-only implementation-scope records. It preserves the historical `16-skills-package` gate identifier and requires the canonical seventeen-skill distribution.
+- The Issue remains open at `phase:execution`. The approved ADC is bound to branch `feature/issue-86-scope-preflight-phase-receipts`, whose candidate source HEAD is `b3c95d1b75a2cb5caaece5f6f60ac3be84c8f12d`.
+- Existing comments [#7663121090](https://github.com/puchinya/ai-agent-workflow/issues/86#issuecomment-7663121090) and [#7663140819](https://github.com/puchinya/ai-agent-workflow/issues/86#issuecomment-7663140819) are immutable V1 receipts at the candidate source HEAD. They establish only the requirements-to-specification and specification-to-design edges; the completed current-ADC receipt chain still needs to be reissued with the current Binding and affected scope-record digests.
 
 <!-- contents:start -->
 **Contents**
-- [1 Verification evidence](#1-verification-evidence)
-- [2 Remaining gates](#2-remaining-gates)
+- [1 Implementation progress](#1-implementation-progress)
+- [2 Verification evidence](#2-verification-evidence)
+- [3 Remaining gates](#3-remaining-gates)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -17,27 +17,30 @@
 <!-- heading-map:end -->
 
 
-<a id="verification-evidence"></a>
-## 1 Verification evidence
+<a id="implementation-progress"></a>
+## 1 Implementation progress
 
-- The approved candidate preflight for SHA `92992776e8cb94e15ee30cebe0cf4e0acaafa6d80aea76e60cb92a880e4ccbe2` passed at source HEAD `5a836d47b2a892ac7f0bc13390f7d78905a9f3f5`; report SHA-256 `9891b807819ee1dc071c92714da09a9a7eca39e413193502b57aca4a288b880f`; zero writes.
-- Focused tests pass: ADC intake (82), Issue phase evidence (49), P-ASES CLI (64), Verification CLI (6), and the updated owner-authorization plan fixture (1).
-- The preflight path parser recognizes `tools/` and the exact root files `README.md` and `README.ja.md`; unknown roots and root files still fail closed. ADC intake tests cover both outcomes. This does not grant edit permission for any unclassified path.
-- Documentation validation: VALID with no errors; documentation format check: CLEAN; `git diff --check`: PASS.
-- `python tools/build_dist.py` generated 305 files across the three independent host packages; `python tools/build_dist.py --check` passed.
-- Distribution tests: 12 tests, 1 failure and 1 error with sandbox escalation. `tools/validate_dist.py` still pins 16 skills and rejects the newly approved `adc preflight` CLI examples.
-- Parent acceptance tests: 4 tests, 1 failure because `tools/validate_parent_acceptance.py` still pins 16 skills.
-- The earlier full profile ran 950 tests with 2 failures and 5 errors before the distribution integration changes. It is not a verification result for the current source. The focused distribution and parent acceptance runs above identify the remaining path gaps.
-- `issue phase-reissue` is BLOCKED before writing because local Git HEAD does not match the Issue branch commit on GitHub. No comments or labels were written by that attempt.
-- No changes were made to `tools/validate_dist.py` or `tools/validate_parent_acceptance.py`; neither path is in the approved successor ADC.
+- Candidate preflight now validates explicit path-family boundaries, protected exclusions, exact initial edits, implementation module mappings, and the legacy exact-path behavior.
+- Scope-record prepare/finalize/verify and V3 Phase Decision support are implemented in the current worktree. Initial exact-ADC files are being reviewed and verified before commit.
+- `phase_restart.py` and `adapters/antigravity/README.md` require plan-before-edit scope records because they are within approved path families but are not initial Exact changes paths. The runtime design and traceability module map will include `phase_restart.py` after its scope record is finalized.
+- The append-only partial V1 receipts will remain unchanged. No Phase label write is part of receipt re-establishment.
+
+<a id="verification-evidence"></a>
+## 2 Verification evidence
+
+- ADC intake: 87 tests passed.
+- P-ASES CLI: 64 tests passed.
+- Issue phase: 52 tests passed; Phase restart: 45 tests passed; owner authorization: 56 tests passed.
+- Python AST parsing: 8 changed Python files passed. `git diff --check`: passed.
+- Documentation validation: VALID; documentation format check: CLEAN.
+- Distribution generation and validation and the full contracted test profile remain to be run against the completed implementation.
 - External CI, host IDE validation, consumer E2E, and activation are NOT RUN.
 
 <a id="remaining-gates"></a>
-## 2 Remaining gates
+## 3 Remaining gates
 
-- A successor ADC is required before changing `tools/validate_dist.py` and `tools/validate_parent_acceptance.py`; these are the remaining validator blockers for the 17-skill package and the new CLI examples.
-- To keep current package instructions consistent after adding `self-review`, the successor ADC should also cover `README.md`, `README.ja.md`, `adapters/openai/README.md`, `adapters/claude/README.md`, `docs/design/distribution-design.md`, and `docs/testing/distribution-tests.md`. Historical Issue #63/parent evidence and the stable `16-skills-package` gate identifier remain unchanged.
-- After all contracted validators and tests pass, synchronize the Issue branch with its exact local HEAD, rerun the current-worktree audit, and retry `issue phase-reissue`.
-- Distribution validation and parent acceptance remain BLOCKED by the two unapproved validator paths. Do not claim the full profile as passing.
-- External CI, host IDE validation, consumer E2E, and activation are NOT RUN.
-- No PR merge, Issue close, release, tag push, consumer activation, or Phase label change is authorized by this ADC.
+- Commit and push the exact initial ADC paths, then rerun the candidate preflight on the clean committed tree.
+- Append and finalize the two-entry implementation-scope record before changing `runtime/p_ases/phase_restart.py` or `adapters/antigravity/README.md`.
+- Run `issue phase-reissue 86` only after the full issue branch is synchronized; verify that it appends the missing V3 receipts and leaves Issue labels unchanged.
+- Generate `dist/**` only through `python tools/build_dist.py`; run the complete contracted local tests, documentation checks, generated-distribution check, and independent validators, and report any failing or NOT RUN gates.
+- No PR merge, Issue close, release, tag push, consumer activation, or manual Phase label update is authorized by this ADC.

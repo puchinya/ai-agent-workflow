@@ -27,6 +27,8 @@ Run the current-worktree ADC scope audit before accepting Verification evidence 
 python -m p_ases adc preflight ISSUE --current-worktree --root ROOT --repo OWNER/REPO
 ~~~
 
+When the ADC has Implementation change boundaries, first run `python -m p_ases issue scope-record verify ISSUE --root ROOT --repo OWNER/REPO`. The audit includes only completed, fully verified edit entries; plans without applied records do not authorize source changes.
+
 The audit must also run before the normal transition to phase:verification and inside Readiness. Any read-only, unclassified, unapproved, deleted, or ambiguous changed path keeps Verification blocked.
 
 ## CLI

@@ -249,6 +249,30 @@ class PasesCLITests(unittest.TestCase):
             self.assertEqual(output["status"], "NOOP")
             reissue.assert_called_once()
 
+            plan_file = Path(temporary) / "scope-plan.json"
+            plan_file.write_text("{}", encoding="utf-8")
+            routes = (
+                ("prepare", "PREPARED", "prepare_scope_record", ["--plan", str(plan_file)]),
+                ("finalize", "FINALIZED", "finalize_scope_record", ["--plan-comment-id", "909"]),
+                ("verify", "VERIFIED", "verify_scope_records", []),
+            )
+            for verb, expected, function, extra in routes:
+                with self.subTest(verb=verb):
+                    output.clear()
+                    args = ["issue", "scope-record", verb, "86", *extra,
+                            "--repo", "puchinya/ai-agent-workflow", "--root", str(ROOT)]
+                    with patch("p_ases.cli._repo_root", return_value=ROOT), \
+                            patch("p_ases.cli.GitHub", return_value=github), \
+                            patch(f"p_ases.cli.{function}", return_value={
+                                "status": expected, "issue": 86, "writes_performed": 0,
+                            }) as route, \
+                            patch("p_ases.cli._json", side_effect=lambda value: output.update(value)):
+                        self.assertEqual(main(args), 0)
+                    self.assertEqual(output["status"], expected)
+                    route.assert_called_once()
+            github.issue_comment.assert_not_called()
+            github.update_issue.assert_not_called()
+
     def test_adc_authorization_plan_binds_preflight_digest_and_source_head(self):
         report = {
             "schema": "PASES_ADC_SCOPE_PREFLIGHT_V1", "status": "PASS",
