@@ -1549,8 +1549,9 @@ class ADCPreflightTests(unittest.TestCase):
         self.assertTrue(_matches_family("tests/test_feature.py", "tests/**"))
         self.assertFalse(_matches_family("tests-extra/test_feature.py", "tests/**"))
 
-    def test_generated_only_boundary_cannot_authorize_read_only_records(self):
+    def test_generated_only_boundary_allows_read_only_records(self):
         from p_ases.adc_preflight import _parse_implementation_boundaries
+        from p_ases.implementation_scope import _validate_entries
 
         data = self.candidate()
         data = data.replace(
@@ -1559,8 +1560,16 @@ class ADCPreflightTests(unittest.TestCase):
             b"| dist/** | edit (generated only); read-only | Builder output only. |",
         )
         contract = parse_adc(data, "octo/repo", 1)
-        with self.assertRaisesRegex(ADCPreflightError, "generated-only boundary can authorize edit records only"):
-            _parse_implementation_boundaries(contract, required=True)
+        boundaries = _parse_implementation_boundaries(contract, required=True)
+        distribution = next(row for row in boundaries if row["family"] == "dist/**")
+        self.assertTrue(distribution["generated_only"])
+        self.assertEqual(distribution["classes"], ("edit", "read-only"))
+        readonly = _validate_entries(contract, [{
+            "requirement": "REQ-01", "artifact_role": "distribution",
+            "path": "dist/openai/README.md", "classification": "read-only",
+            "reason": "Read the existing generated package documentation.",
+        }])
+        self.assertEqual(readonly[0]["classification"], "read-only")
 
     def test_declared_protected_exclusion_overrides_an_allowed_family(self):
         from p_ases.adc_preflight import boundary_allows

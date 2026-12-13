@@ -278,8 +278,8 @@ def _validate_entries(contract: Any, entries: Any,
             raise ScopeRecordError(f"scope-record path was already classified by an earlier record: {path}")
         if not boundary_allows(contract, path, classification):
             raise ScopeRecordError(f"scope-record path is outside its permitted boundary/class: {path}")
-        if path.startswith("dist/") and (role != "distribution" or classification != "edit"):
-            raise ScopeRecordError("dist/** scope records must be edit entries with distribution role")
+        if path.startswith("dist/") and role != "distribution":
+            raise ScopeRecordError("dist/** scope records must use the distribution artifact role")
         if classification == "edit":
             if any(_matches_family(path, initial) for initial in _extract_inline_paths(
                     contract.section("exact_changes"))):

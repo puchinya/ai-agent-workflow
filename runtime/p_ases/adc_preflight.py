@@ -258,8 +258,6 @@ def _parse_implementation_boundaries(contract: ADC, *, required: bool = False) -
             raise ADCPreflightError("Implementation change boundary families overlap")
         if allowed["generated_only"] and path != "dist/**":
             raise ADCPreflightError("generated-only classification is valid only for dist/**")
-        if allowed["generated_only"] and allowed["classes"] != ("edit",):
-            raise ADCPreflightError("dist/** generated-only boundary can authorize edit records only")
     protected_paths = tuple(sorted(protected))
     return tuple({**row, "protected_paths": protected_paths} for row in result)
 
