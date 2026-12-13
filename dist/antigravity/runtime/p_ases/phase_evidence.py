@@ -401,9 +401,6 @@ def _effective_artifact_impacts(root: Path, github: GitHub, verified: VerifiedAD
 
     try:
         entries = scope_entries_for_commit(root, scope_history, commit_sha40, before_comment_id)
-        strict_entries = scope_entries_for_commit(
-            root, scope_history, commit_sha40, before_comment_id, strict_only=True,
-        )
         cache: dict[str, bytes] = {}
 
         def read_at_commit(path: str) -> bytes:
@@ -412,7 +409,7 @@ def _effective_artifact_impacts(root: Path, github: GitHub, verified: VerifiedAD
             return cache[path]
 
         maps, classifications = effective_requirement_scope(
-            root, verified.contract, strict_entries, content_reader=read_at_commit,
+            root, verified.contract, entries, content_reader=read_at_commit,
         )
         for requirement in verified.contract.requirement_ids:
             _planned, blockers = _validate_traceability(

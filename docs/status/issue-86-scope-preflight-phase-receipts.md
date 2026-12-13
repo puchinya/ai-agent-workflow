@@ -27,23 +27,24 @@
 ## 2 Implementation
 
 - Addressed the current Issue #86 review findings: scope journal readers verify the current owner/publisher identity, ignore verified outsiders before parsing, and compare immutable same-Issue bodies across every direct/list/direct observation. Writers check current authenticated publishing permission before posting.
-- Current-worktree audit and Phase artifact collection now use the effective REQ/artifact/classification map formed from the approved ADC plus completed strict V2 scope entries. New core entries are resolved at the exact evidence commit and rejected before the Applied write if links are missing or ambiguous. Read-only entries participate in traceability and Phase artifacts; immutable V1 history keeps its original structural validation and still contributes path classifications.
+- Current-worktree audit and Phase artifact collection use the effective REQ/artifact/classification map formed from the approved ADC plus all completed V1/V2 scope entries. New core entries are resolved at the exact evidence commit and rejected before the Applied write if links are missing or ambiguous. Read-only entries participate in traceability and Phase artifacts; immutable V1 history keeps its original structural validation and contributes paths to later exact maps.
 - Scope history requires continuous basis/evidence ancestry from the immutable Binding start and rejects completed evidence outside the exact current audit HEAD. Per-commit Phase filtering uses the same ancestry rule.
 - V3 Phase Decisions bind the current ADC, Binding, source commit, and relevant per-edge scope digest. Phase restart accepts nullable V3 generation identity and validates post-restart V3 records against the exact Applied generation and historical comment cutoff.
-- Canonical distribution and package documentation describe seventeen skills for OpenAI, Claude Code, and Antigravity. The new restart-binding test source is added to the REQ-F01-202 traceability row and is recorded as a separate planned scope edit.
+- Canonical distribution and package documentation describe seventeen skills for OpenAI, Claude Code, and Antigravity. The restart-binding test source is linked from the REQ-F01-202 traceability row and covered by pending V2 scope plan [#7677441605](https://github.com/puchinya/ai-agent-workflow/issues/86#issuecomment-7677441605), whose exact evidence commit is `9b77c3d909333af3061c8ffd09702a13d4879917`.
+- Scope-plan finalization now accepts an explicitly selected prior evidence commit only when it descends from the plan basis, is an ancestor of current clean HEAD, and its exact diff/trailers/mapping satisfy the plan. This supports delayed finalization without authorizing later commits through the earlier plan.
 
 <a id="verification-evidence"></a>
 ## 3 Verification evidence
 
-- Full repository profile after the review-fix implementation: `rtk proxy env PYTHONPATH=runtime python3 -m unittest discover -s tests` — 984 tests, PASS (108.100s).
-- Focused regression suites: ADC intake 104 PASS; Issue phase 57 PASS; Phase restart 47 PASS.
+- Full repository profile after the review-fix implementation: `rtk proxy env PYTHONPATH=runtime:tests python3 -m unittest discover -s tests` — 984 tests, PASS (91.344s).
+- Focused regression suites: ADC intake 104 PASS; CLI 64 PASS; Issue phase 57 PASS; Phase restart 47 PASS.
 - `python tools/build_dist.py` generated 308 files across the three packages; `python tools/build_dist.py --check`: PASS. Independent distribution validation: PASS for OpenAI, Claude Code, and Antigravity.
-- Parent `16-skills-package` acceptance validator: PASS. `python -m p_ases docs validate --root .`: VALID. `python -m compileall -q runtime tests tools`: PASS. `git diff --check`: PASS.
+- Parent `16-skills-package` acceptance validator: PASS. `python -m p_ases docs validate --root .`: VALID. `compileall -q runtime tests tools` with a temporary cache directory: PASS. `git diff --check`: PASS.
 - These local results were captured on the PR branch worktree. The exact-HEAD Verification/Acceptance/Self-Audit/Independent Review/Readiness and refreshed GitHub checks must be re-evaluated after the scope-recorded commits; NOT RUN at this report snapshot.
 
 <a id="final-delivery-sequence"></a>
 ## 4 Final delivery sequence
 
-- Publish a V2 scope plan for `tests/test_phase_restart.py` after the traceability row is committed, then commit that test with its exact plan-ID/nonce trailers and finalize the record.
+- Finalize plan #7677441605 against its exact evidence commit `9b77c3d909333af3061c8ffd09702a13d4879917` after the corrective implementation commit is clean and descends from it.
 - Recheck the complete scope-record history and current committed-path audit on the final clean Issue branch, then refresh current-HEAD V3 phase receipts and run the PR-bound review/readiness gates.
 - PR #87 stays open for User Review. This ADC does not authorize merge, Issue close, release/tag, parent activation, or manual Phase-label changes.

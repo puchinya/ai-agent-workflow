@@ -1822,12 +1822,22 @@ class ADCPreflightTests(unittest.TestCase):
                 "[test source](../../tests/test_feature_extra.py) |"
             )
             matrix.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            system_design = root / "docs/design/system.md"
+            system_design.write_text(
+                system_design.read_text(encoding="utf-8").replace(
+                    "`runtime/p_ases/feature.py`",
+                    "`runtime/p_ases/feature.py`; `runtime/p_ases/phase_restart.py`",
+                ),
+                encoding="utf-8",
+            )
             additions = {
                 "runtime/p_ases/feature.py": b"IMPLEMENTED = True\n",
+                "runtime/p_ases/phase_restart.py": b"LEGACY_SCOPED_MODULE = True\n",
                 "docs/specs/extra.md": b'<a id="req-02"></a>\n# Additional specification\n',
                 "docs/design/addendum.md": (
                     b'<a id="des-wf-002"></a>\n# Additional design\n\n'
-                    b"Implementation modules for REQ-01: `runtime/p_ases/feature.py`\n"
+                    b"Implementation modules for REQ-01: `runtime/p_ases/feature.py`; "
+                    b"`runtime/p_ases/phase_restart.py`\n"
                 ),
                 "docs/testing/additional-tests.md": (
                     b'<a id="ora-wf-002"></a>\n<a id="tst-wf-002"></a>\n# Additional Oracle\n'
@@ -1838,7 +1848,7 @@ class ADCPreflightTests(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(content)
             subprocess.run(
-                ["git", "add", "docs/testing/traceability.md", *additions],
+                ["git", "add", "docs/testing/traceability.md", "docs/design/system.md", *additions],
                 cwd=root, check=True, capture_output=True,
             )
             subprocess.run(
@@ -1866,6 +1876,12 @@ class ADCPreflightTests(unittest.TestCase):
                  "path": "tests/test_feature_extra.py", "classification": "read-only",
                  "reason": "Read the newly linked executable test source."},
             ]
+            legacy_entry = {
+                "requirement": "REQ-01", "artifact_role": "runtime-module",
+                "path": "runtime/p_ases/phase_restart.py", "classification": "edit",
+                "reason": "Keep the historical runtime module in the current effective map.",
+            }
+            all_entries = [legacy_entry, *entries]
 
             def read_at_ref(path: str, reference: str) -> bytes:
                 self.assertEqual(reference, head)
@@ -1873,7 +1889,7 @@ class ADCPreflightTests(unittest.TestCase):
 
             github = SimpleNamespace(regular_content_at_ref=read_at_ref)
             maps, classifications = effective_requirement_scope(
-                root, contract, entries,
+                root, contract, all_entries,
                 content_reader=lambda path: read_at_ref(path, head),
             )
             self.assertIn("docs/specs/extra.md#req-02", maps["REQ-01"]["specification"])
@@ -1887,6 +1903,7 @@ class ADCPreflightTests(unittest.TestCase):
                 content_reader=lambda path: read_at_ref(path, head),
             )
             self.assertEqual(blockers, [])
+            self.assertIn("runtime/p_ases/phase_restart.py", maps["REQ-01"]["modules"])
 
             verified = VerifiedADC(
                 contract, ADCPointer(100, contract.sha256, len(contract_bytes), "approved"),
@@ -1894,7 +1911,7 @@ class ADCPreflightTests(unittest.TestCase):
             history = SimpleNamespace(records=({
                 "applied_comment_id": 2002,
                 "evidence_head_sha40": head,
-                "entries": tuple(entries),
+                "entries": tuple(all_entries),
             },))
             declared, _reasons = _effective_artifact_impacts(
                 root, github, verified, history, head,
@@ -1907,10 +1924,9 @@ class ADCPreflightTests(unittest.TestCase):
             # audit map, including read-only dependencies and executable sources.
             audit_history = SimpleNamespace(
                 chain_sha256="e" * 64,
-                edit_paths=(),
+                edit_paths=(legacy_entry["path"],),
                 readonly_paths=tuple(sorted(entry["path"] for entry in entries)),
-                entries=tuple(entries),
-                strict_entries=tuple(entries),
+                entries=tuple(all_entries),
             )
             binding = SimpleNamespace(
                 repository="octo/repo", issue_number=1, adc_comment_id=100,
@@ -1920,6 +1936,7 @@ class ADCPreflightTests(unittest.TestCase):
                        return_value=audit_history):
                 audit = approved_path_scope(root, verified, binding, github)
             self.assertEqual(audit["status"], "PASS", audit["blockers"])
+            self.assertIn(legacy_entry["path"], audit["edit_paths"])
             self.assertEqual(audit["read_only_paths"], sorted(
                 ["docs/specs/product.md", "docs/specs/extra.md",
                  "docs/design/system.md", "docs/design/addendum.md",
@@ -2231,11 +2248,22 @@ class ScopeRecordCurrentHeadTests(unittest.TestCase):
                      f"PASES-Scope-Nonce: {json.loads(github.comments[first['comment_id']]['body'].splitlines()[1])['plan_nonce']}"],
                     cwd=root, check=True, capture_output=True,
                 )
-                finalized = finalize_scope_record(github, root, 1, first["comment_id"])
+                planned_evidence = subprocess.run(
+                    ["git", "rev-parse", "HEAD"], cwd=root, check=True,
+                    capture_output=True, text=True,
+                ).stdout.strip()
+                self._commit_file(
+                    root, "runtime/p_ases/feature.py", "IMPLEMENTED = True\n# later approved change\n",
+                    "Commit a later approved path",
+                )
+                finalized = finalize_scope_record(
+                    github, root, 1, first["comment_id"], planned_evidence,
+                )
                 finalized_retry = finalize_scope_record(github, root, 1, first["comment_id"])
                 verified_result = verify_scope_records(github, root, 1)
 
             self.assertEqual(finalized["writes_performed"], 1)
+            self.assertEqual(finalized["evidence_head_sha40"], planned_evidence)
             self.assertEqual(finalized_retry["writes_performed"], 0)
             self.assertEqual(verified_result["status"], "VERIFIED")
             self.assertEqual(verified_result["edit_paths"], [entry["path"]])

@@ -951,12 +951,10 @@ def approved_path_scope(root: Path, verified_adc: VerifiedADC, binding: Any,
             record_edit_paths = set(history.edit_paths)
             record_readonly_paths = set(history.readonly_paths)
             scope_record_sha256 = history.chain_sha256
-            # V2 entries carry strict requirement-to-artifact linkage. Historical V1
-            # entries keep their original structural validation and still contribute
-            # path classifications, but cannot retroactively impose V2 traceability.
-            maps, classifications = effective_requirement_scope(
-                root, contract, history.strict_entries,
-            )
+            # Reconcile the current exact HEAD against every completed record. V1
+            # history keeps its original historical checks, but its paths must be
+            # represented in the current map when the current documents declare them.
+            maps, classifications = effective_requirement_scope(root, contract, history.entries)
             for entry in history.entries:
                 path = entry["path"]
                 classification = entry["classification"]
