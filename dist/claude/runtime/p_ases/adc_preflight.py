@@ -451,8 +451,12 @@ def _repo_bytes(root: Path, path: str, content_reader: Callable[[str], bytes] | 
         if not isinstance(content, bytes):
             raise ADCPreflightError(f"repository file reader returned non-bytes for {path}")
         return content
-    local = root / path
-    if local.is_symlink() or not local.is_file():
+    local = root
+    for component in PurePosixPath(path).parts:
+        local = local / component
+        if local.is_symlink():
+            raise ADCPreflightError(f"repository file is missing or unsafe: {path}")
+    if not local.is_file():
         raise ADCPreflightError(f"repository file is missing or unsafe: {path}")
     try:
         return local.read_bytes()

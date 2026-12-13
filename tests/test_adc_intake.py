@@ -1778,6 +1778,20 @@ class ADCPreflightTests(unittest.TestCase):
                                    capture_output=True, text=True).stdout
             self.assertEqual(after, before)
 
+    def test_candidate_preflight_rejects_a_symlinked_parent_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            root = base / "repo"
+            self.repository(root)
+            outside = base / "outside-testing"
+            (root / "docs/testing").replace(outside)
+            (root / "docs/testing").symlink_to(outside, target_is_directory=True)
+
+            report = candidate_preflight(root, self.candidate(), "octo/repo", 1)
+
+            self.assertEqual(report["status"], "BLOCKED")
+            self.assertTrue(any("unsafe" in blocker for blocker in report["blockers"]))
+
     def test_all_matching_traceability_rows_contribute_executable_sources(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
