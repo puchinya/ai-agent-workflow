@@ -36,6 +36,16 @@ List every matching traceability row for existing requirements. For a new Issue-
 
 Classify every path in the requirement path map and every Exact changes path exactly once as edit or read-only. Editable paths must appear in Exact changes; read-only paths must not.
 
+## Implementation change boundaries
+
+For ADCs that permit concrete path additions after approval, list the bounded repository path families and protected exclusions. Each family is only an upper boundary; every added exact path still needs an append-only pre-edit scope plan and post-commit applied record. If no additional paths may be registered, state that explicitly and omit this table.
+
+| Family | Record classes | Restrictions |
+|---|---|---|
+| runtime/p_ases/** | edit; read-only | <allowed modules and protected exclusions> |
+| tests/** | edit; read-only | <allowed test scope> |
+| docs/specs/**; docs/design/**; docs/testing/** | edit; read-only | <document ownership and exclusions> |
+
 ## Artifact impact
 
 - Specification: <create/update docs/specs/<file>.md; or unchanged/not applicable: <reason>>
@@ -46,6 +56,8 @@ Classify every path in the requirement path map and every Exact changes path exa
 ## Exact change set
 
 List source files and their required behavior.
+
+List the exact initial edit paths separately from the family boundary. Any future concrete path addition must be registered by `issue scope-record prepare` before editing and finalized against the committed diff. Read-only or protected paths cannot be promoted.
 
 ## Invariants and non-goals
 

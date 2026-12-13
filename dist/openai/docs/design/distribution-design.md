@@ -56,7 +56,7 @@ OpenAI Agent Plugins and Antigravity both use root `plugin.json` but validate di
 <a id="des-dist-001-architecture"></a>
 ## 3 DES-DIST-001 Architecture
 
-Each adapter owns only its host manifest and marketplace metadata, excluding version. Product identity is `p-ases` / `P-ASES`; the repository keeps the canonical GitHub slug `puchinya/ai-agent-workflow`. The GitHub repository itself is the marketplace host for OpenAI/Codex and Claude Code: marketplace registration checks out the repository, then the host resolves a relative source under `dist/`. The package builder combines the host-specific descriptors with one canonical copy of 16 Skills, standards, templates, documentation, and runtime modules. `runtime/p_ases/__version__` supplies setuptools dynamic metadata and generated OpenAI/Claude versions. Antigravity's restricted schema remains versionless and its installation remains local/manual.
+Each adapter owns only its host manifest and marketplace metadata, excluding version. Product identity is `p-ases` / `P-ASES`; the repository keeps the canonical GitHub slug `puchinya/ai-agent-workflow`. The GitHub repository itself is the marketplace host for OpenAI/Codex and Claude Code: marketplace registration checks out the repository, then the host resolves a relative source under `dist/`. The package builder combines the host-specific descriptors with one canonical copy of 17 Skills, standards, templates, documentation, and runtime modules. `runtime/p_ases/__version__` supplies setuptools dynamic metadata and generated OpenAI/Claude versions. Antigravity's restricted schema remains versionless and its installation remains local/manual.
 
 <a id="data-flow-and-ownership"></a>
 ## 4 Data flow and ownership
@@ -83,7 +83,7 @@ Canonical files are read as bytes and mapped to package-relative paths. The comp
 
 The OpenAI package uses the portable root manifest and optionally references only resources supported by the current Agent Plugins format. The repository-root `.agents/plugins/marketplace.json` has one `p-ases` entry for `./dist/openai`. The Claude package has its nested manifest and Claude-specific marketplace metadata; its root marketplace manifest has one matching `p-ases` entry for `./dist/claude`. Each path stays inside the GitHub marketplace checkout and targets the corresponding manifest. Neither marketplace source refers to GitHub Release assets or API lookups. Antigravity uses its own root manifest, includes no empty components, and stays local/manual while GitHub marketplace support is unconfirmed. Shared Skills keep host-neutral Markdown; adapters contain host installation and discovery instructions.
 
-Generated packages include the exact 16 Skills, `standards/`, `templates/`, and `runtime/p_ases/` as required resources. No top-level `bin/` is emitted. No reference repository files are emitted.
+Generated packages include the exact 17 Skills, `standards/`, `templates/`, and `runtime/p_ases/` as required resources. No top-level `bin/` is emitted. No reference repository files are emitted.
 
 <a id="des-dist-004"></a>
 <a id="des-dist-004-release-flow"></a>

@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
 
 from p_ases.adc import ADCPointer, VerifiedADC, parse_adc, publish_adc
-from p_ases import implementation_scope
+from p_ases import implementation_scope, phase_restart
 from p_ases.cli import main as cli_main
 from p_ases.checkpoint import PRBinding, write_pr_binding
 from p_ases.execution import (
@@ -534,6 +534,70 @@ class PhaseEvidenceSchemaTests(unittest.TestCase):
         ):
             with self.subTest(change=change), self.assertRaises(PhaseEvidenceError):
                 PhaseDecision(payload | change).body()
+
+    def test_phase_restart_accepts_v3_receipt_with_exact_binding_and_comment_cutoff(self):
+        applied = phase_restart.RestartRecord(
+            91, phase_restart.APPLIED_SCHEMA,
+            {"adc_comment_id": 44, "adc_sha256": "a" * 64},
+            "exact applied body", 7, "2026-01-01T00:00:00Z",
+        )
+        binding_sha = "f" * 64
+        decision = PhaseDecision(self.payload() | {
+            "schema": "PASES_PHASE_DECISION_V3",
+            "from_phase": "requirements",
+            "to_phase": "specification",
+            "phase_generation_comment_id": applied.comment_id,
+            "phase_generation_sha256": applied.body_sha256,
+            "binding_sha256": binding_sha,
+            "scope_record_sha256": "e" * 64,
+            "issue_kind": "single",
+            "documents": [{"role": "specification", "path": "docs/specs/workflow-spec.md",
+                           "sha256": "c" * 64}],
+            "skip_reasons": {},
+        })
+        subject = SimpleNamespace(
+            repository="octo/repo", issue_number=12, labels=("kind:single",),
+            branch_ref="issues/12", head_sha40="f" * 40,
+            binding_sha256=binding_sha, verified_adc=SimpleNamespace(),
+        )
+        history = phase_restart._History((), ((92, decision, decision.body(), 7),))
+        with patch("p_ases.phase_restart.is_ancestor", return_value=True), \
+                patch("p_ases.phase_restart.verify_historical_phase_decision") as verify:
+            result = phase_restart._verified_phase_after_restart(
+                SimpleNamespace(repo="octo/repo"), subject, applied, history, Path("."),
+            )
+        self.assertIs(result, Phase.SPECIFICATION)
+        verify.assert_called_once()
+        self.assertEqual(verify.call_args.kwargs["comment_id"], 92)
+        self.assertEqual(verify.call_args.kwargs["phase_generation"],
+                         (applied.comment_id, applied.body_sha256))
+
+    def test_phase_restart_distinguishes_v1_and_v3_receipt_subjects(self):
+        legacy = PhaseDecision(self.payload())
+        current = PhaseDecision(self.payload() | {
+            "schema": "PASES_PHASE_DECISION_V3",
+            "phase_generation_comment_id": None,
+            "phase_generation_sha256": None,
+            "binding_sha256": "d" * 64,
+            "scope_record_sha256": "e" * 64,
+            "commit_sha40": "c" * 40,
+        })
+        history = phase_restart._History(
+            (), ((80, legacy, legacy.body(), 7), (81, current, current.body(), 7)),
+        )
+        result = phase_restart._validate_history(
+            SimpleNamespace(repo="octo/repo"), {"number": 12, "id": 77}, 66, (), history,
+            verified_adc=SimpleNamespace(),
+        )
+        self.assertEqual(result, [])
+        duplicate = phase_restart._History(
+            (), ((81, current, current.body(), 7), (82, current, current.body(), 7)),
+        )
+        with self.assertRaisesRegex(phase_restart.PhaseRestartError, "duplicate transition subject"):
+            phase_restart._validate_history(
+                SimpleNamespace(repo="octo/repo"), {"number": 12, "id": 77}, 66, (), duplicate,
+                verified_adc=SimpleNamespace(),
+            )
 
     def test_phase_decision_groups_separate_head_and_per_edge_scope_digest(self):
         base = self.payload() | {

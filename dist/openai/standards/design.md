@@ -9,6 +9,7 @@ Design documents explain decisions that satisfy approved specifications without 
 - Use Schema 2 markers and the design template.
 - Link to the owning Issue and specifications.
 - Every runtime-affecting Design entry names the runtime implementation-module paths that realize it. Keep that inventory aligned with the approved ADC Requirement path map and traceability matrix; use an explicit no-runtime-module statement for a design decision that is documentation-only.
+- For ADCs with bounded implementation-change families, identify which paths are initial edits and which may be added through the append-only scope-record protocol. Record the REQ, artifact role, exact path, class, reason, and basis commit; preserve protected exclusions and read-only classifications.
 - Describe context/goals, REQ traceability, architecture, data/control flow, ownership, failures/recovery, and rejected alternatives.
 - Keep test procedures and results in docs/testing and verification evidence rather than repeating them in designs.
 - A material specification change updates its specification before dependent design or implementation.

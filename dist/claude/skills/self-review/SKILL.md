@@ -12,6 +12,7 @@ Owner: runtime/p_ases/adc_preflight.py and the approved ADC. Inputs are the exac
 
 1. Run the current-worktree ADC preflight and retain its exact SHA, source HEAD, path classifications, and result.
 2. Compare every changed path from the immutable binding initial HEAD through current HEAD with the approved edit set. Check read-only, unclassified, deleted, renamed, generated, and untracked paths; fail closed on ambiguity.
+   For an ADC with bounded implementation-change families, run `python -m p_ases issue scope-record verify ISSUE --root ROOT --repo OWNER/REPO` and include only applied records in the allowed edit set. Confirm each added path had a plan before its first changed commit and that the applied record matches the full diff.
 3. Inspect every Reviewer Checklist item against the exact diff and actual evidence. Verify changed documentation against the approved Specification, Design, Testing, and Status artifact-impact decisions.
 4. Report contract violations, ambiguity, newly discovered requirements, and optional improvements separately. A scope change requires a new exact ADC before edits outside the approved set.
 

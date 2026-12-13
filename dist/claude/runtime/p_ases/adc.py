@@ -74,6 +74,7 @@ ADC_PATH_MAP_HEADER = (
     "Executable test source", "Runtime implementation modules",
 )
 ADC_PATH_CLASS_HEADER = ("Path", "Classification", "Reason")
+ADC_CHANGE_BOUNDARY_HEADER = ("Family", "Record classes", "Restrictions")
 PREDECESSOR_ADC_FIELDS = re.compile(
     r"^Predecessor ADC:\s*Issue\s+#?([1-9][0-9]*)\s+comment\s+#?([1-9][0-9]*),\s*"
     r"SHA-256\s+`?([0-9a-f]{64})`?(?:[ \t]+\(([1-9][0-9]{0,9}) bytes\))?$"
@@ -477,6 +478,37 @@ def _validate_candidate_path_tables(contract: ADC) -> None:
         if classification.strip().lower() not in {"edit", "read-only", "edit (generated only)"}:
             raise ADCError(f"Path impact classification is unsupported for {path}")
         seen.add(path)
+
+    text = _outside_fence_text(contract.content.decode("utf-8", errors="strict"))
+    lines = text.splitlines()
+    headings = [index for index, line in enumerate(lines)
+                if re.fullmatch(r" {0,3}#{3}[ \t]+Implementation change boundaries[ \t]*#*[ \t]*", line)]
+    if len(headings) != 1:
+        raise ADCError("new approved ADC requires one Implementation change boundaries table")
+    start = headings[0] + 1
+    end = next((index for index in range(start, len(lines))
+                if re.match(r"^ {0,3}#{1,6}[ \t]+", lines[index])), len(lines))
+    boundaries = rows("\n".join(lines[start:end]), ADC_CHANGE_BOUNDARY_HEADER,
+                      "Implementation change boundaries")
+    families: set[str] = set()
+    for family_cell, class_cell, restrictions in boundaries:
+        values = [item.strip().strip("`") for item in family_cell.split(";")]
+        classes = [item.strip().lower() for item in class_cell.split(";")]
+        if (not values or any(not value for value in values) or len(values) != len(set(values))
+                or not classes or any(value not in {"edit", "read-only", "edit (generated only)"}
+                                      for value in classes)
+                or not restrictions.strip()):
+            raise ADCError("Implementation change boundaries has an empty or unsupported row")
+        for family in values:
+            if (family in families or family.startswith("/") or "\\" in family
+                    or any(part in {"", ".", ".."} for part in family.removesuffix("/**").split("/"))
+                    or "*" in family.removesuffix("/**") or "?" in family):
+                raise ADCError(f"Implementation change boundary family is unsafe or duplicated: {family}")
+            if family != "dist/**" and not family.endswith("/**") and family not in {"README.md", "README.ja.md"}:
+                raise ADCError(f"Implementation change boundary is not a family path: {family}")
+            if "edit (generated only)" in classes and family != "dist/**":
+                raise ADCError("generated-only path classification is valid only for dist/**")
+            families.add(family)
 
 
 def parse_pointer(body: str) -> ADCPointer | None:

@@ -25,6 +25,8 @@ Before presenting an ADC_APPROVE or ADC_SUPERSEDE plan, run the read-only candid
 python -m p_ases adc preflight ISSUE --candidate PATH --root ROOT --repo OWNER/REPO
 ~~~
 
+For a new ADC, include the Requirement path map, exact initial edit/read-only classification, and any bounded Implementation change boundaries with machine-checkable protected exclusions. Review the preflight's full REQ and path coverage before asking the owner to approve. A boundary family does not authorize a concrete future path; implementation additions use `issue scope-record prepare` before editing and `finalize` after commit.
+
 Review every matching traceability row, including repeated rows for one REQ, and resolve its specification, design, independent Oracle, test, executable test source, and runtime implementation modules. Confirm that the Requirement path map and Path impact classification cover all dependencies and agree with Exact changes. A blocked or stale report prevents the owner plan; do not broaden scope during implementation. Already-approved legacy ADC bytes stay immutable and use only the deterministic legacy fallback.
 
 ## Lifecycle handoff

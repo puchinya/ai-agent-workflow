@@ -56,6 +56,7 @@
   - [11.18 9.138 DES-F01-130 ADC scope preflight](#1118-9138-des-f01-130-adc-scope-preflight)
   - [11.19 9.139 DES-F01-131 Approved edit-scope audit](#1119-9139-des-f01-131-approved-edit-scope-audit)
   - [11.20 9.140 DES-F01-132 Successor ADC Phase receipt reissue](#1120-9140-des-f01-132-successor-adc-phase-receipt-reissue)
+  - [11.21 9.141 DES-F01-133 Append-only implementation-scope records](#1121-9141-des-f01-133-append-only-implementation-scope-records)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -100,6 +101,7 @@
 - [DES-F01-130](#des-f01-130) — 11.18 9.138 DES-F01-130 ADC scope preflight
 - [DES-F01-131](#des-f01-131) — 11.19 9.139 DES-F01-131 Approved edit-scope audit
 - [DES-F01-132](#des-f01-132) — 11.20 9.140 DES-F01-132 Successor ADC Phase receipt reissue
+- [DES-F01-133](#des-f01-133) — 11.21 9.141 DES-F01-133 Append-only implementation-scope records
 <!-- heading-map:end -->
 
 
@@ -139,9 +141,11 @@ Legacy design note: detailed module behavior below describes the former flat Age
 | [REQ-F01-200](../specs/workflow-spec.md#req-f01-200) | [DES-F01-130](#des-f01-130): Bind a read-only path-closure report to exact ADC approval bytes and source HEAD. |
 | [REQ-F01-201](../specs/workflow-spec.md#req-f01-201) | [DES-F01-131](#des-f01-131): Enforce the immutable binding's complete diff against the approved edit set. |
 | [REQ-F01-202](../specs/workflow-spec.md#req-f01-202) | [DES-F01-132](#des-f01-132): Rebuild receipts only for the live ADC after validating a prior complete phase chain. |
+| [REQ-F01-203](../specs/workflow-spec.md#req-f01-203) | [DES-F01-133](#des-f01-133): Validate append-only scope plans and applied records inside immutable ADC boundaries. |
 | [REQ-RT-014](../specs/runtime-spec.md#req-rt-014) | [DES-F01-130](#des-f01-130): Expose candidate scope preflight and bind its report to ADC authorization. |
 | [REQ-RT-014](../specs/runtime-spec.md#req-rt-014) | [DES-F01-131](#des-f01-131): Expose current-worktree scope audit to Verification, phase, and Readiness gates. |
 | [REQ-RT-014](../specs/runtime-spec.md#req-rt-014) | [DES-F01-132](#des-f01-132): Expose append-only current-generation receipt reissue. |
+| [REQ-RT-014](../specs/runtime-spec.md#req-rt-014) | [DES-F01-133](#des-f01-133): Expose prepare, finalize, and verify scope-record commands. |
 
 <a id="des-rt-001"></a>
 <a id="des-rt-001-runtime-module-architecture"></a>
@@ -466,11 +470,28 @@ Current-worktree mode verifies the exact live ADC and ExecutionBinding, requires
 <a id="des-f01-132-successor-phase-receipt-reissue"></a>
 ### 11.20 9.140 DES-F01-132 Successor ADC Phase receipt reissue
 
-phase_evidence.py owns issue phase-reissue; the command reuses the canonical Phase Decision format and ordinary append/readback path. It verifies current Issue, ADC pointer/history, binding, branch, exact HEAD, live Phase, and current Phase generation before selecting any write.
+phase_evidence.py owns issue phase-reissue and the canonical append/readback path. For ADCs with implementation boundaries, V3 receipts carry a nullable Phase-generation identity, immutable Binding SHA-256, source commit, and per-edge scope-record digest. V1/V2 receipts continue to parse as immutable historical evidence and cannot satisfy a new V3 subject. Each receipt generation is keyed by its exact ADC, Phase generation, Binding digest, source commit, and per-edge scope-record digest. A receipt from an earlier source commit remains immutable history and cannot satisfy the current subject. The reader validates old generations without requiring their commit to equal current HEAD, but it requires the current chain to match the complete current subject. A fresh source subject may therefore append a complete replacement chain while a confirmed partial chain for that same subject resumes only its missing suffix.
+
+phase_restart.py accepts ordinary V3 receipts with a null Phase-restart identity and requires post-restart V3 receipts to reference the exact earlier Applied generation and current Binding. Historical scope validation uses the immutable Phase comment ID as its cutoff so records appended later cannot rewrite an earlier receipt's meaning.
 
 The resolver checks earlier approved ADC generations newest to oldest. Each candidate chain is validated against that generation's exact ADC and each historical Phase Decision's immutable commit/artifact snapshot. The newest complete chain through the live Phase is the proof that advancement already occurred; gaps in intermediate successor generations do not count as corruption, while malformed or conflicting history blocks. The old chain is never presented as current evidence.
 
-- Implementation modules for REQ-F01-202: `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`.
+- Implementation modules for REQ-F01-202: `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/phase_restart.py`; `runtime/p_ases/cli.py`.
 - Implementation modules for REQ-RT-014: `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`.
 
-The writer derives the completed edges from the current ADC impact and live Phase, then appends the current-generation chain in predecessor order. It re-reads the full subject before every missing append, uses direct/list/direct readback, and verifies exact retries without writes. A unique confirmed partial suffix resumes only its missing edge. No label mutation or prior-comment edit/delete path is called.
+The writer derives the completed edges from the current ADC impact and live Phase, then appends the current-subject chain in predecessor order. For each edge it hashes only completed scope records whose REQ/artifact-role mapping intersects the artifacts covered by that edge. It re-reads the full subject before every missing append, uses direct/list/direct readback, and verifies exact retries without writes. No label mutation or prior-comment edit/delete path is called.
+
+<a id="des-f01-133"></a>
+<a id="des-f01-133-append-only-implementation-scope-records"></a>
+### 11.21 9.141 DES-F01-133 Append-only implementation-scope records
+
+`implementation_scope.py` owns the canonical plan/applied payloads, append-only history walk, and prepare/finalize/verify operations. `adc.py` provides immutable contract bytes, `adc_preflight.py` parses path-family boundaries and audits the complete worktree diff, and `cli.py` exposes the exact routes. GitHub comment transport and Git reads remain behind the existing `github.py` and `git.py` boundaries; those modules are not modified.
+
+The plan binds repository and stable Issue identity, ADC comment/SHA, execution-binding digest and generation, branch, exact basis HEAD, predecessor record ID/digest, and sorted entries. Each entry has one approved REQ, artifact role, exact normalized repository path, edit/read-only class, and reason. Paths are matched against the ADC's bounded families and protected exclusions. Exact ADC classifications and every earlier read-only entry take precedence; no record can promote them. Plan comments require direct/list/direct identity verification and are appended before listed edits.
+
+Finalize requires the basis to be an ancestor of current HEAD, a clean tree, and equality between the full Git changed-path set since the basis and planned edit paths. Read-only entries are proven unchanged. Generated paths require the exact configured builder and a clean generated-output check. The applied payload binds its plan comment/digest, exact evidence commit, observed changed paths, and resulting chain digest. A dangling plan is never permission to edit; an ambiguous write requires read-only reconciliation.
+
+Current-worktree audit unions exact initial edit paths with only fully applied record entries. It verifies the full history and all changed paths before Verification, phase:verification, or Readiness. Per-edge Phase receipt digests include only record entries whose REQ and artifact role intersect that edge's committed specification, design, or test/Oracle evidence. Legacy ADCs without a boundary table use only their immutable Exact changes and explicit read-only declarations.
+
+- Implementation modules for REQ-F01-203: `runtime/p_ases/adc.py`; `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/implementation_scope.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`; `runtime/p_ases/github.py`; `runtime/p_ases/git.py`.
+- Implementation modules for REQ-RT-014: `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`.
