@@ -38,6 +38,7 @@ from p_ases.issue_graph import (
 )
 from p_ases.phase_evidence import (
     PhaseDecision, PhaseEvidenceError, ReadyPhaseRefresh, VerifiedOrdinaryIssueContext,
+    _ImmutableCommitContentReadCache,
     _artifact_impacts, _check_activation, _collect_payload, _group_phase_decisions, _readback,
     _markdown_anchors, _receipt_subject, _validate_ready_traceability,
     verify_historical_phase_decision,
@@ -58,6 +59,43 @@ from p_ases.phases import (
     set_attention,
 )
 from test_adc_intake import adc_bytes
+
+
+class ImmutableCommitContentReadCacheTests(unittest.TestCase):
+    def test_cache_is_scoped_to_exact_commit_and_path(self):
+        class Reader:
+            def __init__(self):
+                self.calls = []
+
+            def regular_content_at_ref(self, path, ref):
+                self.calls.append((path, ref))
+                return f"{path}@{ref}".encode()
+
+            def issue(self, issue_number):
+                return {"number": issue_number}
+
+        underlying = Reader()
+        cached = _ImmutableCommitContentReadCache(underlying)
+        first = "a" * 40
+        second = "b" * 40
+
+        self.assertEqual(cached.regular_content_at_ref("docs/specs/a.md", first),
+                         f"docs/specs/a.md@{first}".encode())
+        self.assertEqual(cached.regular_content_at_ref("docs/specs/a.md", first),
+                         f"docs/specs/a.md@{first}".encode())
+        cached.regular_content_at_ref("docs/specs/b.md", first)
+        cached.regular_content_at_ref("docs/specs/a.md", second)
+        cached.regular_content_at_ref("docs/specs/a.md", "main")
+        cached.regular_content_at_ref("docs/specs/a.md", "main")
+
+        self.assertEqual(underlying.calls, [
+            ("docs/specs/a.md", first),
+            ("docs/specs/b.md", first),
+            ("docs/specs/a.md", second),
+            ("docs/specs/a.md", "main"),
+            ("docs/specs/a.md", "main"),
+        ])
+        self.assertEqual(cached.issue(86), {"number": 86})
 
 
 def child_plan(key: str, requirement_ids: tuple[str, ...], dependencies: tuple[str, ...] = (),

@@ -49,6 +49,35 @@ class VerifiedOrdinaryIssueContext(NamedTuple):
     binding_verified: bool
 
 
+class _ImmutableCommitContentReadCache:
+    """Cache exact Git commit file bytes during one historical receipt walk.
+
+    Commit objects are immutable. Dynamic Issue, PR, comment, and permission
+    reads continue through the underlying client without caching.
+    """
+
+    _MAX_ENTRIES = 512
+
+    def __init__(self, github: Any) -> None:
+        self._github = github
+        self._content: dict[tuple[str, str], bytes] = {}
+
+    def regular_content_at_ref(self, path: str, ref: str) -> bytes:
+        if not isinstance(ref, str) or not SHA40.fullmatch(ref):
+            return self._github.regular_content_at_ref(path, ref)
+        key = (path, ref)
+        cached = self._content.get(key)
+        if cached is not None:
+            return cached
+        content = self._github.regular_content_at_ref(path, ref)
+        if len(self._content) < self._MAX_ENTRIES:
+            self._content[key] = content
+        return content
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._github, name)
+
+
 SENTINEL = "PASES_PHASE_DECISION_V1"
 SENTINEL_V2 = "PASES_PHASE_DECISION_V2"
 SENTINEL_V3 = "PASES_PHASE_DECISION_V3"
@@ -2090,6 +2119,10 @@ def _latest_complete_historical_chain(
 def reissue_phase_receipts(github: GitHub, root: Path, issue_number: int) -> dict[str, Any]:
     """Append missing current-ADC Phase receipts without changing Issue labels."""
     with adc_forward_generation_session(github, issue_number):
+        # Historical receipt verification repeatedly reads the same immutable
+        # artifact paths at the same commit. Cache only those exact Git objects;
+        # live Issue/comment/permission checks remain uncached.
+        github = _ImmutableCommitContentReadCache(github)
         context = verify_ordinary_issue_context(github, root, issue_number, require_binding=True)
         issue, current_adc, kind, branch_ref, current_sha, _binding_verified = context
         labels = [row.get("name") for row in issue.get("labels", []) if isinstance(row, dict)]
