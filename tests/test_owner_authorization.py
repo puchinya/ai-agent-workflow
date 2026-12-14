@@ -4,6 +4,7 @@ import contextlib
 import json
 import hashlib
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -1404,8 +1405,26 @@ class OwnerAuthorizationTests(unittest.TestCase):
             root = Path(temporary)
             source = root / "successor.md"
             source.write_bytes(b"exact successor source bytes")
+            for command in (
+                ["git", "init", "-b", "issues/71"],
+                ["git", "add", "."],
+                ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                 "commit", "-m", "owner plan fixture"],
+            ):
+                subprocess.run(command, cwd=root, check=True, capture_output=True)
+            source_head = subprocess.run(
+                ["git", "rev-parse", "HEAD"], cwd=root, check=True,
+                capture_output=True, text=True,
+            ).stdout.strip()
             output = root / "owner-plan.json"
             subject_sha256 = hashlib.sha256(source.read_bytes()).hexdigest()
+            preflight = {
+                "schema": "PASES_ADC_SCOPE_PREFLIGHT_V1",
+                "status": "PASS",
+                "candidate_sha256": subject_sha256,
+                "source_head_sha40": source_head,
+                "report_sha256": "e" * 64,
+            }
             pointer = SimpleNamespace(
                 state="approved", comment_id=221, sha256="b" * 64, byte_length=1200,
             )
@@ -1426,14 +1445,15 @@ class OwnerAuthorizationTests(unittest.TestCase):
                     patch("p_ases.cli.verify_adc", side_effect=ADCError("pointer body mismatch")), \
                     patch("p_ases.cli.inspect_adc_supersede_repair", return_value=(pointer, repair)) as inspect, \
                     patch("p_ases.cli.validate_approval_ready_adc"), \
-                    patch("p_ases.cli.write_authorization_plan") as write_plan, \
-                    patch("p_ases.owner_authorization.worktree_clean", return_value=True), \
-                    patch("p_ases.owner_authorization.head_sha40", return_value=PLAN_HEAD):
+                    patch("p_ases.cli.candidate_preflight", return_value=preflight) as preflight_call, \
+                    patch("p_ases.cli.write_authorization_plan") as write_plan:
                 result = _owner_authorization_plan_command(args, REPOSITORY, root, github)
             plan = write_plan.call_args.args[1]
             self.assertEqual(result, 0)
             self.assertEqual(plan["target_issue_number"], 71)
             self.assertEqual(plan["details"]["predecessor_repair"], repair)
+            self.assertEqual(plan["details"]["preflight_source_head_sha40"], source_head)
+            preflight_call.assert_called_once_with(root, source.read_bytes(), REPOSITORY, 71)
             inspect.assert_called_once_with(github, 71)
 
             args.target_issue = 128
@@ -1441,14 +1461,15 @@ class OwnerAuthorizationTests(unittest.TestCase):
                     patch("p_ases.cli.verify_adc", side_effect=ADCError("pointer body mismatch")), \
                     patch("p_ases.cli.inspect_adc_supersede_repair", return_value=(pointer, repair)) as other_inspect, \
                     patch("p_ases.cli.validate_approval_ready_adc"), \
-                    patch("p_ases.cli.write_authorization_plan") as other_write_plan, \
-                    patch("p_ases.owner_authorization.worktree_clean", return_value=True), \
-                    patch("p_ases.owner_authorization.head_sha40", return_value=PLAN_HEAD):
+                    patch("p_ases.cli.candidate_preflight", return_value=preflight) as other_preflight, \
+                    patch("p_ases.cli.write_authorization_plan") as other_write_plan:
                 result = _owner_authorization_plan_command(args, REPOSITORY, root, github)
             other_plan = other_write_plan.call_args.args[1]
             self.assertEqual(result, 0)
             self.assertEqual(other_plan["target_issue_number"], 128)
             self.assertEqual(other_plan["details"]["predecessor_repair"], repair)
+            self.assertEqual(other_plan["details"]["preflight_source_head_sha40"], source_head)
+            other_preflight.assert_called_once_with(root, source.read_bytes(), REPOSITORY, 128)
             other_inspect.assert_called_once_with(github, 128)
 
     def test_issue71_adc_supersede_publication_rechecks_exact_repair_observation(self):

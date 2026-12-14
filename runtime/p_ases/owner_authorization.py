@@ -738,6 +738,40 @@ def create_authorization_plan(
     return {**payload, "plan_sha256": hashlib.sha256(_canonical(payload)).hexdigest()}
 
 
+def bind_adc_candidate_preflight(details: dict[str, Any], report: dict[str, Any]) -> dict[str, Any]:
+    """Bind a passing exact-byte ADC preflight into an ordinary ADC plan subject."""
+    if (not isinstance(details, dict) or not isinstance(report, dict)
+            or report.get("schema") != "PASES_ADC_SCOPE_PREFLIGHT_V1"
+            or report.get("status") != "PASS"
+            or not isinstance(report.get("report_sha256"), str)
+            or SHA256.fullmatch(report["report_sha256"]) is None
+            or not isinstance(report.get("source_head_sha40"), str)
+            or SHA40.fullmatch(report["source_head_sha40"]) is None):
+        raise OwnerAuthorizationError("ADC candidate preflight report is not a complete PASS")
+    return {
+        **details,
+        "preflight_report_sha256": report["report_sha256"],
+        "preflight_source_head_sha40": report["source_head_sha40"],
+    }
+
+
+def verify_adc_candidate_preflight(plan: dict[str, Any], report: dict[str, Any]) -> None:
+    """Reject changed candidate bytes or source HEAD before authorization/publication."""
+    details = plan.get("details") if isinstance(plan, dict) else None
+    if (not isinstance(details, dict)
+            or not isinstance(details.get("preflight_report_sha256"), str)
+            or SHA256.fullmatch(details["preflight_report_sha256"]) is None
+            or not isinstance(details.get("preflight_source_head_sha40"), str)
+            or SHA40.fullmatch(details["preflight_source_head_sha40"]) is None
+            or not isinstance(report, dict) or report.get("status") != "PASS"
+            or report.get("schema") != "PASES_ADC_SCOPE_PREFLIGHT_V1"
+            or report.get("candidate_sha256") != plan.get("subject_sha256")
+            or report.get("report_sha256") != details["preflight_report_sha256"]
+            or report.get("source_head_sha40") != details["preflight_source_head_sha40"]
+            or report.get("source_head_sha40") != plan.get("source_head_sha40")):
+        raise OwnerAuthorizationError("ADC candidate preflight report or source HEAD changed after plan creation")
+
+
 def write_authorization_plan(path: Path, plan: dict[str, Any]) -> None:
     """Create a canonical plan file once; never replace an existing plan."""
     verified = _validate_plan(plan)
@@ -795,10 +829,19 @@ def _validate_plan(value: Any) -> dict[str, Any]:
             or hashlib.sha256(_canonical(plan)).hexdigest() != supplied):
         raise OwnerAuthorizationError("authorization plan digest or subject is invalid")
     details = plan["details"]
+    preflight_fields = {"preflight_report_sha256", "preflight_source_head_sha40"}
+    if preflight_fields & set(details):
+        if (not preflight_fields.issubset(details)
+                or not isinstance(details.get("preflight_report_sha256"), str)
+                or SHA256.fullmatch(details["preflight_report_sha256"]) is None
+                or details.get("preflight_source_head_sha40") != plan["source_head_sha40"]):
+            raise OwnerAuthorizationError("ADC plan preflight digest/source HEAD binding is invalid")
     ordinary_target = (plan["target_issue_number"] is not None
                        and plan["target_issue_number"] not in {57, 63})
     if plan["operation"] == "ADC_APPROVE" and (
-            not ordinary_target or details != {"publish_state": "approved"}):
+            not ordinary_target
+            or details.get("publish_state") != "approved"
+            or set(details) not in ({"publish_state"}, {"publish_state", *preflight_fields})):
         raise OwnerAuthorizationError("ADC_APPROVE plan must bind an ordinary Issue and approved publication")
     if plan["operation"] == "ADC_SUPERSEDE" and plan["target_issue_number"] == 57:
         raise OwnerAuthorizationError("ADC_SUPERSEDE plan cannot target the Activation Issue")
@@ -806,7 +849,12 @@ def _validate_plan(value: Any) -> dict[str, Any]:
         predecessor_fields = {
             "predecessor_comment_id", "predecessor_sha256", "predecessor_byte_length", "predecessor_state",
         }
-        allowed_details = {frozenset(predecessor_fields), frozenset(predecessor_fields | {"predecessor_repair"})}
+        allowed_details = {
+            frozenset(predecessor_fields),
+            frozenset(predecessor_fields | {"predecessor_repair"}),
+            frozenset(predecessor_fields | preflight_fields),
+            frozenset(predecessor_fields | {"predecessor_repair"} | preflight_fields),
+        }
         if frozenset(details) not in allowed_details:
             raise OwnerAuthorizationError("ADC_SUPERSEDE plan predecessor fields are invalid")
         if (not _positive(details["predecessor_comment_id"])

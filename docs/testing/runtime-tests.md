@@ -95,6 +95,14 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [4.1.1 2.34.1 ORA-RT-034 Expected result](#411-2341-ora-rt-034-expected-result)
   - [4.2 3.7 TST-OAC-011 Exact Owner Recovery decision scope](#42-37-tst-oac-011-exact-owner-recovery-decision-scope)
     - [4.2.1 3.7.1 ORA-OAC-011 Expected result](#421-371-ora-oac-011-expected-result)
+  - [4.3 TST-F01-200 Candidate ADC path-closure preflight](#43-tst-f01-200-candidate-adc-path-closure-preflight)
+    - [4.3.1 ORA-F01-200 Expected result](#431-ora-f01-200-expected-result)
+  - [4.4 TST-F01-201 Editable/read-only classification and diff audit](#44-tst-f01-201-editableread-only-classification-and-diff-audit)
+    - [4.4.1 ORA-F01-201 Expected result](#441-ora-f01-201-expected-result)
+  - [4.5 TST-F01-203 ADC preflight and scope-gate CLI behavior](#45-tst-f01-203-adc-preflight-and-scope-gate-cli-behavior)
+    - [4.5.1 ORA-F01-203 Expected result](#451-ora-f01-203-expected-result)
+  - [4.6 TST-F01-204 Implementation-scope records](#46-tst-f01-204-implementation-scope-records)
+    - [4.6.1 ORA-F01-204 Expected result](#461-ora-f01-204-expected-result)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -179,6 +187,14 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
 - [ORA-RT-034](#ora-rt-034) — 4.1.1 2.34.1 ORA-RT-034 Expected result
 - [TST-OAC-011](#tst-oac-011) — 4.2 3.7 TST-OAC-011 Exact Owner Recovery decision scope
 - [ORA-OAC-011](#ora-oac-011) — 4.2.1 3.7.1 ORA-OAC-011 Expected result
+- [TST-F01-200](#tst-f01-200) — 4.3 TST-F01-200 Candidate ADC path-closure preflight
+- [ORA-F01-200](#ora-f01-200) — 4.3.1 ORA-F01-200 Expected result
+- [TST-F01-201](#tst-f01-201) — 4.4 TST-F01-201 Editable/read-only classification and diff audit
+- [ORA-F01-201](#ora-f01-201) — 4.4.1 ORA-F01-201 Expected result
+- [TST-F01-203](#tst-f01-203) — 4.5 TST-F01-203 ADC preflight and scope-gate CLI behavior
+- [ORA-F01-203](#ora-f01-203) — 4.5.1 ORA-F01-203 Expected result
+- [TST-F01-204](#tst-f01-204) — 4.6 TST-F01-204 Implementation-scope records
+- [ORA-F01-204](#ora-f01-204) — 4.6.1 ORA-F01-204 Expected result
 <!-- heading-map:end -->
 
 
@@ -677,3 +693,60 @@ Requirement: [REQ-OAC-011](../specs/workflow-spec.md#req-oac-011) and [REQ-OAC-0
 #### 4.2.1 3.7.1 ORA-OAC-011 Expected result
 
 Only a direct same-conversation V4 decision matching the exact canonical OWNER_RECOVERY plan, subject, and scope is accepted. The decision authorizes only the operation/paths/Phase/use/expiry in that plan; every other operation remains separately authorized and cannot use this carrier.
+<a id="tst-f01-200"></a>
+<a id="tst-f01-200-candidate-adc-path-closure-preflight"></a>
+### 4.3 TST-F01-200 Candidate ADC path-closure preflight
+
+Requirement: [REQ-F01-200](../specs/workflow-spec.md#req-f01-200). Design: [DES-F01-130](../design/runtime-design.md#des-f01-130).
+
+**Setup and action:** Use tests/test_adc_intake.py and tests/test_p_ases_cli.py with a temporary repository tree, exact ADC candidate bytes, a committed traceability matrix, and a fake GitHub writer. Give one requirement multiple matching rows, then vary each specification/design/Oracle/test/source/module link, anchor, path class, candidate digest, and source HEAD. Include planned Issue-specific requirements with no committed rows, existing generic requirements with all rows present, missing module files, unsupported roots, and a source outside the repository.
+
+<a id="ora-f01-200"></a>
+<a id="ora-f01-200-expected-result"></a>
+#### 4.3.1 ORA-F01-200 Expected result
+
+The report contains the exact candidate SHA and source HEAD and the union of every matching row. A complete candidate passes; any missing or inconsistent committed dependency blocks. A planned requirement is accepted only from its explicit candidate map and its planned paths remain in the approved edit set. Every blocked candidate creates no Owner plan, comment, pointer, label, or phase write.
+
+<a id="tst-f01-201"></a>
+<a id="tst-f01-201-editableread-only-classification-and-diff-audit"></a>
+### 4.4 TST-F01-201 Editable/read-only classification and diff audit
+
+Requirement: [REQ-F01-201](../specs/workflow-spec.md#req-f01-201). Design: [DES-F01-131](../design/runtime-design.md#des-f01-131).
+
+**Setup and action:** Use tests/test_adc_intake.py, tests/test_p_ases_cli.py, tests/test_verification_cli.py, and tests/test_final_delivery.py. Exercise exact candidate tables with a path omitted from Exact changes, a read-only path included in Exact changes, duplicates, conflicts, unsupported roots, and unclassified dependencies. For each scope-record role, test a matching path root and reject a generic role applied to runtime, tests, specification, design, or testing paths. Include a Design module declaration with an expected runtime path that is missing, malformed, or unparseable. Read a legacy approved ADC containing explicit Exact changes and read-only Artifact impact declarations and assert its bytes remain unchanged. Create a binding and committed changes that are within scope, read-only, unclassified, deleted, or renamed; invoke the audit and each Verification/phase/Readiness gate.
+
+<a id="ora-f01-201"></a>
+<a id="ora-f01-201-expected-result"></a>
+#### 4.4.1 ORA-F01-201 Expected result
+
+Only the complete, disjoint approved edit set passes. Scope-record roles match their path type, and core traceability paths cannot be registered under an auxiliary role. A nonempty approved runtime-module map must equal the parseable set in its Design declarations. Legacy parsing uses only explicit immutable declarations. Any out-of-scope path or dirty/ambiguous source state blocks before Verification acceptance, phase:verification, or Readiness and performs no write.
+
+<a id="tst-f01-203"></a>
+<a id="tst-f01-203-adc-preflight-and-scope-gate-cli-behavior"></a>
+### 4.5 TST-F01-203 ADC preflight and scope-gate CLI behavior
+
+Requirement: [REQ-RT-014](../specs/runtime-spec.md#req-rt-014). Design: [DES-F01-130](../design/runtime-design.md#des-f01-130), [DES-F01-131](../design/runtime-design.md#des-f01-131), [DES-F01-132](../design/runtime-design.md#des-f01-132), and [DES-F01-133](../design/runtime-design.md#des-f01-133).
+
+**Setup and action:** Use tests/test_p_ases_cli.py, tests/test_adc_intake.py, tests/test_issue_phases.py, tests/test_verification_cli.py, tests/test_final_delivery.py, and tests/test_distribution.py. Exercise both adc preflight modes and all three issue scope-record routes, stable bounded JSON and exit codes, exact argument combinations, report digest and source-HEAD staleness between owner plan and commit, and the shared audit before Verification, phase advancement, and Readiness. Count fake GitHub writes on every blocked path.
+
+<a id="ora-f01-203"></a>
+<a id="ora-f01-203-expected-result"></a>
+#### 4.5.1 ORA-F01-203 Expected result
+
+Candidate mode is read-only and reports exact bytes, source HEAD, map coverage, path classes, and missing reasons. Current-worktree mode binds the approved ADC and immutable Binding and consumes only completed verified scope records. Prepare/finalize append technical comments only after exact validation and direct/list/direct readback; verify is read-only. A stale report or any scope failure returns nonzero before dependent writes; a valid subject invokes the same audit at all three gates.
+
+<a id="tst-f01-204"></a>
+<a id="tst-f01-204-implementation-scope-records"></a>
+### 4.6 TST-F01-204 Implementation-scope records
+
+Requirement: [REQ-F01-203](../specs/workflow-spec.md#req-f01-203). Design: [DES-F01-133](../design/runtime-design.md#des-f01-133).
+
+Verify finalization binds the exact current HEAD: require the full basis-to-HEAD diff to equal planned edit paths, reject unplanned later changes, and reject an unsupported historical evidence-head CLI option. Also require plan trailers and exact read-only preservation.
+
+**Setup and action:** Use tests/test_adc_intake.py, tests/test_p_ases_cli.py, tests/test_distribution.py, tests/test_issue_phases.py, tests/test_phase_restart.py, tests/test_verification_cli.py, and tests/test_final_delivery.py. Validate canonical V1 historical and V2 new plan/applied schemas, exact ADC and Binding identity, clean basis and ancestry, REQ/role/path/class/reason fields, role-to-path constraints, and current publisher identity. Verify that outsider valid/malformed markers are ignored, trusted malformed or edited records and unavailable/mismatched permissions fail closed, all direct/list/direct observations match, and writes check permission first. Validate all prior completed mappings at each V2 basis and every full mapping at evidence, including traceability/source links changed in the planned commit; reject unlinked and ambiguous evidence before Applied write. Exercise the same read-only/edit mapping through approved current-worktree audit and Phase artifact collection, including V1 entries that become mapped at a later exact subject without rewriting their historical validation. Verify every completed evidence commit is an ancestor of the exact current audit HEAD, reject divergent evidence and discontinuous chains, enforce permitted boundary families and protected exclusions, immutable plan timestamp and exact plan-ID/nonce trailers, exact committed-path equality, unchanged read-only paths, generated-output provenance, and predecessor/digest integrity. Exercise prepare/finalize/verify end to end, exact retries, and V3 reissue plus nullable/preexisting and post-restart generation-bound Phase decisions. Include per-phase relevant-record digest changes, including auxiliary roles on the final ready edge.
+
+<a id="ora-f01-204"></a>
+<a id="ora-f01-204-expected-result"></a>
+#### 4.6.1 ORA-F01-204 Expected result
+
+Only complete verified applied records inside the immutable ADC boundary authorize added paths. A plan alone authorizes no changed path. Every trusted journal record has a verified owner/publisher identity and immutable, matching direct/list/direct observations; outsiders cannot poison history. Every artifact role matches its designated path type, and V2 core roles resolve to exact traceability targets at the evidence commit before Applied is written. Read-only and edit mappings are reflected in current-worktree audit and Phase artifact collection; V1 paths retain historical structural validation. Every completed evidence commit is on the current audit HEAD's ancestry. Finalize succeeds only when the exact Git diff matches planned edit entries and read-only entries are unchanged. Any malformed history or subject drift blocks before an Applied technical comment; no Owner Decision, ADC pointer, Phase, or label write occurs. Receipt digests change only for edges intersecting the modified REQ/artifact-role mapping, with auxiliary roles included on the final ready edge.

@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
 
 from p_ases.adc import ADC, ADCPointer, VerifiedADC
+from p_ases import phase_restart
 from p_ases.execution import ExecutionBinding, binding_digest, write_binding
 from p_ases.github import GitHubError
 from p_ases.phase_evidence import PhaseDecision, PhaseEvidenceError, _find_receipt
@@ -797,6 +798,21 @@ class PhaseRestartTests(unittest.TestCase):
         self.assertIsNone(generation)
         self.assertEqual(self.github.label_writes, 0)
 
+    def test_current_phase_generation_accepts_v3_with_nullable_restart_identity(self):
+        payload = self.phase_decision().payload | {
+            "schema": "PASES_PHASE_DECISION_V3",
+            "phase_generation_comment_id": None,
+            "phase_generation_sha256": None,
+            "binding_sha256": binding_digest(self.binding),
+            "scope_record_sha256": "e" * 64,
+        }
+        self.github.create_issue_comment(self.issue_number, PhaseDecision(payload).body())
+
+        generation = current_phase_generation(self.github, self.root, self.issue_number, self.verified)
+
+        self.assertIsNone(generation)
+        self.assertEqual(self.github.label_writes, 0)
+
     def test_current_generation_blocks_restart_history_disappearing_between_snapshots(self):
         self.run_restart()
         original = list(self.github.comments)
@@ -995,6 +1011,39 @@ class PhaseRestartTests(unittest.TestCase):
         self.assertEqual(applied_payload["intent_comment_id"], result["intent_comment_id"])
         self.assertEqual(applied_payload["intent_sha256"], hashlib.sha256(intent["body"].encode()).hexdigest())
         self.assertEqual(applied_payload["labels_after"], intent_payload["labels_after"])
+
+    def test_post_restart_v3_receipt_binds_applied_generation_binding_and_comment_cutoff(self):
+        from types import SimpleNamespace
+
+        self.run_restart()
+        history = _read_history(self.github, self.issue_number)
+        applied = next(row for row in history.restarts if row.schema == APPLIED_SCHEMA)
+        generation = (applied.comment_id, applied.body_sha256)
+        payload = self.phase_decision(v2_generation=generation).payload | {
+            "schema": "PASES_PHASE_DECISION_V3",
+            "binding_sha256": binding_digest(self.binding),
+            "scope_record_sha256": "f" * 64,
+        }
+        decision = PhaseDecision(payload)
+        created = self.github.create_issue_comment(self.issue_number, decision.body())
+        history = _read_history(self.github, self.issue_number)
+        subject = SimpleNamespace(
+            repository=self.github.repo, issue_number=self.issue_number,
+            labels=("kind:single",), branch_ref=self.binding.branch_ref,
+            head_sha40=self.head, binding_sha256=binding_digest(self.binding),
+            verified_adc=self.verified,
+        )
+
+        with (patch("p_ases.phase_restart.is_ancestor", return_value=True),
+              patch("p_ases.phase_restart.verify_historical_phase_decision") as verify):
+            reached = phase_restart._verified_phase_after_restart(
+                self.github, subject, applied, history, self.root,
+            )
+
+        self.assertIs(reached, Phase.SPECIFICATION)
+        verify.assert_called_once()
+        self.assertEqual(verify.call_args.kwargs["comment_id"], created["id"])
+        self.assertEqual(verify.call_args.kwargs["phase_generation"], generation)
 
 
 if __name__ == "__main__":

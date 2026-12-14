@@ -83,6 +83,8 @@
   - [13.2 DES-OAC-005 User Review rework orchestration](#132-des-oac-005-user-review-rework-orchestration)
   - [13.3 Self-host bootstrap sequencing](#133-self-host-bootstrap-sequencing)
   - [13.4 Issue #81 recovery sequence](#134-issue-81-recovery-sequence)
+- [14 Issue #86 — successor ADC Phase receipt lifecycle](#14-issue-86-successor-adc-phase-receipt-lifecycle)
+  - [14.1 Successor receipt sequence](#141-successor-receipt-sequence)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -160,7 +162,7 @@
 
 The workflow must feel consistent in three agent hosts while respecting each host's plugin format. The source remains repository-owned Markdown, standards, and a standard-library Python CLI. Host packages are deterministic projections of that source, not separate authoring trees.
 
-Goals are explicit Issue authority, progressive context loading, reliable local verification, exact-byte records, independent review evidence, and reproducible delivery gates. The current product exposes 16 Skills and the `python -m p_ases` namespace CLI; no remote service or persistent runtime process is introduced.
+Goals are explicit Issue authority, progressive context loading, reliable local verification, exact-byte records, independent review evidence, and reproducible delivery gates. The current product exposes 17 Skills and the `python -m p_ases` namespace CLI; no remote service or persistent runtime process is introduced.
 
 Legacy design note: detailed procedures below that still mention the former flat CLI or ten-Skill execution sequence are historical Agent Workflow behavior. The current interface and Skill inventory are defined by `python -m p_ases --help`, the README, and `workflow/skills/`.
 
@@ -189,6 +191,9 @@ Legacy design note: detailed procedures below that still mention the former flat
 | [REQ-F01-197](../specs/workflow-spec.md#req-f01-197) | [DES-F01-127](runtime-design.md#des-f01-127): ADC repair uses the same ordinary-Issue eligibility rule as Owner V4 and carries one exact observation to publication. |
 | [REQ-F01-198](../specs/workflow-spec.md#req-f01-198) | [DES-F01-128](runtime-design.md#des-f01-128): Historical integration authorization and current-ADC continuation remain separate evidence scopes. |
 | [REQ-F01-199](../specs/workflow-spec.md#req-f01-199) | [DES-F01-129](runtime-design.md#des-f01-129): Successor behavior inherits timestamp pins from its direct predecessor and uses canonical Recovery. |
+| [REQ-F01-202](../specs/workflow-spec.md#req-f01-202) | [DES-F01-132](runtime-design.md#des-f01-132): A successor ADC receives a new append-only receipt chain only after prior Phase progress is verified. |
+| [REQ-F01-203](../specs/workflow-spec.md#req-f01-203) | [DES-F01-133](runtime-design.md#des-f01-133): A bounded pre-edit plan and exact post-commit record track additions within the ADC boundary. |
+| [REQ-RT-014](../specs/runtime-spec.md#req-rt-014) | [DES-F01-132](runtime-design.md#des-f01-132): CLI receipt reissue is technical evidence; it never changes phase labels. |
 
 <a id="des-wf-001"></a>
 <a id="des-wf-001-architecture-and-phase-authority"></a>
@@ -737,3 +742,23 @@ Issue #81's prior review session is immutable and references an ADC generation t
 ### 13.4 Issue #81 recovery sequence
 
 The recovery sequence for REQ-OAC-010 is specified by [DES-OAC-008](runtime-design.md#des-oac-008). Keep its plan, carrier, exact phase readback, and one-time push in that order. The existing V5 remains immutable; recovery does not create a new review decision, approval, or merge authorization. The current ADC binds the only allowed post-V5 PR comment, and the exact recovery plan preserves the historical feedback digest while including all separately bound remediation events in its evaluation snapshot.
+<a id="issue-86-successor-phase-receipt-lifecycle"></a>
+## 14 Issue #86 — successor ADC Phase receipt lifecycle
+
+Owning Issue: [Issue #86](https://github.com/puchinya/ai-agent-workflow/issues/86)
+Normative requirements: [REQ-F01-202](../specs/workflow-spec.md#req-f01-202), [REQ-RT-014](../specs/runtime-spec.md#req-rt-014)
+
+The implementation ledger separates immutable ADC policy from concrete path additions. Before editing a path outside the ADC's exact initial set, the host prepares an append-only scope plan for that exact ADC generation, binding, branch, and basis HEAD. After commit, finalize proves the exact diff and appends the applied record. Verification, phase:verification, and Readiness consume only complete verified records; planned-only paths do not authorize changes. A record can never change the requirement set, acceptance thresholds, security boundary, compatibility, non-goals, or protected exclusions.
+
+Phase receipt recovery first proves historical progress from the newest valid predecessor generation, then appends current-subject receipts with exact HEAD and per-edge scope digest. A source or relevant record change creates a new receipt subject and invalidates only intersecting evidence. Old and partial receipts remain unchanged, exact retries do not write, and the Issue Phase label never moves backward.
+Runtime design: [DES-F01-132](runtime-design.md#des-f01-132)
+
+<a id="des-f01-132"></a>
+### 14.1 Successor receipt sequence
+
+- Implementation modules for REQ-F01-202: `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`.
+- Implementation modules for REQ-RT-014: `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`.
+
+An ADC successor changes the subject of Phase receipts but does not undo a Phase the Issue has already reached. The runtime first verifies that the current ADC is approved and that the frozen Binding has appended that generation without changing its original base, branch, worktree, or initial HEAD. It then searches the verified pointer history backwards for the newest earlier generation with a complete valid receipt chain through the live Phase. Any intermediate generation with no chain is skipped; malformed, duplicated, edited, deleted, or conflicting history stops the operation.
+
+The prior chain proves historical progress only. The runtime derives all completed edges for the current generation, binds each to its exact ADC comment/SHA, current Phase generation when present, and exact committed source SHA, then appends missing receipts in order. It leaves Phase labels and all previous comment bytes untouched. An exact retry is read-only; after a verified partial append, retry writes only the missing suffix. Normal issue advance still owns every label transition and requires the new current-generation receipt for its next edge.

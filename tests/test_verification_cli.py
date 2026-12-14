@@ -56,6 +56,23 @@ class FakePullRequestGitHub:
 
 
 class VerificationCLITests(unittest.TestCase):
+    def test_verification_rejects_changed_paths_outside_approved_scope(self):
+        args = SimpleNamespace(issue=40, plan=Path("plan.json"), pr=64, head="b" * 40)
+        report = {
+            "status": "BLOCKED",
+            "blockers": ["committed changed paths are outside the approved edit set: docs/spec.md"],
+        }
+        with patch.object(cli, "verify_adc", return_value=object()), \
+                patch.object(cli, "_require_current_adopted_generation"), \
+                patch.object(cli, "_load_plan", return_value=(object(), (), (), ())), \
+                patch.object(cli, "_subject", return_value=object()), \
+                patch.object(cli, "_readback_current_pr", return_value={}), \
+                patch.object(cli, "_read_execution_identity", return_value=object()), \
+                patch.object(cli, "approved_path_scope", return_value=report) as scope_audit:
+            with self.assertRaisesRegex(cli.CLIError, "scope audit blocked Verification.*docs/spec.md"):
+                cli._calculate_verification(args, "octo/repo", ROOT, object())
+        scope_audit.assert_called_once()
+
     def test_normative_req_ids_combine_adc_and_canonical_source_ids(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -227,7 +244,9 @@ class VerificationCLITests(unittest.TestCase):
             ).validate())
             verified = SimpleNamespace(pointer=pointer, contract=SimpleNamespace(requirement_ids=("REQ-01",)))
             fake_github = FakePullRequestGitHub()
-            with patch.object(cli, "GitHub", return_value=fake_github), patch.object(cli, "verify_adc", return_value=verified):
+            with patch.object(cli, "GitHub", return_value=fake_github), \
+                    patch.object(cli, "verify_adc", return_value=verified), \
+                    patch.object(cli, "approved_path_scope", return_value={"status": "PASS", "blockers": []}):
                 stdout = io.StringIO()
                 with contextlib.redirect_stdout(stdout):
                     code = cli.main(["verification", "plan", "29", str(input_path),

@@ -69,6 +69,12 @@ REQUIRED_SECTIONS = {
     "artifact_impact", "exact_changes", "invariants", "non_goals",
     "verification_obligations", "reviewer_checklist", "completion_gates",
 }
+ADC_PATH_MAP_HEADER = (
+    "REQ", "Specification", "Design", "Oracle", "Test",
+    "Executable test source", "Runtime implementation modules",
+)
+ADC_PATH_CLASS_HEADER = ("Path", "Classification", "Reason")
+ADC_CHANGE_BOUNDARY_HEADER = ("Family", "Record classes", "Restrictions")
 PREDECESSOR_ADC_FIELDS = re.compile(
     r"^Predecessor ADC:\s*Issue\s+#?([1-9][0-9]*)\s+comment\s+#?([1-9][0-9]*),\s*"
     r"SHA-256\s+`?([0-9a-f]{64})`?(?:[ \t]+\(([1-9][0-9]{0,9}) bytes\))?$"
@@ -256,6 +262,8 @@ def _canonical_section(title: str) -> set[str]:
         "verification_obligations": {"verification obligations", "verification"},
         "reviewer_checklist": {"reviewer checklist"},
         "completion_gates": {"completion gates", "completion criteria"},
+        "requirement_path_map": {"requirement path map"},
+        "path_impact_classification": {"path impact classification"},
     }
     return {key for key, titles in aliases.items() if title in titles}
 
@@ -357,6 +365,7 @@ def validate_approval_ready_adc(
     *,
     current_pointer: ADCPointer | None = None,
     check_current_pointer: bool = False,
+    require_path_tables: bool = False,
 ) -> ADC:
     """Validate a new approved publication without changing historical reads.
 
@@ -365,6 +374,10 @@ def validate_approval_ready_adc(
     new approved publication or its exact owner-authorization plan.
     """
     contract = parse_adc(data, repository, issue_number)
+    if type(require_path_tables) is not bool:
+        raise ADCError("candidate path-table policy must be boolean")
+    if require_path_tables:
+        _validate_candidate_path_tables(contract)
     if check_current_pointer and current_pointer is not None and not isinstance(current_pointer, ADCPointer):
         raise ADCError("current ADC predecessor pointer is malformed")
 
@@ -416,6 +429,86 @@ def validate_approval_ready_adc(
                 or declared[3] is not None and declared[3] != current_pointer.byte_length):
             raise ADCError("approved ADC predecessor does not match the current approved pointer")
     return contract
+
+
+def _validate_candidate_path_tables(contract: ADC) -> None:
+    """Check the optional candidate-only map structure; historical parse stays permissive."""
+    try:
+        path_map = contract.section("requirement_path_map")
+        path_classes = contract.section("path_impact_classification")
+    except KeyError as exc:
+        raise ADCError("new approved ADC requires Requirement path map and Path impact classification tables") from exc
+
+    def rows(section: str, expected: tuple[str, ...], name: str) -> list[list[str]]:
+        header: list[str] | None = None
+        values: list[list[str]] = []
+        for raw in section.splitlines():
+            line = raw.strip()
+            if not line.startswith("|") or not line.endswith("|"):
+                continue
+            cells = [cell.strip() for cell in line[1:-1].split("|")]
+            if all(re.fullmatch(r":?-{3,}:?", cell) for cell in cells):
+                continue
+            if header is None:
+                header = cells
+            else:
+                values.append(cells)
+        if header != list(expected) or not values or any(len(row) != len(expected) for row in values):
+            raise ADCError(f"{name} table has a non-canonical header or malformed rows")
+        return values
+
+    maps = rows(path_map, ADC_PATH_MAP_HEADER, "Requirement path map")
+    mapped_requirements = [row[0] for row in maps]
+    if (mapped_requirements != list(contract.requirement_ids)
+            or len(mapped_requirements) != len(set(mapped_requirements))):
+        raise ADCError("Requirement path map must contain one row per ADC REQ in contract order")
+    for row in maps:
+        if any(not cell.strip() for cell in row):
+            raise ADCError(f"Requirement path map row for {row[0]} contains an empty path mapping")
+        for cell in row[1:]:
+            paths = [item.strip() for item in cell.split(";")]
+            if any(not item for item in paths) or len(paths) != len(set(paths)):
+                raise ADCError(f"Requirement path map row for {row[0]} has empty or duplicate paths")
+
+    classifications = rows(path_classes, ADC_PATH_CLASS_HEADER, "Path impact classification")
+    seen: set[str] = set()
+    for path, classification, reason in classifications:
+        if not path.strip() or path in seen or not reason.strip():
+            raise ADCError("Path impact classification has an empty, duplicate, or unexplained path")
+        if classification.strip().lower() not in {"edit", "read-only", "edit (generated only)"}:
+            raise ADCError(f"Path impact classification is unsupported for {path}")
+        seen.add(path)
+
+    text = _outside_fence_text(contract.content.decode("utf-8", errors="strict"))
+    lines = text.splitlines()
+    headings = [index for index, line in enumerate(lines)
+                if re.fullmatch(r" {0,3}#{3}[ \t]+Implementation change boundaries[ \t]*#*[ \t]*", line)]
+    if len(headings) != 1:
+        raise ADCError("new approved ADC requires one Implementation change boundaries table")
+    start = headings[0] + 1
+    end = next((index for index in range(start, len(lines))
+                if re.match(r"^ {0,3}#{1,6}[ \t]+", lines[index])), len(lines))
+    boundaries = rows("\n".join(lines[start:end]), ADC_CHANGE_BOUNDARY_HEADER,
+                      "Implementation change boundaries")
+    families: set[str] = set()
+    for family_cell, class_cell, restrictions in boundaries:
+        values = [item.strip().strip("`") for item in family_cell.split(";")]
+        classes = [item.strip().lower() for item in class_cell.split(";")]
+        if (not values or any(not value for value in values) or len(values) != len(set(values))
+                or not classes or any(value not in {"edit", "read-only", "edit (generated only)"}
+                                      for value in classes)
+                or not restrictions.strip()):
+            raise ADCError("Implementation change boundaries has an empty or unsupported row")
+        for family in values:
+            if (family in families or family.startswith("/") or "\\" in family
+                    or any(part in {"", ".", ".."} for part in family.removesuffix("/**").split("/"))
+                    or "*" in family.removesuffix("/**") or "?" in family):
+                raise ADCError(f"Implementation change boundary family is unsafe or duplicated: {family}")
+            if family != "dist/**" and not family.endswith("/**") and family not in {"README.md", "README.ja.md"}:
+                raise ADCError(f"Implementation change boundary is not a family path: {family}")
+            if "edit (generated only)" in classes and family != "dist/**":
+                raise ADCError("generated-only path classification is valid only for dist/**")
+            families.add(family)
 
 
 def parse_pointer(body: str) -> ADCPointer | None:

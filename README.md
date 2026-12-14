@@ -105,7 +105,7 @@ The public interface is `python -m p_ases <namespace> <verb> [args]`.
 | Quality and review | `verification`, `acceptance`, `audit`, `user-review` |
 | Final gates | `delivery` |
 
-The canonical [16 Skills](workflow/skills/) cover request intake, ADC authoring and registry, Issue decomposition, product specification, technical design, test specification, work execution and checkpointing, verification and acceptance, contract audit, independent review, user review, integration validation, and delivery control. Their source is under `workflow/skills/`, with shared standards/templates under `workflow/`. Generated `dist/**` files are **not** edited by hand.
+The canonical [17 Skills](workflow/skills/) cover request intake, ADC authoring and registry, Issue decomposition, product specification, technical design, test specification, work execution and checkpointing, verification and acceptance, contract audit, independent review, self-review, user review, integration validation, and delivery control. Their source is under `workflow/skills/`, with shared standards/templates under `workflow/`. Generated `dist/**` files are **not** edited by hand.
 
 The CLI is a one-shot, Python-standard-library runtime; it does not provide a background service, automatically create host worktrees, or automatically merge, activate, or release. Host-managed isolated workspace support is conditional on the host's ability to honor the exact approved base SHA.
 

@@ -15,7 +15,7 @@ from validate_pases_traceability import validate as validate_traceability  # noq
 PARENT_CANONICAL_SKILLS = (
     "request-intake", "adc-authoring", "adc-registry", "issue-decomposition",
     "product-specification", "technical-design", "test-specification", "work-execution",
-    "verification-evidence", "acceptance-validation", "contract-audit", "independent-review",
+    "verification-evidence", "acceptance-validation", "contract-audit", "independent-review", "self-review",
     "user-review", "integration-validation", "delivery-control", "work-checkpoint",
 )
 
@@ -25,7 +25,7 @@ def validate_skill_package(root: Path = ROOT) -> tuple[str, ...]:
     errors: list[str] = []
     expected = set(EXPECTED_SKILLS)
     if tuple(EXPECTED_SKILLS) != PARENT_CANONICAL_SKILLS:
-        errors.append("canonical distribution builder does not match the pinned 16-Skill architecture")
+        errors.append("canonical distribution builder does not match the pinned 17-Skill architecture")
     canonical_root = root / "workflow/skills"
     try:
         canonical = {path.name for path in canonical_root.iterdir() if path.is_dir()}
