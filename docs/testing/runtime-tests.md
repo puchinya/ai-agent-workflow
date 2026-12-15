@@ -103,6 +103,17 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [4.5.1 ORA-F01-203 Expected result](#451-ora-f01-203-expected-result)
   - [4.6 TST-F01-204 Implementation-scope records](#46-tst-f01-204-implementation-scope-records)
     - [4.6.1 ORA-F01-204 Expected result](#461-ora-f01-204-expected-result)
+- [5 Issue #88 — Shared immutable Git object reads and performance regression controls](#5-issue-88-shared-immutable-git-object-reads-and-performance-regression-controls)
+  - [5.1 TST-PERF-001 Immutable object reuse and single-flight](#51-tst-perf-001-immutable-object-reuse-and-single-flight)
+    - [5.1.1 ORA-PERF-001 Object fetch result](#511-ora-perf-001-object-fetch-result)
+  - [5.2 TST-PERF-002 Operation sharing and evidence identity](#52-tst-perf-002-operation-sharing-and-evidence-identity)
+    - [5.2.1 ORA-PERF-002 Shared context and subject isolation](#521-ora-perf-002-shared-context-and-subject-isolation)
+  - [5.3 TST-PERF-003 Object safety and live-state boundaries](#53-tst-perf-003-object-safety-and-live-state-boundaries)
+    - [5.3.1 ORA-PERF-003 Fail-closed parity](#531-ora-perf-003-fail-closed-parity)
+  - [5.4 TST-PERF-004 Diagnostics and progress](#54-tst-perf-004-diagnostics-and-progress)
+    - [5.4.1 ORA-PERF-004 Observable metrics without schema drift](#541-ora-perf-004-observable-metrics-without-schema-drift)
+  - [5.5 TST-PERF-005 Fixed-history performance and verdict parity](#55-tst-perf-005-fixed-history-performance-and-verdict-parity)
+    - [5.5.1 ORA-PERF-005 Measured reduction and unchanged evidence](#551-ora-perf-005-measured-reduction-and-unchanged-evidence)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -195,6 +206,16 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
 - [ORA-F01-203](#ora-f01-203) — 4.5.1 ORA-F01-203 Expected result
 - [TST-F01-204](#tst-f01-204) — 4.6 TST-F01-204 Implementation-scope records
 - [ORA-F01-204](#ora-f01-204) — 4.6.1 ORA-F01-204 Expected result
+- [TST-PERF-001](#tst-perf-001) — 5.1 TST-PERF-001 Immutable object reuse and single-flight
+- [ORA-PERF-001](#ora-perf-001) — 5.1.1 ORA-PERF-001 Object fetch result
+- [TST-PERF-002](#tst-perf-002) — 5.2 TST-PERF-002 Operation sharing and evidence identity
+- [ORA-PERF-002](#ora-perf-002) — 5.2.1 ORA-PERF-002 Shared context and subject isolation
+- [TST-PERF-003](#tst-perf-003) — 5.3 TST-PERF-003 Object safety and live-state boundaries
+- [ORA-PERF-003](#ora-perf-003) — 5.3.1 ORA-PERF-003 Fail-closed parity
+- [TST-PERF-004](#tst-perf-004) — 5.4 TST-PERF-004 Diagnostics and progress
+- [ORA-PERF-004](#ora-perf-004) — 5.4.1 ORA-PERF-004 Observable metrics without schema drift
+- [TST-PERF-005](#tst-perf-005) — 5.5 TST-PERF-005 Fixed-history performance and verdict parity
+- [ORA-PERF-005](#ora-perf-005) — 5.5.1 ORA-PERF-005 Measured reduction and unchanged evidence
 <!-- heading-map:end -->
 
 
@@ -750,3 +771,82 @@ Verify finalization binds the exact current HEAD: require the full basis-to-HEAD
 #### 4.6.1 ORA-F01-204 Expected result
 
 Only complete verified applied records inside the immutable ADC boundary authorize added paths. A plan alone authorizes no changed path. Every trusted journal record has a verified owner/publisher identity and immutable, matching direct/list/direct observations; outsiders cannot poison history. Every artifact role matches its designated path type, and V2 core roles resolve to exact traceability targets at the evidence commit before Applied is written. Read-only and edit mappings are reflected in current-worktree audit and Phase artifact collection; V1 paths retain historical structural validation. Every completed evidence commit is on the current audit HEAD's ancestry. Finalize succeeds only when the exact Git diff matches planned edit entries and read-only entries are unchanged. Any malformed history or subject drift blocks before an Applied technical comment; no Owner Decision, ADC pointer, Phase, or label write occurs. Receipt digests change only for edges intersecting the modified REQ/artifact-role mapping, with auxiliary roles included on the final ready edge.
+
+<a id="issue-88-immutable-object-reads-and-performance-regression-controls"></a>
+<a id="issue-88-shared-immutable-git-object-reads-and-performance-regression-controls"></a>
+## 5 Issue #88 — Shared immutable Git object reads and performance regression controls
+
+Owning Issue: [Issue #88](https://github.com/puchinya/ai-agent-workflow/issues/88). The cases below use fake GitHub responses for object and history behavior; they do not write to live Issues #86 or #85.
+
+<a id="tst-perf-001"></a>
+<a id="tst-perf-001-immutable-object-fetch-reuse-and-single-flight"></a>
+<a id="tst-perf-001-immutable-object-reuse-and-single-flight"></a>
+### 5.1 TST-PERF-001 Immutable object reuse and single-flight
+
+Requirement: [REQ-PERF-001](../specs/runtime-spec.md#req-perf-001). Design: [DES-PERF-001](../design/runtime-design.md#des-perf-001).
+
+**Setup and action:** Use tests/test_phase_evidence.py and tests/test_p_ases_cli.py with a fake request boundary that returns exact commit, tree, and blob objects. Read the same path twice, read multiple files sharing parent trees, and read the same tree/blob through commits that point to it. Issue simultaneous reads for one key, then exercise cache capacity, a failed blob response, a truncated tree, a malformed SHA, a different repository identity, and a mutable ref.
+
+<a id="ora-perf-001"></a>
+<a id="ora-perf-001-object-fetch-result"></a>
+#### 5.1.1 ORA-PERF-001 Object fetch result
+
+Within one context, each successful full repository/object-SHA key is fetched once; shared trees and blobs cause no additional network request, including concurrent same-key reads. Separate repositories remain isolated. Failed or incomplete objects never become hits and can be fetched again after the failure is corrected. Eviction is bounded and may cause a later safe refetch.
+
+<a id="tst-perf-002"></a>
+<a id="tst-perf-002-operation-context-and-derived-evidence-identity"></a>
+<a id="tst-perf-002-operation-sharing-and-evidence-identity"></a>
+### 5.2 TST-PERF-002 Operation sharing and evidence identity
+
+Requirement: [REQ-PERF-002](../specs/runtime-spec.md#req-perf-002). Design: [DES-PERF-002](../design/runtime-design.md#des-perf-002).
+
+**Setup and action:** Use tests/test_phase_evidence.py, tests/test_adc_intake.py, tests/test_cli_work_readiness.py, and tests/test_verification_cli.py. Exercise Readiness, Verification, Acceptance, phase-reissue, and scope-record validation with the same immutable object through one command context. Repeat requirement and traceability parsing with an identical key, then vary one field at a time: ADC digest, commit, effective-scope digest, role, normalized path, and scope cutoff. Change the current Issue/PR/ADC/HEAD subject between separate live observations while keeping immutable inputs constant.
+
+<a id="ora-perf-002"></a>
+<a id="ora-perf-002-shared-context-and-subject-isolation"></a>
+#### 5.2.1 ORA-PERF-002 Shared context and subject isolation
+
+Every in-scope path in one command receives the same reader instance. Parsing is reused only for a fully equal identity tuple; any differing field causes a separate parse. The live mutation or subject change is observed, and a cached immutable parse cannot turn it into PASS or alter the evidence subject/digest.
+
+<a id="tst-perf-003"></a>
+<a id="tst-perf-003-preserved-object-and-live-state-rejections"></a>
+<a id="tst-perf-003-object-safety-and-live-state-boundaries"></a>
+### 5.3 TST-PERF-003 Object safety and live-state boundaries
+
+Requirement: [REQ-PERF-003](../specs/runtime-spec.md#req-perf-003). Design: [DES-PERF-003](../design/runtime-design.md#des-perf-003).
+
+**Setup and action:** Use tests/test_phase_evidence.py, tests/test_adc_intake.py, and tests/test_p_ases_cli.py. Exercise symlinks at every tree level, a submodule, non-regular leaf modes, missing or duplicate path entries, blob digest mismatch, malformed commit/tree/blob IDs, truncated trees, cross-repository reads, and mutable refs. Exercise expired permission, edited/deleted comments, ADC pointer and HEAD drift, changed labels, ambiguous API responses, 403/429 rate-limit failures, and a same-key concurrent read batch. Count maximum active reads and every fake GitHub write.
+
+<a id="ora-perf-003"></a>
+<a id="ora-perf-003-fail-closed-parity"></a>
+#### 5.3.1 ORA-PERF-003 Fail-closed parity
+
+Unsafe or incomplete objects and changed live subjects remain rejected. A 403/429 failure does not trigger a retry or a write. Active immutable reads never exceed eight. Negative-case rejection and write counts match the unoptimized path; live reads remain uncached and preserve their original direct/list/direct and pre/post-write boundaries.
+
+<a id="tst-perf-004"></a>
+<a id="tst-perf-004-diagnostics-and-progress"></a>
+### 5.4 TST-PERF-004 Diagnostics and progress
+
+Requirement: [REQ-PERF-004](../specs/runtime-spec.md#req-perf-004). Design: [DES-PERF-004](../design/runtime-design.md#des-perf-004).
+
+**Setup and action:** Use tests/test_cli_work_readiness.py and tests/test_p_ases_cli.py with known REST endpoint classes, object hit/miss sequences, Git subprocesses, history sizes, and a large-history progress fixture. Capture stdout and stderr separately. Include a secret-shaped token and comment-body sentinel in fake inputs and assert neither appears in diagnostics.
+
+<a id="ora-perf-004"></a>
+<a id="ora-perf-004-observable-metrics-without-schema-drift"></a>
+#### 5.4.1 ORA-PERF-004 Observable metrics without schema drift
+
+Diagnostics contain wall-clock time, endpoint-class GET counts, cache hits/misses, Git subprocess count, history count, and stage/target progress. Counts match the fake activity. Machine-readable stdout keeps its existing schema, and neither secret-shaped values nor comment bodies appear in stdout or stderr.
+
+<a id="tst-perf-005"></a>
+<a id="tst-perf-005-fixed-history-performance-and-verdict-parity"></a>
+### 5.5 TST-PERF-005 Fixed-history performance and verdict parity
+
+Requirement: [REQ-PERF-005](../specs/runtime-spec.md#req-perf-005). Design: [DES-PERF-005](../design/runtime-design.md#des-perf-005).
+
+**Setup and action:** Use tests/test_phase_evidence.py, tests/test_adc_intake.py, tests/test_cli_work_readiness.py, and tests/test_verification_cli.py. Build one deterministic #86-scale fake history containing multiple ADC generations, effective scope records, and Phase receipts. Run the legacy readers and optimized context against the same fixtures and environment, and capture immutable-object fetches, total REST GETs by endpoint class, Git subprocesses, histories traversed, wall time, verdicts, subjects, evidence digests, and write counts. Run normal and negative cases. Report the measured before/after values and the 80 percent object-fetch target without treating elapsed time as a guarantee.
+
+<a id="ora-perf-005"></a>
+<a id="ora-perf-005-measured-reduction-and-unchanged-evidence"></a>
+#### 5.5.1 ORA-PERF-005 Measured reduction and unchanged evidence
+
+The fixture reports actual before/after counters and wall time. The optimized object-fetch count is at least 80 percent lower for the fixed shared-object fixture; if a fixture subcase cannot reach that target, its count and reason are explicit. Every complete normal gate produces an equal verdict, subject, and evidence digest. Every negative case preserves its rejection and write count. No live Issue history is changed.
