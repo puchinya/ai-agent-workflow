@@ -39,6 +39,12 @@
 - [15 14 Issue #71 successor-ADC Phase rework](#15-14-issue-71-successor-adc-phase-rework)
 - [16 15 Issue #71 main integration and effective-base evidence](#16-15-issue-71-main-integration-and-effective-base-evidence)
 - [17 16 Generic Owner Recovery plan and apply](#17-16-generic-owner-recovery-plan-and-apply)
+- [18 Issue #88 — Shared immutable Git object reads and performance regression controls](#18-issue-88-shared-immutable-git-object-reads-and-performance-regression-controls)
+  - [18.1 REQ-PERF-001 Immutable object reuse](#181-req-perf-001-immutable-object-reuse)
+  - [18.2 REQ-PERF-002 Shared operation context and evidence identity](#182-req-perf-002-shared-operation-context-and-evidence-identity)
+  - [18.3 REQ-PERF-003 Live-state and object-validation guarantees](#183-req-perf-003-live-state-and-object-validation-guarantees)
+  - [18.4 REQ-PERF-004 Operation diagnostics and progress](#184-req-perf-004-operation-diagnostics-and-progress)
+  - [18.5 REQ-PERF-005 Measured performance and evidence parity](#185-req-perf-005-measured-performance-and-evidence-parity)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -60,6 +66,11 @@
 - [REQ-F01-002](#req-f01-002) — 10.1 9.1 REQ-F01-002 Activation locator
 - [REQ-F01-004](#req-f01-004) — 10.2 9.2 REQ-F01-004 Setup request and verification
 - [REQ-F01-006](#req-f01-006) — 10.3 9.3 REQ-F01-006 Historical Activation pin
+- [REQ-PERF-001](#req-perf-001) — 18.1 REQ-PERF-001 Immutable object reuse
+- [REQ-PERF-002](#req-perf-002) — 18.2 REQ-PERF-002 Shared operation context and evidence identity
+- [REQ-PERF-003](#req-perf-003) — 18.3 REQ-PERF-003 Live-state and object-validation guarantees
+- [REQ-PERF-004](#req-perf-004) — 18.4 REQ-PERF-004 Operation diagnostics and progress
+- [REQ-PERF-005](#req-perf-005) — 18.5 REQ-PERF-005 Measured performance and evidence parity
 <!-- heading-map:end -->
 
 
@@ -509,3 +520,41 @@ PR ensure, Verification, Acceptance, Readiness, Final Delivery, merge preflight,
 `python -m p_ases recovery apply --plan PATH --approval-comment-id ID` revalidates the exact canonical plan, direct Owner Decision V4, subject and scope digests, expiry/use limit, clean workspace, current Issue/PR/ADC/epoch/branch/HEAD/base/Phase/labels, and target. If current ADC verification or active-epoch readback fails, apply blocks before writing an Intent, changing labels, or appending an Applied root. Recovery apply does not restore or supersede an invalid ADC pointer/body; that requires a separately authorized canonical ADC repair route. The V4 decision may come from the in-process direct-chat channel (`operator_reported_chat_v1`, OWNER_RECOVERY only) or the standard-host operator channel (`operator_reported_cli_v1`); both bind the same plan, subject, scope and authenticated owner. A nonblocking OS lock serializes each operation ID across concurrent callers; a competing process stops before any GitHub write, and the kernel releases the lock if its holder exits. The current-epoch reader rejects every unmatched Recovery record by default. Only the Recovery writer may read through one newest unmatched Intent when its operation ID exactly matches the locked plan; the pending Intent does not become the active root. It appends one Intent, performs at most one exact authorized phase-label transition, and appends one Applied root with direct/list/direct readback. Local attempt-state bytes are flushed before atomic replacement; POSIX also flushes the parent directory, while Windows uses `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH`. A complete operation is a read-only NOOP; uniquely evidenced partial completion resumes only its next missing step. Ambiguous writes are never retried. The result is `RECOVERY_AUTHORIZED` with quality status `NOT_RUN`; it is not a Phase receipt or Verification, Acceptance, Self-Audit, Independent Review, Readiness, or User Review PASS. It cannot authorize merge, Ruleset/Admin, Setup PR merge, Activation, Issue close, release, or tag push.
 
 For every canonical ordinary Issue, the canonical `ADC_SUPERSEDE` route can repair a missing or changed named ADC comment when the current approved pointer journal itself is valid. A target must be an open same-repository non-PR Issue with exactly one `kind:single` or `kind:child` label and must not be a bootstrap Issue; the special #57/#63 routes remain separate. The exact owner plan binds the approved predecessor pointer, complete direct/list/direct observations of its pointer record and named comment, the observed body digest/length or missing state, the exact successor ADC bytes, plan digest, and approval-scope digest. A separate exact `ADC_SUPERSEDE` Owner Decision is required. Before each publication step, the runtime rechecks the observation; it appends the successor ADC and pointer record through the existing writer and never edits or deletes damaged comments or pointer history. Malformed, competing, edited, duplicated, incomplete, drifting, foreign-authored, or otherwise ineligible subjects block before publication. This route does not create an OWNER_RECOVERY root, change Phase labels, or grant a general force operation.
+
+<a id="issue-88-immutable-object-reads-and-performance-regression-controls"></a>
+<a id="issue-88-shared-immutable-git-object-reads-and-performance-regression-controls"></a>
+## 18 Issue #88 — Shared immutable Git object reads and performance regression controls
+
+Owning Issue: [Issue #88](https://github.com/puchinya/ai-agent-workflow/issues/88). Related design: [DES-PERF-001–005](../design/runtime-design.md#issue-88-immutable-object-reads-and-performance-regression-controls). Test Oracles: [ORA-PERF-001–005](../testing/runtime-tests.md#issue-88-immutable-object-reads-and-performance-regression-controls).
+
+Issue #88 reduces repeated GitHub reads of immutable Git objects during P-ASES gates while keeping each gate's live-state checks and evidence meaning intact. The requirements cover Readiness, Verification, Acceptance, Phase receipt reissue, and implementation-scope record validation.
+
+<a id="req-perf-001"></a>
+<a id="req-perf-001-immutable-object-reuse"></a>
+### 18.1 REQ-PERF-001 Immutable object reuse
+
+Within one command operation, after a repository-scoped immutable commit, tree, or blob object has been fetched and fully verified, another read of that same object through the shared context performs no additional network fetch. Reads of common trees and blobs are shared across paths and commits, and simultaneous requests for the same key share one in-flight fetch. Reuse is bounded by a finite cache. Failed, incomplete, or malformed responses are not retained as successful objects. Mutable refs are not cached.
+
+<a id="req-perf-002"></a>
+<a id="req-perf-002-shared-operation-context-and-evidence-identity"></a>
+### 18.2 REQ-PERF-002 Shared operation context and evidence identity
+
+Each in-scope command operation shares one immutable-object read context across its Readiness, Verification, Acceptance, Phase receipt, or scope-validation steps. Parsed requirement and traceability results may be reused only when the complete ADC digest, commit ID, effective-scope digest, artifact role, path, and scope cutoff all match. Evidence computed for one subject or gate cannot establish a PASS for a different subject or evidence basis.
+
+<a id="req-perf-003"></a>
+<a id="req-perf-003-live-state-and-object-validation-guarantees"></a>
+### 18.3 REQ-PERF-003 Live-state and object-validation guarantees
+
+The optimization preserves every existing live read of mutable Issue, pull request, ADC pointer, comment history, permission, label, and branch HEAD state, including direct/list/direct comparison and readback around writes. It preserves rejection of symlinks at every path level, submodules, non-regular leaves, path-identity and digest mismatches, truncated or malformed trees, cross-repository objects, and subject drift. GitHub read concurrency has a fixed upper bound of eight or fewer, respects rate-limit and Retry-After responses, and fails closed with a reason on timeout, permission failure, or API failure. GitHub writes are not parallelized.
+
+<a id="req-perf-004"></a>
+<a id="req-perf-004-operation-diagnostics-and-progress"></a>
+### 18.4 REQ-PERF-004 Operation diagnostics and progress
+
+An in-scope command can report wall-clock duration, GitHub GET count by endpoint class, immutable-object cache hits and misses, Git subprocess count, and history-record count. Progress reports the processing stage and relevant target count. Diagnostics use stderr or an existing diagnostic channel without changing machine-readable stdout schemas and without including secrets or comment bodies.
+
+<a id="req-perf-005"></a>
+<a id="req-perf-005-measured-performance-and-evidence-parity"></a>
+### 18.5 REQ-PERF-005 Measured performance and evidence parity
+
+The implementation records before-and-after measurements from the same fixed #86-scale history fixture and environment, including immutable-object fetch count, total GitHub GET count, and wall-clock duration. An immutable-object fetch reduction of at least 80 percent is the target; the measured result and category breakdown are reported, with an explanation when the target is missed. No timing or reduction is claimed before measurement. On complete normal fixtures, gate verdicts, subjects, and evidence digests remain equal. Negative conditions retain their rejection outcomes and write counts. Measurements use fixed fixtures; any live repository reads are read-only and do not alter Issue #86 or #85 history.
