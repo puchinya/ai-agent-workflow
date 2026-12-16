@@ -48,4 +48,4 @@ Live performance measurement and cross-platform execution remain unmeasured loca
 <a id="delivery"></a>
 ## 4 Delivery
 
-PR link pending. Merge, release, tag push, parent activation and closing Issue #26 require separate authorization.
+[PR #89](https://github.com/puchinya/ai-agent-workflow/pull/89) carries the implementation. Merge, release, tag push, parent activation and closing Issue #26 require separate authorization.
