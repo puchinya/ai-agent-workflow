@@ -60,6 +60,8 @@ from .git import (
 from .document_format import DocumentFormatError, format_tree
 from .documents import DocumentError, validate_documents
 from .github import GitHub, GitHubError, ReadOnlyGitHub
+from .immutable_object_reads import operation_client, read_operation
+from .operation_metrics import current_metrics
 from .execution import (
     AdoptedExecutionEpoch, ExecutionBinding, ExecutionError, ExecutionIdentity, binding_digest,
     execution_identity_base, execution_identity_context_id, execution_identity_digest,
@@ -704,6 +706,8 @@ def _verification_collect(args: argparse.Namespace, repository: str, root: Path,
 
 def _calculate_verification(args: argparse.Namespace, repository: str, root: Path, github: GitHub
                              ) -> tuple[VerificationResult, list[str]]:
+    if (metrics := current_metrics()) is not None:
+        metrics.stage("verification", 1)
     verified_adc = verify_adc(github, args.issue)
     _require_current_adopted_generation(github, root, repository, args.issue, verified_adc)
     plan, _required, _oracles, _tests = _load_plan(root, repository, args.issue, args.plan, verified_adc)
@@ -892,6 +896,8 @@ def _unaccepted_dependencies(github: GitHub, contract: Any) -> tuple[str, ...]:
 
 def _calculate_acceptance(args: argparse.Namespace, repository: str, root: Path, github: GitHub,
                           template: dict[str, Any]) -> tuple[AcceptanceResult, list[str]]:
+    if (metrics := current_metrics()) is not None:
+        metrics.stage("acceptance", 1)
     verified_adc = verify_adc(github, args.issue)
     plan, required, oracles, _tests = _load_plan(root, repository, args.issue, args.plan, verified_adc)
     subject = _subject(repository, args.issue, args.pr, args.head, verified_adc, plan)
@@ -2276,6 +2282,8 @@ def _readiness_phase_blocker(kind: IssueKind, phase: Phase, attention: frozenset
 
 
 def _delivery_readiness(args: argparse.Namespace, repository: str, root: Path, github: GitHub) -> int:
+    if (metrics := current_metrics()) is not None:
+        metrics.stage("readiness", 1)
     blockers: list[str] = []
     published_refs: list[str] = []
     verified_adc = None
@@ -6977,6 +6985,11 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    with read_operation():
+        return _main(argv)
+
+
+def _main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         if args.namespace == "project":
@@ -6984,12 +6997,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.namespace == "context":
             root = _runtime_root(args)
             repository = args.repo or discover_repository(root)
-            return _context_show(args.issue, repository, root, GitHub(repository))
+            return _context_show(args.issue, repository, root, operation_client(GitHub(repository)))
 
         if args.namespace in {"work", "pr", "audit", "delivery", "user-review", "recovery"}:
             root = _runtime_root(args)
             repository = args.repo or discover_repository(root)
-            github = GitHub(repository)
+            github = operation_client(GitHub(repository))
             if args.namespace == "recovery":
                 from .owner_recovery import apply_recovery, plan_recovery
                 if args.verb == "plan":
@@ -7317,7 +7330,7 @@ def main(argv: list[str] | None = None) -> int:
                     raise CLIError("repository root must be a regular directory")
                 root = root.resolve()
             repository = args.repo or discover_repository(root or _repo_root(None))
-            github = GitHub(repository)
+            github = operation_client(GitHub(repository))
             if args.namespace == "verification":
                 if args.verb == "plan":
                     return _verification_plan(args, repository, root, github)
@@ -7376,7 +7389,7 @@ def main(argv: list[str] | None = None) -> int:
                         report = candidate_preflight(root, args.candidate.read_bytes(), repository, args.issue)
                 else:
                     try:
-                        github = GitHub(repository)
+                        github = operation_client(GitHub(repository))
                         context = verify_ordinary_issue_context(
                             github, root, args.issue, require_binding=True,
                         )
@@ -7396,7 +7409,7 @@ def main(argv: list[str] | None = None) -> int:
                         }
                 _json(report)
                 return 0 if report["status"] == "PASS" else 2
-            github = GitHub(repository)
+            github = operation_client(GitHub(repository))
             if args.verb == "publish":
                 data = args.source.read_bytes()
                 if args.state == "approved" and args.issue not in {57, 63}:
@@ -7468,7 +7481,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.verb == "phase-reissue":
             root = _repo_root(str(args.root)).resolve()
             try:
-                result = reissue_phase_receipts(GitHub(repository), root, args.issue)
+                result = reissue_phase_receipts(operation_client(GitHub(repository)), root, args.issue)
                 _json(result)
                 return 0 if result.get("status") in {"REISSUED", "NOOP"} else 2
             except (PhaseEvidenceError, ADCError, GitError, GitHubError, OSError, ValueError) as exc:
@@ -7476,7 +7489,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.verb == "scope-record":
             root = _repo_root(str(args.root)).resolve()
-            github = GitHub(repository)
+            github = operation_client(GitHub(repository))
             try:
                 if args.scope_record_verb == "prepare":
                     result = prepare_scope_record(github, root, args.issue, args.plan)
@@ -7494,7 +7507,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.verb in {"phase-rebaseline", "phase-restart"}:
             root = _runtime_root(args)
             try:
-                result = restart_issue_phase(GitHub(repository), root, args.issue)
+                result = restart_issue_phase(operation_client(GitHub(repository)), root, args.issue)
                 _json(result)
                 return 0
             except PhaseRestartError as exc:
@@ -7503,7 +7516,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.verb in {"phase-epoch-rebaseline", "epoch-reset"}:
             root = _repo_root(str(args.root)).resolve()
             try:
-                result = reset_execution_epoch(GitHub(repository), root, args.issue)
+                result = reset_execution_epoch(operation_client(GitHub(repository)), root, args.issue)
                 _json(result)
                 return 0
             except EpochLifecycleError as exc:
@@ -7511,7 +7524,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.verb == "phase-rework":
             root = _repo_root(str(args.root)).resolve()
-            github = GitHub(repository)
+            github = operation_client(GitHub(repository))
             input_paths = (args.plan, args.verification, args.acceptance,
                            args.self_audit, args.independent_review)
             if any(path is not None for path in input_paths) and not all(
@@ -7562,7 +7575,7 @@ def main(argv: list[str] | None = None) -> int:
             root = _repo_root(str(args.root)).resolve()
             try:
                 result = verification_rework(
-                    GitHub(repository), root, args.issue, args.pr,
+                    operation_client(GitHub(repository)), root, args.issue, args.pr,
                     args.evidence, args.finding_id, args.reason, args.plan,
                 )
                 _json(result)
@@ -7572,7 +7585,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.verb == "phase-evidence":
             root = _repo_root(str(args.root)).resolve()
-            github = GitHub(repository)
+            github = operation_client(GitHub(repository))
             source, target = Phase(args.from_phase), Phase(args.to_phase)
             skips = _phase_skip_reasons(args.skip_phase)
             comment_id, decision = publish_phase_evidence(
@@ -7588,7 +7601,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.verb == "phase-refresh-ready":
             root = _repo_root(str(args.root)).resolve()
-            github = GitHub(repository)
+            github = operation_client(GitHub(repository))
             comment_id, receipt, result = refresh_ready_phase_evidence(github, root, args.issue)
             _json({
                 "status": result,
@@ -7603,12 +7616,12 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.verb == "advance":
-            github = GitHub(repository)
+            github = operation_client(GitHub(repository))
             return _advance_issue_with_adc_session(args, repository, github)
 
         if args.verb == "integration-check":
             root = _runtime_root(args)
-            return _issue_integration_check(args, repository, root, GitHub(repository))
+            return _issue_integration_check(args, repository, root, operation_client(GitHub(repository)))
 
         parent_issue, parent_sha, requirement_ids, children = load_split_plan(args.plan, repository)
         order = validate_split(parent_issue, parent_sha, requirement_ids, children)
@@ -7619,7 +7632,7 @@ def main(argv: list[str] | None = None) -> int:
                                  "assigned_requirement_ids": child.assigned_requirement_ids,
                                  "dependencies": child.dependencies} for child in children]})
             return 0
-        created = split_issue(GitHub(repository), parent_issue, parent_sha, requirement_ids, children)
+        created = split_issue(operation_client(GitHub(repository)), parent_issue, parent_sha, requirement_ids, children)
         _json({"status": "SPLIT", "parent_issue": parent_issue,
                "children": [{"key": child.key, "issue": child.number,
                              "issue_id": child.issue_id, "adc_sha256": child.adc_sha256}

@@ -2096,5 +2096,24 @@ class PasesCLITests(unittest.TestCase):
         self.assertEqual((args.namespace, args.verb), ("delivery", "final"))
 
 
+class OperationDiagnosticsTests(unittest.TestCase):
+    def test_diagnostics_use_stderr_and_preserve_stdout(self):
+        def run(_argv):
+            from p_ases.operation_metrics import current_metrics
+            current_metrics().stage("readiness", 3)
+            print('{"status":"PASS"}')
+            return 0
+
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch.dict("os.environ", {"PASES_OPERATION_DIAGNOSTICS": "1"}), \
+                patch("p_ases.cli._main", side_effect=run), \
+                contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            self.assertEqual(main([]), 0)
+        self.assertEqual(json.loads(stdout.getvalue()), {"status": "PASS"})
+        rows = [json.loads(line) for line in stderr.getvalue().splitlines()]
+        self.assertEqual(rows[0], {"stage": "readiness", "count": 3})
+        self.assertIn("wall_ms", rows[1]["operation_metrics"])
+
+
 if __name__ == "__main__":
     unittest.main()

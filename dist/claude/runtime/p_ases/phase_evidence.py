@@ -21,6 +21,8 @@ from .adc import (
 )
 from .gate_policy import BOOTSTRAP_REPOSITORY, GatePolicyError, read_gate_selection, select_gate
 from .consumer_activation import ConsumerActivationError, read_consumer_activation_history
+from .immutable_object_reads import scoped_reads
+from .operation_metrics import current_metrics
 from .github import GitHub, GitHubError
 from .execution import ExecutionError, binding_digest, read_binding, read_binding_history
 from .git import GitError, current_branch, head_sha40, is_ancestor
@@ -568,6 +570,7 @@ def _verify_frozen_binding(github: GitHub, root: Path, issue_number: int, verifi
         raise PhaseEvidenceError(f"a valid frozen Issue ExecutionBinding is required: {exc}") from exc
 
 
+@scoped_reads
 def verify_ordinary_issue_context(github: GitHub, root: Path, issue_number: int,
                                  expected_kind: IssueKind | None = None, *, require_binding: bool = False
                                  ) -> VerifiedOrdinaryIssueContext:
@@ -855,6 +858,9 @@ def _find_receipt(github: GitHub, issue_number: int, *, source: Phase, target: P
         comments = github.issue_comments(issue_number)
     except GitHubError as exc:
         raise PhaseEvidenceError(f"prior phase receipt history is unavailable: {exc}") from exc
+    if (metrics := current_metrics()) is not None:
+        metrics.add("phase_history_comments", len(comments))
+        metrics.stage("phase_receipt_lookup", len(comments))
     matches: list[dict[str, Any]] = []
     for row in comments:
         body = row.get("body") if isinstance(row, dict) else None
@@ -1608,6 +1614,7 @@ def _ready_decision_for_context(github: GitHub, root: Path, issue_number: int,
     return source, skips, decision
 
 
+@scoped_reads
 def verify_ready_preparation(github: GitHub, root: Path, issue_number: int,
                              expected_kind: IssueKind, *,
                              verified_context: VerifiedOrdinaryIssueContext | None = None) -> PhaseDecision:
@@ -1621,6 +1628,8 @@ def verify_ready_preparation(github: GitHub, root: Path, issue_number: int,
     decision_comment_id, stored = _find_receipt(
         github, issue_number, source=source, target=Phase.READY,
         adc_comment_id=verified.pointer.comment_id, adc_sha256=verified.contract.sha256,
+        binding_sha256=decision.payload.get("binding_sha256"),
+        scope_record_sha256=decision.payload.get("scope_record_sha256"),
         phase_generation=_decision_phase_generation(decision),
     )
     _validate_ready_decision_continuation(root, stored, decision)
@@ -1636,6 +1645,7 @@ def verify_ready_preparation(github: GitHub, root: Path, issue_number: int,
     return stored
 
 
+@scoped_reads
 def refresh_ready_phase_evidence(github: GitHub, root: Path, issue_number: int
                                 ) -> tuple[int, ReadyPhaseRefresh | PhaseDecision, str]:
     with adc_forward_generation_session(github, issue_number):
@@ -1654,6 +1664,8 @@ def _refresh_ready_phase_evidence(github: GitHub, root: Path, issue_number: int
     decision_comment_id, ready_decision = _find_receipt(
         github, issue_number, source=source, target=Phase.READY,
         adc_comment_id=verified.pointer.comment_id, adc_sha256=verified.contract.sha256,
+        binding_sha256=decision.payload.get("binding_sha256"),
+        scope_record_sha256=decision.payload.get("scope_record_sha256"),
         phase_generation=_decision_phase_generation(decision),
     )
     _validate_ready_decision_continuation(root, ready_decision, decision)
@@ -1818,6 +1830,7 @@ def _readback(github: GitHub, issue_number: int, comment_id: int, expected_body:
     return parsed
 
 
+@scoped_reads
 def publish_phase_evidence(github: GitHub, root: Path, issue_number: int,
                            source: Phase, target: Phase,
                            skip_reasons: Mapping[str, str] | None = None) -> tuple[int, PhaseDecision]:
@@ -2116,13 +2129,13 @@ def _latest_complete_historical_chain(
     return chain, receipts
 
 
+@scoped_reads
 def reissue_phase_receipts(github: GitHub, root: Path, issue_number: int) -> dict[str, Any]:
     """Append missing current-ADC Phase receipts without changing Issue labels."""
     with adc_forward_generation_session(github, issue_number):
         # Historical receipt verification repeatedly reads the same immutable
         # artifact paths at the same commit. Cache only those exact Git objects;
         # live Issue/comment/permission checks remain uncached.
-        github = _ImmutableCommitContentReadCache(github)
         context = verify_ordinary_issue_context(github, root, issue_number, require_binding=True)
         issue, current_adc, kind, branch_ref, current_sha, _binding_verified = context
         labels = [row.get("name") for row in issue.get("labels", []) if isinstance(row, dict)]
@@ -2330,6 +2343,7 @@ def reissue_phase_receipts(github: GitHub, root: Path, issue_number: int) -> dic
         }
 
 
+@scoped_reads
 def verify_phase_evidence(github: GitHub, root: Path, issue_number: int, comment_id: int,
                           source: Phase, target: Phase,
                           skip_reasons: Mapping[str, str] | None = None) -> PhaseDecision:

@@ -12,6 +12,7 @@ from typing import Any, Callable, Mapping
 from .adc import ADC, ADCError, VerifiedADC, parse_adc
 from .execution import ExecutionBinding
 from .git import GitError, changed_paths_between, head_sha40, is_ancestor, worktree_clean
+from .immutable_object_reads import read_operation
 
 
 class ADCPreflightError(ValueError):
@@ -914,6 +915,14 @@ def candidate_preflight(root: Path, raw: bytes, repository: str, issue_number: i
 def approved_path_scope(root: Path, verified_adc: VerifiedADC, binding: Any,
                         github: Any | None = None) -> dict[str, Any]:
     """Audit the complete committed diff from the immutable V1 binding start."""
+    with read_operation() as context:
+        context.metrics.stage("approved_path_scope", 1)
+        return _approved_path_scope(root, verified_adc, binding,
+                                    context.client(github) if github is not None else None)
+
+
+def _approved_path_scope(root: Path, verified_adc: VerifiedADC, binding: Any,
+                         github: Any | None = None) -> dict[str, Any]:
     root = Path(root).resolve()
     blockers: list[str] = []
     initial_head: str | None = None

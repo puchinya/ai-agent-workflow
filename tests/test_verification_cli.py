@@ -372,5 +372,18 @@ class VerificationCLITests(unittest.TestCase):
                 self.assertIn("changed after Plan creation", " ".join(stale_trace["reasons"]))
 
 
+class VerificationLiveReadTests(unittest.TestCase):
+    def test_pr_head_is_rechecked_within_one_operation(self):
+        from p_ases.github import GitHub
+        from p_ases.immutable_object_reads import read_operation
+
+        github = GitHub("owner/repo")
+        responses = [{"number": 12, "head": {"sha": sha * 40}} for sha in ("a", "b")]
+        with patch.object(GitHub, "request", side_effect=responses), read_operation() as context:
+            context.client(github)
+            self.assertNotEqual(github.pull_request(12)["head"], github.pull_request(12)["head"])
+            self.assertEqual(context.metrics.report()["counts"]["github_gets"], 2)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -218,5 +218,242 @@ class GenericPhaseEvidenceTests(unittest.TestCase):
             )))
 
 
+class ImmutableObjectReadTests(unittest.TestCase):
+    @staticmethod
+    def fixture():
+        import base64
+        from collections import Counter
+        from urllib.parse import parse_qs, unquote, urlsplit
+
+        def digest(kind, data):
+            return hashlib.sha1(kind.encode() + b" " + str(len(data)).encode() + b"\0" + data).hexdigest()
+
+        paths = [f"docs/specs/file{i}.md" for i in range(20)] + [f"runtime/file{i}.py" for i in range(12)]
+        blobs, trees, commits, files = {}, {}, {}, {}
+        for path in paths:
+            content = ("fixture " + path).encode()
+            sha = digest("blob", content)
+            blobs[sha] = content
+            files[path] = sha
+
+        def tree(entries):
+            ordered = sorted(entries, key=lambda e: (e["path"] + ("/" if e["type"] == "tree" else "")).encode())
+            raw = b"".join(e["mode"].lstrip("0").encode() + b" " + e["path"].encode() + b"\0"
+                           + bytes.fromhex(e["sha"]) for e in ordered)
+            sha = digest("tree", raw)
+            trees[sha] = {"sha": sha, "truncated": False, "tree": ordered}
+            return sha
+
+        def leaf(path):
+            return {"path": path.rsplit("/", 1)[-1], "mode": "100644", "type": "blob", "sha": files[path]}
+
+        def directory(name, sha):
+            return {"path": name, "mode": "040000", "type": "tree", "sha": sha}
+
+        specs = tree([leaf(p) for p in paths[:20]])
+        docs = tree([directory("specs", specs)])
+        runtime = tree([leaf(p) for p in paths[20:]])
+        root = tree([directory("docs", docs), directory("runtime", runtime)])
+        refs = [hashlib.sha1(f"commit{i}".encode()).hexdigest() for i in range(6)]
+        for ref in refs:
+            commits[ref] = {"sha": ref, "tree": {"sha": root}}
+        counts = Counter()
+        failures = {}
+
+        def request(_client, method, endpoint, payload=None):
+            counts[method] += 1
+            if "/issues/" in endpoint:
+                counts["live"] += 1
+                return {"number": 1, "revision": counts["live"]}
+            category = endpoint.split("/")[4] if "/git/" in endpoint else "contents"
+            counts[category] += 1
+            if category in failures:
+                return failures[category]
+            suffix = endpoint.rsplit("/", 1)[-1]
+            if "/git/commits/" in endpoint:
+                return commits[suffix]
+            if "/git/trees/" in endpoint:
+                return trees[suffix]
+            if "/git/blobs/" in endpoint:
+                return {"sha": suffix, "encoding": "base64", "content": base64.b64encode(blobs[suffix]).decode()}
+            url = urlsplit(endpoint)
+            path = unquote(url.path.split("/contents/", 1)[1])
+            assert parse_qs(url.query)["ref"][0] in commits
+            sha = files[path]
+            return {"path": path, "type": "file", "sha": sha, "encoding": "base64",
+                    "content": base64.b64encode(blobs[sha]).decode()}
+
+        return SimpleNamespace(paths=paths, refs=refs, root=root, trees=trees, blobs=blobs,
+                               files=files, tree=tree, commits=commits,
+                               counts=counts, failures=failures, request=request)
+
+    @classmethod
+    def measure_fixture(cls, *, invalid=False):
+        import time
+        from p_ases.github import GitHub
+        from p_ases.immutable_object_reads import read_operation
+
+        fixture = cls.fixture()
+        github = GitHub(REPOSITORY)
+        generations = [hashlib.sha256(f"adc-{i}".encode()).hexdigest() for i in range(3)]
+        scopes = [hashlib.sha256(f"scope-{i}".encode()).hexdigest() for i in range(8)]
+        halves = (fixture.paths[:10] + fixture.paths[20:26],
+                  fixture.paths[10:20] + fixture.paths[26:])
+        receipts = []
+        for i in range(12):
+            paths = halves[i % 2]
+            expected = hashlib.sha256(b"".join(fixture.blobs[fixture.files[p]] for p in paths)).hexdigest()
+            receipts.append({"adc": generations[i // 4], "scope": scopes[min(i, 7)],
+                             "scope_id": min(i, 7), "cutoff": i + 1, "ref": fixture.refs[i // 2],
+                             "paths": paths, "digest": expected})
+        if invalid:
+            receipts[0]["digest"] = "0" * 64
+
+        def gate():
+            evidence = hashlib.sha256()
+            for _pass in range(5):
+                for receipt in receipts:
+                    if receipt["scope_id"] >= receipt["cutoff"]:
+                        return ("BLOCKED", REPOSITORY, receipt["ref"])
+                    content = b"".join(github.regular_content_at_ref(path, receipt["ref"])
+                                       for path in receipt["paths"])
+                    if hashlib.sha256(content).hexdigest() != receipt["digest"]:
+                        return ("BLOCKED", REPOSITORY, receipt["ref"])
+                    evidence.update((receipt["adc"] + receipt["scope"] + receipt["ref"]).encode())
+                    evidence.update(content)
+            return ("PASS", REPOSITORY, tuple((r["adc"], r["scope"], r["ref"]) for r in receipts),
+                    evidence.hexdigest())
+
+        results = []
+        with patch.object(GitHub, "request", new=fixture.request):
+            for optimized in (False, True):
+                fixture.counts.clear()
+                start = time.perf_counter()
+                if optimized:
+                    with read_operation() as context:
+                        context.client(github)
+                        verdict = gate()
+                        metrics = context.metrics.report()
+                else:
+                    verdict = gate()
+                    metrics = {}
+                results.append((verdict, dict(fixture.counts), (time.perf_counter() - start) * 1000, metrics))
+        return results
+
+    def test_fixed_fixture_preserves_subject_and_digest_and_reduces_fetches(self):
+        before, after = self.measure_fixture()
+        self.assertEqual(before[0], after[0])
+        self.assertGreaterEqual(1 - after[1]["GET"] / before[1]["GET"], 0.8)
+        self.assertEqual(after[3]["counts"]["github_gets"], after[1]["GET"])
+
+    def test_fixed_fixture_rejects_changed_evidence_without_writes(self):
+        before, after = self.measure_fixture(invalid=True)
+        self.assertEqual(before[0], after[0])
+        self.assertEqual(after[0][0], "BLOCKED")
+        self.assertNotIn("POST", before[1])
+        self.assertNotIn("POST", after[1])
+
+    def test_single_flight_and_repository_isolation(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from p_ases.github import GitHub
+        from p_ases.immutable_object_reads import read_operation
+
+        fixture = self.fixture()
+        first, second = GitHub(REPOSITORY), GitHub("other/repo")
+        with patch.object(GitHub, "request", new=fixture.request), read_operation() as context:
+            context.client(first)
+            context.client(second)
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                values = list(pool.map(lambda _: first.regular_content_at_ref(fixture.paths[0], fixture.refs[0]),
+                                       range(32)))
+            self.assertEqual(len(set(values)), 1)
+            self.assertEqual(fixture.counts["commits"], 1)
+            self.assertEqual(fixture.counts["blobs"], 1)
+            second.regular_content_at_ref(fixture.paths[0], fixture.refs[0])
+            self.assertEqual(fixture.counts["commits"], 2)
+            self.assertEqual(fixture.counts["blobs"], 2)
+
+    def test_invalid_objects_are_rejected_and_failures_are_not_cached(self):
+        from p_ases.github import GitHub, GitHubError
+        from p_ases.immutable_object_reads import read_operation
+
+        fixture = self.fixture()
+        github = GitHub(REPOSITORY)
+        with patch.object(GitHub, "request", new=fixture.request), read_operation() as context:
+            context.client(github)
+            fixture.failures["trees"] = {"sha": fixture.root, "truncated": True, "tree": []}
+            with self.assertRaises(GitHubError):
+                github.regular_content_at_ref(fixture.paths[0], fixture.refs[0])
+            del fixture.failures["trees"]
+            fixture.failures["blobs"] = {"sha": "0" * 40, "encoding": "base64", "content": ""}
+            with self.assertRaises(GitHubError):
+                github.regular_content_at_ref(fixture.paths[0], fixture.refs[0])
+            del fixture.failures["blobs"]
+            self.assertTrue(github.regular_content_at_ref(fixture.paths[0], fixture.refs[0]))
+            for path in ("../file", "docs//file", "docs\\file"):
+                with self.assertRaises(GitHubError):
+                    github.regular_content_at_ref(path, fixture.refs[0])
+
+    def test_symlink_submodule_and_tampered_tree_or_blob_are_rejected(self):
+        import base64
+        from p_ases.github import GitHub, GitHubError
+        from p_ases.immutable_object_reads import read_operation
+
+        fixture = self.fixture()
+        github = GitHub(REPOSITORY)
+        ref = fixture.refs[0]
+        blob = fixture.files[fixture.paths[0]]
+        for mode, kind, path in (("120000", "blob", "link"),
+                                 ("120000", "blob", "link/child"),
+                                 ("160000", "commit", "link"),
+                                 ("160000", "commit", "link/child")):
+            fixture.commits[ref]["tree"]["sha"] = fixture.tree([
+                {"path": "link", "mode": mode, "type": kind, "sha": blob}])
+            with patch.object(GitHub, "request", new=fixture.request), read_operation() as context:
+                context.client(github)
+                with self.assertRaises(GitHubError):
+                    github.regular_content_at_ref(path, ref)
+        fixture.commits[ref]["tree"]["sha"] = fixture.root
+        with patch.object(GitHub, "request", new=fixture.request), read_operation() as context:
+            context.client(github)
+            fixture.failures["trees"] = {"sha": fixture.root, "truncated": False, "tree": []}
+            with self.assertRaisesRegex(GitHubError, "object ID"):
+                github.regular_content_at_ref(fixture.paths[0], ref)
+            del fixture.failures["trees"]
+            fixture.failures["blobs"] = {"sha": blob, "encoding": "base64",
+                                         "content": base64.b64encode(b"wrong").decode()}
+            with self.assertRaisesRegex(GitHubError, "differs"):
+                github.regular_content_at_ref(fixture.paths[0], ref)
+
+    def test_live_issue_reads_and_writes_are_never_cached(self):
+        from p_ases.github import GitHub
+        from p_ases.immutable_object_reads import read_operation
+
+        fixture = self.fixture()
+        github = GitHub(REPOSITORY)
+        with patch.object(GitHub, "request", new=fixture.request), read_operation() as context:
+            context.client(github)
+            self.assertNotEqual(github.issue(1), github.issue(1))
+            github.request("POST", f"{github.prefix}/issues/1/comments", {"body": "private"})
+            self.assertEqual(fixture.counts["POST"], 1)
+            self.assertEqual(context.metrics.report()["counts"]["github_gets"], 2)
+
+    def test_cache_is_bounded_and_git_processes_are_counted(self):
+        from p_ases.git import run_git
+        from p_ases.immutable_object_reads import ReadContext, read_operation
+        from p_ases.operation_metrics import OperationMetrics
+
+        metrics = OperationMetrics()
+        cache = ReadContext(metrics, capacity=2, byte_limit=3)
+        cache.get(("a",), lambda: b"aa")
+        cache.get(("b",), lambda: b"bb")
+        self.assertNotIn(("a",), cache.cache)
+        cache.get(("large",), lambda: b"xxxx")
+        self.assertNotIn(("large",), cache.cache)
+        with read_operation() as context:
+            run_git(ROOT, "--version")
+            self.assertEqual(context.metrics.report()["counts"]["git_subprocesses"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

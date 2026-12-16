@@ -2605,5 +2605,18 @@ class IntakeTests(unittest.TestCase):
         self.assertIs(decide(closed, expected_repository="octo/repo").decision, Decision.BLOCKED)
 
 
+class ScopeCutoffReadTests(unittest.TestCase):
+    def test_same_commit_different_cutoffs_keep_distinct_scope(self):
+        from p_ases.implementation_scope import ScopeRecordHistory, scope_records_for_commit
+
+        records = tuple({"applied_comment_id": i, "evidence_head_sha40": "a" * 40}
+                        for i in (10, 20, 30))
+        history = ScopeRecordHistory("b" * 64, (), (), (), records, (), ())
+        with patch("p_ases.implementation_scope.is_ancestor", return_value=True):
+            self.assertEqual(scope_records_for_commit(ROOT, history, "a" * 40, 20), records[:1])
+            self.assertEqual(scope_records_for_commit(ROOT, history, "a" * 40, 30), records[:2])
+            self.assertEqual(scope_records_for_commit(ROOT, history, "a" * 40), records)
+
+
 if __name__ == "__main__":
     unittest.main()

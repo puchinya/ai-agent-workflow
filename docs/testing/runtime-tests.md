@@ -806,7 +806,7 @@ Requirement: [REQ-PERF-002](../specs/runtime-spec.md#req-perf-002). Design: [DES
 <a id="ora-perf-002-shared-context-and-subject-isolation"></a>
 #### 5.2.1 ORA-PERF-002 Shared context and subject isolation
 
-Every in-scope path in one command receives the same reader instance. Parsing is reused only for a fully equal identity tuple; any differing field causes a separate parse. The live mutation or subject change is observed, and a cached immutable parse cannot turn it into PASS or alter the evidence subject/digest.
+Every in-scope path in one command receives the same reader context. Parsing is repeated for the caller's subject and cutoff. A live mutation or subject change is observed and cannot be turned into PASS by object reuse.
 
 <a id="tst-perf-003"></a>
 <a id="tst-perf-003-preserved-object-and-live-state-rejections"></a>

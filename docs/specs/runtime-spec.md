@@ -525,7 +525,7 @@ For every canonical ordinary Issue, the canonical `ADC_SUPERSEDE` route can repa
 <a id="issue-88-shared-immutable-git-object-reads-and-performance-regression-controls"></a>
 ## 18 Issue #88 — Shared immutable Git object reads and performance regression controls
 
-Owning Issue: [Issue #88](https://github.com/puchinya/ai-agent-workflow/issues/88). Related design: [DES-PERF-001–005](../design/runtime-design.md#issue-88-immutable-object-reads-and-performance-regression-controls). Test Oracles: [ORA-PERF-001–005](../testing/runtime-tests.md#issue-88-immutable-object-reads-and-performance-regression-controls).
+Owning Issue: [Issue #88](https://github.com/puchinya/ai-agent-workflow/issues/88). Related design: [DES-PERF-001–005](../design/runtime-design.md#issue-88-immutable-object-reads-and-performance-regression-controls). Test Oracles: `ORA-PERF-001–005`.
 
 Issue #88 reduces repeated GitHub reads of immutable Git objects during P-ASES gates while keeping each gate's live-state checks and evidence meaning intact. The requirements cover Readiness, Verification, Acceptance, Phase receipt reissue, and implementation-scope record validation.
 
