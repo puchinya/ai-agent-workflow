@@ -170,6 +170,26 @@ class GenericPhaseEvidenceTests(unittest.TestCase):
                 )
         github.create_issue_comment.assert_not_called()
 
+    def test_ready_receipt_lookups_include_bound_scope(self):
+        github = SimpleNamespace(repo=REPOSITORY)
+        verified = SimpleNamespace(pointer=SimpleNamespace(comment_id=6902977193),
+                                   contract=SimpleNamespace(sha256=ADC_SHA))
+        context = ({"body": "issue"}, verified, IssueKind.SINGLE, "pases/work", HEAD, True)
+        current = module.PhaseDecision({"binding_sha256": "e" * 64,
+                                        "scope_record_sha256": "f" * 64})
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(module, "verify_ordinary_issue_context", return_value=context), \
+                patch.object(module, "_ready_labels", return_value=[]), \
+                patch.object(module, "_ready_decision_for_context", return_value=(Phase.DESIGN, {}, current)), \
+                patch.object(module, "_decision_phase_generation", return_value=GENERATION), \
+                patch.object(module, "_find_receipt", side_effect=RuntimeError("lookup")) as lookup:
+            for operation in (lambda: module.verify_ready_preparation(github, Path(directory), 128, IssueKind.SINGLE),
+                              lambda: module._refresh_ready_phase_evidence(github, Path(directory), 128)):
+                with self.assertRaisesRegex(RuntimeError, "lookup"):
+                    operation()
+                self.assertEqual(lookup.call_args.kwargs["binding_sha256"], "e" * 64)
+                self.assertEqual(lookup.call_args.kwargs["scope_record_sha256"], "f" * 64)
+
     def test_ready_refresh_uses_generic_command_scope(self):
         github = SimpleNamespace(repo=REPOSITORY)
         with tempfile.TemporaryDirectory() as directory, \

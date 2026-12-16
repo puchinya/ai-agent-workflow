@@ -1621,6 +1621,8 @@ def verify_ready_preparation(github: GitHub, root: Path, issue_number: int,
     decision_comment_id, stored = _find_receipt(
         github, issue_number, source=source, target=Phase.READY,
         adc_comment_id=verified.pointer.comment_id, adc_sha256=verified.contract.sha256,
+        binding_sha256=decision.payload.get("binding_sha256"),
+        scope_record_sha256=decision.payload.get("scope_record_sha256"),
         phase_generation=_decision_phase_generation(decision),
     )
     _validate_ready_decision_continuation(root, stored, decision)
@@ -1654,6 +1656,8 @@ def _refresh_ready_phase_evidence(github: GitHub, root: Path, issue_number: int
     decision_comment_id, ready_decision = _find_receipt(
         github, issue_number, source=source, target=Phase.READY,
         adc_comment_id=verified.pointer.comment_id, adc_sha256=verified.contract.sha256,
+        binding_sha256=decision.payload.get("binding_sha256"),
+        scope_record_sha256=decision.payload.get("scope_record_sha256"),
         phase_generation=_decision_phase_generation(decision),
     )
     _validate_ready_decision_continuation(root, ready_decision, decision)
