@@ -7,6 +7,7 @@ import contextvars
 import json
 import ntpath
 import os
+import re
 import sys
 import threading
 import time
@@ -22,6 +23,14 @@ def _audit(event, args):
     if event != "subprocess.Popen" or metrics is None:
         return
     executable = args[0]
+    # Windows may report executable=None and a quoted command line.
+    if executable is None and len(args) > 1:
+        command = args[1]
+        if isinstance(command, (str, bytes)):
+            match = re.match(r'^\s*(?:"([^"]+)"|([^\s]+))', os.fsdecode(command))
+            executable = (match.group(1) or match.group(2)) if match else None
+        elif isinstance(command, (list, tuple)) and command:
+            executable = command[0]
     if (isinstance(executable, (str, bytes))
             and ntpath.basename(os.fsdecode(executable)).casefold() in {"git", "git.exe"}):
         metrics.add("git_subprocesses")

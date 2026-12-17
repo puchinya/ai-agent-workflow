@@ -460,7 +460,10 @@ class ImmutableObjectReadTests(unittest.TestCase):
         with command_metrics() as metrics:
             for executable in ("git", r"C:\\Program Files\\Git\\cmd\\git.exe", "GIT.EXE", "github.exe"):
                 _audit("subprocess.Popen", (executable,))
-            self.assertEqual(metrics.report()["counts"]["git_subprocesses"], 3)
+            _audit("subprocess.Popen", (None, '"C:\\Program Files\\Git\\cmd\\git.exe" --version'))
+            _audit("subprocess.Popen", (None, "git --version"))
+            _audit("subprocess.Popen", (None, "github.exe --version"))
+            self.assertEqual(metrics.report()["counts"]["git_subprocesses"], 5)
 
 
 if __name__ == "__main__":
