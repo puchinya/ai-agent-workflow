@@ -454,6 +454,14 @@ class ImmutableObjectReadTests(unittest.TestCase):
             run_git(ROOT, "--version")
             self.assertEqual(context.metrics.report()["counts"]["git_subprocesses"], 1)
 
+    def test_git_executable_names_are_counted_on_all_platforms(self):
+        from p_ases.operation_metrics import _audit, command_metrics
+
+        with command_metrics() as metrics:
+            for executable in ("git", r"C:\\Program Files\\Git\\cmd\\git.exe", "GIT.EXE", "github.exe"):
+                _audit("subprocess.Popen", (executable,))
+            self.assertEqual(metrics.report()["counts"]["git_subprocesses"], 3)
+
 
 if __name__ == "__main__":
     unittest.main()

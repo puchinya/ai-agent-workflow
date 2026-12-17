@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import json
+import ntpath
 import os
 import sys
 import threading
@@ -21,7 +22,8 @@ def _audit(event, args):
     if event != "subprocess.Popen" or metrics is None:
         return
     executable = args[0]
-    if isinstance(executable, (str, bytes)) and os.path.basename(os.fsdecode(executable)) == "git":
+    if (isinstance(executable, (str, bytes))
+            and ntpath.basename(os.fsdecode(executable)).casefold() in {"git", "git.exe"}):
         metrics.add("git_subprocesses")
 
 
