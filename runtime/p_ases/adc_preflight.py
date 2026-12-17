@@ -912,6 +912,16 @@ def candidate_preflight(root: Path, raw: bytes, repository: str, issue_number: i
     return _report(base)
 
 
+def _initial_edit_paths(contract: Any, classifications: Mapping[str, Mapping[str, str]]) -> set[str]:
+    """Include explicitly named, edit-classified artifact-impact paths."""
+    paths = set(_extract_inline_paths(contract.section("exact_changes")))
+    for path in _extract_inline_paths(contract.section("artifact_impact")):
+        row = _path_class(path, classifications)
+        if row is not None and row["classification"] == "edit":
+            paths.add(path)
+    return paths
+
+
 def approved_path_scope(root: Path, verified_adc: VerifiedADC, binding: Any,
                         github: Any | None = None) -> dict[str, Any]:
     """Audit the complete committed diff from the immutable V1 binding start."""
@@ -998,7 +1008,7 @@ def _approved_path_scope(root: Path, verified_adc: VerifiedADC, binding: Any,
         forward = set(changed_paths_between(root, initial_head, current_head))
         reverse = set(changed_paths_between(root, current_head, initial_head))
         changed = sorted(forward | reverse)
-        initial_paths = set(_extract_inline_paths(contract.section("exact_changes")))
+        initial_paths = _initial_edit_paths(contract, classifications)
         generated_initial = ("dist/**" in initial_paths and any(
             row["family"] == "dist/**" and row["generated_only"] for row in boundaries
         ))

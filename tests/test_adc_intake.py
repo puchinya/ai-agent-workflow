@@ -2606,6 +2606,18 @@ class IntakeTests(unittest.TestCase):
 
 
 class ScopeCutoffReadTests(unittest.TestCase):
+    def test_initial_edit_paths_include_only_explicit_edit_classified_artifacts(self):
+        from p_ases.adc_preflight import _initial_edit_paths
+
+        sections = {"exact_changes": "Update `runtime/p_ases/cli.py`.",
+                    "artifact_impact": "Update `docs/specs/runtime-spec.md` and inspect `tools/build_dist.py`."}
+        contract = SimpleNamespace(section=sections.__getitem__)
+        classes = {"docs/specs/runtime-spec.md": {"classification": "edit"},
+                   "tools/build_dist.py": {"classification": "read-only"},
+                   "docs/specs/other.md": {"classification": "edit"}}
+        self.assertEqual(_initial_edit_paths(contract, classes),
+                         {"runtime/p_ases/cli.py", "docs/specs/runtime-spec.md"})
+
     def test_same_commit_different_cutoffs_keep_distinct_scope(self):
         from p_ases.implementation_scope import ScopeRecordHistory, scope_records_for_commit
 
