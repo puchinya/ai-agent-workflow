@@ -48,6 +48,8 @@ The complete REQ-to-DES-to-Oracle/Test-to-Evidence graph is maintained in the re
 <a id="des-doc-001-command-ownership"></a>
 ### 3.1 DES-DOC-001 Command ownership
 
+- Implementation modules for REQ-DOC-001: `runtime/p_ases/document_format.py`; `runtime/p_ases/documents.py`; `runtime/p_ases/oracle_trace.py`.
+
 The p_ases CLI owns docs validate and docs format argument routing and machine-readable results. documents.py owns source document roles, IDs, local links, and traceability validation. document_format.py owns deterministic heading normalization, anchor preservation, generated maps, link repair, and bounded atomic writes. Neither module owns Git, GitHub, hooks, or network access.
 
 <a id="des-doc-002"></a>
