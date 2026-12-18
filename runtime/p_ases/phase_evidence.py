@@ -1985,7 +1985,13 @@ def _verified_adc_history(github: GitHub, issue_number: int,
 def _phase_history(github: GitHub, issue_number: int):
     try:
         from .phase_restart import PhaseRestartError, _read_history
-        return _read_history(github, issue_number)
+        history = _read_history(github, issue_number)
+        if (metrics := current_metrics()) is not None:
+            metrics.add("phase_history_decisions", len(history.decisions))
+            metrics.add("phase_history_restarts", len(history.restarts))
+            metrics.stage("phase_history_decisions", len(history.decisions))
+            metrics.stage("phase_history_restarts", len(history.restarts))
+        return history
     except PhaseRestartError as exc:
         raise PhaseEvidenceError(f"complete Phase history is invalid: {exc}") from exc
 
@@ -2173,6 +2179,8 @@ def reissue_phase_receipts(github: GitHub, root: Path, issue_number: int) -> dic
         history = _phase_history(github, issue_number)
         groups = _group_phase_decisions(history.decisions, generations)
 
+        if (metrics := current_metrics()) is not None:
+            metrics.stage("phase_historical_decision_verification", len(history.decisions))
         for _comment_id, decision, _body, _actor_id in history.decisions:
             generation_adc = next(
                 row for row in generations
@@ -2184,6 +2192,8 @@ def reissue_phase_receipts(github: GitHub, root: Path, issue_number: int) -> dic
                 issue_kind=kind, branch_ref=branch_ref, current_sha40=current_sha,
                 phase_generation=_decision_phase_generation(decision), comment_id=_comment_id,
             )
+            if metrics is not None:
+                metrics.add("phase_history_decisions_verified")
 
         current_key = (current_adc.pointer.comment_id, current_adc.contract.sha256,
                        active_subject, binding_sha256)

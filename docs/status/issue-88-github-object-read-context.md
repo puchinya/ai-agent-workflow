@@ -21,25 +21,24 @@ Issue [#88](https://github.com/puchinya/ai-agent-workflow/issues/88) governs sha
 <a id="fixed-fixture-measurement"></a>
 ## 2 Fixed fixture measurement
 
-The same local Python 3.13 fixture exercises three ADC generations, eight scope identities, twelve receipts, six commit IDs, 32 paths and five passes. It compares the legacy GitHub content reader with the operation reader over a fake transport. The fixture models receipt evidence checks and does not measure a complete live command. No network delay is simulated.
+The historical replay uses Issue #86's local Git history, scope records, Phase receipts and saved gate inputs. Captured GET responses are replayed with writes prohibited. The historical PR and Issue are represented as open in verification, and the PR association on Check Runs is reconstructed because GitHub omits it after merge. Current-format Verification and Acceptance are recomputed in isolation and their publication is simulated. No live Issue or PR is modified. The two paths run the same gate entry points with the operation cache enabled or bypassed. The table reports local replay wall time for one run per path.
 
-| Measure | Before | After |
-|---|---:|---:|
-| Immutable object / total GETs | 4,440 | 42 |
-| Commit GETs | 960 | 6 |
-| Tree GETs | 2,520 | 4 |
-| Content or blob GETs | 960 | 32 |
-| Median wall time, five runs | 18.570 ms | 5.458 ms |
-| Git subprocesses / writes | 0 / 0 | 0 / 0 |
+| Gate | Total GET before / after | Commit, tree, content GET before / after | Wall ms before / after | Git subprocesses | Verdict |
+|---|---:|---|---:|---:|---|
+| Scope | 387 / 109 | 71, 194, 71 / 3, 12, 43 | 827 / 731 | 31 | VERIFIED |
+| Phase reissue | 12,458 / 767 | 2,554, 6,866, 2,554 / 12, 60, 211 | 23,911 / 20,658 | 741 | NOOP |
+| Verification | 356 / 78 | 70, 192, 70 / 2, 10, 42 | 1,402 / 1,335 | 53 | PASS |
+| Acceptance | 727 / 117 | 140, 384, 140 / 2, 10, 42 | 2,833 / 2,615 | 106 | PASS |
+| Readiness | 1,825 / 219 | 350, 960, 350 / 2, 10, 42 | 7,619 / 6,778 | 282 | PASS |
 
-Object GET reduction is 99.05%. The modeled verdict, subject and evidence digest match. The digest is `67866359dcedc532532a6839b818f548fc0739c1fc60f3e35af2d3eef34b3641`. The optimized reader records 4,398 cache hits and 42 misses. Timings are local observations and do not predict live GitHub latency.
+Each pair has identical result and subject digests. The Phase walk verifies 23 decisions and 96 scope-record visits. Scope verifies four records. Object GET reductions range from 82.7% to 97.6%. Live latency was not measured. The smaller synthetic unit fixture remains available for focused object checks.
 
-Reproduce with `PYTHONPATH=runtime:tests python3 -m unittest test_phase_evidence.ImmutableObjectReadTests`. The fixture and timing helper are `ImmutableObjectReadTests.measure_fixture` in `tests/test_phase_evidence.py`.
+The opt-in `HistoricalGateReplayTests` in `tests/test_phase_evidence.py` uses `PASES_GATE_REPLAY_ROOT` for the clean Issue #86 worktree, `PASES_GATE_REPLAY_RESPONSES` for `.p_ases/issue88/historical-responses.json`, and `PASES_GATE_REPLAY_EVIDENCE` for `.p_ases/issue88/replay-evidence`. The snapshot SHA-256 is `48714278cbd96934d9fe67909063dcde3403648546d79b124fc0b6cded994eb9`. These local evidence files are ignored by Git. The test also exercises permission, comment and HEAD drift with writes prohibited. It is skipped in ordinary CI without the historical fixture.
 
 <a id="verification-and-limits"></a>
 ## 3 Verification and limits
 
-The full local unit suite passed 999 tests in 99.557 seconds. Documentation validation, generated-tree checking and independent validation of all three host packages passed.
+The full local unit suite passed 1,005 tests in 100.705 seconds before the opt-in replay test was added. Final checks are recorded with the current HEAD delivery evidence.
 
 The focused tests cover single-flight, repository isolation, bounded storage, tree and blob integrity, symlinks and submodules, live Issue and PR drift, scope cutoffs, and diagnostic output. Existing lifecycle tests cover permission, comment and pointer changes and write reconciliation. The fixture also rejects a changed evidence digest without writes.
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import contextlib
 import contextvars
 import functools
@@ -56,7 +55,13 @@ class ReadContext:
         self.lock = threading.Lock()
         self.read_slots = threading.BoundedSemaphore(8)
         self.clients = {}
+        self.boundaries = {}
         self.restore = []
+
+    def boundary(self, github):
+        with self.lock:
+            entry = self.boundaries.setdefault(id(github), (github, object()))
+            return entry[1], getattr(github, "_admin_config_dir", None)
 
     def get(self, key, load):
         with self.lock:
@@ -146,7 +151,10 @@ class ObjectReader:
         return getattr(self.github, name)
 
     def _object(self, kind, sha, load):
-        return self.context.get((self.github.repo.casefold(), kind, sha), load)
+        # A client owns its authentication configuration. Keep a strong client
+        # reference in ReadContext.clients for the lifetime of the operation.
+        boundary = self.context.boundary(self.github)
+        return self.context.get((self.github.repo.casefold(), boundary, kind, sha), load)
 
     def _fetch(self, endpoint):
         # Real clients already count requests at their transport boundary.
@@ -219,19 +227,15 @@ class ObjectReader:
         blob = self.regular_blob_sha_at_ref(path, ref)
 
         def load():
-            row = self._fetch(f"{self.github.prefix}/git/blobs/{blob}")
-            if (not isinstance(row, dict) or row.get("sha") != blob
-                    or row.get("encoding") != "base64" or not isinstance(row.get("content"), str)):
-                raise GitHubError("evidence Git blob readback is incomplete")
-            try:
-                content = base64.b64decode(re.sub(r"\s+", "", row["content"]), validate=True)
-            except (ValueError, base64.binascii.Error) as exc:
-                raise GitHubError("evidence content encoding is invalid") from exc
+            # The contents endpoint independently resolves the exact commit and
+            # path. A valid tree digest alone cannot authenticate the commit to
+            # tree association returned by the commit endpoint.
+            content = self.github.content_at_ref(path, ref)
             actual = hashlib.sha1(b"blob " + str(len(content)).encode("ascii") + b"\x00" + content).hexdigest()
             if actual != blob:
                 raise GitHubError("evidence content differs from its regular Git tree entry")
             return content
-        return self._object("blob", blob, load)
+        return self._object("verified-path", (ref, path), load)
 
 
 @contextlib.contextmanager
