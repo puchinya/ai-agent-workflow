@@ -160,6 +160,78 @@ class PREnsureTests(unittest.TestCase):
                             expected_base_sha40=base)
         return repo, base, binding.binding
 
+    def _advance_main(self, repo):
+        run_git(repo, "switch", "--quiet", "main")
+        path = repo / "upstream.txt"
+        path.write_text(path.read_text() + "next\n" if path.exists() else "next\n", encoding="utf-8")
+        run_git(repo, "add", "upstream.txt")
+        run_git(repo, "commit", "--quiet", "-m", "advance main")
+        advanced = head_sha40(repo)
+        run_git(repo, "push", "--quiet", "origin", "main")
+        run_git(repo, "switch", "--quiet", "pases/work")
+        return advanced
+
+    def test_initial_pr_on_advanced_base_preserves_frozen_binding(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            repo, base, binding = self._bound_repo(Path(temporary))
+            advanced = self._advance_main(repo)
+            github = FakeGitHub(repo, advanced)
+            github.lose_create_response = True
+            result = ensure_pull_request(repo, github, repository="owner/repo", issue_number=30,
+                                         binding=binding, branch_ref="pases/work", base_ref="main",
+                                         title="Issue work", body=BODY)
+            self.assertEqual(result.binding.base_sha40, base)
+            self.assertEqual(result.binding.current_base_sha40, advanced)
+            self.assertEqual(result.binding.payload()["schema"], "PASES_PR_BINDING_V7")
+            self.assertEqual(result.binding.initial_base_proof.execution_binding_sha256, binding_digest(binding))
+            self.assertEqual(read_pr_binding_history(repo, 30)[0][1], result.binding)
+            (repo / "followup.txt").write_text("followup\n", encoding="utf-8")
+            run_git(repo, "add", "followup.txt")
+            run_git(repo, "commit", "--quiet", "-m", "followup")
+            run_git(repo, "push", "--quiet", "origin", "pases/work")
+            github.pull["head"]["sha"] = head_sha40(repo)
+            successor = replace(binding, adc_comment_id=124, adc_sha256="b" * 64)
+            write_binding(execution_binding_path(repo, 30), successor)
+            with patch("p_ases.work.verify_adc", return_value=SimpleNamespace(
+                    pointer=SimpleNamespace(comment_id=124, sha256="b" * 64, state="approved"))):
+                updated = ensure_pull_request(repo, github, repository="owner/repo", issue_number=30,
+                                              binding=successor, branch_ref="pases/work", base_ref="main",
+                                              title="Issue work", body=BODY)
+            self.assertEqual(updated.binding.initial_base_proof, result.binding.initial_base_proof)
+            self.assertEqual(len(read_pr_binding_history(repo, 30)), 2)
+            self.assertEqual(github.create_count, 1)
+
+    def test_initial_pr_rejects_a_second_base_advance(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            repo, _base, binding = self._bound_repo(Path(temporary))
+            github = FakeGitHub(repo, self._advance_main(repo))
+            ensure_pull_request(repo, github, repository="owner/repo", issue_number=30,
+                                binding=binding, branch_ref="pases/work", base_ref="main",
+                                title="Issue work", body=BODY)
+            github.base_sha = self._advance_main(repo)
+            with self.assertRaisesRegex(WorkError, "changed again"):
+                ensure_pull_request(repo, github, repository="owner/repo", issue_number=30,
+                                    binding=binding, branch_ref="pases/work", base_ref="main",
+                                    title="Issue work", body=BODY)
+            self.assertEqual(github.create_count, 1)
+
+    def test_initial_pr_rejects_divergent_base_before_creation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            repo, _base, binding = self._bound_repo(Path(temporary))
+            run_git(repo, "switch", "--quiet", "--orphan", "unrelated")
+            (repo / "other.txt").write_text("other\n", encoding="utf-8")
+            run_git(repo, "add", "other.txt")
+            run_git(repo, "commit", "--quiet", "-m", "unrelated")
+            unrelated = head_sha40(repo)
+            run_git(repo, "push", "--quiet", "--force", "origin", "HEAD:refs/heads/main")
+            run_git(repo, "switch", "--quiet", "pases/work")
+            github = FakeGitHub(repo, unrelated)
+            with self.assertRaisesRegex(WorkError, "does not descend"):
+                ensure_pull_request(repo, github, repository="owner/repo", issue_number=30,
+                                    binding=binding, branch_ref="pases/work", base_ref="main",
+                                    title="Issue work", body=BODY)
+            self.assertEqual(github.create_count, 0)
+
     def test_lost_create_response_recovers_exact_pr_and_retry_is_idempotent(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

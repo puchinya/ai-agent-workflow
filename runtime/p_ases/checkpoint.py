@@ -56,6 +56,31 @@ def validate_ref(value: Any) -> str:
 
 
 @dataclass(frozen=True)
+class InitialPRBaseProof:
+    """The first observed advanced base, bound to the originating work identity."""
+
+    execution_binding_sha256: str
+    initial_head_sha40: str
+    current_base_sha40: str
+
+    def validate(self) -> "InitialPRBaseProof":
+        _digest(self.execution_binding_sha256, "initial PR execution binding")
+        _digest(self.initial_head_sha40, "initial PR HEAD", SHA40)
+        _digest(self.current_base_sha40, "initial PR base", SHA40)
+        return self
+
+    def payload(self) -> dict[str, str]:
+        self.validate()
+        return {"execution_binding_sha256": self.execution_binding_sha256,
+                "initial_head_sha40": self.initial_head_sha40,
+                "current_base_sha40": self.current_base_sha40}
+
+    @property
+    def sha256(self) -> str:
+        return hashlib.sha256(_canonical(self.payload())).hexdigest()
+
+
+@dataclass(frozen=True)
 class PRBinding:
     repository: str
     issue_number: int
@@ -71,6 +96,7 @@ class PRBinding:
     execution_epoch_sha256: str | None = None
     main_integration_sha256: str | None = None
     main_integration_comment_id: int | None = None
+    initial_base_proof: InitialPRBaseProof | None = None
 
     def validate(self) -> "PRBinding":
         if not isinstance(self.repository, str) or not REPOSITORY.fullmatch(self.repository):
@@ -85,11 +111,18 @@ class PRBinding:
         _digest(self.adc_sha256, "PRBinding ADC SHA-256")
         _digest(self.base_sha40, "PRBinding base SHA", SHA40)
         _digest(self.pr_head_sha40, "PRBinding PR HEAD", SHA40)
+        if self.initial_base_proof is not None:
+            if (not isinstance(self.initial_base_proof, InitialPRBaseProof)
+                    or self.initial_base_proof.validate().current_base_sha40 != self.current_base_sha40
+                    or self.current_base_advance_sha256 is not None or self.main_integration_sha256 is not None
+                    or self.main_integration_comment_id is not None or self.adoption_id is not None
+                    or self.execution_epoch_sha256 is not None):
+                raise CheckpointError("initial PR base proof conflicts with other binding fields")
         if self.current_base_sha40 is None:
             if (self.current_base_advance_sha256 is not None or self.main_integration_sha256 is not None
                     or self.main_integration_comment_id is not None):
                 raise CheckpointError("PRBinding current-base proof fields require an effective base SHA")
-        elif ((self.current_base_advance_sha256 is None) == (self.main_integration_sha256 is None)):
+        elif self.initial_base_proof is None and ((self.current_base_advance_sha256 is None) == (self.main_integration_sha256 is None)):
             raise CheckpointError("PRBinding current-base SHA requires exactly one typed proof")
         if self.current_base_sha40 is not None:
             _digest(self.current_base_sha40, "PRBinding current base SHA", SHA40)
@@ -127,7 +160,8 @@ class PRBinding:
             "pr_head_sha40": self.pr_head_sha40,
             "pr_number": self.pr_number,
             "repository": self.repository,
-            "schema": ("PASES_PR_BINDING_V6" if self.main_integration_comment_id is not None else
+            "schema": ("PASES_PR_BINDING_V7" if self.initial_base_proof is not None else
+                       "PASES_PR_BINDING_V6" if self.main_integration_comment_id is not None else
                        "PASES_PR_BINDING_V5" if self.main_integration_sha256 is not None else
                        "PASES_PR_BINDING_V4" if self.execution_epoch_sha256 is not None else
                        "PASES_PR_BINDING_V3" if self.adoption_id is not None else
@@ -139,7 +173,9 @@ class PRBinding:
             value["adoption_id"] = self.adoption_id
         if self.current_base_sha40 is not None:
             value["current_base_sha40"] = self.current_base_sha40
-            if self.main_integration_sha256 is not None:
+            if self.initial_base_proof is not None:
+                value["initial_base_proof"] = self.initial_base_proof.payload()
+            elif self.main_integration_sha256 is not None:
                 value["main_integration_sha256"] = self.main_integration_sha256
                 if self.main_integration_comment_id is not None:
                     value["main_integration_comment_id"] = self.main_integration_comment_id
@@ -255,7 +291,9 @@ def read_pr_binding(path: Path) -> PRBinding:
         "pr_binding_sha256", "pr_head_sha40", "pr_number", "repository", "schema",
     }
     schema = value.get("schema") if isinstance(value, dict) else None
-    expected = (common if schema == "PASES_PR_BINDING_V1" else
+    expected = (common | {"current_base_sha40", "initial_base_proof"}
+                if schema == "PASES_PR_BINDING_V7" else
+                common if schema == "PASES_PR_BINDING_V1" else
                 common | {"current_base_advance_sha256", "current_base_sha40"}
                 if schema == "PASES_PR_BINDING_V2" else
                 common | {"adoption_id"}
@@ -270,6 +308,12 @@ def read_pr_binding(path: Path) -> PRBinding:
                 common | {"execution_epoch_sha256"} if schema == "PASES_PR_BINDING_V4" else set())
     if not isinstance(value, dict) or set(value) != expected:
         raise CheckpointError("PRBinding has unknown/missing fields or schema")
+    proof = value.get("initial_base_proof")
+    if proof is not None:
+        if not isinstance(proof, dict) or set(proof) != {
+                "execution_binding_sha256", "initial_head_sha40", "current_base_sha40"}:
+            raise CheckpointError("initial PR base proof has unknown or missing fields")
+        proof = InitialPRBaseProof(**proof).validate()
     binding = PRBinding(
         repository=value["repository"], issue_number=value["issue_number"],
         adc_comment_id=value["adc_comment_id"], adc_sha256=value["adc_sha256"],
@@ -281,6 +325,7 @@ def read_pr_binding(path: Path) -> PRBinding:
         execution_epoch_sha256=value.get("execution_epoch_sha256"),
         main_integration_sha256=value.get("main_integration_sha256"),
         main_integration_comment_id=value.get("main_integration_comment_id"),
+        initial_base_proof=proof,
     ).validate()
     if value["pr_binding_sha256"] != binding.sha256 or binding.to_bytes() != raw:
         raise CheckpointError("PRBinding digest or canonical byte representation does not match")
