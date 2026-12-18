@@ -1,18 +1,15 @@
 # Issue #85 Owner Exception and Recovery 状況
 
-- 状態: execution。実装を保存済み。旧ADCのscope検査と後継ADC事前検査に制約が残る。
+- 状態: execution。実装保存済み。PR ensure は main の先行変更により BLOCKED。
 - Issue: https://github.com/puchinya/ai-agent-workflow/issues/85
-- 承認済みADC comment: 7639717434
-- ADC SHA-256: a1f47877adcdfd462db942bd5dea879564b5b523d915bb27d6102debb1c07dbc
-- Predecessor ADC: comment 7637243491、SHA-256 7ee5b8e5ad9aa9217aac9377ff6f497dab332f4b733ead363f8502a0eadd74fc
-- ADC_SUPERSEDE decision: comment 7639707161、plan SHA-256 a4716b93623f92abcf78556c4370735f98a6a692681a17e7f50de1b7d97ad77a
-- 現行Binding: SHA-256 f0281f4de23e0e11d331ed14cd95e6db52a3e72838405dd632168d34d3592787
-- scope/Phase改善Issue: [#86](https://github.com/puchinya/ai-agent-workflow/issues/86)
-- Gate Selection: comment 7594292719、policy p-ases-v1
+- 承認済みADC comment: 7848852581
+- ADC SHA-256: 127668d94eddae57f5f6520a1024d8c561158ad08465bfcf22a927772a78be0d
+- Predecessor ADC: comment 7639717434、SHA-256 a1f47877adcdfd462db942bd5dea879564b5b523d915bb27d6102debb1c07dbc
+- ADC_SUPERSEDE decision: comment 7848837153、plan SHA-256 6a6c3dcf22fb6fe8fea470f151f1d4bc56721d10ecd7381a2f8594c06d7eebbc
+- Binding SHA-256: a951e894d5285381d99f5fcd07627b94fe101d55f366d6a4ceca1fce8f99314c
 - 作業branch: feature/issue-85-owner-exception-recovery
-- base: main@7dd50071907600a6c62f941bed2ef8ddbca83736
-- worktree: /Users/nabeshimamasataka/.codex/worktrees/issue-85-owner-exception/ai-agent-workflow
-- read-only診断の実装commit: e378122b5ba4cf42f300792da6b6649e844d79c6（remote branchへpush済み）
+- frozen base: main@7dd50071907600a6c62f941bed2ef8ddbca83736
+- PR ensure 時の remote main: 5391c7eb9a25e24db574a4e0e6c4d5cae14d87e2
 
 <!-- contents:start -->
 **Contents**
@@ -34,7 +31,7 @@
 | requirements → specification | 7594372813 | ae83412f3f6c28ddad93719eede2351bc9a16dd5 |
 | specification → design | 7594762330 | e8fe0e4744debd71e430def94a29fe56c21114ca |
 
-#86 の汎用 phase-reissue により #7848360108 / #7848392504 を再発行した。design→ready の証跡 #7848447506 を使用し、Issue は ready を経て execution に遷移した。従来の Phase receipt は保持する。
+#86 の汎用 phase-reissue により #7848360108 / #7848392504 を再発行した。design→ready の証跡 #7848447506 を使用し、Issue は ready を経て execution に遷移した。後継 ADC の receipt #7849135064 / #7849183232 / #7849224518 を再発行した。従来の Phase receipt は保持する。
 
 ## 2 設計状態
 
@@ -66,10 +63,11 @@
 - P-ASES design→ready evidence（現行ADC）: BLOCKED（`required predecessor phase receipt is missing for this approved ADC generation`）
 - 現行ADC `adc verify`: PASS（comment 7639717434、approved）
 - 2026-12-18 再開時に実装を 898a482 に保存。全 unit discovery は 957 tests PASS。設計モジュール対応を df16582 / 33e5acd に記録し、生成配布物を再生成した。
-- 現行の legacy ADC scope audit は `legacy Exact changes has no unambiguous explicit edit paths` で BLOCKED。旧ADCの日本語パス記述は機械判読できない。
-- 後継ADCのローカル草案で preflight を試行した結果、REQ-DOC-001 の docs/design/documentation-tooling-design.md#des-doc-001 に Implementation modules 対応行がなく BLOCKED。現行ADCでは同文書は読み取り専用であり、変更していない。草案は未承認・未公開。
-- 後継ADCの事前検査を成立させるための読み取り専用依存の変更には、別途明示的な準備作業の認可が必要。認可後も ADC_SUPERSEDE の正規承認と readback を別途行う。
-- 現行ExecutionBindingの履歴は保持する。Base Advance continuation の focused suites は PASS、consumer multi-pair E2E は未実施。
+- 旧 legacy ADC の scope audit は日本語パス記述を解釈できず BLOCKED。後継 ADC は明示的なパスマップと分類を追加し、Owner Decision 後に公開・VERIFIED。
+- 個別に許可された DES-DOC-001 の実装モジュール対応行のみを更新した。現行 ADC の candidate preflight と current-worktree scope audit は PASS。
+- docs validate、docs format --check、compileall、build_dist --check、validate_dist、git diff --check は PASS。
+- PR ensure は BLOCKED: `Activation base advance requires one exact existing target PR`。main が frozen base より進んでおり、現行 runtime は既存 PR と PRBinding を前提とする。PR は作成されていない。
+- ExecutionBinding の frozen base と過去履歴を保持する。通常 PR の初回作成時に base が進んだ場合の安全な bootstrap は未解決。
 - PR required checks / Self-Audit / Independent Review / Readiness / User Review: NOT RUN（PR未作成、Phase receipt blocker）
 - Consumer E2E / Codex / Claude Code: NOT RUN
 - Activation V2 setup/update: NOT RUN
