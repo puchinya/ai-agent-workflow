@@ -847,6 +847,19 @@ class ADCPublicationTests(unittest.TestCase):
         with self.assertRaisesRegex(ADCError, "observation changed"):
             inspect_adc_pointer_repair(self.github, 71, expected_observation=observation)
 
+    def test_adc_repair_windows_replacement_uses_write_through(self):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+
+        move = MagicMock(return_value=1)
+        kernel = SimpleNamespace(MoveFileExW=move)
+        destination = Path("state.json")
+        with patch("p_ases.adc.os", SimpleNamespace(name="nt")), \
+                patch("ctypes.WinDLL", return_value=kernel, create=True):
+            from p_ases.adc import _replace_adc_repair_state
+            _replace_adc_repair_state("temporary", destination)
+        move.assert_called_once_with("temporary", str(destination), 0x00000009)
+
     def test_adc_pointer_repair_publishes_new_generation_without_rewriting_history(self):
         self.github = FakeGitHub("puchinya/ai-agent-workflow", 71)
         owner_id = 3744776

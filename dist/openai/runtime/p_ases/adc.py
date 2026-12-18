@@ -1313,6 +1313,28 @@ def _canonical_repair_state(value: dict[str, Any]) -> bytes:
     return (json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
 
 
+def _replace_adc_repair_state(temp_name: str, destination: Path) -> None:
+    if os.name == "nt":
+        # Windows requires a write-through replacement instead of directory fsync.
+        import ctypes
+
+        move_file_ex = ctypes.WinDLL("kernel32", use_last_error=True).MoveFileExW
+        move_file_ex.argtypes = (ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32)
+        move_file_ex.restype = ctypes.c_int
+        flags = 0x00000001 | 0x00000008  # REPLACE_EXISTING | WRITE_THROUGH
+        if not move_file_ex(temp_name, str(destination), flags):
+            error = ctypes.get_last_error()
+            raise OSError(error, ctypes.FormatError(error), str(destination))
+        return
+
+    os.replace(temp_name, destination)
+    directory_fd = os.open(destination.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        os.fsync(directory_fd)
+    finally:
+        os.close(directory_fd)
+
+
 def _write_adc_repair_state(path: Path, value: dict[str, Any], workspace: Path) -> None:
     if path_has_symlink(path, root=workspace) or path.is_symlink():
         raise ADCError("ADC pointer repair attempt journal path cannot contain a symlink")
@@ -1325,12 +1347,7 @@ def _write_adc_repair_state(path: Path, value: dict[str, Any], workspace: Path) 
             stream.write(raw)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temp_name, path)
-        directory_fd = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-        try:
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
+        _replace_adc_repair_state(temp_name, path)
     except OSError as exc:
         try:
             os.unlink(temp_name)
