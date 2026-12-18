@@ -1,6 +1,6 @@
 # Issue #85 Owner Exception and Recovery 状況
 
-- 状態: 実装中。read-only recovery診断、例外Owner Decision、active epoch読取、承認済みADC pointer修復を実装中。作業ツリーは未commit。
+- 状態: execution。実装を保存済み。旧ADCのscope検査と後継ADC事前検査に制約が残る。
 - Issue: https://github.com/puchinya/ai-agent-workflow/issues/85
 - 承認済みADC comment: 7639717434
 - ADC SHA-256: a1f47877adcdfd462db942bd5dea879564b5b523d915bb27d6102debb1c07dbc
@@ -34,7 +34,7 @@
 | requirements → specification | 7594372813 | ae83412f3f6c28ddad93719eede2351bc9a16dd5 |
 | specification → design | 7594762330 | e8fe0e4744debd71e430def94a29fe56c21114ca |
 
-現在のIssue Phase labelはdesign。旧ADC用のrequirements→specificationおよびspecification→design receiptは履歴として維持する。現行ADC comment 7639717434はREQ-DOC-001の既存spec/design/test/sourceを読み取り専用traceability依存として含む。ADC/Binding更新後にdesign→readyを再試行した結果、同世代のrequired predecessor phase receiptがないためBLOCKEDとなった。labelやreceiptは手作業で変更・作成しない。
+#86 の汎用 phase-reissue により #7848360108 / #7848392504 を再発行した。design→ready の証跡 #7848447506 を使用し、Issue は ready を経て execution に遷移した。従来の Phase receipt は保持する。
 
 ## 2 設計状態
 
@@ -65,11 +65,11 @@
 - `git diff --check`: PASS（status最終編集後に再確認予定）
 - P-ASES design→ready evidence（現行ADC）: BLOCKED（`required predecessor phase receipt is missing for this approved ADC generation`）
 - 現行ADC `adc verify`: PASS（comment 7639717434、approved）
-- Implementation source HEAD: `0fc8319422b6ccbe1520c46d3d2b4c72ca7e0837`; uncommitted changes present
-- Current ExecutionBinding record: BOUND at prior HEAD `8338d1f099e1b395fd9eba5b687de43adf0e6bb9`; no Phase label/receipt or Binding rewrite was made while the current ADC generation lacks its required predecessor receipt
-- Base Advance continuation: existing `main_integration.py`/`current_base.py` path retained; focused suites PASS; consumer multi-pair E2E NOT RUN
-- Implementation status: recovery diagnostics, exception continuation/completion and ADC pointer-repair paths are implemented in the local diff; no commit or PR exists yet
-- #86: OPEN（ADC scope preflightとsuccessor Phase receipt再生成の改善Issue）
+- 2026-12-18 再開時に実装を 898a482 に保存。全 unit discovery は 957 tests PASS。設計モジュール対応を df16582 / 33e5acd に記録し、生成配布物を再生成した。
+- 現行の legacy ADC scope audit は `legacy Exact changes has no unambiguous explicit edit paths` で BLOCKED。旧ADCの日本語パス記述は機械判読できない。
+- 後継ADCのローカル草案で preflight を試行した結果、REQ-DOC-001 の docs/design/documentation-tooling-design.md#des-doc-001 に Implementation modules 対応行がなく BLOCKED。現行ADCでは同文書は読み取り専用であり、変更していない。草案は未承認・未公開。
+- 後継ADCの事前検査を成立させるための読み取り専用依存の変更には、別途明示的な準備作業の認可が必要。認可後も ADC_SUPERSEDE の正規承認と readback を別途行う。
+- 現行ExecutionBindingの履歴は保持する。Base Advance continuation の focused suites は PASS、consumer multi-pair E2E は未実施。
 - PR required checks / Self-Audit / Independent Review / Readiness / User Review: NOT RUN（PR未作成、Phase receipt blocker）
 - Consumer E2E / Codex / Claude Code: NOT RUN
 - Activation V2 setup/update: NOT RUN
