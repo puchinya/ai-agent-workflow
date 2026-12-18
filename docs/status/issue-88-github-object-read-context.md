@@ -25,20 +25,20 @@ The historical replay uses Issue #86's local Git history, scope records, Phase r
 
 | Gate | Total GET before / after | Commit, tree, content GET before / after | Wall ms before / after | Git subprocesses | Verdict |
 |---|---:|---|---:|---:|---|
-| Scope | 387 / 109 | 71, 194, 71 / 3, 12, 43 | 827 / 731 | 31 | VERIFIED |
-| Phase reissue | 12,458 / 767 | 2,554, 6,866, 2,554 / 12, 60, 211 | 23,911 / 20,658 | 741 | NOOP |
-| Verification | 356 / 78 | 70, 192, 70 / 2, 10, 42 | 1,402 / 1,335 | 53 | PASS |
-| Acceptance | 727 / 117 | 140, 384, 140 / 2, 10, 42 | 2,833 / 2,615 | 106 | PASS |
-| Readiness | 1,825 / 219 | 350, 960, 350 / 2, 10, 42 | 7,619 / 6,778 | 282 | PASS |
+| Scope | 387 / 109 | 71, 194, 71 / 3, 12, 43 | 2,204 / 2,550 | 31 / 31 | VERIFIED |
+| Phase reissue | 12,458 / 767 | 2,554, 6,866, 2,554 / 12, 60, 211 | 33,600 / 25,952 | 741 / 741 | NOOP |
+| Verification | 356 / 78 | 70, 192, 70 / 2, 10, 42 | 2,969 / 2,823 | 53 / 53 | PASS |
+| Acceptance | 727 / 117 | 140, 384, 140 / 2, 10, 42 | 4,688 / 4,225 | 106 / 106 | PASS |
+| Readiness | 1,825 / 219 | 350, 960, 350 / 2, 10, 42 | 11,031 / 12,603 | 282 / 282 | PASS |
 
-Each pair has identical result and subject digests. The Phase walk verifies 23 decisions and 96 scope-record visits. Scope verifies four records. Object GET reductions range from 82.7% to 97.6%. Live latency was not measured. The smaller synthetic unit fixture remains available for focused object checks.
+Simulator Git and response caches are cleared before each run. Filesystem caches are uncontrolled, so wall times are indicative. Scope and Readiness took longer with caching in this run. Each pair has identical result and subject digests and zero writes. The Phase walk verifies 23 decisions and 96 scope-record visits. Scope verifies four records. Object GET reductions range from 82.7% to 97.6%. Live latency was not measured. The smaller synthetic unit fixture remains available for focused object checks.
 
-The opt-in `HistoricalGateReplayTests` in `tests/test_phase_evidence.py` uses `PASES_GATE_REPLAY_ROOT` for the clean Issue #86 worktree, `PASES_GATE_REPLAY_RESPONSES` for `.p_ases/issue88/historical-responses.json`, and `PASES_GATE_REPLAY_EVIDENCE` for `.p_ases/issue88/replay-evidence`. The snapshot SHA-256 is `48714278cbd96934d9fe67909063dcde3403648546d79b124fc0b6cded994eb9`. These local evidence files are ignored by Git. The test also exercises permission, comment and HEAD drift with writes prohibited. It is skipped in ordinary CI without the historical fixture.
+The opt-in `HistoricalGateReplayTests` in `tests/test_phase_evidence.py` uses `PASES_GATE_REPLAY_ROOT` for the clean Issue #86 worktree, `PASES_GATE_REPLAY_RESPONSES` for `.p_ases/issue88/historical-responses.json`, and `PASES_GATE_REPLAY_EVIDENCE` for `.p_ases/issue88/replay-evidence`. The snapshot SHA-256 is `48714278cbd96934d9fe67909063dcde3403648546d79b124fc0b6cded994eb9`. Set `PASES_GATE_REPLAY_REPORT` to write per-run endpoint counts, wall time, Git subprocesses, history counts, result digests and writes to JSON. The measured report is `.p_ases/issue88/replay-final-check.json`. These local evidence files are ignored by Git. The test also exercises permission revocation, comment edits and deletion, pointer and HEAD drift, scope cutoff and malformed responses with writes prohibited. It is skipped in ordinary CI without the historical fixture.
 
 <a id="verification-and-limits"></a>
 ## 3 Verification and limits
 
-The full local unit suite passed 1,005 tests in 100.705 seconds before the opt-in replay test was added. Final checks are recorded with the current HEAD delivery evidence.
+The local suite ran 1,008 tests in 225.613 seconds with the historical replay enabled and no failures or skips. The ordinary suite passed with the opt-in replay skipped. Final exact-HEAD checks are recorded in the delivery evidence.
 
 The focused tests cover single-flight, repository isolation, bounded storage, tree and blob integrity, symlinks and submodules, live Issue and PR drift, scope cutoffs, and diagnostic output. Existing lifecycle tests cover permission, comment and pointer changes and write reconciliation. The fixture also rejects a changed evidence digest without writes.
 

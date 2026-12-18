@@ -483,6 +483,31 @@ class ImmutableObjectReadTests(unittest.TestCase):
             blob_keys = [key for key in context.cache if key[2] == "blob"]
             self.assertEqual(len(blob_keys), 1)
 
+    def test_verified_path_rechecks_blob_after_commit_eviction(self):
+        from p_ases.github import GitHub, GitHubError
+        from p_ases.immutable_object_reads import read_operation
+
+        fixture = self.fixture()
+        path, ref = fixture.paths[0], fixture.refs[0]
+        github = GitHub(REPOSITORY)
+        with patch.object(GitHub, "request", new=fixture.request), read_operation() as context:
+            context.capacity = 6
+            context.client(github)
+            github.regular_content_at_ref(path, ref)
+            context.get(("eviction",), lambda: b"x")
+            self.assertFalse(any(key[2] == "commit" for key in context.cache if len(key) == 4))
+            other = fixture.files[fixture.paths[1]]
+            leaf = fixture.tree([{"path": "file0.md", "mode": "100644", "type": "blob", "sha": other}])
+            docs = fixture.tree([{"path": "specs", "mode": "040000", "type": "tree", "sha": leaf}])
+            fixture.commits[ref]["tree"]["sha"] = fixture.tree([
+                {"path": "docs", "mode": "040000", "type": "tree", "sha": docs}])
+            with self.assertRaisesRegex(GitHubError, "differs"):
+                github.regular_content_at_ref(path, ref)
+        with patch.object(GitHub, "request", new=fixture.request):
+            with self.assertRaisesRegex(GitHubError, "differs"):
+                github.regular_content_at_ref(path, ref)
+        self.assertNotIn("POST", fixture.counts)
+
     def test_auth_configuration_change_and_live_revocation_fail_closed(self):
         from p_ases.github import GitHub, GitHubError
         from p_ases.immutable_object_reads import read_operation
@@ -585,10 +610,12 @@ class HistoricalGateReplayTests(unittest.TestCase):
         import json
         import os
         import subprocess
+        import time
+        from collections import Counter
         from urllib.parse import parse_qs, unquote, urlsplit
         from p_ases import cli, operation_metrics
         from p_ases.github import GitHub, GitHubError
-        from p_ases.immutable_object_reads import ReadContext, read_operation
+        from p_ases.immutable_object_reads import ReadContext, endpoint_kind, read_operation
 
         root = Path(os.environ["PASES_GATE_REPLAY_ROOT"])
         evidence = Path(os.environ["PASES_GATE_REPLAY_EVIDENCE"])
@@ -651,6 +678,8 @@ class HistoricalGateReplayTests(unittest.TestCase):
             return None
 
         counts = {"gets": 0, "writes": 0}
+        endpoints = Counter()
+        measurements = []
         fault = None
 
         def request(_client, method, endpoint, payload=None):
@@ -658,8 +687,13 @@ class HistoricalGateReplayTests(unittest.TestCase):
                 counts["writes"] += 1
                 raise GitHubError("historical fixture prohibits writes")
             counts["gets"] += 1
+            endpoints[endpoint_kind(endpoint)] += 1
             if fault == "permission" and endpoint == f"repos/{repo}/issues/86":
                 raise GitHubError("permission revoked", status_code=403)
+            if fault == "deleted" and endpoint.endswith("/issues/comments/7663023396"):
+                raise GitHubError("comment deleted", status_code=404)
+            if fault == "ambiguous" and "/contents/" in endpoint:
+                return {"type": "file", "sha": "0" * 40, "content": None}
             if "/issues/comments/" in endpoint:
                 for item in published:
                     if endpoint.endswith("/" + str(item["id"])):
@@ -686,6 +720,10 @@ class HistoricalGateReplayTests(unittest.TestCase):
                                              "head": {"repo": {"full_name": repo}, "sha": head}}]
             if "/issues/86/comments?" in endpoint and isinstance(row, list) and len(row) < 100:
                 row.extend(copy.deepcopy(published))
+                if fault == "pointer":
+                    # Expose the preceding valid pointer instead of the current
+                    # one, as a stale or drifting pointer listing would.
+                    row = [comment for comment in row if comment["id"] != 7663024349]
             if "/issues/comments/" in endpoint:
                 for item in published:
                     if endpoint.endswith("/" + str(item["id"])):
@@ -694,8 +732,14 @@ class HistoricalGateReplayTests(unittest.TestCase):
 
         def run(optimized, gate):
             counts.update(gets=0, writes=0)
+            endpoints.clear()
+            # Both paths start with equally cold simulator caches. Simulator
+            # subprocesses are excluded from the command metrics.
+            git.cache_clear()
+            object_response.cache_clear()
             output = io.StringIO()
             original_client = ReadContext.client
+            started = time.perf_counter()
             with contextlib.ExitStack() as stack:
                 stack.enter_context(patch.object(GitHub, "request", request))
                 stack.enter_context(patch.object(ReadContext, "client", original_client if optimized else lambda _, g: g))
@@ -703,13 +747,23 @@ class HistoricalGateReplayTests(unittest.TestCase):
                 stack.enter_context(patch.object(cli, "write_readiness", return_value=None))
                 stack.enter_context(patch.object(cli, "verification_result_path", return_value=args.verification))
                 stack.enter_context(patch.object(cli, "remote_branch_sha", return_value=head))
-                stack.enter_context(read_operation())
+                context = stack.enter_context(read_operation())
                 stack.enter_context(contextlib.redirect_stdout(output))
                 client = GitHub(repo)
                 try:
                     if gate == "scope":
                         from p_ases.implementation_scope import verify_scope_records
                         result = verify_scope_records(client, root, 86)
+                    elif gate == "cutoff":
+                        from p_ases.implementation_scope import _current_history, scope_records_for_commit
+                        _, _, history, _ = _current_history(client, root, 86, allow_pending=False)
+                        self.assertTrue(history.records)
+                        first = history.records[0]
+                        excluded = scope_records_for_commit(root, history, head, first["applied_comment_id"])
+                        included = scope_records_for_commit(root, history, head, first["applied_comment_id"] + 1)
+                        self.assertNotIn(first, excluded)
+                        self.assertIn(first, included)
+                        result = {"status": "PASS", "excluded": len(excluded), "included": len(included)}
                     elif gate == "phase":
                         result = module.reissue_phase_receipts(client, root, 86)
                     elif gate == "verification":
@@ -722,9 +776,21 @@ class HistoricalGateReplayTests(unittest.TestCase):
                         result = json.loads(output.getvalue())
                 except (ValueError, RuntimeError, OSError) as exc:
                     result = {"status": "ERROR", "error": type(exc).__name__, "reason": str(exc)}
+                metrics = context.metrics.report()["counts"]
             self.assertEqual(counts["writes"], 0)
+            measurements.append({"gate": gate, "optimized": optimized, "fault": fault,
+                                 "wall_ms": round((time.perf_counter() - started) * 1000, 3),
+                                 "gets": counts["gets"], "endpoints": dict(endpoints),
+                                 "git_subprocesses": metrics.get("git_subprocesses", 0),
+                                 "history": {k: v for k, v in metrics.items() if "history" in k},
+                                 "writes": counts["writes"], "status": result.get("status"),
+                                 "result_sha256": hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()})
             return result, counts["gets"]
 
+        before, _ = run(False, "cutoff")
+        after, _ = run(True, "cutoff")
+        self.assertEqual(before, after)
+        self.assertEqual(after["status"], "PASS", after)
         for gate in ("scope", "phase", "verification", "acceptance", "readiness"):
             with self.subTest(gate=gate):
                 before, before_gets = run(False, gate)
@@ -732,12 +798,15 @@ class HistoricalGateReplayTests(unittest.TestCase):
                 self.assertEqual(before, after)
                 self.assertIn(after["status"], {"VERIFIED", "NOOP", "PASS"})
                 self.assertLessEqual(after_gets, before_gets)
-        for fault, gate in (("permission", "scope"), ("comment", "phase"), ("head", "verification")):
+        for fault, gate in (("permission", "scope"), ("comment", "phase"), ("deleted", "phase"),
+                            ("pointer", "scope"), ("head", "verification"), ("ambiguous", "scope")):
             with self.subTest(fault=fault, gate=gate):
                 before, _ = run(False, gate)
                 after, _ = run(True, gate)
                 self.assertEqual(before, after)
                 self.assertNotIn(after["status"], {"VERIFIED", "NOOP", "PASS"})
+        if os.environ.get("PASES_GATE_REPLAY_REPORT"):
+            Path(os.environ["PASES_GATE_REPLAY_REPORT"]).write_text(json.dumps(measurements, indent=2) + "\n")
 
 
 if __name__ == "__main__":

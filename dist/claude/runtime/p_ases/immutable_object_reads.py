@@ -87,7 +87,8 @@ class ReadContext:
             raise
         with self.lock:
             # Bound retained payloads as well as the number of object IDs.
-            size = (len(value) if isinstance(value, bytes) else
+            size = (len(value[1]) + len(value[0]) if isinstance(value, tuple) else
+                    len(value) if isinstance(value, bytes) else
                     sum(len(name.encode("utf-8")) + 64 for name in value)
                     if isinstance(value, dict) else len(value))
             if size <= self.byte_limit:
@@ -237,8 +238,13 @@ class ObjectReader:
             verified = self._object("blob", blob, lambda: content)
             if verified != content:
                 raise GitHubError("evidence content differs from its cached Git blob")
-            return verified
-        return self._object("verified-path", (ref, path), load)
+            return blob, verified
+        verified_blob, verified = self._object("verified-path", (ref, path), load)
+        # A path proof may outlive the commit or tree cache entries. Recheck
+        # the proof against the blob resolved by this read, including hits.
+        if verified_blob != blob:
+            raise GitHubError("evidence content differs from its regular Git tree entry")
+        return verified
 
 
 @contextlib.contextmanager
