@@ -468,6 +468,21 @@ class ImmutableObjectReadTests(unittest.TestCase):
                 denied.regular_content_at_ref(fixture.paths[0], fixture.refs[0])
         self.assertNotIn("POST", fixture.counts)
 
+    def test_shared_blob_requires_independent_proof_for_each_commit_path(self):
+        from p_ases.github import GitHub
+        from p_ases.immutable_object_reads import read_operation
+
+        fixture = self.fixture()
+        github = GitHub(REPOSITORY)
+        with patch.object(GitHub, "request", new=fixture.request), read_operation() as context:
+            context.client(github)
+            first = github.regular_content_at_ref(fixture.paths[0], fixture.refs[0])
+            second = github.regular_content_at_ref(fixture.paths[0], fixture.refs[1])
+            self.assertIs(first, second)
+            self.assertEqual(fixture.counts["contents"], 2)
+            blob_keys = [key for key in context.cache if key[2] == "blob"]
+            self.assertEqual(len(blob_keys), 1)
+
     def test_auth_configuration_change_and_live_revocation_fail_closed(self):
         from p_ases.github import GitHub, GitHubError
         from p_ases.immutable_object_reads import read_operation

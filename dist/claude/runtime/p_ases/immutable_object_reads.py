@@ -234,7 +234,10 @@ class ObjectReader:
             actual = hashlib.sha1(b"blob " + str(len(content)).encode("ascii") + b"\x00" + content).hexdigest()
             if actual != blob:
                 raise GitHubError("evidence content differs from its regular Git tree entry")
-            return content
+            verified = self._object("blob", blob, lambda: content)
+            if verified != content:
+                raise GitHubError("evidence content differs from its cached Git blob")
+            return verified
         return self._object("verified-path", (ref, path), load)
 
 
