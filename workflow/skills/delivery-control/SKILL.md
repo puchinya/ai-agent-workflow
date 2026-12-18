@@ -149,6 +149,28 @@ Parent label migration is preflight-only unless the explicit apply option is sup
 Stale evidence, missing required checks, wrong App ID, draft/foreign PR, blocked user review, or unavailable branch protection is not ready. Report the exact blocker and evidence refs. Never merge, tag, publish a Release, activate the parent, or close #26 under this Issue #32 contract.
 
 Next owners: integration-validation supplies parent gates; user-review supplies current feedback. See the [delivery design](../../../docs/design/workflow-design.md).
+## Current ADC path scope and receipt continuity
+
+Before Verification acceptance, before advancing an ordinary Issue to phase:verification, and during Readiness, run the read-only approved-scope audit:
+
+~~~sh
+python -m p_ases adc preflight ISSUE --current-worktree --root ROOT --repo OWNER/REPO
+~~~
+
+It compares the complete committed diff from the immutable Binding initial HEAD with the current approved edit set. Read-only, unclassified, unapproved, deleted, or unsupported renamed paths block. Preserve dirty or ambiguous state as a blocker; do not omit paths.
+
+For an ADC that declares implementation-change families, the edit set also includes only completed entries from a verified `issue scope-record` chain. Prepare each new exact path before editing; finalize only after a clean commit whose changed paths exactly match the plan. A dangling plan is not permission, and `verify` must pass before Verification, phase:verification, or Readiness.
+
+After an approved successor ADC has been read back and appended to the existing work binding, restore the current generation's already-completed Phase evidence with:
+
+~~~sh
+python -m p_ases issue phase-reissue ISSUE --root ROOT --repo OWNER/REPO
+~~~
+
+Receipt recovery must preserve the current Issue Phase. It verifies the newest complete predecessor chain, then appends receipts bound to the exact current ADC, Binding, source HEAD, and per-edge relevant scope-record digest. Old source-subject receipts remain unchanged. If only one REQ/artifact-role mapping changes, refresh only the intersecting receipt edge; an exact retry for a current subject is read-only.
+
+The command must verify a complete earlier-generation chain through the live Phase, then append missing current-generation receipts in order. It does not edit old comments or change labels. Use it before the next normal Phase transition; never move labels backwards to recreate receipts.
+
 ## Exception completion
 
 Keep exception disposition, merge, and Issue close as separate operations. A no-merge completion records its exact PR disposition and risks; it does not merge, close the Issue, or report delivery/quality PASS.

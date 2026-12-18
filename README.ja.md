@@ -4,7 +4,7 @@
 
 P-ASESは、AIコーディングエージェント向けの**Issue中心のソフトウェア開発ワークフロー**です。要求、製品仕様、技術設計、実装、テスト、レビュー、納品を **Agent Development Contract（ADC）** と検証可能なGitHub証跡で結び付けます。
 
-共通の16 Skills、Markdownの文書標準・テンプレート、Python CLIを提供します。**Codex（OpenAI）、Claude Code、Google Antigravity** 用パッケージは同じ正本から生成します。
+共通の17 Skills、Markdownの文書標準・テンプレート、Python CLIを提供します。**Codex（OpenAI）、Claude Code、Google Antigravity** 用パッケージは同じ正本から生成します。
 
 > **移行状況：** 子PRのマージやCI成功だけではP-ASESのActivationは完了しません。親[Issue #26](https://github.com/puchinya/ai-agent-workflow/issues/26)には独立したIntegration、User Review、Activationゲートがあります。詳細は[現在の制約](#現在の制約)を参照してください。
 
@@ -94,7 +94,7 @@ python -m p_ases adc verify 123 --repo OWNER/REPO
 
 永続的な変更では仕様・設計・状態への影響を記録します。変更不要・対象外も理由を記載し、不要な文書は作成しません。追跡関係は **REQ → DES → TST/ORA → Evidence** です。[文書ガイド](docs/README.md)と[ワークフロー標準](workflow/standards/)を参照してください。
 
-## CLIと16 Skills
+## CLIと17 Skills
 
 公開CLIの形式は`python -m p_ases <namespace> <verb> [args]`です。
 
@@ -105,7 +105,7 @@ python -m p_ases adc verify 123 --repo OWNER/REPO
 | 品質・レビュー | `verification`, `acceptance`, `audit`, `user-review` |
 | 最終ゲート | `delivery` |
 
-正本の[16 Skills](workflow/skills/)は、要求受付、ADC作成・登録、Issue分解、製品仕様・技術設計・テスト仕様、実装・再開、Verification・Acceptance、契約監査、独立レビュー、ユーザーレビュー、親統合、納品制御を担当します。原本は`workflow/skills/`、共通の標準・テンプレートは`workflow/`以下にあります。生成された`dist/**`は**手動で編集しません**。
+正本の[17 Skills](workflow/skills/)は、要求受付、ADC作成・登録、Issue分解、製品仕様・技術設計・テスト仕様、実装・再開、Verification・Acceptance、契約監査、独立レビュー、セルフレビュー、ユーザーレビュー、親統合、納品制御を担当します。原本は`workflow/skills/`、共通の標準・テンプレートは`workflow/`以下にあります。生成された`dist/**`は**手動で編集しません**。
 
 CLIはPython標準ライブラリ中心の単発プロセスで、常駐サービスではありません。ホストのworktreeを自動生成したり、ユーザーの代わりにマージ・Activation・Releaseしたりしません。ホスト管理の分離ワークスペースは承認済みbase SHAを厳密に再現できる場合だけ利用します。
 

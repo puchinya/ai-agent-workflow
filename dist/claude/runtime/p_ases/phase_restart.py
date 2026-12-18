@@ -20,6 +20,7 @@ from .phase_evidence import (
     PhaseDecision,
     PhaseEvidenceError,
     SENTINEL_V2 as DECISION_V2_SCHEMA,
+    SENTINEL_V3 as DECISION_V3_SCHEMA,
     verify_historical_phase_decision,
 )
 from .work import execution_binding_path
@@ -436,20 +437,25 @@ def _validate_history(github: GitHub, issue: dict[str, Any], repository_id: int,
         if (payload.get("repository", "").casefold() != github.repo.casefold()
                 or payload.get("issue_number") != issue_number or not body.endswith("\n")):
             raise PhaseRestartError("historical Phase decision belongs to a different Issue")
-        if payload.get("schema") == "PASES_PHASE_DECISION_V2":
+        if payload.get("schema") in {DECISION_V2_SCHEMA, DECISION_V3_SCHEMA}:
             generation_id = payload.get("phase_generation_comment_id")
             generation_sha = payload.get("phase_generation_sha256")
+            if generation_id is None:
+                if payload.get("schema") == DECISION_V2_SCHEMA:
+                    raise PhaseRestartError("Phase Decision V2 has no Applied generation identity")
+                continue
             matches = [record for record in ordered if record.schema == APPLIED_SCHEMA
                        and record.comment_id == generation_id and record.body_sha256 == generation_sha]
             if len(matches) != 1 or matches[0].comment_id >= comment_id:
-                raise PhaseRestartError("Phase Decision V2 does not reference one prior Applied generation")
+                raise PhaseRestartError("generation-bound Phase Decision does not reference one prior Applied generation")
 
     duplicate_decisions: set[tuple[Any, ...]] = set()
     for _comment_id, decision, _body, _actor_id in decisions:
         payload = decision.payload
         key = (payload.get("adc_comment_id"), payload.get("adc_sha256"), payload.get("from_phase"),
                payload.get("to_phase"), payload.get("phase_generation_comment_id"),
-               payload.get("phase_generation_sha256"))
+               payload.get("phase_generation_sha256"), payload.get("binding_sha256"),
+               payload.get("commit_sha40"), payload.get("scope_record_sha256"))
         if key in duplicate_decisions:
             raise PhaseRestartError("Phase decision history contains a duplicate transition subject")
         duplicate_decisions.add(key)
@@ -770,8 +776,10 @@ def current_phase_generation(github: GitHub, root: Path, issue_number: int,
         if history.restarts or observed_decisions != expected_decisions:
             raise PhaseRestartError("Phase history changed during generation read")
         if any(decision.payload.get("schema") == DECISION_V2_SCHEMA
+               or (decision.payload.get("schema") == DECISION_V3_SCHEMA
+                   and decision.payload.get("phase_generation_comment_id") is not None)
                for _comment_id, decision, _body, _actor_id in history.decisions):
-            raise PhaseRestartError("Phase Decision V2 exists without its Applied generation history")
+            raise PhaseRestartError("generation-bound Phase Decision exists without its Applied generation history")
         return None
     issue = github.issue(issue_number)
     metadata = github.repository_metadata()
@@ -843,8 +851,9 @@ def _verified_phase_after_restart(github: GitHub, subject: _LiveSubject, applied
     later = [row for row in history.decisions if row[0] > applied.comment_id]
     for comment_id, decision, _body, _actor_id in later:
         payload = decision.payload
-        if payload.get("schema") != DECISION_V2_SCHEMA:
-            raise PhaseRestartError("Phase Decision after Applied is not generation-bound V2")
+        schema = payload.get("schema")
+        if schema not in {DECISION_V2_SCHEMA, DECISION_V3_SCHEMA}:
+            raise PhaseRestartError("Phase Decision after Applied is not generation-bound V2/V3")
         if (payload.get("phase_generation_comment_id") != applied.comment_id
                 or payload.get("phase_generation_sha256") != applied.body_sha256
                 or payload.get("adc_comment_id") != applied.payload["adc_comment_id"]
@@ -856,6 +865,9 @@ def _verified_phase_after_restart(github: GitHub, subject: _LiveSubject, applied
                 )
                 or payload.get("branch_ref") != subject.branch_ref):
             raise PhaseRestartError("Phase Decision does not match the current Applied ADC/Binding generation")
+        if (schema == DECISION_V3_SCHEMA
+                and payload.get("binding_sha256") != subject.binding_sha256):
+            raise PhaseRestartError("Phase Decision V3 does not match the current ExecutionBinding")
         source = Phase(payload["from_phase"])
         target = Phase(payload["to_phase"])
         if source is not phase or (source, target) not in allowed_edges:
@@ -873,7 +885,7 @@ def _verified_phase_after_restart(github: GitHub, subject: _LiveSubject, applied
                 github, root, subject.issue_number, decision,
                 verified_adc=subject.verified_adc, issue_kind=IssueKind(kind_label.removeprefix("kind:")),
                 branch_ref=subject.branch_ref, current_sha40=subject.head_sha40,
-                phase_generation=(applied.comment_id, applied.body_sha256),
+                phase_generation=(applied.comment_id, applied.body_sha256), comment_id=comment_id,
             )
         except PhaseEvidenceError as exc:
             raise PhaseRestartError(f"same-generation Phase Decision is not valid: {exc}") from exc

@@ -25,27 +25,34 @@
 - [5 REQ-RT-011 Data and API formats](#5-req-rt-011-data-and-api-formats)
 - [6 REQ-RT-012 Security and privacy](#6-req-rt-012-security-and-privacy)
 - [7 REQ-RT-013 Error and boundary behavior](#7-req-rt-013-error-and-boundary-behavior)
-- [8 P-ASES Bootstrap commands](#8-p-ases-bootstrap-commands)
-- [9 Consumer Activation runtime contract](#9-consumer-activation-runtime-contract)
-  - [9.1 REQ-F01-002 Activation locator](#91-req-f01-002-activation-locator)
-  - [9.2 REQ-F01-004 Setup request and verification](#92-req-f01-004-setup-request-and-verification)
-  - [9.3 REQ-F01-006 Historical Activation pin](#93-req-f01-006-historical-activation-pin)
-  - [9.4 Runtime Ruleset management](#94-runtime-ruleset-management)
-- [10 Issue #79 — typed correction and ordinary merge CLI](#10-issue-79-typed-correction-and-ordinary-merge-cli)
-- [11 Issue #81 — standard-host Owner authorization runtime](#11-issue-81-standard-host-owner-authorization-runtime)
-- [12 Issue #71 epoch-2 predecessor execution records](#12-issue-71-epoch-2-predecessor-execution-records)
-- [13 Issue #71 epoch-3 Phase generation and rebaseline](#13-issue-71-epoch-3-phase-generation-and-rebaseline)
-- [14 Issue #71 successor-ADC Phase rework](#14-issue-71-successor-adc-phase-rework)
-- [15 Issue #71 main integration and effective-base evidence](#15-issue-71-main-integration-and-effective-base-evidence)
-- [16 Generic Owner Recovery plan and apply](#16-generic-owner-recovery-plan-and-apply)
-- [17 Issue #85 Owner Exception and Recovery](#17-issue-85-owner-exception-and-recovery)
-  - [17.1 REQ-OEX-001 Separate action plans](#171-req-oex-001-separate-action-plans)
-  - [17.2 REQ-OEX-002 Exact exception continuation](#172-req-oex-002-exact-exception-continuation)
-  - [17.3 REQ-OEX-003 Separated exception completion](#173-req-oex-003-separated-exception-completion)
-  - [17.4 REQ-REC-001 Independent read-only diagnostics](#174-req-rec-001-independent-read-only-diagnostics)
-  - [17.5 REQ-ADC-001 Authorized append-only pointer repair](#175-req-adc-001-authorized-append-only-pointer-repair)
-  - [17.6 REQ-JRN-001 Write-once recovery journals](#176-req-jrn-001-write-once-recovery-journals)
-  - [17.7 REQ-INT-001 Successive Base Advance continuation](#177-req-int-001-successive-base-advance-continuation)
+- [8 REQ-RT-014 ADC scope preflight and Phase receipt reissue](#8-req-rt-014-adc-scope-preflight-and-phase-receipt-reissue)
+- [9 8 P-ASES Bootstrap commands](#9-8-p-ases-bootstrap-commands)
+- [10 9 Consumer Activation runtime contract](#10-9-consumer-activation-runtime-contract)
+  - [10.1 9.1 REQ-F01-002 Activation locator](#101-91-req-f01-002-activation-locator)
+  - [10.2 9.2 REQ-F01-004 Setup request and verification](#102-92-req-f01-004-setup-request-and-verification)
+  - [10.3 9.3 REQ-F01-006 Historical Activation pin](#103-93-req-f01-006-historical-activation-pin)
+  - [10.4 9.4 Runtime Ruleset management](#104-94-runtime-ruleset-management)
+- [11 10 Issue #79 — typed correction and ordinary merge CLI](#11-10-issue-79-typed-correction-and-ordinary-merge-cli)
+- [12 11 Issue #81 — standard-host Owner authorization runtime](#12-11-issue-81-standard-host-owner-authorization-runtime)
+- [13 12 Issue #71 epoch-2 predecessor execution records](#13-12-issue-71-epoch-2-predecessor-execution-records)
+- [14 13 Issue #71 epoch-3 Phase generation and rebaseline](#14-13-issue-71-epoch-3-phase-generation-and-rebaseline)
+- [15 14 Issue #71 successor-ADC Phase rework](#15-14-issue-71-successor-adc-phase-rework)
+- [16 15 Issue #71 main integration and effective-base evidence](#16-15-issue-71-main-integration-and-effective-base-evidence)
+- [17 16 Generic Owner Recovery plan and apply](#17-16-generic-owner-recovery-plan-and-apply)
+- [18 Issue #88 — Shared immutable Git object reads and performance regression controls](#18-issue-88-shared-immutable-git-object-reads-and-performance-regression-controls)
+  - [18.1 REQ-PERF-001 Immutable object reuse](#181-req-perf-001-immutable-object-reuse)
+  - [18.2 REQ-PERF-002 Shared operation context and evidence identity](#182-req-perf-002-shared-operation-context-and-evidence-identity)
+  - [18.3 REQ-PERF-003 Live-state and object-validation guarantees](#183-req-perf-003-live-state-and-object-validation-guarantees)
+  - [18.4 REQ-PERF-004 Operation diagnostics and progress](#184-req-perf-004-operation-diagnostics-and-progress)
+  - [18.5 REQ-PERF-005 Measured performance and evidence parity](#185-req-perf-005-measured-performance-and-evidence-parity)
+- [19 Issue #85 Owner Exception and Recovery](#19-issue-85-owner-exception-and-recovery)
+  - [19.1 REQ-OEX-001 Separate action plans](#191-req-oex-001-separate-action-plans)
+  - [19.2 REQ-OEX-002 Exact exception continuation](#192-req-oex-002-exact-exception-continuation)
+  - [19.3 REQ-OEX-003 Separated exception completion](#193-req-oex-003-separated-exception-completion)
+  - [19.4 REQ-REC-001 Independent read-only diagnostics](#194-req-rec-001-independent-read-only-diagnostics)
+  - [19.5 REQ-ADC-001 Authorized append-only pointer repair](#195-req-adc-001-authorized-append-only-pointer-repair)
+  - [19.6 REQ-JRN-001 Write-once recovery journals](#196-req-jrn-001-write-once-recovery-journals)
+  - [19.7 REQ-INT-001 Successive Base Advance continuation](#197-req-int-001-successive-base-advance-continuation)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -63,16 +70,22 @@
 - [REQ-RT-011](#req-rt-011) — 5 REQ-RT-011 Data and API formats
 - [REQ-RT-012](#req-rt-012) — 6 REQ-RT-012 Security and privacy
 - [REQ-RT-013](#req-rt-013) — 7 REQ-RT-013 Error and boundary behavior
-- [REQ-F01-002](#req-f01-002) — 9.1 REQ-F01-002 Activation locator
-- [REQ-F01-004](#req-f01-004) — 9.2 REQ-F01-004 Setup request and verification
-- [REQ-F01-006](#req-f01-006) — 9.3 REQ-F01-006 Historical Activation pin
-- [REQ-OEX-001](#req-oex-001) — 17.1 REQ-OEX-001 Separate action plans
-- [REQ-OEX-002](#req-oex-002) — 17.2 REQ-OEX-002 Exact exception continuation
-- [REQ-OEX-003](#req-oex-003) — 17.3 REQ-OEX-003 Separated exception completion
-- [REQ-REC-001](#req-rec-001) — 17.4 REQ-REC-001 Independent read-only diagnostics
-- [REQ-ADC-001](#req-adc-001) — 17.5 REQ-ADC-001 Authorized append-only pointer repair
-- [REQ-JRN-001](#req-jrn-001) — 17.6 REQ-JRN-001 Write-once recovery journals
-- [REQ-INT-001](#req-int-001) — 17.7 REQ-INT-001 Successive Base Advance continuation
+- [REQ-RT-014](#req-rt-014) — 8 REQ-RT-014 ADC scope preflight and Phase receipt reissue
+- [REQ-F01-002](#req-f01-002) — 10.1 9.1 REQ-F01-002 Activation locator
+- [REQ-F01-004](#req-f01-004) — 10.2 9.2 REQ-F01-004 Setup request and verification
+- [REQ-F01-006](#req-f01-006) — 10.3 9.3 REQ-F01-006 Historical Activation pin
+- [REQ-PERF-001](#req-perf-001) — 18.1 REQ-PERF-001 Immutable object reuse
+- [REQ-PERF-002](#req-perf-002) — 18.2 REQ-PERF-002 Shared operation context and evidence identity
+- [REQ-PERF-003](#req-perf-003) — 18.3 REQ-PERF-003 Live-state and object-validation guarantees
+- [REQ-PERF-004](#req-perf-004) — 18.4 REQ-PERF-004 Operation diagnostics and progress
+- [REQ-PERF-005](#req-perf-005) — 18.5 REQ-PERF-005 Measured performance and evidence parity
+- [REQ-OEX-001](#req-oex-001) — 19.1 REQ-OEX-001 Separate action plans
+- [REQ-OEX-002](#req-oex-002) — 19.2 REQ-OEX-002 Exact exception continuation
+- [REQ-OEX-003](#req-oex-003) — 19.3 REQ-OEX-003 Separated exception completion
+- [REQ-REC-001](#req-rec-001) — 19.4 REQ-REC-001 Independent read-only diagnostics
+- [REQ-ADC-001](#req-adc-001) — 19.5 REQ-ADC-001 Authorized append-only pointer repair
+- [REQ-JRN-001](#req-jrn-001) — 19.6 REQ-JRN-001 Write-once recovery journals
+- [REQ-INT-001](#req-int-001) — 19.7 REQ-INT-001 Successive Base Advance continuation
 <!-- heading-map:end -->
 
 
@@ -353,8 +366,43 @@ Every P-ASES GitHub API read and write uses `gh` through `runtime/p_ases/github.
 | Premature merge finalization or unexpected phase label | Fail without label mutation. |
 | Network/API/auth failure | Report exact command/stage and fail closed. |
 
+<a id="req-rt-014"></a>
+<a id="req-rt-014-adc-scope-preflight-and-phase-reissue"></a>
+## 8 REQ-RT-014 ADC scope preflight and Phase receipt reissue
+
+The public CLI exposes candidate and current-worktree ADC scope checks:
+
+~~~sh
+python -m p_ases adc preflight ISSUE --candidate PATH --root ROOT [--repo OWNER/REPO]
+python -m p_ases adc preflight ISSUE --current-worktree --root ROOT [--repo OWNER/REPO]
+python -m p_ases issue phase-reissue ISSUE --root ROOT [--repo OWNER/REPO]
+python -m p_ases issue scope-record prepare ISSUE --plan FILE --root ROOT [--repo OWNER/REPO]
+python -m p_ases issue scope-record finalize ISSUE --plan-comment-id ID --root ROOT [--repo OWNER/REPO]
+python -m p_ases issue scope-record verify ISSUE --root ROOT [--repo OWNER/REPO]
+~~~
+
+Candidate mode reads the exact ADC source bytes and the current committed traceability matrix. It emits bounded machine-readable PASS or BLOCKED JSON containing the Issue, candidate SHA-256, source HEAD, per-requirement mapping coverage, classified paths, missing-path reasons, and a deterministic report digest. It performs no file, GitHub, pointer, label, comment, or Phase write. New requirement IDs without committed traceability rows use the candidate's explicit planned mapping; committed requirements must resolve every matching matrix row and all actual anchors, sources, and implementation modules.
+
+Current-worktree mode reads the exact approved ADC and frozen ExecutionBinding, requires a clean unambiguous source tree, and compares every committed changed path from the immutable initial HEAD through current HEAD with the approved edit set. ADCs with an explicit Implementation change boundaries table add only the edit entries of a completely verified scope-record chain; legacy ADCs retain exact-path-only behavior. The same check runs before Verification accepts evidence, before the ordinary Issue advances to phase:verification, and during Readiness.
+
+scope-record prepare validates the current approved ADC, binding, branch, exact clean basis HEAD, all completed scope entries against the effective map at that basis, boundary families, path classifications, and complete record predecessor before appending a V2 plan comment. The plan preauthorizes exact paths and roles; newly added core artifacts may become traceable in the planned evidence commit. Finalize validates the complete effective REQ/artifact map, including earlier V1/V2 entries, against that exact evidence commit before it appends the Applied record, so an unlinked or ambiguous artifact cannot become effective. Finalize uses the exact current HEAD as its evidence commit. The plan basis must be its ancestor, the worktree must be clean, and the complete basis-to-HEAD changed-path set must equal the planned edit paths. Finalize also verifies the plan-before-commit timestamp, exact commit-to-plan trailers, and exact changed-path set. Verify reads the entire append-only chain, checks the effective map at each V2 basis/evidence commit, and repeats those checks. Existing V1 scope comments remain immutable under their original historical structural rules; they are not retroactively checked against files at their old evidence commits. Their paths participate in effective mapping at a later exact basis, audit, or Phase subject when the committed traceability files resolve them. All three return bounded JSON; only prepare/finalize write technical comments, and none writes an Owner Decision, ADC pointer, Phase receipt, or label.
+
+phase-reissue validates the open ordinary Issue, current approved ADC generation, exact Binding/branch/HEAD/current Phase, and complete ADC/Phase histories. For an ADC with implementation boundaries, it writes `PASES_PHASE_DECISION_V3` receipts with nullable restart identity, exact Binding SHA-256, exact source commit, and only the completed scope records relevant to each edge. It finds a complete valid earlier-generation chain proving that the Phase was reached and appends a fresh current-subject receipt chain. V1/V2 receipts remain immutable historical evidence and do not satisfy a new V3 subject. Prior comments remain unchanged. A stale or partial chain for an earlier source subject does not satisfy the current subject; confirmed partial current-subject chains resume only their missing suffix. The command reports verified/appended comment IDs and never updates Issue labels.
+
+| Condition | Result |
+|---|---|
+| Candidate map, traceability, anchor, test source, or module coverage is missing, duplicated, conflicting, or unsupported | Return BLOCKED before any authorization plan or publication write. |
+| Authorization report or source HEAD changes between plan and publication | Reject the stale plan before publishing. |
+| Approved edit/read-only declarations are ambiguous or changed paths exceed scope | Block Verification, phase:verification, and Readiness. |
+| ADC, Binding, branch, HEAD, Phase, or prior history changes during receipt reissue | Stop before the next comment; preserve all existing labels and comments. |
+| A scope plan is malformed, out of boundary, read-only, or based on stale/dirty state | Block before comment creation or before applying any authorization; preserve all labels and prior comments. |
+| Finalize observes a changed path not listed as edit, a modified read-only path, or missing generated provenance | Do not append the applied record; the planned paths remain unauthorized. |
+| No complete verified earlier-generation receipt chain exists | Fail closed; do not synthesize historical progress or write a receipt. |
+| A confirmed current-generation receipt suffix already exists | Verify it and append only missing successors; exact retry performs no duplicate write. |
+
 <a id="p-ases-bootstrap-commands"></a>
-## 8 P-ASES Bootstrap commands
+<a id="8-p-ases-bootstrap-commands"></a>
+## 9 8 P-ASES Bootstrap commands
 
 `python -m p_ases delivery gate-policy ISSUE` pins and reads the immutable gate selection for an Issue. Only Issues #26–#32 in `puchinya/ai-agent-workflow` select `bootstrap-legacy-v1`; repository identity is compared case-insensitively. A non-cohort Issue requires the current unique activation record and a GitHub `created_at` later than activation to select `p-ases-v1`. Pre-activation existing Issues and Issues without a valid activation return `UNDETERMINED`; the new router does not switch them to another gate. The command never changes phase labels.
 
@@ -375,27 +423,32 @@ The Bootstrap evaluator may be newer than the PR being evaluated because it is i
 The activation reader accepts only a unique `PASES_ACTIVATION_V1` record with six closed child Issues, six merged PRs at the declared merge SHAs with exact `Closes #N` associations and repository-owner merge attribution, matching parent integration evidence (documentation/tests/16 Skills/distribution), and a separate `PASES_ACTIVATION_APPROVAL_V1` comment authored by the repository owner. The legacy integration comment is only a pointer and digest envelope: its PASS fields and HTTPS URLs are not trusted until exactly one Verification V2 comment and one Acceptance V2 comment are read back and their referenced GitHub Actions run, job, step, and Check Run APIs are reconstructed on the activation commit SHA, approved parent ADC digest, and fixed trusted App ID 15368. Issuance requires the latest successful run and attempt; historical Activation reads fetch the exact recorded run ID/attempt and its jobs through the attempt-specific GitHub Actions APIs, so later runs or attempts do not replace valid issuance-time evidence. If GitHub cannot return the pinned attempt or provenance, the record blocks without fallback. Each read records a debug diagnostic with the number of GitHub API requests and cumulative client-observed latency; metrics never bypass evidence checks. Child merge SHAs must be present in that activation commit. Approval, activation, and referenced evidence comments require unique Issue #26 list entries and identical direct/list/direct snapshots of ID, body, creation/update timestamps, Issue/HTML/API URLs, and stable owner User ID/login/type; `created_at` must equal `updated_at`. Profile/avatar changes are ignored. Edits, deletions, duplicates, identity mismatches, or readback errors block. The current main branch must contain the activation commit, but advancing main after activation preserves a still-ancestral valid record. Normal `delivery readiness`, Required Check trusted App-ID validation, and phase transitions are unchanged.
 
 <a id="consumer-activation-runtime-contract"></a>
-## 9 Consumer Activation runtime contract
+<a id="9-consumer-activation-runtime-contract"></a>
+## 10 9 Consumer Activation runtime contract
 
 <a id="req-f01-002"></a>
 <a id="req-f01-002-activation-locator"></a>
-### 9.1 REQ-F01-002 Activation locator
+<a id="91-req-f01-002-activation-locator"></a>
+### 10.1 9.1 REQ-F01-002 Activation locator
 
 `.agent/project.json` MAY contain only `activation: {"issue_number": N}` as its Activation locator. The positive Issue number must resolve to one marked Issue in the same repository. The locator is not activation evidence. Unknown or malformed profile data blocks before GitHub reads or label writes.
 
 <a id="req-f01-004"></a>
 <a id="req-f01-004-setup-request-and-verification"></a>
-### 9.2 REQ-F01-004 Setup request and verification
+<a id="92-req-f01-004-setup-request-and-verification"></a>
+### 10.2 9.2 REQ-F01-004 Setup request and verification
 
 The required request is `P-ASESを有効化して。`. It creates or reuses the marked Activation Issue, proposes a default ADC only when none exists, writes the locator on a setup branch, and opens/reuses one exact setup PR. The setup branch may commit only the intended `.agent/project.json` change; before staging, Git must verify that no other staged, modified, or untracked path exists. After push, the worktree and exact remote commit must pass readback. If PR creation fails after push, an exact one-parent, one-file branch matching the current subject remains resumable on retry; any drift or ambiguous PR state fails closed. When that branch exists only on the remote, the retry fetches its exact ref and verifies the fetched full SHA against the prior `ls-remote` observation before creating a local branch; all parent, diff, profile, clean-worktree, and remote-SHA checks still apply. No Activation is recorded before merge. A trusted verifier requires the exact setup PR merged by the authenticated current repository admin, exact `.agent/project.json`, approved ADC, issuance-time trusted Required Check evidence pinned by exact Check Run IDs, and merge ancestry on the default branch before publishing approval and record comments. Each required check is selected from the latest matching Check Run created no later than the exact PR `merged_at`, ordered by `(created_at, Check Run ID)` so timestamp ties are deterministic. That selected run must be completed successfully with `completed_at <= merged_at`; a pending or failed run at merge cannot be replaced by a later successful rerun. The record binds only these qualifying run IDs and timestamps, and historical reads revalidate those exact runs by ID.
 
 <a id="req-f01-006"></a>
 <a id="req-f01-006-historical-activation-pin"></a>
-### 9.3 REQ-F01-006 Historical Activation pin
+<a id="93-req-f01-006-historical-activation-pin"></a>
+### 10.3 9.3 REQ-F01-006 Historical Activation pin
 
 Phase validation resolves an existing Gate Selection to its exact historical Activation record, even after a successor Activation. Existing ADC, kind/phase labels, frozen work binding, receipts, and exact-subject checks remain mandatory.
 
-### 9.4 Runtime Ruleset management
+<a id="94-runtime-ruleset-management"></a>
+### 10.4 9.4 Runtime Ruleset management
 
 `delivery consumer-activation-preflight` is read-only. `consumer-activation-ruleset-plan --output PATH` requires a clean worktree and binds a canonical JSON plan to the committed profile, repository and owner IDs, default branch and current SHA, trusted check/App-ID pairs, current effective policy evidence, managed Ruleset identity/body, and open-PR impact. The plan includes the exact Ruleset payload, operation, blockers, and SHA-256. `consumer-activation-ruleset-apply --plan PATH --approval-comment-id ID` revalidates the exact owner-authored, unedited two-line approval on Activation Issue #57, current repository/admin identity, all plan inputs, and readable policy sources before writing. A plan permits at most one repository Ruleset POST or PUT. After the write, runtime requires exact Ruleset detail and effective-policy readback before appending ownership evidence to #57. A lost or malformed response may be reconciled by exact fresh reads; an ambiguous state never triggers a second write or rollback. HTTP 403 is unavailable evidence and never means unconfigured.
 
@@ -406,7 +459,8 @@ Consumer Activation and Issue #63 Owner operations retain their exact-scope V3 i
 For `final_delivery.review_mode: solo_owner`, `consumer-activation-setup` and `consumer-activation-verify` use V2 setup, approval, and Activation records. V2 binds exact committed profile bytes, trusted Required Checks, Ruleset identity, and effective policy digest. V1 payload bytes and their `merged_at` effective time remain unchanged. Existing Gate Selections resolve through the strict Activation history prefix ending at their pinned record; new selection and successor issuance validate the full history.
 
 <a id="issue-79-typed-correction-and-ordinary-merge-cli"></a>
-## 10 Issue #79 — typed correction and ordinary merge CLI
+<a id="10-issue-79-typed-correction-and-ordinary-merge-cli"></a>
+## 11 10 Issue #79 — typed correction and ordinary merge CLI
 
 For ordinary open same-repository Issues only, `python -m p_ases issue verification-rework ISSUE --repo OWNER/REPO --root ROOT --pr PR --plan PLAN.json --evidence FAIL.json --finding-id ID --reason TEXT` validates the current approved ADC, frozen worktree Binding, active Phase generation, open same-repository exact-head PR/base, canonical current Verification Plan plus complete normative requirement coverage and its Oracle/Test trace, and a matching unresolved V3 category-A or live-recomputed failed mandatory Verification receipt. It refuses attention labels, prior User Review, B/C/D-only requests, a fourth correction, and incomplete/old-HEAD evidence. It records append-only `PASES_VERIFICATION_REWORK_INTENT_V1`, performs at most one complete-label replacement and records `PASES_VERIFICATION_REWORK_APPLIED_V1`. Unknown API outcomes are reconciled with direct/list/direct readback only. Untrusted public Issue comments do not constitute journal state. Existing authenticated collaborator records survive executor changes, including an unfinished Intent; original and successor authors remain separately evidenced.
 
@@ -415,7 +469,8 @@ For ordinary open same-repository Issues only, `python -m p_ases issue verificat
 For ordinary `delivery owner-authorize-plan PR_MERGE`, supply `--target-issue`, `--pr`, `--head`, and current `--delivery-plan`, `--readiness`, `--verification`, `--acceptance`, `--self-audit`, `--independent-review`, and `--user-review-record` evidence. Plan creation requires Final Delivery PASS and freezes its hash and subject plus the PR's base ref/SHA, title/body and merge method. After the owner decision is published, its verified PR_MERGE carrier is not counted as a new user-review question; all actual feedback remains subject to exact-snapshot comparison. PR_MERGE must be a distinct authorization from ADC and User Review; the final gate and base identity are rechecked before an at-most-once merge. Ordinary Issues use the V4 operator-reported CLI route in §11. #57/#63 retain their specialized flows.
 
 <a id="issue-81-standard-host-owner-authorization-runtime"></a>
-## 11 Issue #81 — standard-host Owner authorization runtime
+<a id="11-issue-81-standard-host-owner-authorization-runtime"></a>
+## 12 11 Issue #81 — standard-host Owner authorization runtime
 
 Owning Issue: [Issue #81](https://github.com/puchinya/ai-agent-workflow/issues/81)
 Normative behavior: [Workflow specification, REQ-OAC-001–009](workflow-spec.md#issue-81-standard-host-owner-authorization)
@@ -435,7 +490,8 @@ Immediately before each dependent write, the runtime rechecks repository/owner i
 The decision carrier and each operation writer use at-most-once writes followed by exact direct/list/direct readback. If a response is ambiguous, `owner-authorize-resume` performs read-only reconciliation; it never repeats a possibly successful POST, pointer update, label update, or merge. A V5 rework decision is verified by `user-review sync/status`; only exact feedback and current subject readback may advance `user-review` to `execution`. For bootstrap Issue #81, `owner-authorize-push` is limited to the exact approved `USER_REVIEW_REWORK` plan, its V5 decision, the execution-phase readback, and one clean direct-child commit; it pushes once without force and confirms both the branch ref and PR HEAD. If V5 is already present but the old Phase write did not happen, the separate `USER_REVIEW_REWORK_RECOVERY` plan/decision is verified by `user-review sync --recovery-plan`; the original V5 is not reposted. Recovery sync performs at most one exact label write after complete decision and V5 readback. Recovery push requires that same exact plan, `RECOVERY_AUTHORIZED` record, execution-phase readback, and clean direct-child source. For ordinary PR_MERGE recovery, preserve open Issue V3 and #57/#63 paths. A canonical durable attempt intent must bind the exact plan and decision carrier; if GitHub shows that exact PR was merged by the configured owner at the authorized HEAD and its auto-close closed an ordinary target Issue, resume may read only the exact V4 decision and then must complete exact merge readback. This exception is read-only and does not authorize another merge attempt. Without that intent and exact merged-PR evidence, closed-Issue owner-decision reads remain blocked. A #63 legacy `ADC_SUPERSEDE` plan with `target_issue_number=null` keeps its V3 result and status path. Missing or malformed history, duplicate or changed carriers, failed pagination, actor mismatch, scope drift, an untrusted Issue post, or any stale plan subject returns a bounded failure before the dependent operation. GitHub API reads and writes use only `gh` through `runtime/p_ases/github.py`; Git uses the existing boundary.
 
 <a id="issue-71-local-v2-epoch"></a>
-## 12 Issue #71 epoch-2 predecessor execution records
+<a id="12-issue-71-epoch-2-predecessor-execution-records"></a>
+## 13 12 Issue #71 epoch-2 predecessor execution records
 
 This section describes the historical epoch-2 migration. After the approved epoch-3 rebaseline in section 11, the epoch-2 V2 records remain immutable predecessor lineage and do not identify the current execution or Phase generation.
 
@@ -444,18 +500,21 @@ The original V2 execution epoch was a distinct identity, not an ExecutionBinding
 The approved Artifact Impact Documents list is resolved by path root for Phase receipts: docs/specs paths are specification artifacts, docs/design paths are design artifacts, and docs/testing paths are test-oracle artifacts. docs/status paths remain status evidence and are not used as a Phase artifact role.
 
 <a id="issue-71-epoch-3-phase-generation-and-rebaseline"></a>
-## 13 Issue #71 epoch-3 Phase generation and rebaseline
+<a id="13-issue-71-epoch-3-phase-generation-and-rebaseline"></a>
+## 14 13 Issue #71 epoch-3 Phase generation and rebaseline
 
 issue phase-epoch-rebaseline 71 --root PATH is a dedicated, single-Issue bootstrap. It requires the exact approved ADC pointer and authorization marker, owner/repository/Issue identities, immutable predecessor records, exact frozen base, existing clean branch, absent remote branch, and exact full-label before-state. It appends an Intent, issues at most one complete-label replacement, verifies readback, appends the matching Applied record, and writes a canonical epoch identity plus workspace attachment. Recovery is read-only and never retries an ambiguous write. This bootstrap cannot be used for another Issue or to recreate an ExecutionBinding.
 
 For Issue #71, phase-evidence, current phase-generation lookup, and restart readers require the exact active epoch-3 identity and attachment. The Applied comment ID and body digest identify the active phase generation. The reader verifies the current ADC, complete Issue identity, branch/base lineage, local canonical files, and direct/list/direct Intent/Applied journal before issuing phase evidence. It does not select predecessor V1 Binding, epoch-2, READY, or Phase receipts as current. Ordinary Issues retain their V1 Binding route. Issue #63’s sealed V1 adoption journal remains immutable compatibility evidence; its dedicated `phase_rebaseline.py` writer is retired, and active Phase operations use generic/current-only validation.
 
-## 14 Issue #71 successor-ADC Phase rework
+<a id="14-issue-71-successor-adc-phase-rework"></a>
+## 15 14 Issue #71 successor-ADC Phase rework
 
 `issue phase-rework 71 --root PATH` applies or recovers the one approved verification-to-requirements transition. First application requires the five current-subject Verification Plan, Verification, Acceptance, Self-Audit, and Independent Review inputs; the command recomputes Review Readiness at the exact local/remote PR #75 HEAD before writing. It requires a clean descendant bootstrap of the fixed baseline and exact allowlist. The append-only Intent binds current ADC, Readiness, Issue, PR, epoch-origin and Phase identities. The command performs at most one complete-label replacement and appends Applied only after exact readback. Recovery never resends an ambiguous write. The Applied comment becomes the active Phase generation; the epoch-3 digest and attachment remain rooted at their original ADC. No other Issue can use this route.
 
 <a id="issue-71-main-integration-current-base"></a>
-## 15 Issue #71 main integration and effective-base evidence
+<a id="15-issue-71-main-integration-and-effective-base-evidence"></a>
+## 16 15 Issue #71 main integration and effective-base evidence
 
 The Issue #71 execution epoch retains its original frozen origin A. Each current-ADC-authorized integration edge is represented by a separate immutable Evidence V2 comment and PRBinding V6; it does not rewrite the epoch, predecessor Binding, or Phase history. The first edge is V4→V6 and later edges are V6→V6, each naming the exact predecessor proof. The historical reader validates immutable edge references without reapplying the current ADC or live PR base; the current resolver validates only the latest proof against the live subject. The evidence reader recomputes the current ADC marker, PR subject, ordered merge ancestry, tree, and canonical path-set digests from source facts. If PR ensure sees a base beyond the frozen origin, it validates immutable history first and delegates current-ADC Binding advancement to the integration writer; that writer validates the exact current ADC and live subject before appending. Strict current resolution remains required after the successor Binding is written, while frozen-base PR ensure continues to use strict history resolution up front.
 
@@ -468,33 +527,73 @@ The continuation marker is one canonical JSON object with an exact field set. It
 PR ensure, Verification, Acceptance, Readiness, Final Delivery, merge preflight, and User Review start share the same effective-base resolver. A base change beyond the latest authorized edge is rejected unless a later current ADC separately authorizes it. Activation current-base evidence remains a separate schema and route. Final Delivery V4 is additive; V1–V3 retain their prior canonical forms.
 
 <a id="generic-owner-recovery-plan-and-apply"></a>
-## 16 Generic Owner Recovery plan and apply
+<a id="16-generic-owner-recovery-plan-and-apply"></a>
+## 17 16 Generic Owner Recovery plan and apply
 
 `python -m p_ases recovery plan ISSUE PR TARGET_PHASE --blocker TEXT --expires-at UTC --output PATH` performs a read-only snapshot and creates a canonical OWNER_RECOVERY authorization plan. It records exact available repository/Issue/PR/branch/HEAD/base/epoch/Phase/labels/current-ADC facts, blockers, allowed paths, target Phase, expiry, one-use limit, and prohibited operations. Planning does not require Verification, Acceptance, Review, or Readiness to pass; unavailable facts are explicit and unstable identity cannot authorize a write. An invalid current ADC pointer or referenced body may be recorded as unavailable, but Recovery planning does not repair it.
 
 `python -m p_ases recovery apply --plan PATH --approval-comment-id ID` revalidates the exact canonical plan, direct Owner Decision V4, subject and scope digests, expiry/use limit, clean workspace, current Issue/PR/ADC/epoch/branch/HEAD/base/Phase/labels, and target. If current ADC verification or active-epoch readback fails, apply blocks before writing an Intent, changing labels, or appending an Applied root. Recovery apply does not restore or supersede an invalid ADC pointer/body; that requires a separately authorized canonical ADC repair route. The V4 decision may come from the in-process direct-chat channel (`operator_reported_chat_v1`, OWNER_RECOVERY only) or the standard-host operator channel (`operator_reported_cli_v1`); both bind the same plan, subject, scope and authenticated owner. A nonblocking OS lock serializes each operation ID across concurrent callers; a competing process stops before any GitHub write, and the kernel releases the lock if its holder exits. The current-epoch reader rejects every unmatched Recovery record by default. Only the Recovery writer may read through one newest unmatched Intent when its operation ID exactly matches the locked plan; the pending Intent does not become the active root. It appends one Intent, performs at most one exact authorized phase-label transition, and appends one Applied root with direct/list/direct readback. Local attempt-state bytes are flushed before atomic replacement; POSIX also flushes the parent directory, while Windows uses `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH`. A complete operation is a read-only NOOP; uniquely evidenced partial completion resumes only its next missing step. Ambiguous writes are never retried. The result is `RECOVERY_AUTHORIZED` with quality status `NOT_RUN`; it is not a Phase receipt or Verification, Acceptance, Self-Audit, Independent Review, Readiness, or User Review PASS. It cannot authorize merge, Ruleset/Admin, Setup PR merge, Activation, Issue close, release, or tag push.
 
 For every canonical ordinary Issue, the canonical `ADC_SUPERSEDE` route can repair a missing or changed named ADC comment when the current approved pointer journal itself is valid. A target must be an open same-repository non-PR Issue with exactly one `kind:single` or `kind:child` label and must not be a bootstrap Issue; the special #57/#63 routes remain separate. The exact owner plan binds the approved predecessor pointer, complete direct/list/direct observations of its pointer record and named comment, the observed body digest/length or missing state, the exact successor ADC bytes, plan digest, and approval-scope digest. A separate exact `ADC_SUPERSEDE` Owner Decision is required. Before each publication step, the runtime rechecks the observation; it appends the successor ADC and pointer record through the existing writer and never edits or deletes damaged comments or pointer history. Malformed, competing, edited, duplicated, incomplete, drifting, foreign-authored, or otherwise ineligible subjects block before publication. This route does not create an OWNER_RECOVERY root, change Phase labels, or grant a general force operation.
+
+<a id="issue-88-immutable-object-reads-and-performance-regression-controls"></a>
+<a id="issue-88-shared-immutable-git-object-reads-and-performance-regression-controls"></a>
+## 18 Issue #88 — Shared immutable Git object reads and performance regression controls
+
+Owning Issue: [Issue #88](https://github.com/puchinya/ai-agent-workflow/issues/88). Related design: [DES-PERF-001–005](../design/runtime-design.md#issue-88-immutable-object-reads-and-performance-regression-controls). Test Oracles: `ORA-PERF-001–005`.
+
+Issue #88 reduces repeated GitHub reads of immutable Git objects during P-ASES gates while keeping each gate's live-state checks and evidence meaning intact. The requirements cover Readiness, Verification, Acceptance, Phase receipt reissue, and implementation-scope record validation.
+
+<a id="req-perf-001"></a>
+<a id="req-perf-001-immutable-object-reuse"></a>
+### 18.1 REQ-PERF-001 Immutable object reuse
+
+Within one command operation, after a repository-scoped immutable commit, tree, or blob object has been fetched and fully verified, another read of that same object through the shared context performs no additional network fetch. Reads of common trees and blobs are shared across paths and commits, and simultaneous requests for the same key share one in-flight fetch. Reuse is bounded by a finite cache. Failed, incomplete, or malformed responses are not retained as successful objects. Mutable refs are not cached.
+
+<a id="req-perf-002"></a>
+<a id="req-perf-002-shared-operation-context-and-evidence-identity"></a>
+### 18.2 REQ-PERF-002 Shared operation context and evidence identity
+
+Each in-scope command operation shares one immutable-object read context across its Readiness, Verification, Acceptance, Phase receipt, or scope-validation steps. Parsed requirement and traceability results may be reused only when the complete ADC digest, commit ID, effective-scope digest, artifact role, path, and scope cutoff all match. Evidence computed for one subject or gate cannot establish a PASS for a different subject or evidence basis.
+
+<a id="req-perf-003"></a>
+<a id="req-perf-003-live-state-and-object-validation-guarantees"></a>
+### 18.3 REQ-PERF-003 Live-state and object-validation guarantees
+
+The optimization preserves every existing live read of mutable Issue, pull request, ADC pointer, comment history, permission, label, and branch HEAD state, including direct/list/direct comparison and readback around writes. It preserves rejection of symlinks at every path level, submodules, non-regular leaves, path-identity and digest mismatches, truncated or malformed trees, cross-repository objects, and subject drift. The exact commit/path contents response is independently checked against the resolved regular tree entry before a path is cached. Cache reuse is confined to the same client and authentication configuration. GitHub read concurrency has a fixed upper bound of eight or fewer, respects rate-limit and Retry-After responses, and fails closed with a reason on timeout, permission failure, or API failure. GitHub writes are not parallelized.
+
+<a id="req-perf-004"></a>
+<a id="req-perf-004-operation-diagnostics-and-progress"></a>
+### 18.4 REQ-PERF-004 Operation diagnostics and progress
+
+An in-scope command can report wall-clock duration, GitHub GET count by endpoint class, immutable-object cache hits and misses, Git subprocess count, and history-record count. Progress reports the processing stage and relevant target count. Diagnostics use stderr or an existing diagnostic channel without changing machine-readable stdout schemas and without including secrets or comment bodies.
+
+<a id="req-perf-005"></a>
+<a id="req-perf-005-measured-performance-and-evidence-parity"></a>
+### 18.5 REQ-PERF-005 Measured performance and evidence parity
+
+The implementation records before-and-after measurements from the same fixed #86-scale history fixture and environment, including immutable-object fetch count, total GitHub GET count, and wall-clock duration. An immutable-object fetch reduction of at least 80 percent is the target; the measured result and category breakdown are reported, with an explanation when the target is missed. No timing or reduction is claimed before measurement. On complete normal fixtures, gate verdicts, subjects, and evidence digests remain equal. Negative conditions retain their rejection outcomes and write counts. Measurements use fixed fixtures; any live repository reads are read-only and do not alter Issue #86 or #85 history.
+
 <a id="issue-85-owner-exception-and-recovery"></a>
-## 17 Issue #85 Owner Exception and Recovery
+## 19 Issue #85 Owner Exception and Recovery
 
 This section adds bounded exception operations and independent recovery diagnostics to the generic P-ASES runtime. It does not change ordinary Retry, `recovery plan/apply`, Verification, Acceptance, Independent Review, Readiness, User Review, Final Delivery, or the existing PR merge gate. All routes select their live repository, Issue, PR, branch, HEAD, base, ADC generation, and evidence from validated records; they do not route by fixed Issue number or branch name.
 
 <a id="req-oex-001"></a>
 <a id="req-oex-001-separate-action-plans"></a>
-### 17.1 REQ-OEX-001 Separate action plans
+### 19.1 REQ-OEX-001 Separate action plans
 
 At any supported active lifecycle Phase, the runtime can present independently executable, read-only plans for ordinary Retry, ordinary Recovery, exception continuation, exception completion with merge, and exception completion without merge. Each plan identifies the exact repository/Issue/PR/branch/HEAD/base and ADC generation, requested action and target Phase where applicable, affected gates and their observed results, reason, residual risks, allowed paths, expiry or one-use limit, and prohibited operations. Planning does not require Verification, Acceptance, Review, Readiness, or other quality gates to pass. A plan is a proposal and creates no authority or remote mutation. The existing ordinary Recovery plan retains its Phase-reentry meaning.
 
 <a id="req-oex-002"></a>
 <a id="req-oex-002-exact-exception-continuation"></a>
-### 17.2 REQ-OEX-002 Exact exception continuation
+### 19.2 REQ-OEX-002 Exact exception continuation
 
 Applying an exception-continuation plan requires one authenticated repository Owner decision through the existing versioned exact-plan Owner Decision path. The decision binds the canonical plan digest, approval-scope digest, live subject, operation, target Phase, gates being waived, and allowed paths; it expires or is consumed after one use. Missing, indirect, wrong-actor, wrong-operation, reused, expired, changed, or drifted authorization fails before mutation. A successful operation emits a typed exception record and resumes the ordinary workflow at the plan's exact re-entry point. Each waived gate remains `WAIVED` or `FAILED` in exception evidence and never becomes `PASS`; subsequent ordinary gates evaluate normally against the then-current subject. Historical ADCs, Bindings, Phase receipts, gate selections, reviews, and Owner decisions remain unchanged.
 
 <a id="req-oex-003"></a>
 <a id="req-oex-003-separated-exception-completion"></a>
-### 17.3 REQ-OEX-003 Separated exception completion
+### 19.3 REQ-OEX-003 Separated exception completion
 
 Exception completion without merge records the exact PR disposition and residual risks, and does not report `DELIVERED`, User Review approval, or a normal quality PASS. Any PR close or Issue close is a separate operation with its own exact current-subject authorization.
 
@@ -502,25 +601,25 @@ Exception completion with merge requires a separate exact `PR_MERGE` Owner Decis
 
 <a id="req-rec-001"></a>
 <a id="req-rec-001-independent-read-only-diagnostics"></a>
-### 17.4 REQ-REC-001 Independent read-only diagnostics
+### 19.4 REQ-REC-001 Independent read-only diagnostics
 
 A bounded recovery diagnostic remains available when ADC, Binding, active epoch, Verification, Acceptance, Independent Review, or Readiness evidence is missing, malformed, conflicting, or inaccessible. It probes independently readable sources and reports each item as verified, missing, invalid, conflicting, unavailable, or untrusted, with provenance and the smallest safe next Owner action when determinable. A failed normal validator cannot suppress the diagnostic. Diagnosis does not write Issues, PRs, refs, policy, files, labels, or evidence, and does not infer approval, repair authority, or a quality result.
 
 <a id="req-adc-001"></a>
 <a id="req-adc-001-authorized-append-only-pointer-repair"></a>
-### 17.5 REQ-ADC-001 Authorized append-only pointer repair
+### 19.5 REQ-ADC-001 Authorized append-only pointer repair
 
 Preserve the existing `ADC_SUPERSEDE` repair for a valid approved pointer whose named ADC comment is missing or changed. Add a distinct exact-plan repair for a damaged or untrusted pointer journal only when the runtime can establish a stable same-repository Issue identity, complete direct/list/direct observations of the relevant pointer history, and a last independently verifiable approved anchor. The repair plan binds those observations, the exact proposed successor ADC bytes and digest, the replacement pointer, and the exact append-only repair record. A separate authenticated Owner Decision authorizes this operation only. The writer rechecks the complete observation before each append, records durable intent, and verifies exact readback. Unknown identity, missing anchor, incomplete or competing history, unstable observations, candidate/scope drift, missing authorization, or ambiguous publication stops without claiming recovered approval. Existing comments and pointer history are never edited or deleted, and historical approval is never reconstructed.
 
 <a id="req-jrn-001"></a>
 <a id="req-jrn-001-write-once-recovery-journals"></a>
-### 17.6 REQ-JRN-001 Write-once recovery journals
+### 19.6 REQ-JRN-001 Write-once recovery journals
 
 Every new remote write uses an operation-specific canonical plan, persistent append-only Intent/Applied evidence, a per-operation process lock, durable local attempt state, and direct/list/direct readback. An exact completed retry is a read-only `NOOP`. Only a uniquely proven partial operation may resume its next missing step. A possibly successful ambiguous write is reconciled by reads and never resent. Restart, concurrent process, exhausted retry budget, changed scope/subject/HEAD/base/ADC, and conflicting or duplicate records fail closed before dependent writes. Merge, close, pointer repair, and exception receipt writes cannot be duplicated.
 
 <a id="req-int-001"></a>
 <a id="req-int-001-successive-base-advance-continuation"></a>
-### 17.7 REQ-INT-001 Successive Base Advance continuation
+### 19.7 REQ-INT-001 Successive Base Advance continuation
 
 When the base advances before the first PR, the runtime may create and bind the PR only after verifying the frozen base is an ancestor of both the live base and the exact branch HEAD. The initial observed base and originating execution binding are recorded in a distinct PRBinding schema. This observation does not assert that the newer base is merged into the branch. A later base change requires separately verified continuation evidence. Historical bindings remain immutable.
 

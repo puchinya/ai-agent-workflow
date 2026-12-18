@@ -27,7 +27,7 @@ from validate_pases_traceability import validate as validate_traceability  # noq
 SKILLS = (
     "request-intake", "adc-authoring", "adc-registry", "issue-decomposition",
     "product-specification", "technical-design", "test-specification", "work-execution",
-    "verification-evidence", "acceptance-validation", "contract-audit", "independent-review",
+    "verification-evidence", "acceptance-validation", "contract-audit", "independent-review", "self-review",
     "user-review", "integration-validation", "delivery-control", "work-checkpoint",
 )
 
@@ -256,7 +256,7 @@ class DistributionMigrationTests(unittest.TestCase):
                     self.assertIn("runtime/p_ases/cli.py", members)
                     self.assertFalse(any(name.startswith("runtime/agent_workflow/") for name in members))
                     self.assertEqual(len([name for name in members if name.startswith("skills/")
-                                          and name.endswith("/SKILL.md")]), 16)
+                                          and name.endswith("/SKILL.md")]), 17)
             expected_checksums = "".join(
                 f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n"
                 for path in sorted(assets_a[:3], key=lambda item: item.name)

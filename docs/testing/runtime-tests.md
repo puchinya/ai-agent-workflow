@@ -95,19 +95,38 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [4.1.1 2.34.1 ORA-RT-034 Expected result](#411-2341-ora-rt-034-expected-result)
   - [4.2 3.7 TST-OAC-011 Exact Owner Recovery decision scope](#42-37-tst-oac-011-exact-owner-recovery-decision-scope)
     - [4.2.1 3.7.1 ORA-OAC-011 Expected result](#421-371-ora-oac-011-expected-result)
-- [5 Issue #85 Owner Exception and Recovery runtime tests](#5-issue-85-owner-exception-and-recovery-runtime-tests)
-  - [5.1 TST-OEX-001 Action plan separation](#51-tst-oex-001-action-plan-separation)
-    - [5.1.1 ORA-OEX-001 Distinct read-only plans](#511-ora-oex-001-distinct-read-only-plans)
-  - [5.2 TST-OEX-002 Exact one-time Owner Decision](#52-tst-oex-002-exact-one-time-owner-decision)
-    - [5.2.1 ORA-OEX-002 Exact operation only](#521-ora-oex-002-exact-operation-only)
-  - [5.3 TST-OEX-003 Separated exception completion](#53-tst-oex-003-separated-exception-completion)
-    - [5.3.1 ORA-OEX-003 Merge and close remain separate](#531-ora-oex-003-merge-and-close-remain-separate)
-  - [5.4 TST-REC-001 Diagnostics with broken gates](#54-tst-rec-001-diagnostics-with-broken-gates)
-    - [5.4.1 ORA-REC-001 Independent read-only result](#541-ora-rec-001-independent-read-only-result)
-  - [5.5 TST-ADC-001 Anchored pointer repair](#55-tst-adc-001-anchored-pointer-repair)
-    - [5.5.1 ORA-ADC-001 No history rewrite](#551-ora-adc-001-no-history-rewrite)
-  - [5.6 TST-JRN-001 Write-once fault injection](#56-tst-jrn-001-write-once-fault-injection)
-    - [5.6.1 ORA-JRN-001 At-most-once side effects](#561-ora-jrn-001-at-most-once-side-effects)
+  - [4.3 TST-F01-200 Candidate ADC path-closure preflight](#43-tst-f01-200-candidate-adc-path-closure-preflight)
+    - [4.3.1 ORA-F01-200 Expected result](#431-ora-f01-200-expected-result)
+  - [4.4 TST-F01-201 Editable/read-only classification and diff audit](#44-tst-f01-201-editableread-only-classification-and-diff-audit)
+    - [4.4.1 ORA-F01-201 Expected result](#441-ora-f01-201-expected-result)
+  - [4.5 TST-F01-203 ADC preflight and scope-gate CLI behavior](#45-tst-f01-203-adc-preflight-and-scope-gate-cli-behavior)
+    - [4.5.1 ORA-F01-203 Expected result](#451-ora-f01-203-expected-result)
+  - [4.6 TST-F01-204 Implementation-scope records](#46-tst-f01-204-implementation-scope-records)
+    - [4.6.1 ORA-F01-204 Expected result](#461-ora-f01-204-expected-result)
+- [5 Issue #88 — Shared immutable Git object reads and performance regression controls](#5-issue-88-shared-immutable-git-object-reads-and-performance-regression-controls)
+  - [5.1 TST-PERF-001 Immutable object reuse and single-flight](#51-tst-perf-001-immutable-object-reuse-and-single-flight)
+    - [5.1.1 ORA-PERF-001 Object fetch result](#511-ora-perf-001-object-fetch-result)
+  - [5.2 TST-PERF-002 Operation sharing and evidence identity](#52-tst-perf-002-operation-sharing-and-evidence-identity)
+    - [5.2.1 ORA-PERF-002 Shared context and subject isolation](#521-ora-perf-002-shared-context-and-subject-isolation)
+  - [5.3 TST-PERF-003 Object safety and live-state boundaries](#53-tst-perf-003-object-safety-and-live-state-boundaries)
+    - [5.3.1 ORA-PERF-003 Fail-closed parity](#531-ora-perf-003-fail-closed-parity)
+  - [5.4 TST-PERF-004 Diagnostics and progress](#54-tst-perf-004-diagnostics-and-progress)
+    - [5.4.1 ORA-PERF-004 Observable metrics without schema drift](#541-ora-perf-004-observable-metrics-without-schema-drift)
+  - [5.5 TST-PERF-005 Fixed-history performance and verdict parity](#55-tst-perf-005-fixed-history-performance-and-verdict-parity)
+    - [5.5.1 ORA-PERF-005 Measured reduction and unchanged evidence](#551-ora-perf-005-measured-reduction-and-unchanged-evidence)
+- [6 Issue #85 Owner Exception and Recovery runtime tests](#6-issue-85-owner-exception-and-recovery-runtime-tests)
+  - [6.1 TST-OEX-001 Action plan separation](#61-tst-oex-001-action-plan-separation)
+    - [6.1.1 ORA-OEX-001 Distinct read-only plans](#611-ora-oex-001-distinct-read-only-plans)
+  - [6.2 TST-OEX-002 Exact one-time Owner Decision](#62-tst-oex-002-exact-one-time-owner-decision)
+    - [6.2.1 ORA-OEX-002 Exact operation only](#621-ora-oex-002-exact-operation-only)
+  - [6.3 TST-OEX-003 Separated exception completion](#63-tst-oex-003-separated-exception-completion)
+    - [6.3.1 ORA-OEX-003 Merge and close remain separate](#631-ora-oex-003-merge-and-close-remain-separate)
+  - [6.4 TST-REC-001 Diagnostics with broken gates](#64-tst-rec-001-diagnostics-with-broken-gates)
+    - [6.4.1 ORA-REC-001 Independent read-only result](#641-ora-rec-001-independent-read-only-result)
+  - [6.5 TST-ADC-001 Anchored pointer repair](#65-tst-adc-001-anchored-pointer-repair)
+    - [6.5.1 ORA-ADC-001 No history rewrite](#651-ora-adc-001-no-history-rewrite)
+  - [6.6 TST-JRN-001 Write-once fault injection](#66-tst-jrn-001-write-once-fault-injection)
+    - [6.6.1 ORA-JRN-001 At-most-once side effects](#661-ora-jrn-001-at-most-once-side-effects)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -192,18 +211,36 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
 - [ORA-RT-034](#ora-rt-034) — 4.1.1 2.34.1 ORA-RT-034 Expected result
 - [TST-OAC-011](#tst-oac-011) — 4.2 3.7 TST-OAC-011 Exact Owner Recovery decision scope
 - [ORA-OAC-011](#ora-oac-011) — 4.2.1 3.7.1 ORA-OAC-011 Expected result
-- [TST-OEX-001](#tst-oex-001) — 5.1 TST-OEX-001 Action plan separation
-- [ORA-OEX-001](#ora-oex-001) — 5.1.1 ORA-OEX-001 Distinct read-only plans
-- [TST-OEX-002](#tst-oex-002) — 5.2 TST-OEX-002 Exact one-time Owner Decision
-- [ORA-OEX-002](#ora-oex-002) — 5.2.1 ORA-OEX-002 Exact operation only
-- [TST-OEX-003](#tst-oex-003) — 5.3 TST-OEX-003 Separated exception completion
-- [ORA-OEX-003](#ora-oex-003) — 5.3.1 ORA-OEX-003 Merge and close remain separate
-- [TST-REC-001](#tst-rec-001) — 5.4 TST-REC-001 Diagnostics with broken gates
-- [ORA-REC-001](#ora-rec-001) — 5.4.1 ORA-REC-001 Independent read-only result
-- [TST-ADC-001](#tst-adc-001) — 5.5 TST-ADC-001 Anchored pointer repair
-- [ORA-ADC-001](#ora-adc-001) — 5.5.1 ORA-ADC-001 No history rewrite
-- [TST-JRN-001](#tst-jrn-001) — 5.6 TST-JRN-001 Write-once fault injection
-- [ORA-JRN-001](#ora-jrn-001) — 5.6.1 ORA-JRN-001 At-most-once side effects
+- [TST-F01-200](#tst-f01-200) — 4.3 TST-F01-200 Candidate ADC path-closure preflight
+- [ORA-F01-200](#ora-f01-200) — 4.3.1 ORA-F01-200 Expected result
+- [TST-F01-201](#tst-f01-201) — 4.4 TST-F01-201 Editable/read-only classification and diff audit
+- [ORA-F01-201](#ora-f01-201) — 4.4.1 ORA-F01-201 Expected result
+- [TST-F01-203](#tst-f01-203) — 4.5 TST-F01-203 ADC preflight and scope-gate CLI behavior
+- [ORA-F01-203](#ora-f01-203) — 4.5.1 ORA-F01-203 Expected result
+- [TST-F01-204](#tst-f01-204) — 4.6 TST-F01-204 Implementation-scope records
+- [ORA-F01-204](#ora-f01-204) — 4.6.1 ORA-F01-204 Expected result
+- [TST-PERF-001](#tst-perf-001) — 5.1 TST-PERF-001 Immutable object reuse and single-flight
+- [ORA-PERF-001](#ora-perf-001) — 5.1.1 ORA-PERF-001 Object fetch result
+- [TST-PERF-002](#tst-perf-002) — 5.2 TST-PERF-002 Operation sharing and evidence identity
+- [ORA-PERF-002](#ora-perf-002) — 5.2.1 ORA-PERF-002 Shared context and subject isolation
+- [TST-PERF-003](#tst-perf-003) — 5.3 TST-PERF-003 Object safety and live-state boundaries
+- [ORA-PERF-003](#ora-perf-003) — 5.3.1 ORA-PERF-003 Fail-closed parity
+- [TST-PERF-004](#tst-perf-004) — 5.4 TST-PERF-004 Diagnostics and progress
+- [ORA-PERF-004](#ora-perf-004) — 5.4.1 ORA-PERF-004 Observable metrics without schema drift
+- [TST-PERF-005](#tst-perf-005) — 5.5 TST-PERF-005 Fixed-history performance and verdict parity
+- [ORA-PERF-005](#ora-perf-005) — 5.5.1 ORA-PERF-005 Measured reduction and unchanged evidence
+- [TST-OEX-001](#tst-oex-001) — 6.1 TST-OEX-001 Action plan separation
+- [ORA-OEX-001](#ora-oex-001) — 6.1.1 ORA-OEX-001 Distinct read-only plans
+- [TST-OEX-002](#tst-oex-002) — 6.2 TST-OEX-002 Exact one-time Owner Decision
+- [ORA-OEX-002](#ora-oex-002) — 6.2.1 ORA-OEX-002 Exact operation only
+- [TST-OEX-003](#tst-oex-003) — 6.3 TST-OEX-003 Separated exception completion
+- [ORA-OEX-003](#ora-oex-003) — 6.3.1 ORA-OEX-003 Merge and close remain separate
+- [TST-REC-001](#tst-rec-001) — 6.4 TST-REC-001 Diagnostics with broken gates
+- [ORA-REC-001](#ora-rec-001) — 6.4.1 ORA-REC-001 Independent read-only result
+- [TST-ADC-001](#tst-adc-001) — 6.5 TST-ADC-001 Anchored pointer repair
+- [ORA-ADC-001](#ora-adc-001) — 6.5.1 ORA-ADC-001 No history rewrite
+- [TST-JRN-001](#tst-jrn-001) — 6.6 TST-JRN-001 Write-once fault injection
+- [ORA-JRN-001](#ora-jrn-001) — 6.6.1 ORA-JRN-001 At-most-once side effects
 <!-- heading-map:end -->
 
 
@@ -702,14 +739,151 @@ Requirement: [REQ-OAC-011](../specs/workflow-spec.md#req-oac-011) and [REQ-OAC-0
 #### 4.2.1 3.7.1 ORA-OAC-011 Expected result
 
 Only a direct same-conversation V4 decision matching the exact canonical OWNER_RECOVERY plan, subject, and scope is accepted. The decision authorizes only the operation/paths/Phase/use/expiry in that plan; every other operation remains separately authorized and cannot use this carrier.
+<a id="tst-f01-200"></a>
+<a id="tst-f01-200-candidate-adc-path-closure-preflight"></a>
+### 4.3 TST-F01-200 Candidate ADC path-closure preflight
+
+Requirement: [REQ-F01-200](../specs/workflow-spec.md#req-f01-200). Design: [DES-F01-130](../design/runtime-design.md#des-f01-130).
+
+**Setup and action:** Use tests/test_adc_intake.py and tests/test_p_ases_cli.py with a temporary repository tree, exact ADC candidate bytes, a committed traceability matrix, and a fake GitHub writer. Give one requirement multiple matching rows, then vary each specification/design/Oracle/test/source/module link, anchor, path class, candidate digest, and source HEAD. Include planned Issue-specific requirements with no committed rows, existing generic requirements with all rows present, missing module files, unsupported roots, and a source outside the repository.
+
+<a id="ora-f01-200"></a>
+<a id="ora-f01-200-expected-result"></a>
+#### 4.3.1 ORA-F01-200 Expected result
+
+The report contains the exact candidate SHA and source HEAD and the union of every matching row. A complete candidate passes; any missing or inconsistent committed dependency blocks. A planned requirement is accepted only from its explicit candidate map and its planned paths remain in the approved edit set. Every blocked candidate creates no Owner plan, comment, pointer, label, or phase write.
+
+<a id="tst-f01-201"></a>
+<a id="tst-f01-201-editableread-only-classification-and-diff-audit"></a>
+### 4.4 TST-F01-201 Editable/read-only classification and diff audit
+
+Requirement: [REQ-F01-201](../specs/workflow-spec.md#req-f01-201). Design: [DES-F01-131](../design/runtime-design.md#des-f01-131).
+
+**Setup and action:** Use tests/test_adc_intake.py, tests/test_p_ases_cli.py, tests/test_verification_cli.py, and tests/test_final_delivery.py. Exercise exact candidate tables with a path omitted from Exact changes, a read-only path included in Exact changes, duplicates, conflicts, unsupported roots, and unclassified dependencies. For each scope-record role, test a matching path root and reject a generic role applied to runtime, tests, specification, design, or testing paths. Include a Design module declaration with an expected runtime path that is missing, malformed, or unparseable. Read a legacy approved ADC containing explicit Exact changes and read-only Artifact impact declarations and assert its bytes remain unchanged. Create a binding and committed changes that are within scope, read-only, unclassified, deleted, or renamed; invoke the audit and each Verification/phase/Readiness gate.
+
+<a id="ora-f01-201"></a>
+<a id="ora-f01-201-expected-result"></a>
+#### 4.4.1 ORA-F01-201 Expected result
+
+Only the complete, disjoint approved edit set passes. Scope-record roles match their path type, and core traceability paths cannot be registered under an auxiliary role. A nonempty approved runtime-module map must equal the parseable set in its Design declarations. Legacy parsing uses only explicit immutable declarations. Any out-of-scope path or dirty/ambiguous source state blocks before Verification acceptance, phase:verification, or Readiness and performs no write.
+
+<a id="tst-f01-203"></a>
+<a id="tst-f01-203-adc-preflight-and-scope-gate-cli-behavior"></a>
+### 4.5 TST-F01-203 ADC preflight and scope-gate CLI behavior
+
+Requirement: [REQ-RT-014](../specs/runtime-spec.md#req-rt-014). Design: [DES-F01-130](../design/runtime-design.md#des-f01-130), [DES-F01-131](../design/runtime-design.md#des-f01-131), [DES-F01-132](../design/runtime-design.md#des-f01-132), and [DES-F01-133](../design/runtime-design.md#des-f01-133).
+
+**Setup and action:** Use tests/test_p_ases_cli.py, tests/test_adc_intake.py, tests/test_issue_phases.py, tests/test_verification_cli.py, tests/test_final_delivery.py, and tests/test_distribution.py. Exercise both adc preflight modes and all three issue scope-record routes, stable bounded JSON and exit codes, exact argument combinations, report digest and source-HEAD staleness between owner plan and commit, and the shared audit before Verification, phase advancement, and Readiness. Count fake GitHub writes on every blocked path.
+
+<a id="ora-f01-203"></a>
+<a id="ora-f01-203-expected-result"></a>
+#### 4.5.1 ORA-F01-203 Expected result
+
+Candidate mode is read-only and reports exact bytes, source HEAD, map coverage, path classes, and missing reasons. Current-worktree mode binds the approved ADC and immutable Binding and consumes only completed verified scope records. Prepare/finalize append technical comments only after exact validation and direct/list/direct readback; verify is read-only. A stale report or any scope failure returns nonzero before dependent writes; a valid subject invokes the same audit at all three gates.
+
+<a id="tst-f01-204"></a>
+<a id="tst-f01-204-implementation-scope-records"></a>
+### 4.6 TST-F01-204 Implementation-scope records
+
+Requirement: [REQ-F01-203](../specs/workflow-spec.md#req-f01-203). Design: [DES-F01-133](../design/runtime-design.md#des-f01-133).
+
+Verify finalization binds the exact current HEAD: require the full basis-to-HEAD diff to equal planned edit paths, reject unplanned later changes, and reject an unsupported historical evidence-head CLI option. Also require plan trailers and exact read-only preservation.
+
+**Setup and action:** Use tests/test_adc_intake.py, tests/test_p_ases_cli.py, tests/test_distribution.py, tests/test_issue_phases.py, tests/test_phase_restart.py, tests/test_verification_cli.py, and tests/test_final_delivery.py. Validate canonical V1 historical and V2 new plan/applied schemas, exact ADC and Binding identity, clean basis and ancestry, REQ/role/path/class/reason fields, role-to-path constraints, and current publisher identity. Verify that outsider valid/malformed markers are ignored, trusted malformed or edited records and unavailable/mismatched permissions fail closed, all direct/list/direct observations match, and writes check permission first. Validate all prior completed mappings at each V2 basis and every full mapping at evidence, including traceability/source links changed in the planned commit; reject unlinked and ambiguous evidence before Applied write. Exercise the same read-only/edit mapping through approved current-worktree audit and Phase artifact collection, including V1 entries that become mapped at a later exact subject without rewriting their historical validation. Verify every completed evidence commit is an ancestor of the exact current audit HEAD, reject divergent evidence and discontinuous chains, enforce permitted boundary families and protected exclusions, immutable plan timestamp and exact plan-ID/nonce trailers, exact committed-path equality, unchanged read-only paths, generated-output provenance, and predecessor/digest integrity. Exercise prepare/finalize/verify end to end, exact retries, and V3 reissue plus nullable/preexisting and post-restart generation-bound Phase decisions. Include per-phase relevant-record digest changes, including auxiliary roles on the final ready edge.
+
+<a id="ora-f01-204"></a>
+<a id="ora-f01-204-expected-result"></a>
+#### 4.6.1 ORA-F01-204 Expected result
+
+Only complete verified applied records inside the immutable ADC boundary authorize added paths. A plan alone authorizes no changed path. Every trusted journal record has a verified owner/publisher identity and immutable, matching direct/list/direct observations; outsiders cannot poison history. Every artifact role matches its designated path type, and V2 core roles resolve to exact traceability targets at the evidence commit before Applied is written. Read-only and edit mappings are reflected in current-worktree audit and Phase artifact collection; V1 paths retain historical structural validation. Every completed evidence commit is on the current audit HEAD's ancestry. Finalize succeeds only when the exact Git diff matches planned edit entries and read-only entries are unchanged. Any malformed history or subject drift blocks before an Applied technical comment; no Owner Decision, ADC pointer, Phase, or label write occurs. Receipt digests change only for edges intersecting the modified REQ/artifact-role mapping, with auxiliary roles included on the final ready edge.
+
+<a id="issue-88-immutable-object-reads-and-performance-regression-controls"></a>
+<a id="issue-88-shared-immutable-git-object-reads-and-performance-regression-controls"></a>
+## 5 Issue #88 — Shared immutable Git object reads and performance regression controls
+
+Owning Issue: [Issue #88](https://github.com/puchinya/ai-agent-workflow/issues/88). The cases below use fake GitHub responses for object and history behavior; they do not write to live Issues #86 or #85.
+
+<a id="tst-perf-001"></a>
+<a id="tst-perf-001-immutable-object-fetch-reuse-and-single-flight"></a>
+<a id="tst-perf-001-immutable-object-reuse-and-single-flight"></a>
+### 5.1 TST-PERF-001 Immutable object reuse and single-flight
+
+Requirement: [REQ-PERF-001](../specs/runtime-spec.md#req-perf-001). Design: [DES-PERF-001](../design/runtime-design.md#des-perf-001).
+
+**Setup and action:** Use tests/test_phase_evidence.py and tests/test_p_ases_cli.py with a fake request boundary that returns exact commit, tree, and blob objects. Read the same path twice, read multiple files sharing parent trees, and read the same tree/blob through commits that point to it. Issue simultaneous reads for one key, then exercise cache capacity, a failed blob response, a truncated tree, a malformed SHA, a different repository identity, and a mutable ref.
+
+<a id="ora-perf-001"></a>
+<a id="ora-perf-001-object-fetch-result"></a>
+#### 5.1.1 ORA-PERF-001 Object fetch result
+
+Within one context, each successful full repository/object-SHA key is fetched once; shared trees and blobs cause no additional network request, including concurrent same-key reads. Separate repositories remain isolated. Failed or incomplete objects never become hits and can be fetched again after the failure is corrected. Eviction is bounded and may cause a later safe refetch.
+
+<a id="tst-perf-002"></a>
+<a id="tst-perf-002-operation-context-and-derived-evidence-identity"></a>
+<a id="tst-perf-002-operation-sharing-and-evidence-identity"></a>
+### 5.2 TST-PERF-002 Operation sharing and evidence identity
+
+Requirement: [REQ-PERF-002](../specs/runtime-spec.md#req-perf-002). Design: [DES-PERF-002](../design/runtime-design.md#des-perf-002).
+
+**Setup and action:** Use tests/test_phase_evidence.py, tests/test_adc_intake.py, tests/test_cli_work_readiness.py, and tests/test_verification_cli.py. Exercise Readiness, Verification, Acceptance, phase-reissue, and scope-record validation with the same immutable object through one command context. Repeat requirement and traceability parsing with an identical key, then vary one field at a time: ADC digest, commit, effective-scope digest, role, normalized path, and scope cutoff. Change the current Issue/PR/ADC/HEAD subject between separate live observations while keeping immutable inputs constant.
+
+<a id="ora-perf-002"></a>
+<a id="ora-perf-002-shared-context-and-subject-isolation"></a>
+#### 5.2.1 ORA-PERF-002 Shared context and subject isolation
+
+Every in-scope path in one command receives the same reader context. Parsing is repeated for the caller's subject and cutoff. A live mutation or subject change is observed and cannot be turned into PASS by object reuse.
+
+<a id="tst-perf-003"></a>
+<a id="tst-perf-003-preserved-object-and-live-state-rejections"></a>
+<a id="tst-perf-003-object-safety-and-live-state-boundaries"></a>
+### 5.3 TST-PERF-003 Object safety and live-state boundaries
+
+Requirement: [REQ-PERF-003](../specs/runtime-spec.md#req-perf-003). Design: [DES-PERF-003](../design/runtime-design.md#des-perf-003).
+
+**Setup and action:** Use tests/test_phase_evidence.py, tests/test_adc_intake.py, and tests/test_p_ases_cli.py. Exercise symlinks at every tree level, a submodule, non-regular leaf modes, missing or duplicate path entries, blob digest mismatch, malformed commit/tree/blob IDs, truncated trees, cross-repository reads, and mutable refs. Exercise expired permission, edited/deleted comments, ADC pointer and HEAD drift, changed labels, ambiguous API responses, 403/429 rate-limit failures, and a same-key concurrent read batch. Count maximum active reads and every fake GitHub write.
+
+<a id="ora-perf-003"></a>
+<a id="ora-perf-003-fail-closed-parity"></a>
+#### 5.3.1 ORA-PERF-003 Fail-closed parity
+
+Unsafe or incomplete objects and changed live subjects remain rejected. A 403/429 failure does not trigger a retry or a write. Active immutable reads never exceed eight. Negative-case rejection and write counts match the unoptimized path; live reads remain uncached and preserve their original direct/list/direct and pre/post-write boundaries.
+
+<a id="tst-perf-004"></a>
+<a id="tst-perf-004-diagnostics-and-progress"></a>
+### 5.4 TST-PERF-004 Diagnostics and progress
+
+Requirement: [REQ-PERF-004](../specs/runtime-spec.md#req-perf-004). Design: [DES-PERF-004](../design/runtime-design.md#des-perf-004).
+
+**Setup and action:** Use tests/test_cli_work_readiness.py and tests/test_p_ases_cli.py with known REST endpoint classes, object hit/miss sequences, Git subprocesses, history sizes, and a large-history progress fixture. Capture stdout and stderr separately. Include a secret-shaped token and comment-body sentinel in fake inputs and assert neither appears in diagnostics.
+
+<a id="ora-perf-004"></a>
+<a id="ora-perf-004-observable-metrics-without-schema-drift"></a>
+#### 5.4.1 ORA-PERF-004 Observable metrics without schema drift
+
+Diagnostics contain wall-clock time, endpoint-class GET counts, cache hits/misses, Git subprocess count, history count, and stage/target progress. Counts match the fake activity. Machine-readable stdout keeps its existing schema, and neither secret-shaped values nor comment bodies appear in stdout or stderr.
+
+<a id="tst-perf-005"></a>
+<a id="tst-perf-005-fixed-history-performance-and-verdict-parity"></a>
+### 5.5 TST-PERF-005 Fixed-history performance and verdict parity
+
+Requirement: [REQ-PERF-005](../specs/runtime-spec.md#req-perf-005). Design: [DES-PERF-005](../design/runtime-design.md#des-perf-005).
+
+**Setup and action:** Use tests/test_phase_evidence.py, tests/test_adc_intake.py, tests/test_cli_work_readiness.py, and tests/test_verification_cli.py. Build one deterministic #86-scale fake history containing multiple ADC generations, effective scope records, and Phase receipts. Run the legacy readers and optimized context against the same fixtures and environment, and capture immutable-object fetches, total REST GETs by endpoint class, Git subprocesses, histories traversed, wall time, verdicts, subjects, evidence digests, and write counts. Run normal and negative cases. Report the measured before/after values and the 80 percent object-fetch target without treating elapsed time as a guarantee.
+
+<a id="ora-perf-005"></a>
+<a id="ora-perf-005-measured-reduction-and-unchanged-evidence"></a>
+#### 5.5.1 ORA-PERF-005 Measured reduction and unchanged evidence
+
+The fixture reports actual before/after counters and wall time. The optimized object-fetch count is at least 80 percent lower for the fixed shared-object fixture; if a fixture subcase cannot reach that target, its count and reason are explicit. Every complete normal gate produces an equal verdict, subject, and evidence digest. Every negative case preserves its rejection and write count. No live Issue history is changed.
+
 <a id="issue-85-owner-exception-runtime-tests"></a>
-## 5 Issue #85 Owner Exception and Recovery runtime tests
+## 6 Issue #85 Owner Exception and Recovery runtime tests
 
 The Oracles below are independent of runtime implementation. Exercise each mutating route with a fake GitHub transport that counts comments, label writes, merges, and closes; snapshot all local and remote state before each scenario.
 
 <a id="tst-oex-001"></a>
 <a id="tst-oex-001-action-plan-separation"></a>
-### 5.1 TST-OEX-001 Action plan separation
+### 6.1 TST-OEX-001 Action plan separation
 
 Requirement: [REQ-OEX-001](../specs/runtime-spec.md#req-oex-001). Design: [DES-OEX-001](../design/runtime-design.md#des-oex-001).
 
@@ -717,13 +891,13 @@ Requirement: [REQ-OEX-001](../specs/runtime-spec.md#req-oex-001). Design: [DES-O
 
 <a id="ora-oex-001"></a>
 <a id="ora-oex-001-distinct-read-only-plans"></a>
-#### 5.1.1 ORA-OEX-001 Distinct read-only plans
+#### 6.1.1 ORA-OEX-001 Distinct read-only plans
 
 Each requested action has a distinct canonical operation and complete exact-scope plan even when normal gates are missing or failed. Planning changes no remote or local state and grants no authority. Ordinary Retry and Recovery preserve their previous meanings.
 
 <a id="tst-oex-002"></a>
 <a id="tst-oex-002-exact-one-time-owner-decision"></a>
-### 5.2 TST-OEX-002 Exact one-time Owner Decision
+### 6.2 TST-OEX-002 Exact one-time Owner Decision
 
 Requirement: [REQ-OEX-002](../specs/runtime-spec.md#req-oex-002). Design: [DES-OEX-002](../design/runtime-design.md#des-oex-002).
 
@@ -731,13 +905,13 @@ Requirement: [REQ-OEX-002](../specs/runtime-spec.md#req-oex-002). Design: [DES-O
 
 <a id="ora-oex-002"></a>
 <a id="ora-oex-002-exact-operation-only"></a>
-#### 5.2.1 ORA-OEX-002 Exact operation only
+#### 6.2.1 ORA-OEX-002 Exact operation only
 
 Only the authenticated Owner's direct, unexpired, unused decision for the exact plan, scope, and live subject passes before mutation. A successful result is typed EXCEPTION_CONTINUED; waived gates remain WAIVED or FAILED and no normal quality result changes. The next ordinary gate uses the current subject.
 
 <a id="tst-oex-003"></a>
 <a id="tst-oex-003-separated-exception-completion"></a>
-### 5.3 TST-OEX-003 Separated exception completion
+### 6.3 TST-OEX-003 Separated exception completion
 
 Requirement: [REQ-OEX-003](../specs/runtime-spec.md#req-oex-003). Design: [DES-OEX-003](../design/runtime-design.md#des-oex-003).
 
@@ -745,13 +919,13 @@ Requirement: [REQ-OEX-003](../specs/runtime-spec.md#req-oex-003). Design: [DES-O
 
 <a id="ora-oex-003"></a>
 <a id="ora-oex-003-merge-and-close-remain-separate"></a>
-#### 5.3.1 ORA-OEX-003 Merge and close remain separate
+#### 6.3.1 ORA-OEX-003 Merge and close remain separate
 
 No-merge completion has no merge or close side effect. Merge requires its own exact current-subject PR_MERGE decision and still obeys GitHub policy/checks. Issue close occurs only after a separate decision and successful merge readback for the same authorized HEAD. Any denied, ambiguous, or drifted step prevents later writes; no operation reports DELIVERED or quality PASS.
 
 <a id="tst-rec-001"></a>
 <a id="tst-rec-001-diagnostics-with-broken-gates"></a>
-### 5.4 TST-REC-001 Diagnostics with broken gates
+### 6.4 TST-REC-001 Diagnostics with broken gates
 
 Requirement: [REQ-REC-001](../specs/runtime-spec.md#req-rec-001). Design: [DES-REC-001](../design/runtime-design.md#des-rec-001).
 
@@ -759,13 +933,13 @@ Requirement: [REQ-REC-001](../specs/runtime-spec.md#req-rec-001). Design: [DES-R
 
 <a id="ora-rec-001"></a>
 <a id="ora-rec-001-independent-read-only-result"></a>
-#### 5.4.1 ORA-REC-001 Independent read-only result
+#### 6.4.1 ORA-REC-001 Independent read-only result
 
 Every probe reports verified, missing, invalid, conflicting, unavailable, or untrusted independently. One failed gate cannot hide another observation. The diagnostic changes no local or remote byte and never returns approval or PASS.
 
 <a id="tst-adc-001"></a>
 <a id="tst-adc-001-anchored-pointer-repair"></a>
-### 5.5 TST-ADC-001 Anchored pointer repair
+### 6.5 TST-ADC-001 Anchored pointer repair
 
 Requirement: [REQ-ADC-001](../specs/runtime-spec.md#req-adc-001). Design: [DES-ADC-001](../design/runtime-design.md#des-adc-001).
 
@@ -773,13 +947,13 @@ Requirement: [REQ-ADC-001](../specs/runtime-spec.md#req-adc-001). Design: [DES-A
 
 <a id="ora-adc-001"></a>
 <a id="ora-adc-001-no-history-rewrite"></a>
-#### 5.5.1 ORA-ADC-001 No history rewrite
+#### 6.5.1 ORA-ADC-001 No history rewrite
 
 Only a stable Issue with a complete observation and independently verified approved anchor can accept the separately authorized exact successor. Repair appends one new record and preserves every old comment byte. No failed, ambiguous, incomplete, or drifting case writes or claims to restore a historical approval.
 
 <a id="tst-jrn-001"></a>
 <a id="tst-jrn-001-write-once-fault-injection"></a>
-### 5.6 TST-JRN-001 Write-once fault injection
+### 6.6 TST-JRN-001 Write-once fault injection
 
 Requirement: [REQ-JRN-001](../specs/runtime-spec.md#req-jrn-001). Design: [DES-JRN-001](../design/runtime-design.md#des-jrn-001).
 
@@ -787,6 +961,6 @@ Requirement: [REQ-JRN-001](../specs/runtime-spec.md#req-jrn-001). Design: [DES-J
 
 <a id="ora-jrn-001"></a>
 <a id="ora-jrn-001-at-most-once-side-effects"></a>
-#### 5.6.1 ORA-JRN-001 At-most-once side effects
+#### 6.6.1 ORA-JRN-001 At-most-once side effects
 
 The exact completed retry is read-only NOOP. A uniquely verified partial operation performs only its next missing step. Every ambiguous, competing, stale, duplicate, or untrusted state blocks before another write; merge, close, ADC pointer, and receipt effects never duplicate.

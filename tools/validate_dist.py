@@ -18,7 +18,7 @@ HOSTS = ("openai", "claude", "antigravity")
 SKILLS = (
     "request-intake", "adc-authoring", "adc-registry", "issue-decomposition",
     "product-specification", "technical-design", "test-specification", "work-execution",
-    "verification-evidence", "acceptance-validation", "contract-audit", "independent-review",
+    "verification-evidence", "acceptance-validation", "contract-audit", "independent-review", "self-review",
     "user-review", "integration-validation", "delivery-control", "work-checkpoint",
 )
 OPENAI_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
@@ -26,8 +26,9 @@ ANTIGRAVITY_SCHEMA = "https://antigravity.google/schemas/v1/plugin.json"
 FORBIDDEN_PATH = re.compile(r"(?i)(?:update-template|refresh-template-manifest|template-manifest|update_template|refresh_template)")
 CLI_ROUTES = {
     "project": {"status"}, "context": {"show"},
-    "adc": {"validate", "publish", "verify", "restore"},
-    "issue": {"validate-split", "split", "advance", "phase-evidence", "phase-refresh-ready", "phase-restart",
+    "adc": {"validate", "publish", "verify", "restore", "preflight"},
+    "issue": {"validate-split", "split", "advance", "phase-evidence", "phase-reissue",
+              "scope-record", "phase-refresh-ready", "phase-restart",
               "phase-rebaseline", "integration-check"},
     "docs": {"validate", "format"},
     "work": {"base", "branch", "bind", "recover", "adoption-refresh"},
@@ -260,7 +261,7 @@ def validate() -> list[str]:
         skill_root = root / "skills"
         skill_dirs = {path.name for path in skill_root.iterdir() if path.is_dir()} if skill_root.is_dir() else set()
         if skill_dirs != set(SKILLS):
-            errors.append(f"dist/{host}/skills: directory set must exactly match the 16 canonical Skills")
+            errors.append(f"dist/{host}/skills: directory set must exactly match the 17 canonical Skills")
         for name in SKILLS:
             skill_path = root / "skills" / name / "SKILL.md"
             try:

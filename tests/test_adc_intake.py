@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 import sys
+import subprocess
 import tempfile
 import threading
 import time
@@ -17,8 +19,12 @@ sys.path.insert(0, str(ROOT / "runtime"))
 from p_ases.adc import (
     ADCPointer, ADCError, adc_forward_generation_session, inspect_adc_pointer_repair,
     parse_adc, publish_adc, restore_adc,
+    ADCPointer, ADCError, VerifiedADC, adc_forward_generation_session, parse_adc, publish_adc, restore_adc,
     inspect_adc_supersede_repair, refresh_adc_forward_generation_session, validate_approval_ready_adc, verify_adc,
     verify_adc_forward_generations, verify_adc_generation,
+)
+from p_ases.adc_preflight import (
+    ADCPreflightError, _build_scoped_paths, approved_path_scope, candidate_preflight,
 )
 from p_ases.github import GitHub, GitHubError
 from p_ases.owner_authorization import _decision_body_v4, create_authorization_plan
@@ -210,6 +216,131 @@ class FakeGitHub:
         self.issue_update_calls += 1
         self.issue_data["body"] = body
         return self.issue(number)
+
+
+class ScopeRecordJournalTrustTests(unittest.TestCase):
+    def setUp(self):
+        from p_ases.implementation_scope import PLAN_SCHEMA, _record_body
+
+        self.github = FakeGitHub()
+        self.plan_schema = PLAN_SCHEMA
+        self.payload = {
+            "schema": PLAN_SCHEMA,
+            "repository": "octo/repo",
+            "repository_id": 55,
+            "issue_number": 1,
+            "issue_id": 1001,
+            "adc_comment_id": 21,
+            "adc_sha256": "a" * 64,
+            "binding_generation": 1,
+            "binding_sha256": "b" * 64,
+            "branch_ref": "feature/scoped",
+            "basis_head_sha40": "c" * 40,
+            "predecessor_comment_id": None,
+            "predecessor_chain_sha256": "d" * 64,
+            "entries": [{
+                "requirement": "REQ-01", "artifact_role": "runtime-module",
+                "path": "runtime/p_ases/example.py", "classification": "edit",
+                "reason": "Add the mapped runtime implementation.",
+            }],
+        }
+        self.body = _record_body(PLAN_SCHEMA, self.payload)
+
+    def add_comment(self, *, comment_id=2001, body=None, author=None, created="2026-10-18T08:00:00Z",
+                    updated=None):
+        row = {
+            "id": comment_id,
+            "body": self.body if body is None else body,
+            "created_at": created,
+            "updated_at": created if updated is None else updated,
+            "url": f"https://api.github.com/repos/octo/repo/issues/comments/{comment_id}",
+            "issue_url": "https://api.github.com/repos/octo/repo/issues/1",
+            "html_url": f"https://github.com/octo/repo/issues/1#issuecomment-{comment_id}",
+            "user": author or {"id": 101, "login": "octo", "type": "User"},
+            "author_association": "OWNER",
+        }
+        self.github.comments[comment_id] = row
+        return row
+
+    def test_verified_outsider_valid_and_malformed_markers_are_ignored_before_parsing(self):
+        from p_ases.implementation_scope import _read_record_comments
+
+        self.add_comment(comment_id=2001, author={"id": 909, "login": "outside", "type": "User"})
+        self.add_comment(comment_id=2002, body=self.plan_schema + "\nnot-json",
+                         author={"id": 909, "login": "outside", "type": "User"})
+
+        self.assertEqual(_read_record_comments(self.github, 1), [])
+
+    def test_trusted_malformed_record_fails_closed(self):
+        from p_ases.implementation_scope import ScopeRecordError, _read_record_comments
+
+        self.add_comment(body=self.plan_schema + "\nnot-json")
+
+        with self.assertRaisesRegex(ScopeRecordError, "malformed"):
+            _read_record_comments(self.github, 1)
+
+    def test_unavailable_publisher_permission_fails_closed(self):
+        from p_ases.implementation_scope import ScopeRecordError, _read_record_comments
+
+        self.add_comment(author={"id": 102, "login": "collaborator", "type": "User"})
+        self.github.permission_error = GitHubError("permission lookup unavailable", status_code=503)
+
+        with self.assertRaisesRegex(ScopeRecordError, "permission"):
+            _read_record_comments(self.github, 1)
+
+    def test_first_list_snapshot_body_change_is_detected(self):
+        from p_ases.implementation_scope import ScopeRecordError, _read_record_comments
+
+        self.add_comment()
+        self.github.after_first_comment_list = lambda target: target.comments[2001].update(
+            {"body": self.plan_schema + "\n{}"},
+        )
+
+        with self.assertRaisesRegex(ScopeRecordError, "identity changed"):
+            _read_record_comments(self.github, 1)
+
+    def test_author_change_between_list_and_direct_reads_is_detected(self):
+        from p_ases.implementation_scope import ScopeRecordError, _read_record_comments
+
+        self.add_comment()
+        self.github.after_first_comment_list = lambda target: target.comments[2001].update({
+            "user": {"id": 102, "login": "collaborator", "type": "User"},
+            "author_association": "COLLABORATOR",
+        })
+
+        with self.assertRaisesRegex(ScopeRecordError, "identity changed"):
+            _read_record_comments(self.github, 1)
+
+    def test_edited_trusted_record_is_rejected_even_when_all_reads_match(self):
+        from p_ases.implementation_scope import ScopeRecordError, _read_record_comments
+
+        self.add_comment(updated="2026-10-18T08:01:00Z")
+
+        with self.assertRaisesRegex(ScopeRecordError, "edited"):
+            _read_record_comments(self.github, 1)
+
+    def test_writer_permission_is_checked_before_comment_creation(self):
+        from p_ases.implementation_scope import APPLIED_FIELDS, APPLIED_SCHEMA, _append_exact
+
+        self.github.authenticated_identity = {"id": 102, "login": "collaborator", "type": "User"}
+        self.github.permission_error = GitHubError("permission lookup unavailable", status_code=503)
+        before = set(self.github.comments)
+
+        with self.assertRaisesRegex(ADCError, "permission"):
+            _append_exact(self.github, 1, "test", APPLIED_SCHEMA, APPLIED_FIELDS)
+
+        self.assertEqual(set(self.github.comments), before)
+
+    def test_nonpublisher_writer_is_rejected_before_comment_creation(self):
+        from p_ases.implementation_scope import APPLIED_FIELDS, APPLIED_SCHEMA, _append_exact
+
+        self.github.authenticated_identity = {"id": 909, "login": "outside", "type": "User"}
+        before = set(self.github.comments)
+
+        with self.assertRaisesRegex(ADCError, "publishing permission"):
+            _append_exact(self.github, 1, "test", APPLIED_SCHEMA, APPLIED_FIELDS)
+
+        self.assertEqual(set(self.github.comments), before)
 
 
 class ADCValidationTests(unittest.TestCase):
@@ -1569,6 +1700,950 @@ class ADCPublicationTests(unittest.TestCase):
             self.assertEqual(restored.contract.sha256, hashlib.sha256(self.payload).hexdigest())
 
 
+class ADCPreflightTests(unittest.TestCase):
+    def candidate(self, *, sources: tuple[str, ...] = ("tests/test_feature.py",),
+                  include_second_row: bool = False, secondary_design: bool = False,
+                  include_boundaries: bool = True) -> bytes:
+        data = adc_bytes().replace(
+            b"Runtime and tests are created; product behavior is unchanged.",
+            b"- Specification: docs/specs/product.md\n"
+            b"- Design: docs/design/system.md\n"
+            b"- Testing: docs/testing/oracle.md, docs/testing/traceability.md",
+        ).replace(
+            b"Add the scoped core modules.",
+            b"Update `runtime/p_ases/feature.py` for the scoped behavior.",
+        )
+        source_cell = "; ".join(sources).encode()
+        design_cell = b"docs/design/system.md#des-wf-001"
+        if secondary_design:
+            design_cell += b"; docs/design/workflow-design.md#des-wf-002"
+        tables = (
+            b"## Requirement path map\n\n"
+            b"| REQ | Specification | Design | Oracle | Test | Executable test source | Runtime implementation modules |\n"
+            b"|---|---|---|---|---|---|---|\n"
+            b"| REQ-01 | docs/specs/product.md#req-01 | " + design_cell + b" | "
+            b"docs/testing/runtime-tests.md#ora-wf-001 | docs/testing/runtime-tests.md#tst-wf-001 | "
+            + source_cell + b" | runtime/p_ases/feature.py |\n\n"
+            b"## Path impact classification\n\n"
+            b"| Path | Classification | Reason |\n|---|---|---|\n"
+            b"| docs/specs/product.md | read-only | Existing specification dependency. |\n"
+            b"| docs/design/system.md | read-only | Existing design dependency. |\n"
+            + (b"| docs/design/workflow-design.md | read-only | Linked workflow design context. |\n"
+               if secondary_design else b"")
+            + b"| docs/testing/runtime-tests.md | read-only | Existing Oracle and test dependency. |\n"
+            b"| tests/test_feature.py | read-only | Existing executable test source. |\n"
+            + (b"| tests/test_feature_extra.py | read-only | Additional executable test source. |\n"
+               if "tests/test_feature_extra.py" in sources else b"")
+            + b"| runtime/p_ases/feature.py | edit | Implements the approved behavior. |\n\n"
+            + (b"## Implementation change boundaries\n\n"
+               b"| Family | Record classes | Restrictions |\n"
+               b"|---|---|---|\n"
+               b"| runtime/p_ases/**; tests/**; docs/** | edit; read-only | Approved mapped paths only; keep GitHub and Git adapters read-only. |\n\n"
+               if include_boundaries else b"")
+        )
+        marker = b"## Exact changes\n"
+        return data.replace(marker, tables + marker)
+
+    def repository(self, root: Path, *, include_second_row: bool = False,
+                   missing_anchor: bool = False, missing_source: bool = False,
+                   secondary_design: bool = False) -> None:
+        design_anchor = "des-wf-999" if missing_anchor else "des-wf-001"
+        files = {
+            "docs/specs/product.md": b'<a id="req-01"></a>\n# Product specification\n',
+            "docs/design/system.md": (
+                f'<a id="{design_anchor}"></a>\n# Technical design\n\n'
+                "Implementation modules for REQ-01: `runtime/p_ases/feature.py`\n"
+            ).encode(),
+            "docs/testing/runtime-tests.md": (
+                b'<a id="ora-wf-001"></a>\n<a id="tst-wf-001"></a>\n# Independent Oracle\n'
+            ),
+        }
+        if secondary_design:
+            files["docs/design/workflow-design.md"] = (
+                b'<a id="des-wf-002"></a>\n# Workflow design\n\n'
+                b"Runtime design: [DES-WF-001](system.md#des-wf-001)\n"
+                b"Implementation modules for REQ-01: `runtime/p_ases/feature.py`\n"
+            )
+        sources = ["tests/test_feature.py"]
+        if include_second_row:
+            sources.append("tests/test_feature_extra.py")
+        rows = []
+        for source in sources:
+            if not (missing_source and source == "tests/test_feature_extra.py"):
+                files[source] = b"def test_feature():\n    assert True\n"
+            rows.append(
+                "| [REQ-01](../specs/product.md#req-01) | "
+                "[DES-WF-001](../design/system.md#des-wf-001) | "
+                "[ORA-WF-001](runtime-tests.md#ora-wf-001) | [TST-WF-001](runtime-tests.md#tst-wf-001) | "
+                f"[test source](../../{source}) |"
+            )
+        files["docs/testing/traceability.md"] = (
+            "# Traceability\n\n| REQ | DES | Oracle | Test | Evidence |\n|---|---|---|---|---|\n"
+            + "\n".join(rows) + "\n"
+        ).encode()
+        for relative, content in files.items():
+            path = root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        for command in (
+            ["git", "init", "-b", "issues/1"],
+            ["git", "add", "."],
+            ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+             "commit", "-m", "preflight fixture"],
+        ):
+            subprocess.run(command, cwd=root, check=True, capture_output=True)
+
+    def test_tools_root_is_supported_but_unknown_roots_stay_fail_closed(self):
+        from p_ases.adc_preflight import _extract_inline_paths, _safe_repo_path
+
+        self.assertEqual(_safe_repo_path("tools/build_dist.py"), "tools/build_dist.py")
+        self.assertEqual(_extract_inline_paths("Update `tools/build_dist.py`."), ("tools/build_dist.py",))
+        with self.assertRaisesRegex(ADCPreflightError, "unsupported repository path"):
+            _safe_repo_path("vendor/build_dist.py")
+
+    def test_only_canonical_root_readmes_are_supported_repository_root_files(self):
+        from p_ases.adc_preflight import _extract_inline_paths, _safe_repo_path
+
+        self.assertEqual(_safe_repo_path("README.md"), "README.md")
+        self.assertEqual(_safe_repo_path("README.ja.md"), "README.ja.md")
+        self.assertEqual(
+            _extract_inline_paths("Update `README.md` and `README.ja.md`."),
+            ("README.md", "README.ja.md"),
+        )
+        with self.assertRaisesRegex(ADCPreflightError, "unsupported repository path"):
+            _safe_repo_path("AGENTS.md")
+
+    def test_implementation_boundary_families_match_only_concrete_subtree_paths(self):
+        from p_ases.adc_preflight import _matches_family, _safe_repo_path
+
+        self.assertEqual(_safe_repo_path("tests/**", allow_glob=True), "tests/**")
+        self.assertTrue(_matches_family("tests/test_feature.py", "tests/**"))
+        self.assertFalse(_matches_family("tests-extra/test_feature.py", "tests/**"))
+
+    def test_generated_only_boundary_allows_read_only_records(self):
+        from p_ases.adc_preflight import _parse_implementation_boundaries
+        from p_ases.implementation_scope import _validate_entries
+
+        data = self.candidate()
+        data = data.replace(
+            b"| runtime/p_ases/**; tests/**; docs/** | edit; read-only | Approved mapped paths only; keep GitHub and Git adapters read-only. |",
+            b"| runtime/p_ases/**; tests/**; docs/** | edit; read-only | Approved mapped paths only; keep GitHub and Git adapters read-only. |\n"
+            b"| dist/** | edit (generated only); read-only | Builder output only. |",
+        )
+        contract = parse_adc(data, "octo/repo", 1)
+        boundaries = _parse_implementation_boundaries(contract, required=True)
+        distribution = next(row for row in boundaries if row["family"] == "dist/**")
+        self.assertTrue(distribution["generated_only"])
+        self.assertEqual(distribution["classes"], ("edit", "read-only"))
+        readonly = _validate_entries(contract, [{
+            "requirement": "REQ-01", "artifact_role": "distribution",
+            "path": "dist/openai/README.md", "classification": "read-only",
+            "reason": "Read the existing generated package documentation.",
+        }])
+        self.assertEqual(readonly[0]["classification"], "read-only")
+
+    def test_declared_protected_exclusion_overrides_an_allowed_family(self):
+        from p_ases.adc_preflight import boundary_allows
+
+        data = self.candidate().replace(
+            b"Approved mapped paths only; keep GitHub and Git adapters read-only.",
+            b"Approved mapped paths only; protected exclusions: docs/contracts/**; keep Git adapters read-only.",
+        )
+        contract = parse_adc(data, "octo/repo", 1)
+        self.assertFalse(boundary_allows(contract, "docs/contracts/issue-63.md", "edit"))
+
+    def test_requirement_prose_does_not_create_protected_path_exclusions(self):
+        from p_ases.adc_preflight import boundary_allows
+
+        data = self.candidate().replace(
+            b"- REQ-01: Accept the explicit supported input paths.\n",
+            b"- REQ-01: Accept the explicit supported input paths.\n"
+            b"  Context mentions protected exclusions and tests/test_extra.py as an example.\n",
+        )
+        contract = parse_adc(data, "octo/repo", 1)
+        self.assertTrue(boundary_allows(contract, "tests/test_extra.py", "edit"))
+
+    def test_scope_record_entries_are_bounded_and_keep_initial_and_read_only_paths(self):
+        from p_ases.implementation_scope import ScopeRecordError, _validate_entries
+
+        contract = parse_adc(self.candidate(), "octo/repo", 1)
+        allowed = _validate_entries(contract, [{
+            "requirement": "REQ-01", "artifact_role": "runtime-module",
+            "path": "runtime/p_ases/phase_restart.py", "classification": "edit",
+            "reason": "Include V3 receipt generation validation.",
+        }])
+        self.assertEqual(allowed[0]["path"], "runtime/p_ases/phase_restart.py")
+        invalid_entries = (
+            {"requirement": "REQ-01", "artifact_role": "runtime-module",
+             "path": "runtime/p_ases/feature.py", "classification": "edit",
+             "reason": "Duplicate an initial path."},
+            {"requirement": "REQ-01", "artifact_role": "design",
+             "path": "docs/specs/product.md", "classification": "edit",
+             "reason": "Promote a read-only dependency."},
+            {"requirement": "REQ-01", "artifact_role": "documentation",
+             "path": "adapters/openai/README.md", "classification": "edit",
+             "reason": "Outside the declared families."},
+            {"requirement": "REQ-01", "artifact_role": "documentation",
+             "path": "runtime/p_ases/scope_extra.py", "classification": "edit",
+             "reason": "A generic role cannot classify a runtime module."},
+        )
+        for entry in invalid_entries:
+            with self.subTest(path=entry["path"]), self.assertRaises(ScopeRecordError):
+                _validate_entries(contract, [entry])
+
+    def test_initial_scope_does_not_accept_arbitrary_wildcard_paths(self):
+        from p_ases.adc_preflight import _parse_tables, _validate_initial_boundary_scope
+
+        data = self.candidate().replace(
+            b"Update `runtime/p_ases/feature.py` for the scoped behavior.",
+            b"Update `runtime/p_ases/**` for the scoped behavior.",
+        )
+        contract = parse_adc(data, "octo/repo", 1)
+        _maps, classifications = _parse_tables(contract)
+        with self.assertRaisesRegex(ADCPreflightError, "pattern is not permitted"):
+            _validate_initial_boundary_scope(contract, classifications)
+
+    def test_candidate_report_binds_exact_sha_and_head_and_performs_no_writes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.repository(root)
+            before = subprocess.run(["git", "status", "--porcelain"], cwd=root, check=True,
+                                    capture_output=True, text=True).stdout
+            data = self.candidate()
+            report = candidate_preflight(root, data, "octo/repo", 1)
+            self.assertEqual(report["status"], "PASS")
+            self.assertEqual(report["candidate_sha256"], hashlib.sha256(data).hexdigest())
+            self.assertEqual(report["source_head_sha40"], subprocess.run(
+                ["git", "rev-parse", "HEAD"], cwd=root, check=True,
+                capture_output=True, text=True,
+            ).stdout.strip())
+            self.assertEqual(report["writes_performed"], 0)
+            self.assertEqual(report["requirements"][0]["requirement"], "REQ-01")
+            after = subprocess.run(["git", "status", "--porcelain"], cwd=root, check=True,
+                                   capture_output=True, text=True).stdout
+            self.assertEqual(after, before)
+
+    def test_candidate_preflight_rejects_a_symlinked_parent_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            root = base / "repo"
+            self.repository(root)
+            outside = base / "outside-testing"
+            (root / "docs/testing").replace(outside)
+            (root / "docs/testing").symlink_to(outside, target_is_directory=True)
+
+            report = candidate_preflight(root, self.candidate(), "octo/repo", 1)
+
+            self.assertEqual(report["status"], "BLOCKED")
+            self.assertTrue(any("unsafe" in blocker for blocker in report["blockers"]))
+
+    def test_all_matching_traceability_rows_contribute_executable_sources(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.repository(root, include_second_row=True)
+            report = candidate_preflight(
+                root, self.candidate(sources=("tests/test_feature.py", "tests/test_feature_extra.py"),
+                                     include_second_row=True),
+                "octo/repo", 1,
+            )
+            self.assertEqual(report["status"], "PASS")
+            self.assertEqual(report["requirements"][0]["traceability_rows"], 2)
+
+    def test_secondary_design_requires_explicit_link_to_traceability_owner(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.repository(root, secondary_design=True)
+            report = candidate_preflight(
+                root, self.candidate(secondary_design=True), "octo/repo", 1,
+            )
+            self.assertEqual(report["status"], "PASS", report["blockers"])
+            self.assertTrue(any(
+                value.startswith("docs/design/workflow-design.md#")
+                for value in report["requirements"][0]["paths"]["design"]
+            ))
+
+    def test_scope_records_extend_effective_traceability_and_phase_artifacts(self):
+        from p_ases.adc_preflight import _validate_traceability, effective_requirement_scope
+        from p_ases.phase_evidence import _effective_artifact_impacts
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.repository(root, include_second_row=True)
+            matrix = root / "docs/testing/traceability.md"
+            lines = matrix.read_text(encoding="utf-8").splitlines()
+            matching_rows = [index for index, line in enumerate(lines) if line.startswith("| [REQ-01]")]
+            self.assertEqual(len(matching_rows), 2)
+            lines[matching_rows[1]] = (
+                "| [REQ-01](../specs/extra.md#req-02) | "
+                "[DES-WF-002](../design/addendum.md#des-wf-002) | "
+                "[ORA-WF-002](additional-tests.md#ora-wf-002) | "
+                "[TST-WF-002](additional-tests.md#tst-wf-002) | "
+                "[test source](../../tests/test_feature_extra.py) |"
+            )
+            matrix.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            system_design = root / "docs/design/system.md"
+            system_design.write_text(
+                system_design.read_text(encoding="utf-8").replace(
+                    "`runtime/p_ases/feature.py`",
+                    "`runtime/p_ases/feature.py`; `runtime/p_ases/phase_restart.py`",
+                ),
+                encoding="utf-8",
+            )
+            additions = {
+                "runtime/p_ases/feature.py": b"IMPLEMENTED = True\n",
+                "runtime/p_ases/phase_restart.py": b"LEGACY_SCOPED_MODULE = True\n",
+                "docs/specs/extra.md": b'<a id="req-02"></a>\n# Additional specification\n',
+                "docs/design/addendum.md": (
+                    b'<a id="des-wf-002"></a>\n# Additional design\n\n'
+                    b"Implementation modules for REQ-01: `runtime/p_ases/feature.py`; "
+                    b"`runtime/p_ases/phase_restart.py`\n"
+                ),
+                "docs/testing/additional-tests.md": (
+                    b'<a id="ora-wf-002"></a>\n<a id="tst-wf-002"></a>\n# Additional Oracle\n'
+                ),
+            }
+            for relative, content in additions.items():
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(content)
+            subprocess.run(
+                ["git", "add", "docs/testing/traceability.md", "docs/design/system.md", *additions],
+                cwd=root, check=True, capture_output=True,
+            )
+            subprocess.run(
+                ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                 "commit", "-m", "extend requirement evidence"],
+                cwd=root, check=True, capture_output=True,
+            )
+            head = subprocess.run(
+                ["git", "rev-parse", "HEAD"], cwd=root, check=True,
+                capture_output=True, text=True,
+            ).stdout.strip()
+            contract_bytes = self.candidate()
+            contract = parse_adc(contract_bytes, "octo/repo", 1)
+            entries = [
+                {"requirement": "REQ-01", "artifact_role": "specification",
+                 "path": "docs/specs/extra.md", "classification": "read-only",
+                 "reason": "Read the linked secondary requirement specification."},
+                {"requirement": "REQ-01", "artifact_role": "design",
+                 "path": "docs/design/addendum.md", "classification": "read-only",
+                 "reason": "Read the linked secondary implementation design."},
+                {"requirement": "REQ-01", "artifact_role": "test-oracle",
+                 "path": "docs/testing/additional-tests.md", "classification": "read-only",
+                 "reason": "Read the additional linked independent oracle."},
+                {"requirement": "REQ-01", "artifact_role": "test-source",
+                 "path": "tests/test_feature_extra.py", "classification": "read-only",
+                 "reason": "Read the newly linked executable test source."},
+            ]
+            legacy_entry = {
+                "requirement": "REQ-01", "artifact_role": "runtime-module",
+                "path": "runtime/p_ases/phase_restart.py", "classification": "edit",
+                "reason": "Keep the historical runtime module in the current effective map.",
+            }
+            all_entries = [legacy_entry, *entries]
+
+            def read_at_ref(path: str, reference: str) -> bytes:
+                self.assertEqual(reference, head)
+                return (root / path).read_bytes()
+
+            github = SimpleNamespace(regular_content_at_ref=read_at_ref)
+            maps, classifications = effective_requirement_scope(
+                root, contract, all_entries,
+                content_reader=lambda path: read_at_ref(path, head),
+            )
+            self.assertIn("docs/specs/extra.md#req-02", maps["REQ-01"]["specification"])
+            self.assertIn("docs/design/addendum.md#des-wf-002", maps["REQ-01"]["design"])
+            self.assertIn("docs/testing/additional-tests.md#ora-wf-002", maps["REQ-01"]["oracle"])
+            self.assertIn("docs/testing/additional-tests.md#tst-wf-002", maps["REQ-01"]["test"])
+            self.assertIn("tests/test_feature_extra.py", maps["REQ-01"]["sources"])
+            self.assertEqual(classifications["docs/specs/extra.md"]["classification"], "read-only")
+            _planned, blockers = _validate_traceability(
+                root, "REQ-01", maps["REQ-01"], classifications,
+                content_reader=lambda path: read_at_ref(path, head),
+            )
+            self.assertEqual(blockers, [])
+            self.assertIn("runtime/p_ases/phase_restart.py", maps["REQ-01"]["modules"])
+
+            verified = VerifiedADC(
+                contract, ADCPointer(100, contract.sha256, len(contract_bytes), "approved"),
+            )
+            history = SimpleNamespace(records=({
+                "applied_comment_id": 2002,
+                "evidence_head_sha40": head,
+                "entries": tuple(all_entries),
+            },))
+            declared, _reasons = _effective_artifact_impacts(
+                root, github, verified, history, head,
+            )
+            self.assertIn("docs/specs/extra.md", declared["specification"])
+            self.assertIn("docs/design/addendum.md", declared["design"])
+            self.assertIn("docs/testing/additional-tests.md", declared["test-oracle"])
+
+            # The same verified record must extend the real current-worktree
+            # audit map, including read-only dependencies and executable sources.
+            audit_history = SimpleNamespace(
+                chain_sha256="e" * 64,
+                edit_paths=(legacy_entry["path"],),
+                readonly_paths=tuple(sorted(entry["path"] for entry in entries)),
+                entries=tuple(all_entries),
+            )
+            binding = SimpleNamespace(
+                repository="octo/repo", issue_number=1, adc_comment_id=100,
+                adc_sha256=contract.sha256, observed_start_head_sha40=head,
+            )
+            with patch("p_ases.implementation_scope.verify_scope_record_history",
+                       return_value=audit_history):
+                audit = approved_path_scope(root, verified, binding, github)
+            self.assertEqual(audit["status"], "PASS", audit["blockers"])
+            self.assertIn(legacy_entry["path"], audit["edit_paths"])
+            self.assertEqual(audit["read_only_paths"], sorted(
+                ["docs/specs/product.md", "docs/specs/extra.md",
+                 "docs/design/system.md", "docs/design/addendum.md",
+                 "docs/testing/runtime-tests.md", "docs/testing/additional-tests.md",
+                 "tests/test_feature.py", "tests/test_feature_extra.py"],
+            ))
+
+            with self.assertRaisesRegex(ADCPreflightError, "not linked"):
+                effective_requirement_scope(root, contract, [{
+                    "requirement": "REQ-01", "artifact_role": "specification",
+                    "path": "docs/specs/unregistered.md", "classification": "read-only",
+                    "reason": "This path has no matching traceability reference.",
+                }])
+            with self.assertRaisesRegex(ADCPreflightError, "unknown REQ, role, or classification"):
+                effective_requirement_scope(root, contract, [{
+                    "requirement": "REQ-01", "artifact_role": "fake-role",
+                    "path": "docs/specs/extra.md", "classification": "read-only",
+                    "reason": "The role is not part of the scope-record schema.",
+                }])
+            with self.assertRaisesRegex(ADCPreflightError, "artifact role documentation does not match path type"):
+                effective_requirement_scope(root, contract, [{
+                    "requirement": "REQ-01", "artifact_role": "documentation",
+                    "path": "runtime/p_ases/unmapped.py", "classification": "edit",
+                    "reason": "A generic role cannot bypass runtime traceability.",
+                }])
+            matrix.write_text(
+                matrix.read_text(encoding="utf-8").replace(
+                    "[REQ-01](../specs/extra.md#req-02)",
+                    "[REQ-01](../specs/extra.md#req-02); [REQ-01](../specs/extra.md#req-03)",
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ADCPreflightError, "ambiguous specification anchors"):
+                effective_requirement_scope(root, contract, entries)
+
+    def test_design_runtime_module_mapping_must_be_parseable_and_exact(self):
+        from p_ases.adc_preflight import _parse_tables, _validate_traceability
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.repository(root)
+            design = root / "docs/design/system.md"
+            text = design.read_text(encoding="utf-8")
+            text = text.replace(
+                "Implementation modules for REQ-01: `runtime/p_ases/feature.py`",
+                "Implementation modules for REQ-01: runtime/p_ases/feature.py",
+            )
+            design.write_text(text, encoding="utf-8")
+            contract = parse_adc(self.candidate(), "octo/repo", 1)
+            maps, classifications = _parse_tables(contract)
+
+            _planned, blockers = _validate_traceability(
+                root, "REQ-01", maps["REQ-01"], classifications,
+            )
+
+            self.assertTrue(any("malformed" in row or "differ from ADC map" in row for row in blockers))
+
+    def test_missing_anchor_or_source_blocks_candidate_preflight(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.repository(root, include_second_row=True, missing_anchor=True, missing_source=True)
+            report = candidate_preflight(
+                root, self.candidate(sources=("tests/test_feature.py", "tests/test_feature_extra.py"),
+                                     include_second_row=True),
+                "octo/repo", 1,
+            )
+            self.assertEqual(report["status"], "BLOCKED")
+            text = " ".join(report["blockers"])
+            self.assertIn("anchor missing", text)
+            self.assertIn("test_feature_extra.py", text)
+
+    def test_exact_changes_cannot_reference_read_only_path(self):
+        data = self.candidate().replace(
+            b"Update `runtime/p_ases/feature.py` for the scoped behavior.",
+            b"Update `runtime/p_ases/feature.py` and `docs/specs/product.md`.",
+        )
+        contract = parse_adc(data, "octo/repo", 1)
+        with self.assertRaisesRegex(ADCPreflightError, "read-only path"):
+            _build_scoped_paths(contract, allow_legacy=False)
+
+    def test_approved_scope_allows_declared_edit_and_blocks_read_only_change(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.repository(root)
+            data = self.candidate(include_boundaries=False)
+            contract = parse_adc(data, "octo/repo", 1)
+            verified = VerifiedADC(
+                contract, ADCPointer(100, contract.sha256, len(data), "approved"),
+            )
+            initial = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, check=True,
+                                     capture_output=True, text=True).stdout.strip()
+            module = root / "runtime/p_ases/feature.py"
+            module.parent.mkdir(parents=True)
+            module.write_text("IMPLEMENTED = True\n", encoding="utf-8")
+            subprocess.run(["git", "add", "runtime/p_ases/feature.py"], cwd=root, check=True,
+                           capture_output=True)
+            subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                            "commit", "-m", "approved edit"], cwd=root, check=True,
+                           capture_output=True)
+            binding = SimpleNamespace(
+                repository="octo/repo", issue_number=1, adc_comment_id=100,
+                adc_sha256=contract.sha256, observed_start_head_sha40=initial,
+            )
+            allowed = approved_path_scope(root, verified, binding)
+            self.assertEqual(allowed["status"], "PASS")
+            self.assertEqual(allowed["changed_paths"], ["runtime/p_ases/feature.py"])
+
+            specification = root / "docs/specs/product.md"
+            specification.write_text(
+                '<a id="req-01"></a>\n# Changed but read-only specification\n', encoding="utf-8",
+            )
+            subprocess.run(["git", "add", "docs/specs/product.md"], cwd=root, check=True,
+                           capture_output=True)
+            subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                            "commit", "-m", "read-only dependency change"], cwd=root, check=True,
+                           capture_output=True)
+            blocked = approved_path_scope(root, verified, binding)
+            self.assertEqual(blocked["status"], "BLOCKED")
+            self.assertEqual(blocked["outside_paths"], ["docs/specs/product.md"])
+
+
+class ScopeRecordCurrentHeadTests(unittest.TestCase):
+    def _new_context(self, root: Path, *, extra_source: str | None = None):
+        from p_ases.adc import ADCPointer, VerifiedADC, parse_adc
+        from p_ases.execution import ExecutionBinding, binding_digest, write_binding
+        from p_ases.work import execution_binding_path
+
+        fixture = ADCPreflightTests()
+        fixture.repository(root)
+        if extra_source is not None:
+            traceability = root / "docs/testing/traceability.md"
+            traceability.write_text(
+                traceability.read_text(encoding="utf-8").replace(
+                    "[test source](../../tests/test_feature.py)",
+                    "[test source](../../tests/test_feature.py); "
+                    f"[planned test source](../../{extra_source})",
+                ),
+                encoding="utf-8",
+            )
+        module = root / "runtime/p_ases/feature.py"
+        module.parent.mkdir(parents=True, exist_ok=True)
+        module.write_text("IMPLEMENTED = True\n", encoding="utf-8")
+        paths = ["runtime/p_ases/feature.py"]
+        if extra_source is not None:
+            paths.append("docs/testing/traceability.md")
+        subprocess.run(["git", "add", *paths], cwd=root, check=True,
+                       capture_output=True)
+        subprocess.run(
+            ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+             "commit", "-m", "add mapped runtime module"],
+            cwd=root, check=True, capture_output=True,
+        )
+        data = fixture.candidate()
+        contract = parse_adc(data, "octo/repo", 1)
+        initial = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=root, check=True,
+            capture_output=True, text=True,
+        ).stdout.strip()
+        binding = ExecutionBinding(
+            repository="octo/repo", issue_number=1, adc_comment_id=100,
+            adc_sha256=contract.sha256, base_ref="main", base_sha=initial,
+            branch_ref="feature/scoped", work_directory=str(root), initial_head_sha=initial,
+        )
+        write_binding(execution_binding_path(root, 1), binding)
+        verified = VerifiedADC(
+            contract, ADCPointer(100, contract.sha256, len(data), "approved"),
+        )
+        github = FakeGitHub()
+        github.repository_metadata = lambda: {
+            "id": 55,
+            "full_name": "octo/repo",
+            "owner": {"id": 101, "login": "octo", "type": "User"},
+        }
+        github.regular_content_at_ref = lambda path, ref: subprocess.run(
+            ["git", "show", f"{ref}:{path}"], cwd=root, check=True,
+            capture_output=True,
+        ).stdout
+        return github, verified, binding, binding_digest(binding), initial
+
+    @staticmethod
+    def _commit_file(root: Path, path: str, content: str, message: str) -> str:
+        destination = root / path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(content, encoding="utf-8")
+        subprocess.run(["git", "add", path], cwd=root, check=True, capture_output=True)
+        subprocess.run(
+            ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+             "commit", "-m", message],
+            cwd=root, check=True, capture_output=True,
+        )
+        return subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=root, check=True,
+            capture_output=True, text=True,
+        ).stdout.strip()
+
+    @staticmethod
+    def _append_record(github, verified, binding, binding_sha256, basis, evidence,
+                       path, plan_id, applied_id, predecessor_id, predecessor_digest,
+                       created_at="2026-10-18T08:00:00Z", artifact_role="runtime-module",
+                       plan_nonce=None):
+        from p_ases.implementation_scope import (
+            APPLIED_SCHEMA, APPLIED_SCHEMA_V2, PLAN_SCHEMA, PLAN_SCHEMA_V2,
+            _canonical, _record_body,
+        )
+
+        plan_schema = PLAN_SCHEMA_V2 if plan_nonce is not None else PLAN_SCHEMA
+        applied_schema = APPLIED_SCHEMA_V2 if plan_nonce is not None else APPLIED_SCHEMA
+        entries = [{
+            "requirement": "REQ-01", "artifact_role": artifact_role,
+            "path": path, "classification": "edit", "reason": "Add the mapped runtime helper.",
+        }]
+        plan = {
+            "schema": plan_schema,
+            "repository": "octo/repo", "repository_id": 55,
+            "issue_number": 1, "issue_id": 1001,
+            "adc_comment_id": verified.pointer.comment_id,
+            "adc_sha256": verified.contract.sha256,
+            "binding_generation": 1, "binding_sha256": binding_sha256,
+            "branch_ref": binding.branch_ref,
+            "basis_head_sha40": basis,
+            "predecessor_comment_id": predecessor_id,
+            "predecessor_chain_sha256": predecessor_digest,
+            "entries": entries,
+        }
+        if plan_nonce is not None:
+            plan["plan_nonce"] = plan_nonce
+        applied_without_digest = {
+            "schema": applied_schema,
+            "repository": "octo/repo", "repository_id": 55,
+            "issue_number": 1, "issue_id": 1001,
+            "adc_comment_id": verified.pointer.comment_id,
+            "adc_sha256": verified.contract.sha256,
+            "binding_generation": 1, "binding_sha256": binding_sha256,
+            "branch_ref": binding.branch_ref,
+            "plan_comment_id": plan_id,
+            "plan_sha256": hashlib.sha256(_canonical(plan).encode("utf-8")).hexdigest(),
+            "evidence_head_sha40": evidence,
+            "changed_paths": [path], "read_only_paths": [],
+            "predecessor_comment_id": predecessor_id,
+            "predecessor_chain_sha256": predecessor_digest,
+            "generated_provenance": None,
+        }
+        chain_sha256 = hashlib.sha256(
+            (predecessor_digest + "\n" + _canonical(applied_without_digest)).encode("utf-8"),
+        ).hexdigest()
+        applied = {**applied_without_digest, "chain_sha256": chain_sha256}
+        author = {"id": 101, "login": "octo", "type": "User"}
+        for comment_id, schema, payload in (
+                (plan_id, plan_schema, plan), (applied_id, applied_schema, applied)):
+            github.comments[comment_id] = {
+                "id": comment_id,
+                "body": _record_body(schema, payload),
+                "created_at": created_at,
+                "updated_at": created_at,
+                "url": f"https://api.github.com/repos/octo/repo/issues/comments/{comment_id}",
+                "issue_url": "https://api.github.com/repos/octo/repo/issues/1",
+                "html_url": f"https://github.com/octo/repo/issues/1#issuecomment-{comment_id}",
+                "user": copy.deepcopy(author),
+                "author_association": "OWNER",
+            }
+        return applied_id, chain_sha256
+
+    def test_prepare_finalize_verify_scope_record_v2_and_exact_retries(self):
+        from contextlib import nullcontext
+        from p_ases import implementation_scope
+        from p_ases.implementation_scope import (
+            EMPTY_CHAIN_SHA256, INPUT_SCHEMA, ScopeRecordHistory, finalize_scope_record,
+            prepare_scope_record, verify_scope_records,
+        )
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            github, verified, binding, binding_sha256, initial = self._new_context(root)
+            subject = {
+                "repository": "octo/repo", "repository_id": 55, "issue_number": 1,
+                "issue_id": 1001, "adc_comment_id": verified.pointer.comment_id,
+                "adc_sha256": verified.contract.sha256, "binding_generation": 1,
+                "binding_sha256": binding_sha256, "branch_ref": binding.branch_ref,
+            }
+            entry = {
+                "requirement": "REQ-01", "artifact_role": "status",
+                "path": "docs/status/scope-lifecycle.md", "classification": "edit",
+                "reason": "Record the scoped lifecycle evidence.",
+            }
+            plan_path = root / "plan.json"
+            plan_path.write_text(implementation_scope._canonical({
+                "schema": INPUT_SCHEMA, "basis_head_sha40": initial, "entries": [entry],
+            }), encoding="utf-8")
+
+            def current_subject(_github, _root, _issue_number, verified_adc=None):
+                commit = subprocess.run(
+                    ["git", "rev-parse", "HEAD"], cwd=root, check=True,
+                    capture_output=True, text=True,
+                ).stdout.strip()
+                context = SimpleNamespace(
+                    verified_adc=verified if verified_adc is None else verified_adc,
+                    commit_sha40=commit, branch_ref=binding.branch_ref,
+                    issue={"labels": [{"name": "phase:execution"}], "body": ""},
+                )
+                return subject, binding, context
+
+            with patch.object(implementation_scope, "adc_forward_generation_session",
+                              return_value=nullcontext()), \
+                    patch.object(implementation_scope, "_current_subject", side_effect=current_subject):
+                first = prepare_scope_record(github, root, 1, plan_path)
+                retry = prepare_scope_record(github, root, 1, plan_path)
+                self.assertEqual(first["writes_performed"], 1)
+                self.assertEqual(retry["writes_performed"], 0)
+                self.assertEqual(first["comment_id"], retry["comment_id"])
+                self.assertEqual(first["plan_nonce"], retry["plan_nonce"])
+                self.assertEqual(len(first["plan_nonce"]), 64)
+
+                destination = root / entry["path"]
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_text("# Scope lifecycle\n", encoding="utf-8")
+                subprocess.run(["git", "add", entry["path"]], cwd=root, check=True,
+                               capture_output=True)
+                subprocess.run(
+                    ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                     "commit", "-m", "Record scope lifecycle\n\n"
+                     f"PASES-Scope-Plan: {first['comment_id']}\n"
+                     f"PASES-Scope-Nonce: {json.loads(github.comments[first['comment_id']]['body'].splitlines()[1])['plan_nonce']}"],
+                    cwd=root, check=True, capture_output=True,
+                )
+                current_head = subprocess.run(
+                    ["git", "rev-parse", "HEAD"], cwd=root, check=True,
+                    capture_output=True, text=True,
+                ).stdout.strip()
+                finalized = finalize_scope_record(
+                    github, root, 1, first["comment_id"],
+                )
+                finalized_retry = finalize_scope_record(github, root, 1, first["comment_id"])
+                verified_result = verify_scope_records(github, root, 1)
+
+            self.assertEqual(finalized["writes_performed"], 1)
+            self.assertEqual(finalized["evidence_head_sha40"], current_head)
+            self.assertEqual(finalized_retry["writes_performed"], 0)
+            self.assertEqual(verified_result["status"], "VERIFIED")
+            self.assertEqual(verified_result["edit_paths"], [entry["path"]])
+            self.assertEqual(github.issue_update_calls, 0)
+
+    def test_prepare_and_finalize_new_traceability_linked_test_source(self):
+        from contextlib import nullcontext
+        from p_ases import implementation_scope
+        from p_ases.implementation_scope import (
+            INPUT_SCHEMA, finalize_scope_record, prepare_scope_record, verify_scope_records,
+        )
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source_path = "tests/test_feature_extra.py"
+            github, verified, binding, binding_sha256, initial = self._new_context(
+                root, extra_source=source_path,
+            )
+            subject = {
+                "repository": "octo/repo", "repository_id": 55, "issue_number": 1,
+                "issue_id": 1001, "adc_comment_id": verified.pointer.comment_id,
+                "adc_sha256": verified.contract.sha256, "binding_generation": 1,
+                "binding_sha256": binding_sha256, "branch_ref": binding.branch_ref,
+            }
+            entry = {
+                "requirement": "REQ-01", "artifact_role": "test-source",
+                "path": source_path, "classification": "edit",
+                "reason": "Add the planned executable test source linked by traceability.",
+            }
+            plan_path = root / "plan.json"
+            plan_path.write_text(implementation_scope._canonical({
+                "schema": INPUT_SCHEMA, "basis_head_sha40": initial, "entries": [entry],
+            }), encoding="utf-8")
+
+            def current_subject(_github, _root, _issue_number, verified_adc=None):
+                commit = subprocess.run(
+                    ["git", "rev-parse", "HEAD"], cwd=root, check=True,
+                    capture_output=True, text=True,
+                ).stdout.strip()
+                context = SimpleNamespace(
+                    verified_adc=verified if verified_adc is None else verified_adc,
+                    commit_sha40=commit, branch_ref=binding.branch_ref,
+                    issue={"labels": [{"name": "phase:execution"}], "body": ""},
+                )
+                return subject, binding, context
+
+            with patch.object(implementation_scope, "adc_forward_generation_session",
+                              return_value=nullcontext()), \
+                    patch.object(implementation_scope, "_current_subject", side_effect=current_subject):
+                prepared = prepare_scope_record(github, root, 1, plan_path)
+                source = root / source_path
+                source.write_text("def test_extra():\n    assert True\n", encoding="utf-8")
+                subprocess.run(["git", "add", source_path], cwd=root, check=True,
+                               capture_output=True)
+                subprocess.run(
+                    ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                     "commit", "-m", "Add the planned executable test source\n\n"
+                     f"PASES-Scope-Plan: {prepared['comment_id']}\n"
+                     f"PASES-Scope-Nonce: {prepared['plan_nonce']}"],
+                    cwd=root, check=True, capture_output=True,
+                )
+                finalized = finalize_scope_record(github, root, 1, prepared["comment_id"])
+                verified_result = verify_scope_records(github, root, 1)
+
+            self.assertEqual(finalized["status"], "FINALIZED")
+            self.assertEqual(finalized["changed_paths"], [source_path])
+            self.assertEqual(verified_result["status"], "VERIFIED")
+            self.assertEqual(verified_result["edit_paths"], [source_path])
+
+    def test_scope_record_core_mapping_is_checked_at_evidence_before_applied_write(self):
+        from contextlib import nullcontext
+        from p_ases import implementation_scope
+        from p_ases.implementation_scope import INPUT_SCHEMA, ScopeRecordError, finalize_scope_record, prepare_scope_record
+
+        for entry, content, expected in (
+            ({"requirement": "REQ-01", "artifact_role": "runtime-module",
+              "path": "runtime/p_ases/unmapped.py", "classification": "edit",
+              "reason": "Add a runtime path and map it at the evidence commit."},
+             "IMPLEMENTED = True\n", "not fully mapped"),
+            ({"requirement": "REQ-01", "artifact_role": "specification",
+              "path": "docs/specs/unlinked.md", "classification": "edit",
+              "reason": "Add a specification and map it at the evidence commit."},
+             '<a id="req-02"></a>\n# Unlinked specification\n',
+             "does not resolve through effective traceability"),
+        ):
+            with self.subTest(path=entry["path"]), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                github, verified, binding, binding_sha256, initial = self._new_context(root)
+                subject = {
+                    "repository": "octo/repo", "repository_id": 55, "issue_number": 1,
+                    "issue_id": 1001, "adc_comment_id": verified.pointer.comment_id,
+                    "adc_sha256": verified.contract.sha256, "binding_generation": 1,
+                    "binding_sha256": binding_sha256, "branch_ref": binding.branch_ref,
+                }
+                plan_path = root / "plan.json"
+                plan_path.write_text(implementation_scope._canonical({
+                    "schema": INPUT_SCHEMA, "basis_head_sha40": initial, "entries": [entry],
+                }), encoding="utf-8")
+                context = SimpleNamespace(
+                    verified_adc=verified, commit_sha40=initial, branch_ref=binding.branch_ref,
+                    issue={"labels": [{"name": "phase:execution"}], "body": ""},
+                )
+
+                with patch.object(implementation_scope, "adc_forward_generation_session",
+                                  return_value=nullcontext()), \
+                        patch.object(implementation_scope, "_current_subject",
+                                     return_value=(subject, binding, context)):
+                    prepared = prepare_scope_record(github, root, 1, plan_path)
+                    self.assertEqual(prepared["writes_performed"], 1)
+                    destination = root / entry["path"]
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    destination.write_text(content, encoding="utf-8")
+                    subprocess.run(["git", "add", entry["path"]], cwd=root, check=True,
+                                   capture_output=True)
+                    subprocess.run(
+                        ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                         "commit", "-m", "Add planned scope path\n\n"
+                         f"PASES-Scope-Plan: {prepared['comment_id']}\n"
+                         f"PASES-Scope-Nonce: {prepared['plan_nonce']}"],
+                        cwd=root, check=True, capture_output=True,
+                    )
+                    with self.assertRaisesRegex(ScopeRecordError, expected):
+                        finalize_scope_record(github, root, 1, prepared["comment_id"])
+
+                self.assertEqual(len(github.comments), 1)
+
+    def test_diverged_evidence_cannot_authorize_the_current_audit_head(self):
+        from p_ases.implementation_scope import EMPTY_CHAIN_SHA256, ScopeRecordError, _record_history
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            github, verified, binding, binding_sha256, initial = self._new_context(root)
+            subprocess.run(["git", "switch", "-c", "scope-evidence"], cwd=root, check=True,
+                           capture_output=True)
+            evidence = self._commit_file(
+                root, "runtime/p_ases/scoped_one.py", "VALUE = 1\n", "commit scoped evidence",
+            )
+            subprocess.run(["git", "switch", "-c", "current-audit", initial], cwd=root, check=True,
+                           capture_output=True)
+            self._append_record(
+                github, verified, binding, binding_sha256, initial, evidence,
+                "runtime/p_ases/scoped_one.py", 2001, 2002, None, EMPTY_CHAIN_SHA256,
+            )
+
+            with self.assertRaisesRegex(ScopeRecordError, "outside the current audit HEAD"):
+                _record_history(github, root, verified, binding, allow_pending=False)
+
+    def test_multiple_scope_records_on_the_current_branch_pass(self):
+        from p_ases.implementation_scope import EMPTY_CHAIN_SHA256, _record_history
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            github, verified, binding, binding_sha256, initial = self._new_context(root)
+            first = self._commit_file(
+                root, "runtime/p_ases/scoped_one.py", "VALUE = 1\n", "first scoped edit",
+            )
+            predecessor_id, predecessor_digest = self._append_record(
+                github, verified, binding, binding_sha256, initial, first,
+                "runtime/p_ases/scoped_one.py", 2001, 2002, None, EMPTY_CHAIN_SHA256,
+            )
+            second = self._commit_file(
+                root, "runtime/p_ases/scoped_two.py", "VALUE = 2\n", "second scoped edit",
+            )
+            self._append_record(
+                github, verified, binding, binding_sha256, first, second,
+                "runtime/p_ases/scoped_two.py", 2003, 2004,
+                predecessor_id, predecessor_digest,
+            )
+
+            history = _record_history(github, root, verified, binding, allow_pending=False)
+            self.assertEqual(history.applied_comment_ids, (2002, 2004))
+            self.assertEqual(history.edit_paths, (
+                "runtime/p_ases/scoped_one.py", "runtime/p_ases/scoped_two.py",
+            ))
+
+    def test_history_rejects_plan_comment_created_after_evidence_commit(self):
+        from p_ases.implementation_scope import EMPTY_CHAIN_SHA256, ScopeRecordError, _record_history
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            github, verified, binding, binding_sha256, initial = self._new_context(root)
+            evidence = self._commit_file(
+                root, "runtime/p_ases/scoped_one.py", "VALUE = 1\n", "commit before scope plan",
+            )
+            self._append_record(
+                github, verified, binding, binding_sha256, initial, evidence,
+                "runtime/p_ases/scoped_one.py", 2001, 2002, None, EMPTY_CHAIN_SHA256,
+                created_at="2099-01-01T00:00:00Z",
+            )
+
+            with self.assertRaisesRegex(ScopeRecordError, "does not precede every evidence commit"):
+                _record_history(github, root, verified, binding, allow_pending=False)
+
+    def test_v2_history_requires_commit_trailers_bound_to_its_posted_plan(self):
+        from p_ases.implementation_scope import EMPTY_CHAIN_SHA256, ScopeRecordError, _record_history
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            github, verified, binding, binding_sha256, initial = self._new_context(root)
+            evidence = self._commit_file(
+                root, "docs/status/late-scope.md", "# Late plan\n", "post hoc scope change",
+            )
+            self._append_record(
+                github, verified, binding, binding_sha256, initial, evidence,
+                "docs/status/late-scope.md", 2001, 2002, None, EMPTY_CHAIN_SHA256,
+                artifact_role="status", plan_nonce="a" * 64,
+            )
+
+            with self.assertRaisesRegex(ScopeRecordError, "lacks the exact plan ID and nonce trailers"):
+                _record_history(github, root, verified, binding, allow_pending=False)
+
+
 class IntakeTests(unittest.TestCase):
     def setUp(self):
         self.github = FakeGitHub()
@@ -1673,6 +2748,31 @@ class IntakeTests(unittest.TestCase):
         from p_ases.intake import Submission
         closed = Submission(**{**submission.__dict__, "issue_snapshot": self.github.issue(1)})
         self.assertIs(decide(closed, expected_repository="octo/repo").decision, Decision.BLOCKED)
+
+
+class ScopeCutoffReadTests(unittest.TestCase):
+    def test_initial_edit_paths_include_only_explicit_edit_classified_artifacts(self):
+        from p_ases.adc_preflight import _initial_edit_paths
+
+        sections = {"exact_changes": "Update `runtime/p_ases/cli.py`.",
+                    "artifact_impact": "Update `docs/specs/runtime-spec.md` and inspect `tools/build_dist.py`."}
+        contract = SimpleNamespace(section=sections.__getitem__)
+        classes = {"docs/specs/runtime-spec.md": {"classification": "edit"},
+                   "tools/build_dist.py": {"classification": "read-only"},
+                   "docs/specs/other.md": {"classification": "edit"}}
+        self.assertEqual(_initial_edit_paths(contract, classes),
+                         {"runtime/p_ases/cli.py", "docs/specs/runtime-spec.md"})
+
+    def test_same_commit_different_cutoffs_keep_distinct_scope(self):
+        from p_ases.implementation_scope import ScopeRecordHistory, scope_records_for_commit
+
+        records = tuple({"applied_comment_id": i, "evidence_head_sha40": "a" * 40}
+                        for i in (10, 20, 30))
+        history = ScopeRecordHistory("b" * 64, (), (), (), records, (), ())
+        with patch("p_ases.implementation_scope.is_ancestor", return_value=True):
+            self.assertEqual(scope_records_for_commit(ROOT, history, "a" * 40, 20), records[:1])
+            self.assertEqual(scope_records_for_commit(ROOT, history, "a" * 40, 30), records[:2])
+            self.assertEqual(scope_records_for_commit(ROOT, history, "a" * 40), records)
 
 
 if __name__ == "__main__":

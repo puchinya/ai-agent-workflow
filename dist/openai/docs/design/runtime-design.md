@@ -53,14 +53,28 @@
   - [11.15 DES-F01-127 Ordinary-Issue ADC predecessor repair](#1115-des-f01-127-ordinary-issue-adc-predecessor-repair)
   - [11.16 DES-F01-128 Historical and current integration scope](#1116-des-f01-128-historical-and-current-integration-scope)
   - [11.17 DES-F01-129 Direct-predecessor pins and canonical Recovery](#1117-des-f01-129-direct-predecessor-pins-and-canonical-recovery)
-- [12 Issue #85 Owner Exception and Recovery](#12-issue-85-owner-exception-and-recovery)
-  - [12.1 DES-OEX-001 Action plan types](#121-des-oex-001-action-plan-types)
-  - [12.2 DES-OEX-002 Exact Owner application and quality separation](#122-des-oex-002-exact-owner-application-and-quality-separation)
-  - [12.3 DES-OEX-003 Separated completion, merge, and close](#123-des-oex-003-separated-completion-merge-and-close)
-  - [12.4 DES-REC-001 Independent diagnostic probes](#124-des-rec-001-independent-diagnostic-probes)
-  - [12.5 DES-ADC-001 Anchored pointer-journal repair](#125-des-adc-001-anchored-pointer-journal-repair)
-  - [12.6 DES-JRN-001 Durable at-most-once journal](#126-des-jrn-001-durable-at-most-once-journal)
-  - [12.7 DES-INT-001 Cumulative Base Advance evidence](#127-des-int-001-cumulative-base-advance-evidence)
+  - [11.18 9.138 DES-F01-130 ADC scope preflight](#1118-9138-des-f01-130-adc-scope-preflight)
+  - [11.19 9.139 DES-F01-131 Approved edit-scope audit](#1119-9139-des-f01-131-approved-edit-scope-audit)
+  - [11.20 9.140 DES-F01-132 Successor ADC Phase receipt reissue](#1120-9140-des-f01-132-successor-adc-phase-receipt-reissue)
+  - [11.21 9.141 DES-F01-133 Append-only implementation-scope records](#1121-9141-des-f01-133-append-only-implementation-scope-records)
+- [12 Issue #88 — Shared immutable Git object reads and performance regression controls](#12-issue-88-shared-immutable-git-object-reads-and-performance-regression-controls)
+  - [12.1 Context and goals](#121-context-and-goals)
+  - [12.2 Requirements traceability](#122-requirements-traceability)
+  - [12.3 DES-PERF-001 Verified object cache and path traversal](#123-des-perf-001-verified-object-cache-and-path-traversal)
+  - [12.4 DES-PERF-002 Command context propagation and derived evidence](#124-des-perf-002-command-context-propagation-and-derived-evidence)
+  - [12.5 DES-PERF-003 Live reads, validation, and bounded failure behavior](#125-des-perf-003-live-reads-validation-and-bounded-failure-behavior)
+  - [12.6 DES-PERF-004 Operation diagnostics and progress](#126-des-perf-004-operation-diagnostics-and-progress)
+  - [12.7 DES-PERF-005 Same-fixture comparison and parity](#127-des-perf-005-same-fixture-comparison-and-parity)
+  - [12.8 Alternatives considered](#128-alternatives-considered)
+  - [12.9 Specification impact](#129-specification-impact)
+- [13 Issue #85 Owner Exception and Recovery](#13-issue-85-owner-exception-and-recovery)
+  - [13.1 DES-OEX-001 Action plan types](#131-des-oex-001-action-plan-types)
+  - [13.2 DES-OEX-002 Exact Owner application and quality separation](#132-des-oex-002-exact-owner-application-and-quality-separation)
+  - [13.3 DES-OEX-003 Separated completion, merge, and close](#133-des-oex-003-separated-completion-merge-and-close)
+  - [13.4 DES-REC-001 Independent diagnostic probes](#134-des-rec-001-independent-diagnostic-probes)
+  - [13.5 DES-ADC-001 Anchored pointer-journal repair](#135-des-adc-001-anchored-pointer-journal-repair)
+  - [13.6 DES-JRN-001 Durable at-most-once journal](#136-des-jrn-001-durable-at-most-once-journal)
+  - [13.7 DES-INT-001 Cumulative Base Advance evidence](#137-des-int-001-cumulative-base-advance-evidence)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -102,13 +116,22 @@
 - [DES-F01-127](#des-f01-127) — 11.15 DES-F01-127 Ordinary-Issue ADC predecessor repair
 - [DES-F01-128](#des-f01-128) — 11.16 DES-F01-128 Historical and current integration scope
 - [DES-F01-129](#des-f01-129) — 11.17 DES-F01-129 Direct-predecessor pins and canonical Recovery
-- [DES-OEX-001](#des-oex-001) — 12.1 DES-OEX-001 Action plan types
-- [DES-OEX-002](#des-oex-002) — 12.2 DES-OEX-002 Exact Owner application and quality separation
-- [DES-OEX-003](#des-oex-003) — 12.3 DES-OEX-003 Separated completion, merge, and close
-- [DES-REC-001](#des-rec-001) — 12.4 DES-REC-001 Independent diagnostic probes
-- [DES-ADC-001](#des-adc-001) — 12.5 DES-ADC-001 Anchored pointer-journal repair
-- [DES-JRN-001](#des-jrn-001) — 12.6 DES-JRN-001 Durable at-most-once journal
-- [DES-INT-001](#des-int-001) — 12.7 DES-INT-001 Cumulative Base Advance evidence
+- [DES-F01-130](#des-f01-130) — 11.18 9.138 DES-F01-130 ADC scope preflight
+- [DES-F01-131](#des-f01-131) — 11.19 9.139 DES-F01-131 Approved edit-scope audit
+- [DES-F01-132](#des-f01-132) — 11.20 9.140 DES-F01-132 Successor ADC Phase receipt reissue
+- [DES-F01-133](#des-f01-133) — 11.21 9.141 DES-F01-133 Append-only implementation-scope records
+- [DES-PERF-001](#des-perf-001) — 12.3 DES-PERF-001 Verified object cache and path traversal
+- [DES-PERF-002](#des-perf-002) — 12.4 DES-PERF-002 Command context propagation and derived evidence
+- [DES-PERF-003](#des-perf-003) — 12.5 DES-PERF-003 Live reads, validation, and bounded failure behavior
+- [DES-PERF-004](#des-perf-004) — 12.6 DES-PERF-004 Operation diagnostics and progress
+- [DES-PERF-005](#des-perf-005) — 12.7 DES-PERF-005 Same-fixture comparison and parity
+- [DES-OEX-001](#des-oex-001) — 13.1 DES-OEX-001 Action plan types
+- [DES-OEX-002](#des-oex-002) — 13.2 DES-OEX-002 Exact Owner application and quality separation
+- [DES-OEX-003](#des-oex-003) — 13.3 DES-OEX-003 Separated completion, merge, and close
+- [DES-REC-001](#des-rec-001) — 13.4 DES-REC-001 Independent diagnostic probes
+- [DES-ADC-001](#des-adc-001) — 13.5 DES-ADC-001 Anchored pointer-journal repair
+- [DES-JRN-001](#des-jrn-001) — 13.6 DES-JRN-001 Durable at-most-once journal
+- [DES-INT-001](#des-int-001) — 13.7 DES-INT-001 Cumulative Base Advance evidence
 <!-- heading-map:end -->
 
 
@@ -145,6 +168,14 @@ Legacy design note: detailed module behavior below describes the former flat Age
 | [REQ-F01-197](../specs/workflow-spec.md#req-f01-197) | [DES-F01-127](#des-f01-127): Share one ordinary-Issue target predicate and exact repair observation across ADC planning and publication. |
 | [REQ-F01-198](../specs/workflow-spec.md#req-f01-198) | [DES-F01-128](#des-f01-128): Keep immutable historical integration evidence separate from current-ADC Binding continuation. |
 | [REQ-F01-199](../specs/workflow-spec.md#req-f01-199) | [DES-F01-129](#des-f01-129): Read timestamp pins from the direct predecessor and use the existing runtime Recovery authority. |
+| [REQ-F01-200](../specs/workflow-spec.md#req-f01-200) | [DES-F01-130](#des-f01-130): Bind a read-only path-closure report to exact ADC approval bytes and source HEAD. |
+| [REQ-F01-201](../specs/workflow-spec.md#req-f01-201) | [DES-F01-131](#des-f01-131): Enforce the immutable binding's complete diff against the approved edit set. |
+| [REQ-F01-202](../specs/workflow-spec.md#req-f01-202) | [DES-F01-132](#des-f01-132): Rebuild receipts only for the live ADC after validating a prior complete phase chain. |
+| [REQ-F01-203](../specs/workflow-spec.md#req-f01-203) | [DES-F01-133](#des-f01-133): Validate append-only scope plans and applied records inside immutable ADC boundaries. |
+| [REQ-RT-014](../specs/runtime-spec.md#req-rt-014) | [DES-F01-130](#des-f01-130): Expose candidate scope preflight and bind its report to ADC authorization. |
+| [REQ-RT-014](../specs/runtime-spec.md#req-rt-014) | [DES-F01-131](#des-f01-131): Expose current-worktree scope audit to Verification, phase, and Readiness gates. |
+| [REQ-RT-014](../specs/runtime-spec.md#req-rt-014) | [DES-F01-132](#des-f01-132): Expose append-only current-generation receipt reissue. |
+| [REQ-RT-014](../specs/runtime-spec.md#req-rt-014) | [DES-F01-133](#des-f01-133): Expose prepare, finalize, and verify scope-record commands. |
 
 <a id="des-rt-001"></a>
 <a id="des-rt-001-runtime-module-architecture"></a>
@@ -441,14 +472,156 @@ The historical `PASES_MAIN_INTEGRATION_AUTH_V3` marker and its 83-path digest de
 ### 11.17 DES-F01-129 Direct-predecessor pins and canonical Recovery
 
 Timestamp continuation pins are inherited byte-for-byte from the exact direct predecessor ADC; runtime does not reconstruct them by walking to an older ADC. The successor's ordinary Recovery work uses the existing `recovery plan/apply` route and separate OWNER_RECOVERY authorization. Historical bootstrap/Recovery records, epoch, and Phase receipts are read-only, and Recovery status never becomes a normal Phase receipt or quality PASS.
+<a id="des-f01-130"></a>
+<a id="des-f01-130-adc-scope-preflight"></a>
+### 11.18 9.138 DES-F01-130 ADC scope preflight
+
+Issue #86 adds adc_preflight.py as the owner of candidate-map parsing, traceability closure, path classification, and deterministic report construction. adc.py continues to own ADC section structure and exact bytes; it does not read the repository matrix. The preflight reads every matching traceability row for every declared REQ, validates local paths and anchors, and unions repeated rows before comparing them with the candidate Requirement path map. New Issue-specific REQs without committed rows are represented by the explicit candidate mapping; later READY validation remains responsible for their committed anchors, sources, and rows.
+
+- Implementation modules for REQ-F01-200: `runtime/p_ases/adc.py`; `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/cli.py`; `runtime/p_ases/owner_authorization.py`.
+- Implementation modules for REQ-RT-014: `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/cli.py`.
+
+For a new candidate, the preflight report binds repository, Issue, candidate SHA-256, source HEAD, requirement/path coverage, classifications, and blockers. owner-authorize-plan stores its report digest and source HEAD in the immutable ADC_APPROVE or ADC_SUPERSEDE plan. owner-authorize-commit recomputes the report from the same regular source file and rejects any digest or HEAD drift before publishing either the Owner Decision or ADC. GitHub operations remain in github.py, and commit/ref/diff reads remain in git.py.
+
+The canonical ADC template carries a per-REQ Requirement path map and one Path impact classification per path. Each runtime-affecting Design entry names its implementation modules so an existing design can be compared with the candidate. The declaration parser requires the resolved module set to equal the approved map; unparseable or empty declarations cannot satisfy a nonempty map. Compatibility never rewrites old approval bytes: a legacy candidate/approved ADC without those tables gets an edit set from its Exact changes section and read-only dependencies only from explicit read-only Artifact impact declarations. Ambiguous legacy text blocks.
+
+<a id="des-f01-131"></a>
+<a id="des-f01-131-approved-edit-scope"></a>
+### 11.19 9.139 DES-F01-131 Approved edit-scope audit
+
+The same preflight module derives the approved edit set from the current exact ADC. Candidate tables must classify every declared path once, and their edit paths must close over Exact changes. Historical ADC parsing stays immutable and uses the explicit legacy fallback. It does not infer editable paths from narrative or treat a generic Artifact impact as permission to edit.
+
+- Implementation modules for REQ-F01-201: `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/cli.py`.
+- Implementation modules for REQ-RT-014: `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/cli.py`.
+
+Current-worktree mode verifies the exact live ADC and ExecutionBinding, requires a clean worktree, and asks the Git boundary for all committed changed paths from initial_head_sha to the exact current HEAD. It rejects unsupported roots, unsafe paths, deletions or renames that cannot be represented within the approved set, and every read-only/unclassified/unapproved path. One shared CLI check runs before Verification acceptance, before the phase:verification label transition, and during Readiness. It is read-only and does not alter phase or evidence state.
+
+Each implementation-scope artifact role is bound to its permitted path root. Core specification, design, Oracle, test-source, and runtime-module paths also resolve into their matching effective traceability maps; auxiliary roles cannot substitute for those mappings. Verified auxiliary entries remain in the per-REQ effective artifact map.
+
+<a id="des-f01-132"></a>
+<a id="des-f01-132-successor-phase-receipt-reissue"></a>
+### 11.20 9.140 DES-F01-132 Successor ADC Phase receipt reissue
+
+phase_evidence.py owns issue phase-reissue and the canonical append/readback path. For ADCs with implementation boundaries, V3 receipts carry a nullable Phase-generation identity, immutable Binding SHA-256, source commit, and per-edge scope-record digest. V1/V2 receipts continue to parse as immutable historical evidence and cannot satisfy a new V3 subject. Each receipt generation is keyed by its exact ADC, Phase generation, Binding digest, source commit, and per-edge scope-record digest. A receipt from an earlier source commit remains immutable history and cannot satisfy the current subject. The reader validates old generations without requiring their commit to equal current HEAD, but it requires the current chain to match the complete current subject. A fresh source subject may therefore append a complete replacement chain while a confirmed partial chain for that same subject resumes only its missing suffix.
+
+phase_restart.py accepts ordinary V3 receipts with a null Phase-restart identity and requires post-restart V3 receipts to reference the exact earlier Applied generation and current Binding. Historical scope validation uses the immutable Phase comment ID as its cutoff so records appended later cannot rewrite an earlier receipt's meaning.
+
+The resolver checks earlier approved ADC generations newest to oldest. Each candidate chain is validated against that generation's exact ADC and each historical Phase Decision's immutable commit/artifact snapshot. The newest complete chain through the live Phase is the proof that advancement already occurred; gaps in intermediate successor generations do not count as corruption, while malformed or conflicting history blocks. The old chain is never presented as current evidence.
+
+- Implementation modules for REQ-F01-202: `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/phase_restart.py`; `runtime/p_ases/cli.py`.
+- Implementation modules for REQ-RT-014: `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`.
+
+The writer derives the completed edges from the current ADC impact and live Phase, then appends the current-subject chain in predecessor order. For each edge it hashes only completed scope records whose REQ/artifact-role mapping intersects the artifacts covered by that edge; the final ready edge binds every verified role for its covered REQs, including auxiliary implementation artifacts. It re-reads the full subject before every missing append, uses direct/list/direct readback, and verifies exact retries without writes. No label mutation or prior-comment edit/delete path is called.
+
+<a id="des-f01-133"></a>
+<a id="des-f01-133-append-only-implementation-scope-records"></a>
+### 11.21 9.141 DES-F01-133 Append-only implementation-scope records
+
+Finalize defaults to current HEAD. A prior exact evidence commit may be selected only when it descends from the plan basis and is an ancestor of the clean current HEAD; historical evidence containing `dist/**` is rejected so the builder check runs at current HEAD.
+
+`implementation_scope.py` owns the canonical plan/applied payloads, append-only history walk, and prepare/finalize/verify operations. `adc.py` provides immutable contract bytes, `adc_preflight.py` parses path-family boundaries and audits the complete worktree diff, and `cli.py` exposes the exact routes. GitHub comment transport and Git reads remain behind the existing `github.py` and `git.py` boundaries; those modules are not modified.
+
+The V2 plan binds repository and stable Issue identity, ADC comment/SHA, execution-binding digest and generation, branch, exact basis HEAD, predecessor record ID/digest, sorted entries, and an unpredictable nonce. Before append, new entries must match their role/path type and ADC boundary; all completed entries are revalidated against the exact basis. New core role entries resolve through the exact evidence commit's traceability matrix and Design implementation-module declarations before an Applied record can be written. History verification repeats effective-map checks at each V2 record's basis and evidence commit. Each entry has one approved REQ, artifact role, exact normalized repository path, edit/read-only class, and reason. Every role is restricted to its path type; specification/design/Oracle/test-source/runtime-module roles must resolve through their matching traceability targets, while auxiliary roles cannot classify those core paths. Paths are matched against the ADC's bounded families and protected exclusions. Exact ADC classifications and every earlier read-only entry take precedence; no record can promote them. Plan comments require direct/list/direct identity verification, stable Issue identity, immutable author/body timestamps, and a currently verified Owner/publisher author; verified nonpublishers are ignored before parsing, while malformed trusted records and unavailable permission evidence fail closed. Writers verify the authenticated publisher before posting. Existing V1 comments remain immutable under their original historical structural rules; their paths resolve into the effective map at a later exact basis or evidence commit when the then-current traceability files link them.
+
+Finalize requires the basis to be an ancestor of current HEAD, a clean tree, and equality between the full Git changed-path set since the basis and planned edit paths. Every evidence commit must postdate the immutable GitHub plan timestamp and end with exact `PASES-Scope-Plan` and `PASES-Scope-Nonce` trailers, binding the commit to values first returned after plan publication. Read-only entries are proven unchanged. Generated paths require the exact configured builder and a clean generated-output check. The V2 applied payload binds its plan comment/digest, exact evidence commit, observed changed paths, and resulting chain digest. A dangling plan is never permission to edit; an ambiguous write requires read-only reconciliation.
+
+Current-worktree audit unions exact initial edit paths with only fully applied record entries. It verifies that every completed evidence commit is on the current audit HEAD's ancestry and that basis/evidence commits form one continuous chain from the immutable Binding start. Effective traceability validation combines the ADC with all completed entries at the exact current HEAD. Phase artifact collection uses the same effective map at the exact receipt commit. Historical V1 record comments keep their original structural checks at their immutable evidence commits; their entries resolve against traceability at a later basis, audit, or receipt subject when the committed files link them. The audit validates the full history and all changed paths before Verification, phase:verification, or Readiness. Per-edge Phase receipt digests include only record entries whose REQ and artifact role intersect that edge's committed specification, design, or test/Oracle evidence; the final ready edge includes auxiliary roles for each covered REQ. Legacy ADCs without a boundary table use only their immutable Exact changes and explicit read-only declarations.
+
+<a id="issue-88-immutable-object-reads-and-performance-regression-controls"></a>
+<a id="issue-88-shared-immutable-git-object-reads-and-performance-regression-controls"></a>
+## 12 Issue #88 — Shared immutable Git object reads and performance regression controls
+
+Owning Issue: [Issue #88](https://github.com/puchinya/ai-agent-workflow/issues/88). Specification: [REQ-PERF-001–005](../specs/runtime-spec.md#issue-88-shared-immutable-git-object-reads-and-performance-regression-controls). Oracle and test owners are in `runtime-tests.md`.
+
+### 12.1 Context and goals
+
+Readiness, Verification, Acceptance, Phase receipt reissue, and scope-record validation currently reach the same immutable commits, trees, and blobs through repeated file-by-file reads. One command-scoped object reader will share only verified immutable objects and derived requirement/traceability parses. Current Issue/PR/ADC/comment/permission/label/HEAD reads keep their existing observation boundaries. `github.py` remains the sole GitHub transport and `git.py` remains the Git subprocess boundary; both are read-only for this Issue.
+
+### 12.2 Requirements traceability
+
+| Requirement | Design | Independent Oracle and test owner |
+|---|---|---|
+| [REQ-PERF-001](../specs/runtime-spec.md#req-perf-001) | [DES-PERF-001](#des-perf-001) | `ORA-PERF-001`; `TST-PERF-001` |
+| [REQ-PERF-002](../specs/runtime-spec.md#req-perf-002) | [DES-PERF-002](#des-perf-002) | `ORA-PERF-002`; `TST-PERF-002` |
+| [REQ-PERF-003](../specs/runtime-spec.md#req-perf-003) | [DES-PERF-003](#des-perf-003) | `ORA-PERF-003`; `TST-PERF-003` |
+| [REQ-PERF-004](../specs/runtime-spec.md#req-perf-004) | [DES-PERF-004](#des-perf-004) | `ORA-PERF-004`; `TST-PERF-004` |
+| [REQ-PERF-005](../specs/runtime-spec.md#req-perf-005) | [DES-PERF-005](#des-perf-005) | `ORA-PERF-005`; `TST-PERF-005` |
+
+<a id="des-perf-001"></a>
+<a id="des-perf-001-verified-object-cache-and-path-traversal"></a>
+### 12.3 DES-PERF-001 Verified object cache and path traversal
+
+`immutable_object_reads.py` owns an operation-scoped reader over the existing `GitHub` instance. It uses `GitHub.request("GET", endpoint)` for immutable-object endpoints and does not create a second transport. Cache identity includes the canonical repository identity, client authentication boundary, object kind, and complete lowercase object SHA or exact verified path. A shared LRU bounds entries and retained payload size.
+
+For a commit SHA, the reader validates the returned commit SHA and root tree SHA. For a tree SHA, it validates the response shape, non-truncated status, unique child names, object type, mode, and full object SHA before retaining entries. Path traversal requires every parent to be a `040000` tree and the leaf to be a regular `100644` or `100755` blob. It rejects missing or duplicate names, malformed identities, symlinks, submodules, and non-file leaves. The existing contents endpoint independently resolves the exact commit and path. Its decoded Git blob digest must match the tree entry before the verified path is cached. Existing `regular_blob_sha_at_ref` and `regular_content_at_ref` stay unchanged for callers outside the approved integration set.
+
+Each object key has one in-flight fetch shared by concurrent callers. A semaphore caps distinct concurrent GitHub reads at eight. Only complete verified successes are retained; exceptions and malformed or truncated responses release waiters with a failure and leave the cache empty for that key. Immutable object reads accept only full commit/object IDs; mutable refs never reach the cache.
+
+- Implementation modules for REQ-PERF-001: `runtime/p_ases/github.py`; `runtime/p_ases/immutable_object_reads.py`.
+
+<a id="des-perf-002"></a>
+<a id="des-perf-002-command-context-propagation-and-derived-evidence"></a>
+### 12.4 DES-PERF-002 Command context propagation and derived evidence
+
+The CLI opens one read operation and binds its reader to the GitHub client passed through the call graph. Nested phase, scope, and preflight operations reuse that context. The context restores the client at command exit. The context ends with the command, so objects cannot leak into a later command or another repository.
+
+Requirement and traceability parse results are keyed by the complete ADC SHA-256, commit SHA, effective-scope SHA-256, role, normalized path, and scope cutoff. A cache hit supplies the same parsed artifact for the same tuple only. It never caches a verdict, readiness result, Phase decision, or mutable GitHub observation; each caller constructs and verifies its own current subject and evidence digest.
+
+- Implementation modules for REQ-PERF-002: `runtime/p_ases/immutable_object_reads.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/implementation_scope.py`; `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/cli.py`.
+
+<a id="des-perf-003"></a>
+<a id="des-perf-003-live-reads-validation-and-bounded-failure-behavior"></a>
+### 12.5 DES-PERF-003 Live reads, validation, and bounded failure behavior
+
+The object context is used only for commit/tree/blob content reads. Issue, PR, ADC pointer and named comment, complete comment history, authenticated identity/permission, labels, branches, mutable refs, and HEAD are read through the current live code paths each time their existing gate requires them. Direct/list/direct comparisons, immediately-before-write validation, post-write readback, external participant filtering, and ambiguity reconciliation are unchanged. No write is parallelized.
+
+The new reader repeats the current path/mode/blob-digest checks before caching. It does not use a recursive tree response, so truncation is rejected rather than interpreted as a complete tree. A GitHub error or rate-limit response fails the operation closed; the immutable reader does not retry a failed key or launch additional work after the failed batch. The caller receives a bounded reason and can retry only after the service's applicable wait interval. The change does not edit `runtime/p_ases/github.py` or `runtime/p_ases/git.py`.
+
+- Implementation modules for REQ-PERF-003: `runtime/p_ases/github.py`; `runtime/p_ases/immutable_object_reads.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/implementation_scope.py`; `runtime/p_ases/adc_preflight.py`.
+
+<a id="des-perf-004"></a>
+<a id="des-perf-004-operation-diagnostics-and-progress"></a>
+### 12.6 DES-PERF-004 Operation diagnostics and progress
+
+`operation_metrics.py` owns a command-scoped diagnostics context. It records monotonic wall time, REST GET counts grouped by endpoint class, immutable-object hit/miss counts, Git subprocess launches observed for the active command, and history records processed. Endpoint labels omit object identifiers and query values. The existing `GitHub.request` instance is observed and then called unchanged; Git calls remain initiated only through the existing `git.py` boundary. Cache counters are reported by the object reader and history counters by the owning parser.
+
+Set `PASES_OPERATION_DIAGNOSTICS=1` to emit stage and target counts and the final summary to stderr. Machine-readable stdout is unchanged. Neither progress nor metrics includes request bodies, tokens, secrets, or comment text. Disabled diagnostics leave command output unchanged.
+
+- Implementation modules for REQ-PERF-004: `runtime/p_ases/github.py`; `runtime/p_ases/git.py`; `runtime/p_ases/immutable_object_reads.py`; `runtime/p_ases/operation_metrics.py`; `runtime/p_ases/cli.py`.
+
+<a id="des-perf-005"></a>
+<a id="des-perf-005-same-fixture-comparison-and-parity"></a>
+### 12.7 DES-PERF-005 Same-fixture comparison and parity
+
+A deterministic #86-scale fixture supplies multiple ADC generations, scope records, and Phase receipts to the old and optimized read paths. The fixture runs the legacy GitHub content reader and the optimized reader against the same fake transport, input records, and measurement environment. It models receipt evidence checks rather than a complete live command. The comparison reports object fetches, total REST GETs by endpoint class, Git subprocesses, history rows, and wall time. Wall time is an observed value rather than a guaranteed duration. A result below the 80 percent object-fetch target is reported with its endpoint and object-type breakdown rather than hidden by timing or other request reductions.
+
+The same fixture compares each gate verdict, evidence subject, and digest before and after. Focused negative cases assert rejection and write-count parity for unsafe tree modes, malformed/truncated objects, repository mismatch, scope cutoff drift, live permission/comment/pointer/HEAD drift, and ambiguous API outcomes. These cases use a fake GitHub boundary and make no writes to Issue #86, #85, or the live repository. The implementation changes no normative gate outcome or approval rule.
+
+- Implementation modules for REQ-PERF-005: `runtime/p_ases/github.py`; `runtime/p_ases/git.py`; `runtime/p_ases/immutable_object_reads.py`; `runtime/p_ases/operation_metrics.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/implementation_scope.py`; `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/cli.py`.
+
+### 12.8 Alternatives considered
+
+- A process-global object cache was rejected because a later command could accidentally reuse data across repository identities, ADC generations, or evidence subjects.
+- Recursive tree lookup was rejected because a truncated GitHub tree could be mistaken for a complete path map; non-recursive verified tree objects are cached by their exact SHA instead.
+- Changes to `github.py` or `git.py` were rejected by the approved ADC's protected read-only scope. The new reader calls the existing GitHub request boundary, while metrics observe calls without adding a transport or subprocess path.
+- A third-party asynchronous client was rejected because it would add a new transport and dependency to the synchronous standard-library runtime.
+
+<a id="specification-impact"></a>
+### 12.9 Specification impact
+
+The implementation changes internal object-read reuse and diagnostics only. It preserves the externally selected gate, evidence subject, verdict, and write boundaries defined by REQ-PERF-001–005.
+
+- Implementation modules for REQ-F01-203: `runtime/p_ases/adc.py`; `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/implementation_scope.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`; `runtime/p_ases/github.py`; `runtime/p_ases/git.py`.
+- Implementation modules for REQ-RT-014: `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`.
+
 <a id="issue-85-owner-exception-and-recovery"></a>
-## 12 Issue #85 Owner Exception and Recovery
+## 13 Issue #85 Owner Exception and Recovery
 
 This design adds generic, exact-subject recovery operations to the existing P-ASES boundaries. owner_recovery.py owns plan construction, evidence records, process locking, durable local attempts, and independent diagnostic aggregation. owner_authorization.py and owner_consent.py own the existing canonical plan and versioned Owner Decision path. adc.py owns pointer observation, validation, and append-only publication. main_integration.py owns cumulative effective-base evidence. delivery.py owns merge and Issue-close preflights and writes. context.py and cli.py expose read-only diagnosis and one-shot commands. GitHub transport remains in github.py; Git reads/writes remain in git.py.
 
 <a id="des-oex-001"></a>
 <a id="des-oex-001-action-plan-types"></a>
-### 12.1 DES-OEX-001 Action plan types
+### 13.1 DES-OEX-001 Action plan types
 
 - Implementation modules for REQ-OEX-001: `runtime/p_ases/owner_recovery.py`; `runtime/p_ases/cli.py`.
 
@@ -456,7 +629,7 @@ Action plans reuse the canonical P-ASES owner-plan envelope and exact repository
 
 <a id="des-oex-002"></a>
 <a id="des-oex-002-exact-owner-application-and-quality-separation"></a>
-### 12.2 DES-OEX-002 Exact Owner application and quality separation
+### 13.2 DES-OEX-002 Exact Owner application and quality separation
 
 - Implementation modules for REQ-OEX-002: `runtime/p_ases/owner_recovery.py`; `runtime/p_ases/owner_authorization.py`; `runtime/p_ases/owner_consent.py`; `runtime/p_ases/current_epoch.py`.
 
@@ -464,7 +637,7 @@ Exception continuation uses a new V4 Owner Decision operation, OWNER_EXCEPTION_C
 
 <a id="des-oex-003"></a>
 <a id="des-oex-003-separated-completion-merge-and-close"></a>
-### 12.3 DES-OEX-003 Separated completion, merge, and close
+### 13.3 DES-OEX-003 Separated completion, merge, and close
 
 - Implementation modules for REQ-OEX-003: `runtime/p_ases/delivery.py`; `runtime/p_ases/owner_authorization.py`.
 
@@ -474,7 +647,7 @@ Issue close has its own ISSUE_CLOSE plan and V4 decision. It binds the exact suc
 
 <a id="des-rec-001"></a>
 <a id="des-rec-001-independent-diagnostic-probes"></a>
-### 12.4 DES-REC-001 Independent diagnostic probes
+### 13.4 DES-REC-001 Independent diagnostic probes
 
 - Implementation modules for REQ-REC-001: `runtime/p_ases/owner_recovery.py`; `runtime/p_ases/cli.py`.
 
@@ -482,7 +655,7 @@ recovery diagnose returns a versioned read-only result whose components are inde
 
 <a id="des-adc-001"></a>
 <a id="des-adc-001-anchored-pointer-journal-repair"></a>
-### 12.5 DES-ADC-001 Anchored pointer-journal repair
+### 13.5 DES-ADC-001 Anchored pointer-journal repair
 
 - Implementation modules for REQ-ADC-001: `runtime/p_ases/adc.py`; `runtime/p_ases/owner_authorization.py`; `runtime/p_ases/owner_consent.py`.
 
@@ -492,7 +665,7 @@ The repair plan includes the exact new successor ADC bytes, digest and byte leng
 
 <a id="des-jrn-001"></a>
 <a id="des-jrn-001-durable-at-most-once-journal"></a>
-### 12.6 DES-JRN-001 Durable at-most-once journal
+### 13.6 DES-JRN-001 Durable at-most-once journal
 
 - Implementation modules for REQ-JRN-001: `runtime/p_ases/owner_recovery.py`; `runtime/p_ases/adc.py`; `runtime/p_ases/delivery.py`.
 
@@ -500,7 +673,7 @@ Every new write derives its operation ID from the canonical plan, exact subject,
 
 <a id="des-int-001"></a>
 <a id="des-int-001-cumulative-base-advance-evidence"></a>
-### 12.7 DES-INT-001 Cumulative Base Advance evidence
+### 13.7 DES-INT-001 Cumulative Base Advance evidence
 
 - Implementation modules for REQ-INT-001: `runtime/p_ases/main_integration.py`; `runtime/p_ases/current_base.py`; `runtime/p_ases/work.py`; `runtime/p_ases/checkpoint.py`.
 

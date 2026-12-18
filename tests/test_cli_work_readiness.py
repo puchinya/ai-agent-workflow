@@ -34,6 +34,18 @@ class WorkReadinessCLITests(unittest.TestCase):
         self.assertNotIn("--passed", help_text)
         self.assertNotIn("--approved", help_text)
 
+    def test_nested_readiness_helpers_share_operation_context(self):
+        from p_ases.github import GitHub
+        from p_ases.immutable_object_reads import read_operation
+
+        github = GitHub("octo/repo")
+        with read_operation() as outer:
+            self.assertIs(outer.client(github), github)
+            with read_operation() as inner:
+                self.assertIs(inner, outer)
+                self.assertIs(inner.client(github), github)
+        self.assertNotIn("request", vars(github))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -24,6 +24,9 @@ from .adc import (
     ADCPointer, POINTER_RECORD_SENTINEL, PUBLISH_TXN_FIELDS, PUBLISH_TXN_SENTINEL,
     _latest_pointer_record, _parse_pointer_record_body, _publication_operation_id,
 )
+from .adc_preflight import (
+    ADCPreflightError, approved_path_scope, candidate_preflight,
+)
 from .admin_auth import AdminAuthError, temporary_admin_client
 from .local_execution import (
     LocalExecutionError, require_isolated_device_admin_client, require_local_activation_execution,
@@ -32,7 +35,8 @@ from .owner_authorization import (
     BOOTSTRAP_REWORK, BOOTSTRAP_REWORK_ADDITIONAL_POST_V5_FEEDBACK,
     BOOTSTRAP_REWORK_RECOVERY, BOOTSTRAP_REWORK_TARGETS,
     OwnerAuthorizationError, authorize_chat_confirmed_plan, authorize_operator_reported_plan,
-    authorize_plan, create_authorization_plan, deferred_merge_details,
+    authorize_plan, bind_adc_candidate_preflight, verify_adc_candidate_preflight,
+    create_authorization_plan, deferred_merge_details,
     issue63_deferred_merge_details, ordinary_merge_details, read_authorization_plan,
     resume_authorization, write_authorization_plan,
     _validate_ordinary_adc_authorization_subject, recovery_scope_sha256,
@@ -57,6 +61,8 @@ from .git import (
 from .document_format import DocumentFormatError, format_tree
 from .documents import DocumentError, validate_documents
 from .github import GitHub, GitHubError, ReadOnlyGitHub
+from .immutable_object_reads import operation_client, read_operation
+from .operation_metrics import current_metrics
 from .execution import (
     AdoptedExecutionEpoch, ExecutionBinding, ExecutionError, ExecutionIdentity, binding_digest,
     execution_identity_base, execution_identity_context_id, execution_identity_digest,
@@ -120,10 +126,14 @@ from .phase_evidence import (
     BOOTSTRAP_ISSUES as PHASE_EVIDENCE_BOOTSTRAP_ISSUES,
     PhaseEvidenceError,
     publish_phase_evidence,
+    reissue_phase_receipts,
     refresh_ready_phase_evidence,
     verify_ordinary_issue_context,
     verify_ready_preparation,
     verify_phase_evidence,
+)
+from .implementation_scope import (
+    ScopeRecordError, finalize_scope_record, prepare_scope_record, verify_scope_records,
 )
 from .phase_restart import PhaseRestartError, restart_issue_phase
 from .epoch_lifecycle import EpochLifecycleError, reset_execution_epoch
@@ -697,12 +707,18 @@ def _verification_collect(args: argparse.Namespace, repository: str, root: Path,
 
 def _calculate_verification(args: argparse.Namespace, repository: str, root: Path, github: GitHub
                              ) -> tuple[VerificationResult, list[str]]:
+    if (metrics := current_metrics()) is not None:
+        metrics.stage("verification", 1)
     verified_adc = verify_adc(github, args.issue)
     _require_current_adopted_generation(github, root, repository, args.issue, verified_adc)
     plan, _required, _oracles, _tests = _load_plan(root, repository, args.issue, args.plan, verified_adc)
     subject = _subject(repository, args.issue, args.pr, args.head, verified_adc, plan)
     pr_readback = _readback_current_pr(github, subject)
     execution_identity = _read_execution_identity(github, root, repository, args.issue, verified_adc)
+    scope_report = approved_path_scope(root, verified_adc, execution_identity, github)
+    if scope_report["status"] != "PASS":
+        raise CLIError("approved ADC scope audit blocked Verification: "
+                       + "; ".join(scope_report.get("blockers", ())))
     binding_path = pr_binding_path(root, args.issue, github=github)
     pr_binding = read_pr_binding(binding_path)
     if pr_binding.pr_head_sha40 != args.head:
@@ -881,6 +897,8 @@ def _unaccepted_dependencies(github: GitHub, contract: Any) -> tuple[str, ...]:
 
 def _calculate_acceptance(args: argparse.Namespace, repository: str, root: Path, github: GitHub,
                           template: dict[str, Any]) -> tuple[AcceptanceResult, list[str]]:
+    if (metrics := current_metrics()) is not None:
+        metrics.stage("acceptance", 1)
     verified_adc = verify_adc(github, args.issue)
     plan, required, oracles, _tests = _load_plan(root, repository, args.issue, args.plan, verified_adc)
     subject = _subject(repository, args.issue, args.pr, args.head, verified_adc, plan)
@@ -1474,6 +1492,14 @@ def _advance_issue_with_adc_session(
         )
         approved_adc = ordinary_context.verified_adc
         if phase is Phase.EXECUTION and target is Phase.VERIFICATION:
+            scope_report = approved_path_scope(
+                root, approved_adc,
+                _read_execution_identity(github, root, repository, args.issue, approved_adc),
+                github,
+            )
+            if scope_report["status"] != "PASS":
+                return _blocked_result(("approved ADC scope audit blocked phase:verification: "
+                                        + "; ".join(scope_report.get("blockers", ())),))
             try:
                 require_rework_progress(
                     github, root, args.issue, current_head=ordinary_context.commit_sha40,
@@ -1508,6 +1534,15 @@ def _advance_issue_with_adc_session(
         if (approved_adc is None or latest_adc.pointer != approved_adc.pointer
                 or latest_adc.contract.sha256 != approved_adc.contract.sha256):
             raise CLIError("approved ADC pointer or generation changed before the phase label write")
+        if target is Phase.VERIFICATION:
+            scope_report = approved_path_scope(
+                root, latest_adc,
+                _read_execution_identity(github, root, repository, args.issue, latest_adc),
+                github,
+            )
+            if scope_report["status"] != "PASS":
+                return _blocked_result(("approved ADC scope audit blocked phase:verification: "
+                                        + "; ".join(scope_report.get("blockers", ())),))
         if target is Phase.EXECUTION:
             verify_ready_preparation(
                 github, root, args.issue, kind, verified_context=latest_context,
@@ -2261,6 +2296,8 @@ def _readiness_phase_blocker(kind: IssueKind, phase: Phase, attention: frozenset
 
 
 def _delivery_readiness(args: argparse.Namespace, repository: str, root: Path, github: GitHub) -> int:
+    if (metrics := current_metrics()) is not None:
+        metrics.stage("readiness", 1)
     blockers: list[str] = []
     published_refs: list[str] = []
     verified_adc = None
@@ -2332,6 +2369,13 @@ def _delivery_readiness(args: argparse.Namespace, repository: str, root: Path, g
             blockers.append("ExecutionBinding belongs to a stale ADC pointer")
     except (ExecutionError, CheckpointError, CLIError, OSError) as exc:
         blockers.append(f"current immutable work/PR binding readback failed: {exc}")
+
+    if (verified_adc is not None and issue_kind in {IssueKind.SINGLE, IssueKind.CHILD}
+            and binding is not None):
+        scope_report = approved_path_scope(root, verified_adc, binding, github)
+        if scope_report["status"] != "PASS":
+            blockers.extend("approved ADC scope audit failed: " + item
+                            for item in scope_report.get("blockers", ()))
 
     current_base_evidence = None
     if binding is not None and pr_binding is not None and pr_readback is not None:
@@ -3473,6 +3517,7 @@ def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
     target_issue: int | None = None
     pr_number: int | None = None
     pr_head: str | None = None
+    adc_scope_preflight: dict[str, Any] | None = None
     if operation in {"ADC_APPROVE", "ADC_SUPERSEDE", "ADC_POINTER_REPAIR"}:
         if args.subject_file is None or args.ruleset_plan is not None:
             raise OwnerAuthorizationError(f"{operation} plan requires --subject-file")
@@ -3488,6 +3533,12 @@ def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
         raw = path.read_bytes()
         adc = parse_adc(raw, repository, adc_issue)
         subject_sha256 = hashlib.sha256(raw).hexdigest()
+        ordinary_target = target_issue not in {None, 57, 63}
+        if ordinary_target:
+            adc_scope_preflight = candidate_preflight(root, raw, repository, adc_issue)
+            if adc_scope_preflight["status"] != "PASS":
+                reasons = "; ".join(adc_scope_preflight.get("blockers", ()))
+                raise OwnerAuthorizationError(f"ADC candidate scope preflight is blocked: {reasons}")
         if operation == "ADC_APPROVE":
             try:
                 verify_adc(github, adc_issue)
@@ -3500,7 +3551,10 @@ def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
             if not isinstance(issue, dict) or issue.get("state") != "open":
                 raise OwnerAuthorizationError("ADC_APPROVE requires an open target Issue")
             try:
-                validate_approval_ready_adc(raw, repository, adc_issue, check_current_pointer=True)
+                validate_approval_ready_adc(
+                    raw, repository, adc_issue, check_current_pointer=True,
+                    require_path_tables=ordinary_target,
+                )
             except ADCError as exc:
                 raise OwnerAuthorizationError(f"ADC_APPROVE candidate is not approval-ready: {exc}") from exc
             details = {"publish_state": "approved"}
@@ -3522,6 +3576,7 @@ def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
             try:
                 validate_approval_ready_adc(
                     raw, repository, adc_issue, current_pointer=predecessor, check_current_pointer=True,
+                    require_path_tables=ordinary_target,
                 )
             except ADCError as exc:
                 raise OwnerAuthorizationError(f"ADC_SUPERSEDE candidate is not approval-ready: {exc}") from exc
@@ -3550,6 +3605,8 @@ def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
                 "predecessor_state": predecessor.state,
                 "pointer_repair": repair_observation,
             }
+        if adc_scope_preflight is not None:
+            details = bind_adc_candidate_preflight(details, adc_scope_preflight)
     elif operation == "RULESET_PLAN_APPLY":
         if args.ruleset_plan is None or args.subject_file is not None:
             raise OwnerAuthorizationError("RULESET_PLAN_APPLY plan requires --ruleset-plan")
@@ -3666,12 +3723,35 @@ def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
         target_issue_number=target_issue,
         pr_number=pr_number, pr_head_sha40=pr_head, details=details,
     )
+    if (adc_scope_preflight is not None
+            and plan["source_head_sha40"] != adc_scope_preflight["source_head_sha40"]):
+        raise OwnerAuthorizationError("source HEAD changed while creating the exact ADC preflight plan")
     write_authorization_plan(args.output, plan)
     _json({"status": "PLANNED", "operation": operation, "output": str(args.output),
            "subject_sha256": subject_sha256, "plan_sha256": plan["plan_sha256"],
            "repository": repository, "issue": plan["issue_number"], "target_issue": target_issue,
+           "preflight_report_sha256": (None if adc_scope_preflight is None
+                                        else adc_scope_preflight["report_sha256"]),
+           "preflight_source_head_sha40": (None if adc_scope_preflight is None
+                                           else adc_scope_preflight["source_head_sha40"]),
            "pr": pr_number, "head": pr_head, "chat_signature": False})
     return 0
+
+
+def _verify_adc_candidate_preflight_binding(args: argparse.Namespace, plan: dict[str, Any],
+                                           repository: str, raw: bytes) -> dict[str, Any]:
+    details = plan.get("details")
+    if (not isinstance(details, dict)
+            or not isinstance(details.get("preflight_report_sha256"), str)
+            or not isinstance(details.get("preflight_source_head_sha40"), str)):
+        raise OwnerAuthorizationError("ordinary ADC plan has no bound candidate scope preflight")
+    root = _repo_root(str(args.root)).resolve() if getattr(args, "root", None) is not None else _runtime_root(args)
+    report = candidate_preflight(root, raw, repository, plan["issue_number"])
+    if report["status"] != "PASS":
+        reasons = "; ".join(report.get("blockers", ()))
+        raise OwnerAuthorizationError(f"ADC candidate scope preflight is blocked: {reasons}")
+    verify_adc_candidate_preflight(plan, report)
+    return report
 
 
 def _validate_owner_authorization_source(args: argparse.Namespace, plan: dict[str, Any],
@@ -3706,6 +3786,7 @@ def _validate_owner_authorization_source(args: argparse.Namespace, plan: dict[st
                 raise OwnerAuthorizationError(f"ADC_SUPERSEDE candidate is not approval-ready: {exc}") from exc
         else:
             _validate_ordinary_adc_authorization_subject(github, plan, raw)
+            _verify_adc_candidate_preflight_binding(args, plan, repository, raw)
     elif plan["operation"] == "RULESET_PLAN_APPLY":
         if args.ruleset_plan is None or args.ruleset_plan.is_symlink() or not args.ruleset_plan.is_file():
             raise OwnerAuthorizationError("RULESET_PLAN_APPLY commit requires the same regular --ruleset-plan")
@@ -4060,6 +4141,8 @@ def _publish_owner_approved_ordinary_adc(
             or args.subject_file.read_bytes() != subject_bytes
             or hashlib.sha256(subject_bytes).hexdigest() != plan["subject_sha256"]):
         raise OwnerAuthorizationError("ADC publication source differs from the exact authorized bytes")
+    if "preflight_report_sha256" in plan.get("details", {}):
+        _verify_adc_candidate_preflight_binding(args, plan, repository, subject_bytes)
     try:
         contract = parse_adc(subject_bytes, repository, issue_number)
         verified_decision = read_verified_owner_decision(
@@ -4129,6 +4212,11 @@ def _publish_owner_approved_ordinary_adc(
                     or current.sha256 != predecessor.get("predecessor_sha256")
                     or current.byte_length != predecessor.get("predecessor_byte_length")):
                 raise ADCError("ADC_POINTER_REPAIR anchor differs from the exact approved plan")
+        if "preflight_report_sha256" in plan.get("details", {}):
+            validate_approval_ready_adc(
+                subject_bytes, repository, issue_number, current_pointer=current,
+                check_current_pointer=True, require_path_tables=True,
+            )
         pointer = publish_adc(
             github, issue_number, subject_bytes, state="approved", explicitly_approved=True,
             supersede=operation in {"ADC_SUPERSEDE", "ADC_POINTER_REPAIR"},
@@ -6578,6 +6666,16 @@ def _parser() -> argparse.ArgumentParser:
     restore.add_argument("issue", type=_positive_number)
     restore.add_argument("destination", type=Path)
     restore.add_argument("--repo", help="repository owner/name; defaults to origin")
+    preflight = adc_commands.add_parser(
+        "preflight", help="read-only candidate ADC path closure or current-worktree scope audit",
+    )
+    preflight.add_argument("issue", type=_positive_number)
+    preflight_mode = preflight.add_mutually_exclusive_group(required=True)
+    preflight_mode.add_argument("--candidate", type=Path, help="exact candidate ADC source file")
+    preflight_mode.add_argument("--current-worktree", action="store_true",
+                                help="audit committed changes from the current immutable execution start")
+    preflight.add_argument("--root", type=Path, required=True, help="repository worktree root")
+    preflight.add_argument("--repo", help="repository owner/name; defaults to origin")
 
     issue = namespaces.add_parser(
         "issue", help="validate Issue graphs and apply foundational phase labels"
@@ -6672,6 +6770,31 @@ def _parser() -> argparse.ArgumentParser:
     phase_evidence.add_argument("--root", type=Path, required=True,
                                 help="repository root containing the committed documents")
     phase_evidence.add_argument("--skip-phase", action="append", default=[], metavar="PHASE=REASON")
+    phase_reissue = issue_commands.add_parser(
+        "phase-reissue", help="append missing current-ADC receipts through the live Issue Phase",
+    )
+    phase_reissue.add_argument("issue", type=_positive_number)
+    phase_reissue.add_argument("--repo", help="repository owner/name; defaults to origin")
+    phase_reissue.add_argument("--root", type=Path, required=True,
+                               help="bound Issue worktree containing its current execution binding")
+    scope_record = issue_commands.add_parser(
+        "scope-record", help="prepare, finalize, or verify bounded implementation-scope records",
+    )
+    scope_record_commands = scope_record.add_subparsers(dest="scope_record_verb", required=True)
+    scope_prepare = scope_record_commands.add_parser("prepare", help="append a pre-edit scope plan")
+    scope_prepare.add_argument("issue", type=_positive_number)
+    scope_prepare.add_argument("--plan", type=Path, required=True, help="canonical scope-record input JSON")
+    scope_prepare.add_argument("--root", type=Path, required=True, help="bound Issue worktree")
+    scope_prepare.add_argument("--repo", help="repository owner/name; defaults to origin")
+    scope_finalize = scope_record_commands.add_parser("finalize", help="append the exact post-commit applied record")
+    scope_finalize.add_argument("issue", type=_positive_number)
+    scope_finalize.add_argument("--plan-comment-id", type=_positive_number, required=True)
+    scope_finalize.add_argument("--root", type=Path, required=True, help="bound Issue worktree")
+    scope_finalize.add_argument("--repo", help="repository owner/name; defaults to origin")
+    scope_verify = scope_record_commands.add_parser("verify", help="read and validate the complete scope-record chain")
+    scope_verify.add_argument("issue", type=_positive_number)
+    scope_verify.add_argument("--root", type=Path, required=True, help="bound Issue worktree")
+    scope_verify.add_argument("--repo", help="repository owner/name; defaults to origin")
     phase_refresh_ready = issue_commands.add_parser(
         "phase-refresh-ready",
         help="append an exact current-HEAD READY receipt refresh without changing Issue labels",
@@ -7126,6 +7249,11 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    with read_operation():
+        return _main(argv)
+
+
+def _main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         if args.namespace == "project":
@@ -7133,12 +7261,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.namespace == "context":
             root = _runtime_root(args)
             repository = args.repo or discover_repository(root)
-            return _context_show(args.issue, repository, root, GitHub(repository))
+            return _context_show(args.issue, repository, root, operation_client(GitHub(repository)))
 
         if args.namespace in {"work", "pr", "audit", "delivery", "user-review", "recovery"}:
             root = _runtime_root(args)
             repository = args.repo or discover_repository(root)
-            github = GitHub(repository)
+            github = operation_client(GitHub(repository))
             if args.namespace == "recovery":
                 from .owner_recovery import (
                     apply_exception, apply_recovery, diagnose_recovery, plan_exception, plan_recovery,
@@ -7518,7 +7646,7 @@ def main(argv: list[str] | None = None) -> int:
                     raise CLIError("repository root must be a regular directory")
                 root = root.resolve()
             repository = args.repo or discover_repository(root or _repo_root(None))
-            github = GitHub(repository)
+            github = operation_client(GitHub(repository))
             if args.namespace == "verification":
                 if args.verb == "plan":
                     return _verification_plan(args, repository, root, github)
@@ -7550,7 +7678,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.repo:
             repository = args.repo
         else:
-            repository = discover_repository(_repo_root(None))
+            root_arg = getattr(args, "root", None)
+            repository = discover_repository(
+                _repo_root(str(root_arg)) if root_arg is not None else _repo_root(None),
+            )
         if args.namespace == "adc":
             if args.verb == "validate":
                 contract = parse_adc(args.source.read_bytes(), repository, args.issue)
@@ -7558,9 +7689,50 @@ def main(argv: list[str] | None = None) -> int:
                        "adc_sha256": contract.sha256, "byte_length": contract.byte_length,
                        "requirement_ids": contract.requirement_ids, "child_key": contract.child_key})
                 return 0
-            github = GitHub(repository)
+            if args.verb == "preflight":
+                root = _repo_root(str(args.root)).resolve()
+                if args.candidate is not None:
+                    if args.candidate.is_symlink() or not args.candidate.is_file():
+                        report = {
+                            "schema": "PASES_ADC_SCOPE_PREFLIGHT_V1", "status": "BLOCKED",
+                            "repository": repository, "issue": args.issue, "candidate_sha256": None,
+                            "source_head_sha40": None, "requirements": [], "path_classes": [],
+                            "edit_paths": [], "read_only_paths": [],
+                            "blockers": ["candidate ADC source must be a regular file"],
+                            "writes_performed": 0,
+                        }
+                    else:
+                        report = candidate_preflight(root, args.candidate.read_bytes(), repository, args.issue)
+                else:
+                    try:
+                        github = operation_client(GitHub(repository))
+                        context = verify_ordinary_issue_context(
+                            github, root, args.issue, require_binding=True,
+                        )
+                        identity = _read_execution_identity(
+                            github, root, repository, args.issue, context.verified_adc,
+                        )
+                        report = approved_path_scope(root, context.verified_adc, identity, github)
+                    except (ADCError, ADCPreflightError, ExecutionError, GitError, GitHubError,
+                            PhaseEvidenceError, OSError, ValueError) as exc:
+                        report = {
+                            "schema": "PASES_ADC_SCOPE_AUDIT_V1", "status": "BLOCKED",
+                            "repository": repository, "issue": args.issue,
+                            "candidate_sha256": None, "source_head_sha40": None,
+                            "initial_head_sha40": None, "edit_paths": [], "read_only_paths": [],
+                            "changed_paths": [], "outside_paths": [],
+                            "blockers": [str(exc)], "writes_performed": 0,
+                        }
+                _json(report)
+                return 0 if report["status"] == "PASS" else 2
+            github = operation_client(GitHub(repository))
             if args.verb == "publish":
                 data = args.source.read_bytes()
+                if args.state == "approved" and args.issue not in {57, 63}:
+                    report = candidate_preflight(_runtime_root(args), data, repository, args.issue)
+                    if report["status"] != "PASS":
+                        _json(report)
+                        return 2
                 expected_current = None
                 requires_owner_decision = args.state == "approved" and args.supersede
                 if requires_owner_decision:
@@ -7622,10 +7794,36 @@ def main(argv: list[str] | None = None) -> int:
                    "byte_length": verified.pointer.byte_length})
             return 0
 
+        if args.verb == "phase-reissue":
+            root = _repo_root(str(args.root)).resolve()
+            try:
+                result = reissue_phase_receipts(operation_client(GitHub(repository)), root, args.issue)
+                _json(result)
+                return 0 if result.get("status") in {"REISSUED", "NOOP"} else 2
+            except (PhaseEvidenceError, ADCError, GitError, GitHubError, OSError, ValueError) as exc:
+                return _blocked_result((str(exc),))
+
+        if args.verb == "scope-record":
+            root = _repo_root(str(args.root)).resolve()
+            github = operation_client(GitHub(repository))
+            try:
+                if args.scope_record_verb == "prepare":
+                    result = prepare_scope_record(github, root, args.issue, args.plan)
+                elif args.scope_record_verb == "finalize":
+                    result = finalize_scope_record(
+                        github, root, args.issue, args.plan_comment_id,
+                    )
+                else:
+                    result = verify_scope_records(github, root, args.issue)
+                _json(result)
+                return 0 if result.get("status") in {"PREPARED", "FINALIZED", "VERIFIED"} else 2
+            except (ScopeRecordError, ADCError, GitError, GitHubError, OSError, ValueError) as exc:
+                return _blocked_result((str(exc),))
+
         if args.verb in {"phase-rebaseline", "phase-restart"}:
             root = _runtime_root(args)
             try:
-                result = restart_issue_phase(GitHub(repository), root, args.issue)
+                result = restart_issue_phase(operation_client(GitHub(repository)), root, args.issue)
                 _json(result)
                 return 0
             except PhaseRestartError as exc:
@@ -7634,7 +7832,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.verb in {"phase-epoch-rebaseline", "epoch-reset"}:
             root = _repo_root(str(args.root)).resolve()
             try:
-                result = reset_execution_epoch(GitHub(repository), root, args.issue)
+                result = reset_execution_epoch(operation_client(GitHub(repository)), root, args.issue)
                 _json(result)
                 return 0
             except EpochLifecycleError as exc:
@@ -7642,7 +7840,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.verb == "phase-rework":
             root = _repo_root(str(args.root)).resolve()
-            github = GitHub(repository)
+            github = operation_client(GitHub(repository))
             input_paths = (args.plan, args.verification, args.acceptance,
                            args.self_audit, args.independent_review)
             if any(path is not None for path in input_paths) and not all(
@@ -7693,7 +7891,7 @@ def main(argv: list[str] | None = None) -> int:
             root = _repo_root(str(args.root)).resolve()
             try:
                 result = verification_rework(
-                    GitHub(repository), root, args.issue, args.pr,
+                    operation_client(GitHub(repository)), root, args.issue, args.pr,
                     args.evidence, args.finding_id, args.reason, args.plan,
                 )
                 _json(result)
@@ -7703,7 +7901,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.verb == "phase-evidence":
             root = _repo_root(str(args.root)).resolve()
-            github = GitHub(repository)
+            github = operation_client(GitHub(repository))
             source, target = Phase(args.from_phase), Phase(args.to_phase)
             skips = _phase_skip_reasons(args.skip_phase)
             comment_id, decision = publish_phase_evidence(
@@ -7719,7 +7917,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.verb == "phase-refresh-ready":
             root = _repo_root(str(args.root)).resolve()
-            github = GitHub(repository)
+            github = operation_client(GitHub(repository))
             comment_id, receipt, result = refresh_ready_phase_evidence(github, root, args.issue)
             _json({
                 "status": result,
@@ -7734,12 +7932,12 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.verb == "advance":
-            github = GitHub(repository)
+            github = operation_client(GitHub(repository))
             return _advance_issue_with_adc_session(args, repository, github)
 
         if args.verb == "integration-check":
             root = _runtime_root(args)
-            return _issue_integration_check(args, repository, root, GitHub(repository))
+            return _issue_integration_check(args, repository, root, operation_client(GitHub(repository)))
 
         parent_issue, parent_sha, requirement_ids, children = load_split_plan(args.plan, repository)
         order = validate_split(parent_issue, parent_sha, requirement_ids, children)
@@ -7750,7 +7948,7 @@ def main(argv: list[str] | None = None) -> int:
                                  "assigned_requirement_ids": child.assigned_requirement_ids,
                                  "dependencies": child.dependencies} for child in children]})
             return 0
-        created = split_issue(GitHub(repository), parent_issue, parent_sha, requirement_ids, children)
+        created = split_issue(operation_client(GitHub(repository)), parent_issue, parent_sha, requirement_ids, children)
         _json({"status": "SPLIT", "parent_issue": parent_issue,
                "children": [{"key": child.key, "issue": child.number,
                              "issue_id": child.issue_id, "adc_sha256": child.adc_sha256}

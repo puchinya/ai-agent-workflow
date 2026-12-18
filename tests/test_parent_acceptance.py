@@ -66,7 +66,7 @@ class ParentAcceptanceTests(unittest.TestCase):
                 with self.subTest(scope=scope):
                     self.assertEqual(validate(root, scope), ())
 
-    def test_sixteen_skill_gate_matches_the_pinned_canonical_set(self):
+    def test_seventeen_skill_gate_matches_the_pinned_canonical_set(self):
         self.assertEqual(tuple(EXPECTED_SKILLS), PARENT_CANONICAL_SKILLS)
         self.assertEqual(validate_skill_package(ROOT), ())
 

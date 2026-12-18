@@ -66,7 +66,7 @@ Define reproducible conditions and expected results independently of implementat
 <a id="ora-dist-001-expected-result"></a>
 #### 2.1.1 ORA-DIST-001 Expected result
 
-The OpenAI manifest and sole marketplace entry are named `p-ases`; all 16 Skills and the repository-contained `./dist/openai` source are present.
+The OpenAI manifest and sole marketplace entry are named `p-ases`; all 17 Skills and the repository-contained `./dist/openai` source are present.
 
 <a id="tst-dist-002"></a>
 <a id="tst-dist-002-claude-package-boundary"></a>
@@ -102,7 +102,7 @@ Only allowed schema properties and resources are present; no marketplace capabil
 <a id="ora-dist-004-expected-result"></a>
 #### 2.4.1 ORA-DIST-004 Expected result
 
-Independent builds are byte-identical and contain `runtime/p_ases/` plus exactly 16 Skills per host; check reports missing, extra, and edited files without writing or repairing them.
+Independent builds are byte-identical and contain `runtime/p_ases/` plus exactly 17 Skills per host; check reports missing, extra, and edited files without writing or repairing them.
 
 <a id="tst-dist-005"></a>
 <a id="tst-dist-005-release-asset-contract"></a>
@@ -114,7 +114,7 @@ Independent builds are byte-identical and contain `runtime/p_ases/` plus exactly
 <a id="ora-dist-005-expected-result"></a>
 #### 2.5.1 ORA-DIST-005 Expected result
 
-Release `verify` matches CI across Ubuntu 3.10/3.14, Windows 3.14, and macOS 3.14, including install, docs validation/format, all three traceability scopes, and 16-Skill acceptance in the same order. Documentation or traceability corruption returns nonzero before packaging can reach publication. Valid stable-tag output contains `p-ases-openai`, `p-ases-claude`, and `p-ases-antigravity` ZIPs plus `SHA256SUMS`; invalid input creates no assets.
+Release `verify` matches CI across Ubuntu 3.10/3.14, Windows 3.14, and macOS 3.14, including install, docs validation/format, all three traceability scopes, and the existing `16-skills-package` gate identifier validating the current 17-Skill inventory. Documentation or traceability corruption returns nonzero before packaging can reach publication. Valid stable-tag output contains `p-ases-openai`, `p-ases-claude`, and `p-ases-antigravity` ZIPs plus `SHA256SUMS`; invalid input creates no assets.
 
 <a id="tst-dist-006"></a>
 <a id="tst-dist-006-observable-package-behavior"></a>

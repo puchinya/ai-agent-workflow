@@ -19,7 +19,7 @@ HOSTS = ("openai", "claude", "antigravity")
 EXPECTED_SKILLS = (
     "request-intake", "adc-authoring", "adc-registry", "issue-decomposition",
     "product-specification", "technical-design", "test-specification", "work-execution",
-    "verification-evidence", "acceptance-validation", "contract-audit", "independent-review",
+    "verification-evidence", "acceptance-validation", "contract-audit", "independent-review", "self-review",
     "user-review", "integration-validation", "delivery-control", "work-checkpoint",
 )
 GENERATED_ROOT_FILES = {".agents/plugins/marketplace.json", ".claude-plugin/marketplace.json"}
