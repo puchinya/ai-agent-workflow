@@ -502,6 +502,8 @@ Every new write derives its operation ID from the canonical plan, exact subject,
 <a id="des-int-001-cumulative-base-advance-evidence"></a>
 ### 12.7 DES-INT-001 Cumulative Base Advance evidence
 
-- Implementation modules for REQ-INT-001: `runtime/p_ases/main_integration.py`; `runtime/p_ases/current_base.py`.
+- Implementation modules for REQ-INT-001: `runtime/p_ases/main_integration.py`; `runtime/p_ases/current_base.py`; `runtime/p_ases/work.py`; `runtime/p_ases/checkpoint.py`.
+
+For a first PR whose base advanced before PR creation, work.py verifies the frozen base is an ancestor of both the live base and the branch HEAD, and that the exact remote refs and clean checkout agree. A new PRBinding schema records the initially observed base and the immutable originating execution binding and HEAD. Its proof is revalidated against the original binding history and live PR; it does not claim the branch contains the newer base. Later HEAD and ADC successors retain the original proof. A further base change requires a separately verified continuation and otherwise blocks. GitHub merge protection remains authoritative.
 
 Each authorized continuation is one append-only edge from the latest verified PR Binding and direct-predecessor ADC to the next effective base and exact current PR HEAD. Historical Evidence remains pinned to the ADC that created it; a later ADC is only the continuation authority and cannot rewrite the evidence's original digest or predecessor. The resolver verifies every edge's exact repository/Issue/PR, ADC comment/body, operation marker, base ancestry, branch, first-parent path set, current ref, and resulting Binding/Checkpoint before accepting the new effective base. Multiple successor ADCs and HEADs form a validated generic chain, with no Issue-number branch. Self-host repairs are reviewed against the stable predecessor contract and tests; the runtime path being repaired cannot authorize its own change.

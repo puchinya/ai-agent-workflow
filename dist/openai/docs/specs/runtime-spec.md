@@ -522,4 +522,6 @@ Every new remote write uses an operation-specific canonical plan, persistent app
 <a id="req-int-001-successive-base-advance-continuation"></a>
 ### 17.7 REQ-INT-001 Successive Base Advance continuation
 
+When the base advances before the first PR, the runtime may create and bind the PR only after verifying the frozen base is an ancestor of both the live base and the exact branch HEAD. The initial observed base and originating execution binding are recorded in a distinct PRBinding schema. This observation does not assert that the newer base is merged into the branch. A later base change requires separately verified continuation evidence. Historical bindings remain immutable.
+
 The generic Base Advance continuation supports multiple successive approved ADC generations and PR HEADs while preserving every prior Evidence comment and its original bytes. It distinguishes the ADC generation that created immutable evidence from the exact direct-predecessor ADC that authorizes a continuation; it does not rewrite or reinterpret historical proof. Effective base, PR, branch, commit lineage, path allowlist, and current binding are verified from live records for each continuation. Self-host recovery uses the same generic routes and cannot let a missing or broken gate approve its own repair. No Issue-specific exception or continuation writer is added.

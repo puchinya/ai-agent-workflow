@@ -1638,6 +1638,8 @@ Only exact direct-predecessor pins are inherited, historical records and the epo
 
 Requirement: [REQ-INT-001](../specs/runtime-spec.md#req-int-001). Design: [DES-INT-001](../design/runtime-design.md#des-int-001).
 
+For initial PR creation after base advance, test exact live refs, frozen-base ancestry, lost create responses, immutable proof across HEAD/ADC successors, and rejection of divergent or subsequently changed bases. An initial observation must never be treated as merged-base evidence.
+
 **Setup and action:** Use tests/test_main_integration.py, tests/test_current_base_advance.py, tests/test_checkpoint_schema.py, and tests/test_work_execution.py. With real temporary Git commits and a fake GitHub boundary, create two or more successive approved ADC generations and PR HEADs. Bind each continuation to its direct predecessor while keeping the original Evidence V2 bytes and creator-ADC identity fixed. Exercise the full chain, exact partial resume, and current effective-base resolver. Mutate one ADC body, predecessor Binding, Evidence bytes, base edge, branch, path set, commit ancestry, or current HEAD. Also exercise the self-host repair path with a deliberately failing gate implementation and verify that the repaired gate cannot attest its own change.
 
 <a id="ora-int-001"></a>
