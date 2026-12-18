@@ -1,6 +1,6 @@
 # Issue #85 Owner Exception and Recovery 状況
 
-- 状態: execution。実装保存済み。PR ensure は main の先行変更により BLOCKED。
+- 状態: execution。初回 PR の advanced-base 経路を修正し、検証中。
 - Issue: https://github.com/puchinya/ai-agent-workflow/issues/85
 - 承認済みADC comment: 7848852581
 - ADC SHA-256: 127668d94eddae57f5f6520a1024d8c561158ad08465bfcf22a927772a78be0d
@@ -66,8 +66,9 @@
 - 旧 legacy ADC の scope audit は日本語パス記述を解釈できず BLOCKED。後継 ADC は明示的なパスマップと分類を追加し、Owner Decision 後に公開・VERIFIED。
 - 個別に許可された DES-DOC-001 の実装モジュール対応行のみを更新した。現行 ADC の candidate preflight と current-worktree scope audit は PASS。
 - docs validate、docs format --check、compileall、build_dist --check、validate_dist、git diff --check は PASS。
-- PR ensure は BLOCKED: `Activation base advance requires one exact existing target PR`。main が frozen base より進んでおり、現行 runtime は既存 PR と PRBinding を前提とする。PR は作成されていない。
-- ExecutionBinding の frozen base と過去履歴を保持する。通常 PR の初回作成時に base が進んだ場合の安全な bootstrap は未解決。
+- 修正前の PR ensure は `Activation base advance requires one exact existing target PR` で BLOCKED。修正後は初回観測を V7 PRBinding に保存し、frozen base からの祖先関係と live refs を検証する。
+- Scope plan #7849459093 / Applied #7849613154。実装 commit 29ce9a5。初回 PR の base 観測は merge 済みの証明として扱わず、さらに base が進んだ場合は別の証跡を要求して停止する。ExecutionBinding と履歴は保持する。
+- 全 unit discovery: PASS（961 tests）。初回 PR、応答喪失、HEAD/ADC 後継、再度の base 変更、分岐拒否、Final Delivery 証跡の回帰を追加した。
 - PR required checks / Self-Audit / Independent Review / Readiness / User Review: NOT RUN（PR未作成、Phase receipt blocker）
 - Consumer E2E / Codex / Claude Code: NOT RUN
 - Activation V2 setup/update: NOT RUN

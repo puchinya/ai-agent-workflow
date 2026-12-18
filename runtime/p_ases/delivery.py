@@ -13,7 +13,7 @@ from typing import Any, Iterable
 
 from .acceptance import AcceptanceResult
 from .audits import AuditError, IndependentReview, IndependentReviewV2, IndependentReviewV3, SelfAudit
-from .checkpoint import CheckpointError, PRBinding
+from .checkpoint import CheckpointError, InitialPRBaseProof, PRBinding
 from .context import WorkContext, WorkContextError
 from .current_base import CurrentBaseAdvanceEvidence
 from .main_integration import MainIntegrationEvidence
@@ -212,6 +212,7 @@ class FinalDeliveryResult:
     review_mode: str | None = None
     current_base_sha40: str | None = None
     main_integration_sha256: str | None = None
+    initial_base_proof_sha256: str | None = None
 
     def validate(self) -> "FinalDeliveryResult":
         self.subject.validate()
@@ -225,15 +226,17 @@ class FinalDeliveryResult:
                 and (not isinstance(self.current_base_advance_sha256, str)
                      or not SHA256.fullmatch(self.current_base_advance_sha256))):
             raise ReadinessError("Final Delivery current-base evidence digest is invalid")
-        if (self.current_base_sha40 is None) != (self.main_integration_sha256 is None):
-            raise ReadinessError("Final Delivery main-integration fields must be present together")
+        proofs = (self.main_integration_sha256, self.initial_base_proof_sha256)
+        if (self.current_base_sha40 is None) != all(value is None for value in proofs):
+            raise ReadinessError("Final Delivery current-base proof fields must be present together")
         if self.current_base_sha40 is not None:
-            if not SHA40.fullmatch(self.current_base_sha40):
+            if not isinstance(self.current_base_sha40, str) or not SHA40.fullmatch(self.current_base_sha40):
                 raise ReadinessError("Final Delivery current base SHA is invalid")
-            if (not isinstance(self.main_integration_sha256, str)
-                    or not SHA256.fullmatch(self.main_integration_sha256)
+            if (sum(value is not None for value in proofs) != 1
+                    or any(value is not None and (not isinstance(value, str) or not SHA256.fullmatch(value))
+                           for value in proofs)
                     or self.current_base_advance_sha256 is not None):
-                raise ReadinessError("Final Delivery main-integration evidence digest is invalid")
+                raise ReadinessError("Final Delivery current-base evidence digest is invalid")
         if self.review_mode not in {None, "solo_owner"}:
             raise ReadinessError("Final Delivery review mode is invalid")
         if self.review_mode == "solo_owner" and self.branch_protection_sha256 is not None:
@@ -249,6 +252,8 @@ class FinalDeliveryResult:
 
     @property
     def schema(self) -> str:
+        if self.initial_base_proof_sha256 is not None:
+            return "PASES_FINAL_DELIVERY_V5"
         if self.main_integration_sha256 is not None:
             return "PASES_FINAL_DELIVERY_V4"
         if self.review_mode == "solo_owner":
@@ -270,6 +275,9 @@ class FinalDeliveryResult:
         if self.main_integration_sha256 is not None:
             value["current_base_sha40"] = self.current_base_sha40
             value["main_integration_sha256"] = self.main_integration_sha256
+        if self.initial_base_proof_sha256 is not None:
+            value["current_base_sha40"] = self.current_base_sha40
+            value["initial_base_proof_sha256"] = self.initial_base_proof_sha256
         if self.review_mode == "solo_owner":
             value["review_mode"] = self.review_mode
         return hashlib.sha256(_canonical(value)).hexdigest()
@@ -289,6 +297,9 @@ class FinalDeliveryResult:
         if self.main_integration_sha256 is not None:
             value["current_base_sha40"] = self.current_base_sha40
             value["main_integration_sha256"] = self.main_integration_sha256
+        if self.initial_base_proof_sha256 is not None:
+            value["current_base_sha40"] = self.current_base_sha40
+            value["initial_base_proof_sha256"] = self.initial_base_proof_sha256
         if self.review_mode == "solo_owner":
             value["review_mode"] = self.review_mode
         return value
@@ -310,6 +321,7 @@ def evaluate_final_delivery(
     review_mode: str = "external_reviewer",
     current_base_advance: CurrentBaseAdvanceEvidence | None = None,
     main_integration: MainIntegrationEvidence | None = None,
+    initial_pr_binding: PRBinding | None = None,
     current_pr_base_sha40: str | None = None,
     frozen_base_sha40: str | None = None,
 ) -> FinalDeliveryResult:
@@ -319,6 +331,9 @@ def evaluate_final_delivery(
     user_review_sha: str | None = None
     current_base_advance_sha: str | None = None
     main_integration_sha: str | None = None
+    initial_base_sha: str | None = None
+    if initial_pr_binding is not None and (current_base_advance is not None or main_integration is not None):
+        reasons.append("Final Delivery cannot combine initial and continuation base proofs")
     if current_base_advance is not None and main_integration is not None:
         reasons.append("Final Delivery cannot combine Activation and main-integration base proofs")
     if current_pr_base_sha40 is not None or frozen_base_sha40 is not None:
@@ -339,6 +354,21 @@ def evaluate_final_delivery(
                         main_integration_sha = main_integration.sha256
                 except ValueError:
                     reasons.append("main-integration evidence is malformed")
+            elif initial_pr_binding is not None:
+                try:
+                    initial_pr_binding.validate()
+                    proof = initial_pr_binding.initial_base_proof
+                    if (proof is None or initial_pr_binding.repository != subject.repository
+                            or initial_pr_binding.issue_number != subject.issue_number
+                            or initial_pr_binding.pr_number != subject.pr_number
+                            or initial_pr_binding.pr_head_sha40 != subject.pr_head_sha40
+                            or initial_pr_binding.base_sha40 != frozen_base_sha40
+                            or proof.current_base_sha40 != current_pr_base_sha40):
+                        reasons.append("initial PR base proof differs from the exact Final Delivery subject")
+                    else:
+                        initial_base_sha = proof.sha256
+                except ValueError:
+                    reasons.append("initial PR base proof is malformed")
             elif current_base_advance is None:
                 reasons.append("typed current-base evidence is missing from Final Delivery")
             else:
@@ -354,9 +384,9 @@ def evaluate_final_delivery(
                         current_base_advance_sha = current_base_advance.sha256
                 except ValueError:
                     reasons.append("Activation current-base evidence is malformed")
-        elif current_base_advance is not None or main_integration is not None:
+        elif current_base_advance is not None or main_integration is not None or initial_pr_binding is not None:
             reasons.append("current-base evidence is stale for the frozen-base PR")
-    elif current_base_advance is not None or main_integration is not None:
+    elif current_base_advance is not None or main_integration is not None or initial_pr_binding is not None:
         reasons.append("PR base readback is missing for supplied current-base evidence")
     check_names = tuple(required_check_names)
     if review_mode not in {"external_reviewer", "solo_owner"}:
@@ -397,6 +427,9 @@ def evaluate_final_delivery(
                 reasons.append("#29 Required Check Run evidence is missing")
             else:
                 check_result_sha = verification.check_result_sha256
+            if (initial_base_sha is not None
+                    and initial_base_sha not in verification.evidence_sha256s):
+                reasons.append("Verification lacks the exact initial PR base proof")
         except ValueError:
             reasons.append("#29 Verification result is malformed")
     if current_pr_head_sha40 != subject.pr_head_sha40:
@@ -429,8 +462,8 @@ def evaluate_final_delivery(
         status, subject, user_review_sha, check_result_sha, protection_sha,
         tuple(dict.fromkeys(reasons)), current_base_advance_sha,
         "solo_owner" if review_mode == "solo_owner" else None,
-        current_pr_base_sha40 if main_integration_sha is not None else None,
-        main_integration_sha,
+        current_pr_base_sha40 if main_integration_sha is not None or initial_base_sha is not None else None,
+        main_integration_sha, initial_base_sha,
     ).validate()
 
 
@@ -449,6 +482,7 @@ def evaluate_readiness(
     blocker_reasons: Iterable[str] = (),
     current_base_advance: CurrentBaseAdvanceEvidence | None = None,
     main_integration: MainIntegrationEvidence | None = None,
+    initial_base_proof: InitialPRBaseProof | None = None,
 ) -> ReadinessResult:
     """Pass only when every exact-subject proof and the open PR read back agree."""
     if not isinstance(subject, VerificationSubject):
@@ -513,6 +547,9 @@ def evaluate_readiness(
         except ValueError as exc:
             reasons.append(f"main-integration evidence is invalid: {exc}")
 
+    if initial_base_proof is not None and (current_base_advance is not None or main_integration is not None):
+        reasons.append("Readiness cannot combine initial and continuation base proofs")
+    base_proof_matches = False
     if not isinstance(pr_binding, PRBinding):
         reasons.append("PRBinding is missing")
     else:
@@ -532,6 +569,11 @@ def evaluate_readiness(
                     and main_integration.frozen_base_sha40 == pr_binding.base_sha40
                     and pr_binding.execution_epoch_sha256 == main_integration.execution_epoch_sha256):
                 base_proof_matches = True
+            if (initial_base_proof is not None and pr_binding.initial_base_proof == initial_base_proof
+                    and pr_binding.current_base_sha40 == initial_base_proof.current_base_sha40):
+                initial_base_proof.validate()
+                base_proof_matches = True
+                digest_refs.add(initial_base_proof.sha256)
             proof_fields_present = (pr_binding.current_base_sha40 is not None
                                     or pr_binding.current_base_advance_sha256 is not None
                                     or pr_binding.main_integration_sha256 is not None)
@@ -581,7 +623,10 @@ def evaluate_readiness(
                                                          and current_base_advance.current_base_sha40 == pr.base_sha40)
                                                         or (main_integration_valid and main_integration is not None
                                                             and main_integration.frozen_base_sha40 == base_sha
-                                                            and main_integration.new_effective_base_sha40 == pr.base_sha40)))
+                                                            and main_integration.new_effective_base_sha40 == pr.base_sha40)
+                                                        or (initial_base_proof is not None and base_proof_matches
+                                                            and initial_base_proof.current_base_sha40 == pr.base_sha40
+                                                            and pr_binding.base_sha40 == base_sha)))
                                                or base_ref != pr.base_ref
                                                or work_context.branch_ref != pr.head_ref))):
                 reasons.append("work context is stale, dirty, or bound to a different exact subject")
@@ -605,6 +650,8 @@ def evaluate_readiness(
                 reasons.append("#29 Verification result is stale or belongs to a different exact subject")
             if verification.status != "PASS":
                 reasons.append(f"Verification status is {verification.status}")
+            if initial_base_proof is not None and initial_base_proof.sha256 not in verification.evidence_sha256s:
+                reasons.append("Verification lacks the exact initial PR base proof")
             required_check_policy_sha256 = verification.required_check_policy_sha256
             if required_check_policy_sha256 is None or verification.check_result_sha256 is None:
                 reasons.append("Verification has no trusted Required Check policy/result digest")

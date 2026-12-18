@@ -68,7 +68,7 @@ from .execution_adoption import (
     read_execution_identity, refresh_adopted_pr_binding, verify_adopted_execution,
     read_adoption_plan, write_adoption_plan,
 )
-from .checkpoint import CheckpointError, PRBinding, read_pr_binding
+from .checkpoint import CheckpointError, InitialPRBaseProof, PRBinding, read_pr_binding
 from .current_base import (
     CurrentBaseAdvanceEvidence, CurrentBaseError, current_base_advance_path,
     verify_current_base_advance,
@@ -89,7 +89,7 @@ from .gate_policy import (
 from .work import (
     WorkError, bind_work, ensure_branch, ensure_epoch_pull_request, ensure_pull_request, execution_binding_path,
     closing_issue_references, parse_issue_association,
-    pr_binding_path, recover_work,
+    pr_binding_path, recover_work, verify_initial_pr_base,
 )
 from .audits import (
     AuditError, AuditItem, IndependentReview, IndependentReviewV2, IndependentReviewV3,
@@ -730,7 +730,7 @@ def _calculate_verification(args: argparse.Namespace, repository: str, root: Pat
     # Detect source edits that raced the GitHub read before freezing the result.
     verify_plan_sources(root, plan)
     result = build_verification_result(plan, subject, records, check_result, policy)
-    if isinstance(current_base_evidence, MainIntegrationEvidence):
+    if isinstance(current_base_evidence, (MainIntegrationEvidence, InitialPRBaseProof)):
         result = replace(
             result,
             evidence_sha256s=tuple(sorted(set((*result.evidence_sha256s, current_base_evidence.sha256)))),
@@ -1875,11 +1875,24 @@ def _readback_readiness_pr(github: GitHub, repository: str, issue_number: int,
 def _current_base_evidence_for_pr(root: Path, github: GitHub, repository: str,
                                   issue_number: int, execution_binding: Any,
                                   pr_binding: PRBinding, raw_pr: dict[str, Any]
-                                  ) -> CurrentBaseAdvanceEvidence | MainIntegrationEvidence | None:
+                                  ) -> CurrentBaseAdvanceEvidence | MainIntegrationEvidence | InitialPRBaseProof | None:
     base_ref, frozen_base_sha = execution_identity_base(execution_binding)
     base = raw_pr.get("base") if isinstance(raw_pr, dict) else None
     current_base = base.get("sha") if isinstance(base, dict) else None
     current_base_ref = base.get("ref") if isinstance(base, dict) else None
+    if pr_binding.initial_base_proof is not None:
+        if (not isinstance(execution_binding, ExecutionBinding)
+                or execution_binding.repository != repository or execution_binding.issue_number != issue_number
+                or pr_binding.repository != repository or pr_binding.issue_number != issue_number
+                or pr_binding.adc_comment_id != execution_binding.adc_comment_id
+                or pr_binding.adc_sha256 != execution_binding.adc_sha256
+                or pr_binding.base_sha40 != frozen_base_sha or pr_binding.branch_ref != execution_binding.branch_ref
+                or current_base_ref != base_ref):
+            raise CLIError("initial PR base proof differs from the current execution subject")
+        try:
+            return verify_initial_pr_base(root, pr_binding, raw_pr)
+        except (WorkError, GitError, CheckpointError) as exc:
+            raise CLIError(f"initial PR base proof is invalid: {exc}") from exc
     if is_execution_epoch(execution_binding):
         if (pr_binding.execution_epoch_sha256 != execution_binding.sha256
                 or pr_binding.base_sha40 != frozen_base_sha or current_base_ref != base_ref):
@@ -2565,6 +2578,8 @@ def _delivery_readiness(args: argparse.Namespace, repository: str, root: Path, g
                               if isinstance(current_base_evidence, CurrentBaseAdvanceEvidence) else None),
         main_integration=(current_base_evidence
                           if isinstance(current_base_evidence, MainIntegrationEvidence) else None),
+        initial_base_proof=(current_base_evidence
+                            if isinstance(current_base_evidence, InitialPRBaseProof) else None),
     )
     if issue_kind is not None and issue_phase is not None:
         phase_blocker = _readiness_phase_blocker(
@@ -2581,6 +2596,8 @@ def _delivery_readiness(args: argparse.Namespace, repository: str, root: Path, g
                                       if isinstance(current_base_evidence, CurrentBaseAdvanceEvidence) else None),
                 main_integration=(current_base_evidence
                                   if isinstance(current_base_evidence, MainIntegrationEvidence) else None),
+                initial_base_proof=(current_base_evidence
+                                    if isinstance(current_base_evidence, InitialPRBaseProof) else None),
             )
     path = readiness_path(root, result)
     write_readiness(path, result)
@@ -4322,11 +4339,15 @@ def _owner_merge_gate(args: argparse.Namespace, root: Path, github: GitHub,
                 and re.fullmatch(r"[0-9a-f]{64}", str(final.get("user_review_sha256", ""))) is not None
                 and re.fullmatch(r"[0-9a-f]{64}", str(final.get("required_check_result_sha256", ""))) is not None
             )
-        elif final_schema == "PASES_FINAL_DELIVERY_V4":
+        elif final_schema in {"PASES_FINAL_DELIVERY_V4", "PASES_FINAL_DELIVERY_V5"}:
+            proof_key = ("main_integration_sha256" if final_schema == "PASES_FINAL_DELIVERY_V4"
+                         else "initial_base_proof_sha256")
+            other_key = ("initial_base_proof_sha256" if final_schema == "PASES_FINAL_DELIVERY_V4"
+                         else "main_integration_sha256")
             common_ok = (
                 re.fullmatch(r"[0-9a-f]{40}", str(final.get("current_base_sha40", ""))) is not None
-                and re.fullmatch(r"[0-9a-f]{64}", str(final.get("main_integration_sha256", ""))) is not None
-                and "current_base_advance_sha256" not in final
+                and re.fullmatch(r"[0-9a-f]{64}", str(final.get(proof_key, ""))) is not None
+                and other_key not in final and "current_base_advance_sha256" not in final
             )
             if final.get("review_mode") == "solo_owner":
                 final_policy_shape_ok = (
@@ -5626,6 +5647,8 @@ def _delivery_final(args: argparse.Namespace, repository: str, root: Path, githu
                                   if isinstance(current_base_evidence, CurrentBaseAdvanceEvidence) else None),
             main_integration=(current_base_evidence
                               if isinstance(current_base_evidence, MainIntegrationEvidence) else None),
+            initial_pr_binding=(delivery_pr_binding
+                                if isinstance(current_base_evidence, InitialPRBaseProof) else None),
             current_pr_base_sha40=pr["base_sha"],
             frozen_base_sha40=frozen_base_sha,
         )
@@ -5696,7 +5719,8 @@ def _delivery_final(args: argparse.Namespace, repository: str, root: Path, githu
                                          result.current_base_advance_sha256,
                                          result.review_mode,
                                          result.current_base_sha40,
-                                         result.main_integration_sha256).validate()
+                                         result.main_integration_sha256,
+                                         result.initial_base_proof_sha256).validate()
         path = root / ".p_ases" / "final-delivery" / str(args.issue) / f"{result.sha256}.json"
         _write_immutable(path, _canonical(result.as_dict()) + b"\n", root=root)
         _json({**result.as_dict(), "subject_sha256": subject.sha256, "path": str(path),

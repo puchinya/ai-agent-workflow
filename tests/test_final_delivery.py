@@ -4,11 +4,13 @@ import hashlib
 import json
 import sys
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
 
+from p_ases.checkpoint import InitialPRBaseProof, PRBinding
 from p_ases.current_base import CurrentBaseAdvanceEvidence
 from p_ases.delivery import FinalDeliveryResult, ReadinessResult, evaluate_final_delivery
 from p_ases.evidence_store import VerificationSubject
@@ -112,6 +114,23 @@ class FinalDeliveryTests(unittest.TestCase):
             "CHANGES_REQUESTED", USER_SUBJECT, "f" * 64,
             ("authorized human requested in-scope changes",), "execution").validate()
         self.assertEqual(evaluate(user_review=request).status, "BLOCKED")
+
+    def test_initial_pr_base_proof_is_bound_to_subject_and_verification(self):
+        frozen, current = "4" * 40, "5" * 40
+        proof = InitialPRBaseProof("7" * 64, HEAD, current).validate()
+        binding = PRBinding(SUBJECT.repository, SUBJECT.issue_number, SUBJECT.adc_comment_id,
+                            SUBJECT.adc_sha256, frozen, "pases/work", SUBJECT.pr_number,
+                            HEAD, current_base_sha40=current, initial_base_proof=proof).validate()
+        inputs = dict(current_pr_base_sha40=current, frozen_base_sha40=frozen,
+                      initial_pr_binding=binding)
+        self.assertEqual(evaluate(**inputs).status, "BLOCKED")
+        verification = replace(VERIFICATION, evidence_sha256s=tuple(sorted(("3" * 64, proof.sha256))))
+        result = evaluate(**inputs, verification=verification)
+        self.assertEqual(result.status, "READY_FOR_EXPLICIT_MERGE_AUTHORIZATION")
+        self.assertEqual(result.as_dict()["schema"], "PASES_FINAL_DELIVERY_V5")
+        self.assertEqual(result.initial_base_proof_sha256, proof.sha256)
+        self.assertEqual(evaluate(**{**inputs, "initial_pr_binding": replace(binding, pr_number=999)},
+                                  verification=verification).status, "BLOCKED")
 
     def test_final_delivery_requires_and_binds_verified_activation_base_advance(self):
         frozen, current = "4" * 40, "5" * 40
