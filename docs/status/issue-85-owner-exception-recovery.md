@@ -1,6 +1,6 @@
 # Issue #85 Owner Exception and Recovery 状況
 
-- 状態: 実装中。read-only recovery診断を追加済み。例外Owner Decisionとactive epoch対応を含む現行ADCが承認済み。
+- 状態: 実装中。read-only recovery診断、例外Owner Decision、active epoch読取、承認済みADC pointer修復を実装中。作業ツリーは未commit。
 - Issue: https://github.com/puchinya/ai-agent-workflow/issues/85
 - 承認済みADC comment: 7639717434
 - ADC SHA-256: a1f47877adcdfd462db942bd5dea879564b5b523d915bb27d6102debb1c07dbc
@@ -40,27 +40,41 @@
 
 仕様では例外継続・例外完了・通常Recovery・通常Retryを別操作として定義し、診断の読取専用性、破損pointerの認可済みappend-only修復、mergeとcloseの分離、通常品質PASSとの分離を定めた。設計では既存Owner Decision V4、Intent/Applied journal、ADC pointer reader、effective-base chainを担当境界として指定した。
 
-独立Oracle、traceability、work-execution/delivery-control Skill、テストソース対応を用意した。`recovery diagnose ISSUE [--pr PR]`を追加し、通常validatorが失敗してもIssue、ADC、ExecutionBinding、PRBinding、PR、active epoch、Verification、Acceptance、Independent Review、Readinessを個別に報告する。診断は`quality_status=NOT_RUN`、`mutation=NONE`を返す。現行ADCのExact changesにowner_consent.pyとcurrent_epoch.pyが追加されたため、これらの実装を続けられる。
+独立Oracle、traceability、work-execution/delivery-control Skill、テストソース対応はcanonical文書に存在する。`recovery diagnose ISSUE [--pr PR]`は通常validatorが失敗してもIssue、ADC、ExecutionBinding、PRBinding、PR、active epoch、Verification、Acceptance、Independent Review、Readinessを個別に報告する。診断は`quality_status=NOT_RUN`、`mutation=NONE`を返す。例外継続・完了は既存V4決定、型付きIntent/Applied、ローカル排他ロック、明示的な品質状態を使う。merge policy判定とIssue close writerは`delivery.py`が所有する。
+
+`ADC_POINTER_REPAIR`は完全なIssue comment観測、最後の検証済みapproved anchor、候補SHA/bytes、別個のV4決定を束ねる。候補前に修復Intentを追記し、各append前に観測を再検証する。ローカルattempt journalとprocess lockを使い、readbackで一意に証明できるcheckpoint後の部分処理だけを再開する。既存コメントは編集・削除しない。
 
 ## 3 Verification evidence
 
-- docs format --check: PASS（Oracle追加後、再確認前）
-- git diff --check: PASS（Oracle追加後、再確認前）
-- `test_owner_recovery.py`: PASS（19 tests）
-- `test_p_ases_cli.py`: PASS（61 tests）
+- `test_adc_intake.py`: PASS（77 tests）
+- `test_owner_authorization.py`: PASS（58 tests）
+- `test_owner_recovery.py`: PASS（27 tests）
+- `test_owner_consent.py`: PASS（10 tests）
+- `test_p_ases_cli.py`: PASS（63 tests）
+- `test_final_delivery.py`: PASS（10 tests）
+- `test_main_integration.py`: PASS（28 tests）
+- `test_current_base_advance.py`: PASS（4 tests）
+- 全unit discovery: PASS（957 tests、sandbox外。配布物破損/復元テストの一時書込みに必要）
 - 実Issue #85の`recovery diagnose 85`: PASS（read-only、Issue/ADC/Binding verified、PRBinding/PR/active epoch/全gate evidence missing、mutation NONE）
-- docs validate: PASS（現行ADC公開前、status更新後に再確認予定）
-- `git diff --check`: PASS
-- その他unit/full tests: NOT RUN
+- `python -m p_ases docs validate --root .`: PASS（status更新後の最終確認）
+- `python -m p_ases docs format --check --root .`: PASS（CLEAN）
+- `python tools/build_dist.py`: PASS（3 host、299 generated files）
+- `python tools/build_dist.py --check`: PASS（生成path/content一致）
+- `python tools/validate_dist.py`: PASS（OpenAI、Claude Code、Antigravityを個別検証）
+- `python -m compileall -q runtime tools tests`: PASS（Python 3.13、pycacheは`/private/tmp/issue-85-pycache`）
+- `git diff --check`: PASS（status最終編集後に再確認予定）
 - P-ASES design→ready evidence（現行ADC）: BLOCKED（`required predecessor phase receipt is missing for this approved ADC generation`）
 - 現行ADC `adc verify`: PASS（comment 7639717434、approved）
-- 実装済み範囲: read-only recovery診断。例外継続、ADC pointer repair、journal at-most-once、Base Advance continuation、consumer E2E: 未実装/未検証
-- Current ExecutionBinding status: BOUND（frozen base・branch維持、HEAD 8338d1f099e1b395fd9eba5b687de43adf0e6bb9）
+- Implementation source HEAD: `0fc8319422b6ccbe1520c46d3d2b4c72ca7e0837`; uncommitted changes present
+- Current ExecutionBinding record: BOUND at prior HEAD `8338d1f099e1b395fd9eba5b687de43adf0e6bb9`; no Phase label/receipt or Binding rewrite was made while the current ADC generation lacks its required predecessor receipt
+- Base Advance continuation: existing `main_integration.py`/`current_base.py` path retained; focused suites PASS; consumer multi-pair E2E NOT RUN
+- Implementation status: recovery diagnostics, exception continuation/completion and ADC pointer-repair paths are implemented in the local diff; no commit or PR exists yet
 - #86: OPEN（ADC scope preflightとsuccessor Phase receipt再生成の改善Issue）
+- PR required checks / Self-Audit / Independent Review / Readiness / User Review: NOT RUN（PR未作成、Phase receipt blocker）
 - Consumer E2E / Codex / Claude Code: NOT RUN
 - Activation V2 setup/update: NOT RUN
 - PR: 未作成
 
 ## 4 別途認可が必要なシナリオ
 
-consumer/test repositoryでのActivation V2 setup/updateと、外部Issue/PR作成・merge・closeは、各操作のexact planに対するOwner Decisionとreadbackが揃ってから行う。本番repositoryのActivation、Ruleset/Admin変更、Issue #71/PR #75の変更、Issue #85のmerge/closeはこの記録では許可されていない。
+consumer/test repositoryでのActivation V2 setup/updateと、外部PR作成・merge・closeは、各操作のexact planに対するOwner Decisionとreadbackが揃ってから行う。本番repositoryのActivation、Ruleset/Admin変更、Issue #71/PR #75の変更、Issue #85のmerge/closeはこの記録では許可されていない。

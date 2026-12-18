@@ -36,7 +36,8 @@ ISSUE_NUMBER = 63
 PLAN_SCHEMA = "PASES_OWNER_AUTHORIZATION_PLAN_V2"
 PLAN_OPERATIONS = OPERATIONS | {
     "ADC_APPROVE", "USER_REVIEW", "USER_REVIEW_REWORK", "USER_REVIEW_REWORK_RECOVERY",
-    "OWNER_RECOVERY",
+    "OWNER_RECOVERY", "OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE",
+    "ISSUE_CLOSE", "ADC_POINTER_REPAIR",
 }
 PLAN_FIELDS = frozenset({
     "schema", "repository", "repository_id", "owner_id", "issue_number",
@@ -260,7 +261,8 @@ def _positive(value: Any) -> bool:
 
 def _check_identity(github: Any, issue_number: int, target_issue_number: int | None,
                     pr_number: int | None, pr_head_sha40: str | None, *,
-                    check_pr_association: bool = True) -> None:
+                    check_pr_association: bool = True,
+                    allow_merged_pr: bool = False) -> None:
     if getattr(github, "repo", None) != REPOSITORY:
         raise OwnerAuthorizationError("owner authorization is configured only for the approved repository")
     metadata = github.repository_metadata()
@@ -293,7 +295,13 @@ def _check_identity(github: Any, issue_number: int, target_issue_number: int | N
         base = pr.get("base") if isinstance(pr, dict) else None
         head_repo = head.get("repo") if isinstance(head, dict) else None
         base_repo = base.get("repo") if isinstance(base, dict) else None
-        if (pr.get("state") != "open" or pr.get("draft") is True
+        state_ok = (pr.get("state") == "open" and pr.get("merged") is not True)
+        if allow_merged_pr:
+            merger = pr.get("merged_by") if isinstance(pr, dict) else None
+            state_ok = (pr.get("state") == "closed" and pr.get("merged") is True
+                        and isinstance(merger, dict) and merger.get("id") == OWNER_ID
+                        and merger.get("type") == "User")
+        if (not state_ok or pr.get("draft") is True
                 or not isinstance(head, dict) or head.get("sha") != pr_head_sha40
                 or not isinstance(head_repo, dict) or head_repo.get("full_name") != REPOSITORY
                 or not isinstance(base_repo, dict) or base_repo.get("full_name") != REPOSITORY):
@@ -622,7 +630,9 @@ def create_authorization_plan(
         raise OwnerAuthorizationError("unsupported owner operation")
     ordinary_target = (target_issue_number is not None and target_issue_number not in {57, 63})
     expected_issue = (target_issue_number if ordinary_target else
-                      issue_number if operation in {"USER_REVIEW", "ADC_SUPERSEDE", "OWNER_RECOVERY"}
+                      issue_number if operation in {"USER_REVIEW", "ADC_SUPERSEDE", "OWNER_RECOVERY",
+                                                     "OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE",
+                                                     "ISSUE_CLOSE", "ADC_POINTER_REPAIR"}
                       and target_issue_number is None else ISSUE_NUMBER)
     if (issue_number != expected_issue or not isinstance(subject_sha256, str)
             or SHA256.fullmatch(subject_sha256) is None
@@ -631,7 +641,8 @@ def create_authorization_plan(
             or (pr_head_sha40 is not None and (not isinstance(pr_head_sha40, str)
                                                or SHA40.fullmatch(pr_head_sha40) is None))
             or ((operation in {"PR_MERGE", "USER_REVIEW", "USER_REVIEW_REWORK",
-                               "USER_REVIEW_REWORK_RECOVERY", "EXECUTION_ADOPTION", "OWNER_RECOVERY"})
+                               "USER_REVIEW_REWORK_RECOVERY", "EXECUTION_ADOPTION", "OWNER_RECOVERY",
+                               "OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE", "ISSUE_CLOSE"})
                 != (pr_number is not None))):
         raise OwnerAuthorizationError("operation plan has an invalid exact subject")
     if operation == "ADC_APPROVE" and not ordinary_target:
@@ -659,6 +670,10 @@ def create_authorization_plan(
             target_issue_number is None or target_issue_number in {57, 63}
             or issue_number != target_issue_number or pr_number is None or pr_head_sha40 is None):
         raise OwnerAuthorizationError("OWNER_RECOVERY requires one exact ordinary Issue, PR and HEAD")
+    if operation in {"OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE", "ISSUE_CLOSE"} and (
+            target_issue_number is None or target_issue_number in {57, 63}
+            or issue_number != target_issue_number or pr_number is None or pr_head_sha40 is None):
+        raise OwnerAuthorizationError(f"{operation} requires one exact ordinary Issue, PR and HEAD")
     root = Path(root)
     if root.is_symlink() or not root.is_dir():
         raise OwnerAuthorizationError("owner authorization requires a regular repository root")
@@ -672,11 +687,12 @@ def create_authorization_plan(
         details = {}
     if not isinstance(details, dict):
         raise OwnerAuthorizationError("authorization plan details must be an object")
-    if operation == "ADC_SUPERSEDE" and "predecessor_repair" in details:
+    if operation in {"ADC_SUPERSEDE", "ADC_POINTER_REPAIR"} and (
+            "predecessor_repair" in details or "pointer_repair" in details):
         from .phase_evidence import BOOTSTRAP_ISSUES
         excluded_targets = {None, 57, 63} | BOOTSTRAP_ISSUES
         if target_issue_number in excluded_targets:
-            raise OwnerAuthorizationError("ADC supersede repair requires an ordinary target Issue")
+            raise OwnerAuthorizationError("ADC repair requires an ordinary target Issue")
     try:
         _canonical(details)
         identity_github = github
@@ -688,7 +704,10 @@ def create_authorization_plan(
             identity_github.verify_read_only_scope()
         _check_identity(
             identity_github, issue_number, target_issue_number, pr_number, pr_head_sha40,
-            check_pr_association=operation == "PR_MERGE",
+            check_pr_association=operation in {
+                "PR_MERGE", "OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE", "ISSUE_CLOSE",
+            },
+            allow_merged_pr=operation == "ISSUE_CLOSE",
         )
         if operation == "OWNER_RECOVERY":
             from .owner_recovery import validate_recovery_details
@@ -702,13 +721,56 @@ def create_authorization_plan(
             })).hexdigest()
             if expected_subject != subject_sha256:
                 raise OwnerAuthorizationError("OWNER_RECOVERY subject differs from its exact scope digest")
+        if operation == "ADC_POINTER_REPAIR":
+            from .adc import ADCError, inspect_adc_pointer_repair
+            target = target_issue_number
+            if target is None or issue_number != target:
+                raise OwnerAuthorizationError("ADC_POINTER_REPAIR requires one exact ordinary Issue")
+            try:
+                anchor, observation = inspect_adc_pointer_repair(github, target)
+            except ADCError as exc:
+                raise OwnerAuthorizationError(f"ADC pointer repair preflight failed: {exc}") from exc
+            if (details.get("predecessor_comment_id") != anchor.comment_id
+                    or details.get("predecessor_sha256") != anchor.sha256
+                    or details.get("predecessor_byte_length") != anchor.byte_length
+                    or details.get("predecessor_state") != anchor.state
+                    or details.get("pointer_repair") != observation):
+                raise OwnerAuthorizationError("ADC pointer repair plan differs from its exact live observation")
+        if operation in {"OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE"}:
+            from .owner_recovery import validate_exception_details
+            checked_details = validate_exception_details(
+                github, root, details, operation=operation,
+            )
+            expected_subject = hashlib.sha256(_canonical({
+                "schema": "PASES_OWNER_EXCEPTION_SUBJECT_V1",
+                "repository": checked_details["facts"]["repository"],
+                "issue_number": target_issue_number, "pr_number": pr_number,
+                "pr_head_sha40": pr_head_sha40, "operation": operation,
+                "scope_sha256": checked_details["scope_sha256"],
+            })).hexdigest()
+            if expected_subject != subject_sha256:
+                raise OwnerAuthorizationError("owner exception subject differs from its exact scope digest")
         if operation == "USER_REVIEW":
             _validate_user_review_subject(
                 identity_github, root, issue_number=issue_number, pr_number=pr_number,
                 pr_head_sha40=pr_head_sha40, details=details,
             )
         if operation == "PR_MERGE":
-            if target_issue_number == 63:
+            if details.get("schema") == "PASES_OWNER_EXCEPTION_MERGE_SCOPE_V1":
+                from .owner_recovery import exception_merge_details
+                expected_details = exception_merge_details(
+                    github, issue_number=target_issue_number, pr_number=pr_number,
+                    pr_head_sha40=pr_head_sha40,
+                    completion_comment_id=details.get("exception_applied_comment_id"),
+                )
+                expected_subject = hashlib.sha256(_canonical({
+                    "repository": REPOSITORY, "target_issue_number": target_issue_number,
+                    "pr_number": pr_number, "pr_head_sha40": pr_head_sha40,
+                    "details": expected_details,
+                })).hexdigest()
+                if details != expected_details or subject_sha256 != expected_subject:
+                    raise OwnerAuthorizationError("exception PR_MERGE plan differs from its exact completion and PR")
+            elif target_issue_number == 63:
                 expected_details = issue63_deferred_merge_details(
                     github, pr_number=pr_number, pr_head_sha40=pr_head_sha40,
                 )
@@ -723,6 +785,14 @@ def create_authorization_plan(
                 )
             if details != expected_details:
                 raise OwnerAuthorizationError("PR merge plan no longer matches its exact subject")
+        if operation == "ISSUE_CLOSE":
+            from .owner_recovery import exception_close_details
+            expected_details, expected_subject = exception_close_details(
+                github, issue_number=target_issue_number, pr_number=pr_number,
+                pr_head_sha40=pr_head_sha40,
+            )
+            if details != expected_details or subject_sha256 != expected_subject:
+                raise OwnerAuthorizationError("ISSUE_CLOSE plan differs from the exact merged exception subject")
     except (GitHubError, TypeError, ValueError) as exc:
         if isinstance(exc, OwnerAuthorizationError):
             raise
@@ -761,7 +831,10 @@ def _validate_plan(value: Any) -> dict[str, Any]:
     plan = dict(value)
     supplied = plan.pop("plan_sha256")
     allowed_issue = (_positive(plan.get("issue_number"))
-                     if plan.get("operation") in {"USER_REVIEW", "ADC_SUPERSEDE", "RULESET_PLAN_APPLY", "PR_MERGE"}
+                     if plan.get("operation") in {"USER_REVIEW", "ADC_SUPERSEDE", "ADC_POINTER_REPAIR",
+                                                   "RULESET_PLAN_APPLY", "PR_MERGE",
+                                                   "OWNER_RECOVERY", "OWNER_EXCEPTION_CONTINUE",
+                                                   "OWNER_EXCEPTION_COMPLETE", "ISSUE_CLOSE"}
                      else plan.get("issue_number") == ISSUE_NUMBER)
     if (plan.get("schema") != PLAN_SCHEMA or plan.get("repository") != REPOSITORY
             or plan.get("repository_id") != REPOSITORY_ID or plan.get("owner_id") != OWNER_ID
@@ -770,7 +843,7 @@ def _validate_plan(value: Any) -> dict[str, Any]:
                 if plan.get("target_issue_number") is not None
                 and plan.get("target_issue_number") not in {57, 63}
                 else plan.get("issue_number")
-                if plan.get("operation") in {"USER_REVIEW", "ADC_SUPERSEDE"}
+                if plan.get("operation") in {"USER_REVIEW", "ADC_SUPERSEDE", "ADC_POINTER_REPAIR"}
                 and plan.get("target_issue_number") is None
                 else ISSUE_NUMBER
             ) or plan.get("operation") not in PLAN_OPERATIONS
@@ -783,7 +856,8 @@ def _validate_plan(value: Any) -> dict[str, Any]:
             or ((plan.get("pr_number") is None) != (plan.get("pr_head_sha40") is None))
             or ((plan["operation"] in {"PR_MERGE", "USER_REVIEW", "USER_REVIEW_REWORK",
                                         "USER_REVIEW_REWORK_RECOVERY", "EXECUTION_ADOPTION",
-                                        "OWNER_RECOVERY"})
+                                        "OWNER_RECOVERY", "OWNER_EXCEPTION_CONTINUE",
+                                        "OWNER_EXCEPTION_COMPLETE", "ISSUE_CLOSE"})
                 != (plan.get("pr_number") is not None))
             or not isinstance(plan.get("source_head_sha40"), str)
             or SHA40.fullmatch(plan["source_head_sha40"]) is None
@@ -851,17 +925,103 @@ def _validate_plan(value: Any) -> dict[str, Any]:
                 elif (repair.get("adc_comment_body_sha256") is not None
                       or repair.get("adc_comment_byte_length") is not None):
                     raise OwnerAuthorizationError("non-text ADC observation must not claim a body digest")
+    if plan["operation"] == "ADC_POINTER_REPAIR":
+        fields = {
+            "predecessor_comment_id", "predecessor_sha256", "predecessor_byte_length",
+            "predecessor_state", "pointer_repair",
+        }
+        if (not ordinary_target or set(details) != fields
+                or not _positive(details.get("predecessor_comment_id"))
+                or not isinstance(details.get("predecessor_sha256"), str)
+                or SHA256.fullmatch(details["predecessor_sha256"]) is None
+                or not _positive(details.get("predecessor_byte_length"))
+                or details.get("predecessor_state") != "approved"):
+            raise OwnerAuthorizationError("ADC_POINTER_REPAIR plan has an invalid approved anchor")
+        observation = details.get("pointer_repair")
+        observation_fields = {
+            "schema", "anchor_comment_id", "anchor_sha256", "anchor_byte_length", "anchor_state",
+            "anchor_record_comment_id", "anchor_record_sha256", "damaged_records",
+            "journal_observation_sha256", "observed_comment_count", "observed_last_comment_id",
+        }
+        if (not isinstance(observation, dict) or set(observation) != observation_fields
+                or observation.get("schema") != "PASES_ADC_POINTER_REPAIR_OBSERVATION_V1"
+                or observation.get("anchor_comment_id") != details["predecessor_comment_id"]
+                or observation.get("anchor_sha256") != details["predecessor_sha256"]
+                or observation.get("anchor_byte_length") != details["predecessor_byte_length"]
+                or observation.get("anchor_state") != "approved"
+                or not _positive(observation.get("anchor_record_comment_id"))
+                or not isinstance(observation.get("anchor_record_sha256"), str)
+                or SHA256.fullmatch(observation["anchor_record_sha256"]) is None
+                or not isinstance(observation.get("journal_observation_sha256"), str)
+                or SHA256.fullmatch(observation["journal_observation_sha256"]) is None
+                or not _positive(observation.get("observed_comment_count"))
+                or not _positive(observation.get("observed_last_comment_id"))
+                or not isinstance(observation.get("damaged_records"), list)
+                or not observation["damaged_records"]):
+            raise OwnerAuthorizationError("ADC_POINTER_REPAIR complete observation is malformed")
+        damaged_ids: list[int] = []
+        for row in observation["damaged_records"]:
+            if (not isinstance(row, dict) or set(row) != {"comment_id", "body_sha256"}
+                    or not _positive(row.get("comment_id"))
+                    or row["comment_id"] <= observation["anchor_record_comment_id"]
+                    or row["comment_id"] > observation["observed_last_comment_id"]
+                    or not isinstance(row.get("body_sha256"), str)
+                    or SHA256.fullmatch(row["body_sha256"]) is None):
+                raise OwnerAuthorizationError("ADC_POINTER_REPAIR damaged-tail observation is invalid")
+            damaged_ids.append(row["comment_id"])
+        if damaged_ids != sorted(set(damaged_ids)):
+            raise OwnerAuthorizationError("ADC_POINTER_REPAIR damaged-tail IDs are duplicated or unordered")
     if plan["operation"] == "RULESET_PLAN_APPLY" and (
             not _positive(plan["target_issue_number"])
             or details != {"activation_issue_number": plan["target_issue_number"]}):
         raise OwnerAuthorizationError("Ruleset authorization plan must bind its exact Activation Issue")
+    if plan["operation"] in {"OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE"}:
+        from .owner_recovery import validate_exception_plan
+        validate_exception_plan(plan)
     if plan["operation"] == "PR_MERGE":
         target = plan["target_issue_number"]
         if not _positive(target):
             raise OwnerAuthorizationError("PR merge requires an exact target Issue")
         if target != 57 and plan["issue_number"] != target:
             raise OwnerAuthorizationError("deferred-close plan carrier does not bind its target Issue")
-        if target == 57:
+        if details.get("schema") == "PASES_OWNER_EXCEPTION_MERGE_SCOPE_V1":
+            expected_fields = {
+                "schema", "target_issue_number", "association_mode", "pr_body_sha256",
+                "pr_title_sha256", "pr_commits_sha256", "closing_issue_numbers",
+                "issue_auto_close_link", "merge_commit_title", "merge_commit_message",
+                "pr_base_ref", "pr_base_sha40", "exception_operation_id",
+                "exception_intent_comment_id", "exception_intent_sha256",
+                "exception_applied_comment_id", "exception_applied_sha256",
+                "exception_plan_sha256", "exception_scope_sha256",
+                "exception_owner_decision_comment_id", "unmet_gates", "residual_risks",
+                "follow_up", "pr_disposition",
+            }
+            if (target in {57, 63} or set(details) != expected_fields
+                    or details.get("target_issue_number") != target
+                    or details.get("association_mode") != "deferred_close"
+                    or details.get("closing_issue_numbers") != []
+                    or details.get("issue_auto_close_link") is not False
+                    or details.get("pr_disposition") != "merge"
+                    or details.get("merge_commit_title") != f"Merge PR #{plan['pr_number']} at {plan['pr_head_sha40'][:12]}"
+                    or closing_issue_references(details.get("merge_commit_title", ""))
+                    or closing_issue_references(details.get("merge_commit_message", ""))
+                    or not isinstance(details.get("pr_base_ref"), str) or not details["pr_base_ref"]
+                    or not isinstance(details.get("pr_base_sha40"), str)
+                    or SHA40.fullmatch(details["pr_base_sha40"]) is None
+                    or not isinstance(details.get("exception_operation_id"), str)
+                    or not details["exception_operation_id"]
+                    or any(not _positive(details.get(key)) for key in (
+                        "exception_intent_comment_id", "exception_applied_comment_id",
+                        "exception_owner_decision_comment_id"))
+                    or not isinstance(details.get("unmet_gates"), dict) or not details["unmet_gates"]
+                    or not isinstance(details.get("residual_risks"), list) or not details["residual_risks"]
+                    or not isinstance(details.get("follow_up"), str) or not details["follow_up"].strip()
+                    or any(not isinstance(details.get(field), str) or SHA256.fullmatch(details[field]) is None
+                           for field in ("pr_body_sha256", "pr_title_sha256", "pr_commits_sha256",
+                                         "exception_intent_sha256", "exception_applied_sha256",
+                                         "exception_plan_sha256", "exception_scope_sha256"))):
+                raise OwnerAuthorizationError("exception PR merge plan is not bound to one applied completion")
+        elif target == 57:
             if details != {"target_issue_number": 57}:
                 raise OwnerAuthorizationError("Activation Setup PR merge authorization target is invalid")
         elif target == 63:
@@ -899,6 +1059,41 @@ def _validate_plan(value: Any) -> dict[str, Any]:
                            for field in ("pr_body_sha256", "pr_title_sha256", "pr_commits_sha256",
                                          "final_delivery_sha256", "final_delivery_subject_sha256"))):
                 raise OwnerAuthorizationError("ordinary PR merge plan is not an exact auto-close subject")
+    if plan["operation"] == "ISSUE_CLOSE":
+        expected_fields = {
+            "schema", "target_issue_number", "pr_number", "pr_head_sha40", "merge_commit_sha40",
+            "merge_subject_sha256", "merge_plan_sha256", "merge_approval_scope_sha256",
+            "merge_owner_decision_comment_id", "exception_operation_id", "exception_scope_sha256",
+            "exception_applied_comment_id", "exception_applied_sha256", "follow_up", "quality_status",
+        }
+        if (plan["target_issue_number"] in {None, 57, 63}
+                or set(details) != expected_fields
+                or details.get("schema") != "PASES_OWNER_EXCEPTION_CLOSE_SCOPE_V1"
+                or details.get("target_issue_number") != plan["target_issue_number"]
+                or details.get("pr_number") != plan["pr_number"]
+                or details.get("pr_head_sha40") != plan["pr_head_sha40"]
+                or not isinstance(details.get("merge_commit_sha40"), str)
+                or SHA40.fullmatch(details["merge_commit_sha40"]) is None
+                or details.get("quality_status") != "NOT_RUN"
+                or any(not isinstance(details.get(field), str) or SHA256.fullmatch(details[field]) is None
+                       for field in ("merge_subject_sha256", "merge_plan_sha256",
+                                     "merge_approval_scope_sha256", "exception_scope_sha256",
+                                     "exception_applied_sha256"))
+                or not isinstance(details.get("exception_operation_id"), str)
+                or not details["exception_operation_id"]
+                or not _positive(details.get("merge_owner_decision_comment_id"))
+                or not _positive(details.get("exception_applied_comment_id"))
+                or not isinstance(details.get("follow_up"), str) or not details["follow_up"].strip()):
+            raise OwnerAuthorizationError("ISSUE_CLOSE plan is not bound to an exact owner-merged exception PR")
+        expected_subject = hashlib.sha256(_canonical({
+            "schema": "PASES_OWNER_EXCEPTION_CLOSE_SUBJECT_V1",
+            "repository": plan["repository"], "issue_number": plan["target_issue_number"],
+            "pr_number": plan["pr_number"], "pr_head_sha40": plan["pr_head_sha40"],
+            "merge_commit_sha40": details["merge_commit_sha40"],
+            "merge_subject_sha256": details["merge_subject_sha256"],
+        })).hexdigest()
+        if plan["subject_sha256"] != expected_subject:
+            raise OwnerAuthorizationError("ISSUE_CLOSE subject digest differs from its exact merged PR")
     if plan["operation"] == "USER_REVIEW":
         common_fields = {"review_session_sha256", "readiness_sha256", "adc_sha256",
                          "pr_head_sha40", "feedback_sha256"}
@@ -1182,24 +1377,29 @@ def _decision_body_v3(plan: dict[str, Any], predecessor: int | None,
 
 def _decision_body_v4(plan: dict[str, Any], predecessor: int | None, *,
                       evidence_channel: str = "operator_reported_cli_v1") -> str:
-    if (plan["operation"] not in {"ADC_APPROVE", "ADC_SUPERSEDE", "PR_MERGE", "OWNER_RECOVERY"}
+    if (plan["operation"] not in {"ADC_APPROVE", "ADC_SUPERSEDE", "PR_MERGE", "OWNER_RECOVERY",
+                                   "OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE",
+                                   "ISSUE_CLOSE", "ADC_POINTER_REPAIR"}
             or plan["target_issue_number"] in {None, 57, 63}
             or plan["issue_number"] != plan["target_issue_number"]):
         raise OwnerAuthorizationError("V4 owner decisions are limited to ordinary Issue operations")
     if (evidence_channel not in {"operator_reported_cli_v1", "operator_reported_chat_v1"}
             or (evidence_channel == "operator_reported_chat_v1"
-                and plan["operation"] != "OWNER_RECOVERY")
-            or (plan["operation"] == "OWNER_RECOVERY"
+                and plan["operation"] not in {"OWNER_RECOVERY", "OWNER_EXCEPTION_CONTINUE",
+                                                "OWNER_EXCEPTION_COMPLETE"})
+            or (plan["operation"] in {"OWNER_RECOVERY", "OWNER_EXCEPTION_CONTINUE",
+                                      "OWNER_EXCEPTION_COMPLETE", "ISSUE_CLOSE"}
                 and (not _positive(plan["pr_number"])
                      or not isinstance(plan["pr_head_sha40"], str)
                      or SHA40.fullmatch(plan["pr_head_sha40"]) is None))):
-        raise OwnerAuthorizationError("V4 owner decision channel or Recovery PR subject is invalid")
+        raise OwnerAuthorizationError("V4 owner decision channel or exact PR subject is invalid")
     payload = {
         "schema": SCHEMA_V4, "repository": REPOSITORY, "issue_number": plan["issue_number"],
         "operation": plan["operation"], "subject_sha256": plan["subject_sha256"],
         "plan_sha256": plan["plan_sha256"],
         "operation_plan_sha256": (plan["subject_sha256"]
-                                  if plan["operation"] in {"ADC_APPROVE", "ADC_SUPERSEDE"} else None),
+                                  if plan["operation"] in {"ADC_APPROVE", "ADC_SUPERSEDE",
+                                                            "ADC_POINTER_REPAIR"} else None),
         "approval_scope_sha256": plan["approval_scope_sha256"],
         "pr_number": plan["pr_number"], "pr_head_sha40": plan["pr_head_sha40"],
         "owner_id": OWNER_ID, "evidence_channel": evidence_channel,
@@ -1267,7 +1467,8 @@ def _validate_adc_authorization_subject(
         raise OwnerAuthorizationError("ADC_SUPERSEDE requires the exact approval-ready ADC bytes")
     if hashlib.sha256(subject_bytes).hexdigest() != plan.get("subject_sha256"):
         raise OwnerAuthorizationError("ADC source bytes differ from the exact authorization plan")
-    from .adc import ADCError, inspect_adc_supersede_repair, validate_approval_ready_adc, verify_adc
+    from .adc import (ADCError, inspect_adc_pointer_repair, inspect_adc_supersede_repair,
+                      validate_approval_ready_adc, verify_adc)
     try:
         details = plan["details"]
         if "predecessor_repair" in details:
@@ -1300,7 +1501,8 @@ def _validate_ordinary_adc_authorization_subject(
         raise OwnerAuthorizationError("ADC authorization requires the exact approval-ready ADC bytes")
     if hashlib.sha256(subject_bytes).hexdigest() != plan.get("subject_sha256"):
         raise OwnerAuthorizationError("ADC source bytes differ from the exact authorization plan")
-    from .adc import ADCError, inspect_adc_supersede_repair, validate_approval_ready_adc, verify_adc
+    from .adc import (ADCError, inspect_adc_pointer_repair, inspect_adc_supersede_repair,
+                      validate_approval_ready_adc, verify_adc)
     try:
         issue = github.issue(issue_number)
         if (not isinstance(issue, dict) or issue.get("number") != issue_number
@@ -1313,6 +1515,12 @@ def _validate_ordinary_adc_authorization_subject(
                 current, repair = inspect_adc_supersede_repair(github, issue_number)
                 if repair != plan["details"]["predecessor_repair"]:
                     raise OwnerAuthorizationError("current ADC repair observation changed after plan creation")
+            elif plan["operation"] == "ADC_POINTER_REPAIR":
+                current, repair = inspect_adc_pointer_repair(
+                    github, issue_number, expected_observation=plan["details"].get("pointer_repair"),
+                )
+                if repair != plan["details"].get("pointer_repair"):
+                    raise OwnerAuthorizationError("ADC pointer repair observation changed after plan creation")
             else:
                 current = verify_adc(github, issue_number).pointer
         except ADCError as exc:
@@ -1324,7 +1532,7 @@ def _validate_ordinary_adc_authorization_subject(
         if plan["operation"] == "ADC_APPROVE":
             if current is not None:
                 raise OwnerAuthorizationError("ADC_APPROVE requires that the Issue has no current ADC pointer")
-        elif plan["operation"] == "ADC_SUPERSEDE":
+        elif plan["operation"] in {"ADC_SUPERSEDE", "ADC_POINTER_REPAIR"}:
             details = plan["details"]
             if (current is None or current.state != "approved"
                     or current.comment_id != details.get("predecessor_comment_id")
@@ -1359,8 +1567,10 @@ def authorize_plan(
         raise OwnerAuthorizationError(
             "EXECUTION_ADOPTION requires an exact same-chat V3 decision; owner-local TTY/V2 cannot authorize it"
         )
-    if plan["operation"] == "ADC_APPROVE":
-        raise OwnerAuthorizationError("ADC_APPROVE requires the ordinary-Issue V4 standard-host route")
+    if plan["operation"] in {"ADC_APPROVE", "ADC_POINTER_REPAIR"}:
+        raise OwnerAuthorizationError(
+            "ADC_APPROVE requires the ordinary-Issue V4 standard-host route; ADC_POINTER_REPAIR uses that route"
+        )
     if plan["operation"] in {"USER_REVIEW_REWORK", "USER_REVIEW_REWORK_RECOVERY"}:
         raise OwnerAuthorizationError("User Review rework/recovery requires its dedicated standard-host carrier")
     try:
@@ -1504,7 +1714,7 @@ def authorize_chat_confirmed_plan(
         raise OwnerAuthorizationError("USER_REVIEW_REWORK_RECOVERY requires its dedicated recovery carrier")
     if checked["operation"] == "USER_REVIEW_REWORK":
         raise OwnerAuthorizationError("USER_REVIEW_REWORK uses the standard-host V5 carrier, not V3")
-    if (checked["operation"] == "ADC_APPROVE"
+    if (checked["operation"] in {"ADC_APPROVE", "ADC_POINTER_REPAIR"}
             or (checked["operation"] == "ADC_SUPERSEDE"
                 and checked["target_issue_number"] not in {None, 57, 63})):
         raise OwnerAuthorizationError("ordinary ADC operations require the standard-host V4 route")
@@ -1541,23 +1751,23 @@ def authorize_chat_confirmed_plan(
             if revalidated_context != checked["details"]["adoption_plan"]:
                 raise OwnerAuthorizationError("live adoption preflight differs from the exact approved plan")
 
-    if checked["operation"] == "OWNER_RECOVERY":
+    if checked["operation"] in {"OWNER_RECOVERY", "OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE"}:
         if source_validator is None:
-            raise OwnerAuthorizationError("OWNER_RECOVERY requires a live exact-scope source validator")
+            raise OwnerAuthorizationError(f"{checked['operation']} requires a live exact-scope source validator")
         if revalidated_context != checked["details"]:
-            raise OwnerAuthorizationError("live OWNER_RECOVERY scope differs from the approved plan")
+            raise OwnerAuthorizationError("live owner-operation scope differs from the approved plan")
         revalidated_context = source_validator()
         if revalidated_context != checked["details"]:
-            raise OwnerAuthorizationError("live OWNER_RECOVERY scope changed before authorization")
+            raise OwnerAuthorizationError("live owner-operation scope changed before authorization")
         identity = github.authenticated_user()
         if identity.get("type") != "User" or identity.get("id") != OWNER_ID:
             raise OwnerAuthorizationError("authenticated GitHub actor changed before OWNER_RECOVERY")
         history = _read_history(github, checked["issue_number"], reject_foreign_markers=True)
         same_subject = [(comment_id, decision) for comment_id, decision in history
-                        if decision.operation == "OWNER_RECOVERY"
+                        if decision.operation == checked["operation"]
                         and decision.subject_sha256 == checked["subject_sha256"]]
         if same_subject:
-            raise OwnerAuthorizationError("OWNER_RECOVERY subject already has a decision; no replay was attempted")
+            raise OwnerAuthorizationError("owner operation subject already has a decision; no replay was attempted")
         predecessor = history[-1][0] if history else None
         body = _decision_body_v4(
             checked, predecessor, evidence_channel="operator_reported_chat_v1",
@@ -1568,29 +1778,29 @@ def authorize_chat_confirmed_plan(
             try:
                 verified = read_verified_owner_decision(
                     github, issue_number=checked["issue_number"], owner_id=OWNER_ID,
-                    operation="OWNER_RECOVERY", subject_sha256=checked["subject_sha256"],
+                    operation=checked["operation"], subject_sha256=checked["subject_sha256"],
                     expected_pr_number=checked["pr_number"], expected_pr_head_sha40=checked["pr_head_sha40"],
                     expected_plan_sha256=checked["plan_sha256"], repository_id=REPOSITORY_ID,
                     expected_approval_scope_sha256=checked["approval_scope_sha256"],
                     expected_schema=SCHEMA_V4,
                 )
             except OwnerDecisionError as verify_error:
-                raise OwnerAuthorizationError("OWNER_RECOVERY V4 POST is ambiguous; no retry was attempted") from verify_error
+                raise OwnerAuthorizationError("owner-operation V4 POST is ambiguous; no retry was attempted") from verify_error
             if verified.decision.evidence_channel != "operator_reported_chat_v1":
                 raise OwnerAuthorizationError("OWNER_RECOVERY readback selected another evidence channel") from exc
         else:
             verified = read_verified_owner_decision(
                 github, issue_number=checked["issue_number"], owner_id=OWNER_ID,
-                operation="OWNER_RECOVERY", subject_sha256=checked["subject_sha256"],
+                operation=checked["operation"], subject_sha256=checked["subject_sha256"],
                 expected_pr_number=checked["pr_number"], expected_pr_head_sha40=checked["pr_head_sha40"],
                 expected_plan_sha256=checked["plan_sha256"], repository_id=REPOSITORY_ID,
                 expected_approval_scope_sha256=checked["approval_scope_sha256"],
                 expected_schema=SCHEMA_V4,
             )
         if verified.decision.evidence_channel != "operator_reported_chat_v1":
-            raise OwnerAuthorizationError("OWNER_RECOVERY V4 readback has an incompatible evidence channel")
+            raise OwnerAuthorizationError("owner-operation V4 readback has an incompatible evidence channel")
         return {
-            "status": "AUTHORIZED", "operation": "OWNER_RECOVERY",
+            "status": "AUTHORIZED", "operation": checked["operation"],
             "plan_sha256": checked["plan_sha256"], "subject_sha256": checked["subject_sha256"],
             "approval_scope_sha256": checked["approval_scope_sha256"],
             "owner_decision_comment_id": verified.comment_id,
@@ -1698,8 +1908,10 @@ def authorize_operator_reported_plan(
     checked = _validate_plan(plan)
     operation = checked["operation"]
     issue_number = checked["target_issue_number"]
-    if (operation not in {"ADC_APPROVE", "ADC_SUPERSEDE", "USER_REVIEW", "USER_REVIEW_REWORK",
-                          "USER_REVIEW_REWORK_RECOVERY", "PR_MERGE", "OWNER_RECOVERY"}
+    if (operation not in {"ADC_APPROVE", "ADC_SUPERSEDE", "ADC_POINTER_REPAIR",
+                          "USER_REVIEW", "USER_REVIEW_REWORK",
+                          "USER_REVIEW_REWORK_RECOVERY", "PR_MERGE", "OWNER_RECOVERY",
+                          "OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE", "ISSUE_CLOSE"}
             or issue_number in {None, 57, 63} or checked["issue_number"] != issue_number):
         raise OwnerAuthorizationError("CLI V4 authorization is limited to ordinary Issue operations")
     try:
@@ -1756,7 +1968,9 @@ def authorize_operator_reported_plan(
                    != checked["details"].get("original_plan_sha256")):
             raise OwnerAuthorizationError("validated recovery context differs from the approved plan")
 
-    if operation in {"ADC_APPROVE", "ADC_SUPERSEDE"}:
+    if operation in {"ADC_APPROVE", "ADC_SUPERSEDE", "ADC_POINTER_REPAIR"}:
+        if operation == "ADC_POINTER_REPAIR" and source_validator is None:
+            raise OwnerAuthorizationError("ADC_POINTER_REPAIR requires a live exact-scope source validator")
         _validate_ordinary_adc_authorization_subject(github, checked, subject_bytes)
     if source_validator is not None:
         context = source_validator()
@@ -1769,8 +1983,9 @@ def authorize_operator_reported_plan(
             validate_user_review_rework_context(context)
         else:
             validate_user_review_rework_recovery_context(context)
-    if operation == "OWNER_RECOVERY" and (source_validator is None or context != checked["details"]):
-        raise OwnerAuthorizationError("OWNER_RECOVERY requires a live exact-scope source validator")
+    if operation in {"OWNER_RECOVERY", "OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE", "ISSUE_CLOSE"} and (
+            source_validator is None or context != checked["details"]):
+        raise OwnerAuthorizationError(f"{operation} requires a live exact-scope source validator")
 
     refreshed = create_authorization_plan(
         github, root, operation=operation, subject_sha256=checked["subject_sha256"],
@@ -1782,7 +1997,7 @@ def authorize_operator_reported_plan(
         raise OwnerAuthorizationError("live repository, Issue, PR, source, or plan changed after approval")
     # Revalidate the operation-specific inputs and authenticated actor at the
     # last possible point before the first GitHub mutation.
-    if operation in {"ADC_APPROVE", "ADC_SUPERSEDE"}:
+    if operation in {"ADC_APPROVE", "ADC_SUPERSEDE", "ADC_POINTER_REPAIR"}:
         _validate_ordinary_adc_authorization_subject(github, checked, subject_bytes)
     if source_validator is not None:
         context = source_validator()
@@ -1792,8 +2007,9 @@ def authorize_operator_reported_plan(
         validate_user_review_rework_context(context)
     elif operation == "USER_REVIEW_REWORK_RECOVERY":
         validate_user_review_rework_recovery_context(context)
-    elif operation == "OWNER_RECOVERY" and context != checked["details"]:
-        raise OwnerAuthorizationError("live OWNER_RECOVERY scope changed before authorization")
+    elif operation in {"OWNER_RECOVERY", "OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE", "ISSUE_CLOSE"} \
+            and context != checked["details"]:
+        raise OwnerAuthorizationError("live owner-operation scope changed before authorization")
     identity = github.authenticated_user()
     if identity.get("type") != "User" or identity.get("id") != OWNER_ID:
         raise OwnerAuthorizationError("authenticated GitHub actor changed before authorization")
@@ -1942,6 +2158,7 @@ def resume_authorization(
                     "reasons": ["merge attempt intent does not match the exact ordinary PR_MERGE plan"]}
     expected_schema = None
     allow_closed_recovery = False
+    allow_closed_issue_close_recovery = False
     if merge_attempt_intent is not None:
         try:
             current_issue = github.issue(plan["issue_number"])
@@ -1954,6 +2171,15 @@ def resume_authorization(
         if closed_ordinary:
             expected_schema = SCHEMA_V4
             allow_closed_recovery = True
+    if plan["operation"] == "ISSUE_CLOSE":
+        try:
+            current_issue = github.issue(plan["issue_number"])
+        except GitHubError as exc:
+            return {"status": "NOT_FOUND_OR_BLOCKED", "plan_sha256": plan["plan_sha256"],
+                    "reasons": [f"Issue close recovery readback is unavailable: {exc}"]}
+        if isinstance(current_issue, dict) and current_issue.get("state") == "closed":
+            expected_schema = SCHEMA_V4
+            allow_closed_issue_close_recovery = True
     try:
         verified = read_verified_owner_decision(
             github, issue_number=plan["issue_number"], owner_id=OWNER_ID,
@@ -1962,6 +2188,7 @@ def resume_authorization(
             expected_plan_sha256=plan["plan_sha256"], repository_id=REPOSITORY_ID,
             expected_schema=expected_schema,
             allow_closed_pr_merge_recovery=allow_closed_recovery,
+            allow_closed_issue_close_recovery=allow_closed_issue_close_recovery,
         )
     except OwnerDecisionError as exc:
         return {"status": "NOT_FOUND_OR_BLOCKED", "plan_sha256": plan["plan_sha256"], "reasons": [str(exc)]}

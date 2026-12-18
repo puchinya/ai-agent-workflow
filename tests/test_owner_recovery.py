@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import contextlib
 import sys
 import tempfile
 import unittest
@@ -23,9 +24,11 @@ from p_ases.current_epoch import (
     epoch_paths, read_current_epoch,
 )
 from p_ases.owner_recovery import (
-    APPLIED_SCHEMA, INTENT_SCHEMA, OwnerRecoveryError, _payload, _sha, _snapshot,
+    APPLIED_SCHEMA, EXCEPTION_APPLIED_SCHEMA, EXCEPTION_INTENT_SCHEMA, INTENT_SCHEMA,
+    OwnerRecoveryError, _payload, _record_body, _sha, _snapshot,
     _operation_lock, _read_state, _state_path, _write_state, apply_recovery, build_recovery_details,
-    _phase_after, diagnose_recovery, validate_recovery_details, validate_recovery_plan,
+    _phase_after, apply_exception, build_exception_details, diagnose_recovery, validate_exception_plan,
+    exception_merge_details, validate_recovery_details, validate_recovery_plan,
 )
 from p_ases.github import GitHubError
 from p_ases.phase_evidence import Phase
@@ -89,6 +92,34 @@ def make_plan(root: Path, *, target_phase: str = "requirements", facts: dict | N
     plan["approval_scope_sha256"] = _approval_scope_sha256(plan)
     plan["plan_sha256"] = hashlib.sha256(_canonical(plan)).hexdigest()
     return _validate_plan(plan)
+
+
+def make_exception_plan(root: Path, *, operation: str = "OWNER_EXCEPTION_CONTINUE",
+                        facts: dict | None = None, target_phase: str | None = "verification",
+                        pr_disposition: str = "no_merge") -> dict:
+    facts = snapshot() if facts is None else facts
+    gate_observations = {"verification": {"status": "missing", "provenance": "test oracle"}}
+    with patch("p_ases.owner_recovery._snapshot", return_value=facts), \
+            patch("p_ases.owner_recovery._exception_gate_observations", return_value=gate_observations):
+        details, subject, _scope = build_exception_details(
+            SimpleNamespace(), root, operation=operation, issue_number=ISSUE, pr_number=PR,
+            gates=["verification"], reason="the authorized re-entry is needed",
+            residual_risks=["verification remains missing"],
+            allowed_paths=["runtime/p_ases/owner_recovery.py"],
+            expires_at="2099-01-01T00:00:00Z", target_phase=target_phase,
+            pr_disposition=(pr_disposition if operation == "OWNER_EXCEPTION_COMPLETE" else None),
+            follow_up=("run the ordinary gates on the current HEAD" if operation == "OWNER_EXCEPTION_COMPLETE" else None),
+            now=datetime(2026, 12, 4, tzinfo=timezone.utc),
+        )
+    payload = {
+        "schema": PLAN_SCHEMA, "repository": REPOSITORY, "repository_id": REPOSITORY_ID,
+        "owner_id": OWNER_ID, "issue_number": ISSUE, "operation": operation,
+        "subject_sha256": subject, "pr_number": PR, "pr_head_sha40": HEAD,
+        "target_issue_number": ISSUE, "source_head_sha40": HEAD, "details": details,
+    }
+    payload["approval_scope_sha256"] = _approval_scope_sha256(payload)
+    payload["plan_sha256"] = hashlib.sha256(_canonical(payload)).hexdigest()
+    return validate_exception_plan(_validate_plan(payload))
 
 
 def _reseal_plan(plan: dict, *, target_phase: str | None = None,
@@ -156,6 +187,9 @@ class LiveEpochGitHub:
         return {"id": REPOSITORY_ID, "full_name": REPOSITORY,
                 "owner": {"id": OWNER_ID, "login": "puchinya", "type": "User"}}
 
+    def authenticated_user(self) -> dict:
+        return {"id": OWNER_ID, "login": "puchinya", "type": "User"}
+
     def issue(self, number: int) -> dict:
         return {"number": number, "id": 6135294757, "state": "open", "pull_request": None,
                 "repository_url": f"https://api.github.com/repos/{REPOSITORY}",
@@ -188,7 +222,9 @@ class LiveEpochGitHub:
         assert number == ISSUE
         schema = body.splitlines()[0].removeprefix("<!-- ")
         payload = json.loads(body.splitlines()[1])
-        timestamp = payload.get("applied_at") if schema == APPLIED_SCHEMA else payload.get("created_at")
+        timestamp = (payload.get("applied_at")
+                     if schema in {APPLIED_SCHEMA, EXCEPTION_APPLIED_SCHEMA}
+                     else payload.get("created_at") or "2026-12-04T00:00:00Z")
         comment_id = max((row["id"] for row in self.comments), default=699) + 1
         row = {
             "id": comment_id, "body": body, "created_at": timestamp, "updated_at": timestamp,
@@ -300,6 +336,258 @@ class OwnerRecoveryTests(unittest.TestCase):
         self.assertEqual(result["components"]["issue"]["status"], "verified")
         self.assertEqual(github.label_writes, [])
         self.assertEqual(github.comments, [])
+
+    def test_exception_plan_is_exact_and_keeps_quality_status_separate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            plan = make_exception_plan(Path(directory))
+        details = plan["details"]
+        self.assertEqual(plan["operation"], "OWNER_EXCEPTION_CONTINUE")
+        self.assertEqual(details["target_phase"], "verification")
+        self.assertEqual(details["gates"]["verification"]["status"], "missing")
+        self.assertEqual(details["exception_status"], "EXCEPTION_CONTINUED")
+        self.assertEqual(details["quality_status"], "NOT_RUN")
+        self.assertEqual(details["max_uses"], 1)
+        self.assertEqual(details["facts"]["local_head_sha40"], plan["pr_head_sha40"])
+        self.assertEqual(details["facts"]["adc"]["status"], "approved")
+
+    def test_exception_plan_rejects_a_passing_gate_and_backward_phase(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            facts = snapshot()
+            with patch("p_ases.owner_recovery._snapshot", return_value=facts), \
+                    patch("p_ases.owner_recovery._exception_gate_observations",
+                          return_value={"verification": {"status": "verified", "provenance": "test"}}):
+                with self.assertRaisesRegex(OwnerRecoveryError, "observed unmet or untrusted"):
+                    build_exception_details(
+                        SimpleNamespace(), root, operation="OWNER_EXCEPTION_CONTINUE",
+                        issue_number=ISSUE, pr_number=PR, gates=["verification"],
+                        reason="skip", residual_risks=["risk"], allowed_paths=[],
+                        expires_at="2099-01-01T00:00:00Z", target_phase="verification",
+                    )
+            with patch("p_ases.owner_recovery._snapshot", return_value=facts), \
+                    patch("p_ases.owner_recovery._exception_gate_observations",
+                          return_value={"verification": {"status": "missing", "provenance": "test"}}):
+                with self.assertRaisesRegex(OwnerRecoveryError, "current or a later"):
+                    build_exception_details(
+                        SimpleNamespace(), root, operation="OWNER_EXCEPTION_CONTINUE",
+                        issue_number=ISSUE, pr_number=PR, gates=["verification"],
+                        reason="skip", residual_risks=["risk"], allowed_paths=[],
+                        expires_at="2099-01-01T00:00:00Z", target_phase="requirements",
+                    )
+
+    def test_exception_completion_records_disposition_without_phase_transition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            plan = make_exception_plan(
+                Path(directory), operation="OWNER_EXCEPTION_COMPLETE", target_phase=None,
+            )
+        details = plan["details"]
+        self.assertEqual(details["exception_status"], "EXCEPTION_COMPLETED")
+        self.assertIsNone(details["target_phase"])
+        self.assertEqual(details["labels_after"], details["labels_before"])
+        self.assertEqual(details["pr_disposition"], "no_merge")
+        self.assertEqual(details["quality_status"], "NOT_RUN")
+
+    def test_exception_completion_requires_explicit_merge_or_no_merge_selection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            plan = make_exception_plan(
+                Path(directory), operation="OWNER_EXCEPTION_COMPLETE", target_phase=None,
+                pr_disposition="merge",
+            )
+        self.assertEqual(plan["details"]["pr_disposition"], "merge")
+        with tempfile.TemporaryDirectory() as directory:
+            facts = snapshot()
+            with patch("p_ases.owner_recovery._snapshot", return_value=facts), \
+                    patch("p_ases.owner_recovery._exception_gate_observations",
+                          return_value={"verification": {"status": "missing", "provenance": "test"}}):
+                with self.assertRaisesRegex(OwnerRecoveryError, "select merge/no_merge"):
+                    build_exception_details(
+                        SimpleNamespace(), Path(directory), operation="OWNER_EXCEPTION_COMPLETE",
+                        issue_number=ISSUE, pr_number=PR, gates=["verification"],
+                        reason="complete without an ambiguous merge choice", residual_risks=["risk"],
+                        allowed_paths=[], expires_at="2099-01-01T00:00:00Z", target_phase=None,
+                        pr_disposition="maybe", follow_up="track in the next Issue",
+                    )
+
+    def test_exception_merge_scope_requires_a_paired_owner_completion_receipt(self):
+        github = LiveEpochGitHub()
+        created_at = "2026-12-04T00:00:00Z"
+        operation_id = "f" * 64
+        intent = {
+            "schema": EXCEPTION_INTENT_SCHEMA, "operation": "OWNER_EXCEPTION_COMPLETE",
+            "operation_id": operation_id, "plan_sha256": "a" * 64,
+            "scope_sha256": "b" * 64, "approval_scope_sha256": "c" * 64,
+            "repository": REPOSITORY, "repository_id": REPOSITORY_ID,
+            "issue_number": ISSUE, "issue_id": 6135294757,
+            "pr_number": PR, "pr_database_id": 5315430905,
+            "pr_base_ref": "main", "pr_base_sha40": "e" * 40,
+            "pr_association": "deferred_close", "pr_head_sha40": HEAD,
+            "branch_ref": BRANCH, "active_epoch_id": EPOCH_ID,
+            "active_epoch_sha256": EPOCH_SHA, "adc_comment_id": 702,
+            "adc_sha256": ADC_SHA, "from_phase": "execution", "to_phase": None,
+            "labels_before": LABELS_BEFORE, "labels_after": LABELS_BEFORE,
+            "gates": {"verification": {"status": "missing", "provenance": "independent test"}},
+            "reason": "complete with a recorded exception",
+            "residual_risks": ["verification remains missing"],
+            "allowed_paths": ["runtime/p_ases/owner_recovery.py"],
+            "pr_disposition": "merge", "follow_up": "track the missing verification in the next Issue",
+            "expires_at": "2099-01-01T00:00:00Z", "exception_status": "EXCEPTION_COMPLETED",
+            "prohibited_operations": ["PR_MERGE", "RULESET_PLAN_APPLY", "ADMIN_AUTH",
+                                      "SETUP_PR_MERGE", "ACTIVATION_V2", "ISSUE_CLOSE",
+                                      "RELEASE", "TAG_PUSH"],
+            "owner_decision_comment_id": 800, "quality_status": "NOT_RUN", "created_at": created_at,
+        }
+        intent_body = _record_body(EXCEPTION_INTENT_SCHEMA, intent)
+        intent_comment = github.create_issue_comment(ISSUE, intent_body)
+        applied = {
+            **{key: value for key, value in intent.items()
+               if key not in {"schema", "created_at", "quality_status"}},
+            "schema": EXCEPTION_APPLIED_SCHEMA,
+            "intent_comment_id": intent_comment["id"],
+            "intent_body_sha256": _sha(intent_body.encode("utf-8")),
+            "exception_status": "EXCEPTION_COMPLETED", "quality_status": "NOT_RUN",
+            "created_at": created_at, "applied_at": created_at,
+        }
+        applied_body = _record_body(EXCEPTION_APPLIED_SCHEMA, applied)
+        applied_comment = github.create_issue_comment(ISSUE, applied_body)
+        deferred = {
+            "target_issue_number": ISSUE, "association_mode": "deferred_close",
+            "pr_body_sha256": "1" * 64, "pr_title_sha256": "2" * 64,
+            "pr_commits_sha256": "3" * 64, "closing_issue_numbers": [],
+            "issue_auto_close_link": False, "merge_commit_title": f"Merge PR #{PR} at {HEAD[:12]}",
+            "merge_commit_message": "Implementation delivered. Issue remains open.",
+        }
+        with patch("p_ases.current_epoch._verify_exception_owner_decision"), \
+                patch("p_ases.owner_authorization.deferred_merge_details", return_value=deferred):
+            details = exception_merge_details(
+                github, issue_number=ISSUE, pr_number=PR, pr_head_sha40=HEAD,
+                completion_comment_id=applied_comment["id"],
+            )
+        self.assertEqual(details["schema"], "PASES_OWNER_EXCEPTION_MERGE_SCOPE_V1")
+        self.assertEqual(details["exception_applied_comment_id"], applied_comment["id"])
+        self.assertEqual(details["unmet_gates"], intent["gates"])
+        self.assertEqual(details["residual_risks"], intent["residual_risks"])
+        self.assertFalse(details["closing_issue_numbers"])
+
+        intent["pr_disposition"] = "no_merge"
+        no_merge_body = _record_body(EXCEPTION_INTENT_SCHEMA, intent)
+        self.assertNotEqual(no_merge_body, intent_body)
+
+    def test_exception_uses_existing_direct_chat_v4_authorization_route(self):
+        from p_ases.owner_authorization import (
+            authorize_chat_confirmed_plan, capture_direct_chat_confirmation,
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            plan = make_exception_plan(root)
+            github = LiveEpochGitHub()
+            grant = capture_direct_chat_confirmation(
+                plan, response="承認する", user_role="user", same_conversation=True,
+            )
+            with patch("p_ases.owner_authorization.worktree_clean", return_value=True), \
+                    patch("p_ases.owner_authorization.head_sha40", return_value=plan["source_head_sha40"]), \
+                    patch("p_ases.owner_authorization.create_authorization_plan", return_value=plan), \
+                    patch("p_ases.owner_authorization.read_verified_owner_decision",
+                          return_value=SimpleNamespace(
+                              comment_id=700,
+                              decision=SimpleNamespace(evidence_channel="operator_reported_chat_v1"),
+                          )):
+                result = authorize_chat_confirmed_plan(
+                    github, root, plan, grant, source_validator=lambda: plan["details"],
+                )
+
+        decision = __import__("p_ases.owner_consent", fromlist=["parse_owner_decision"]).parse_owner_decision(
+            github.comments[0]["body"],
+        )
+        self.assertEqual(result["operation"], "OWNER_EXCEPTION_CONTINUE")
+        self.assertEqual(result["evidence_channel"], "operator_reported_chat_v1")
+        self.assertEqual(decision.operation, "OWNER_EXCEPTION_CONTINUE")
+
+    def test_exception_apply_is_write_once_and_exact_retry_is_noop(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            github = LiveEpochGitHub()
+            plan = make_exception_plan(root)
+            facts = plan["details"]["facts"]
+
+            def live_snapshot(*_args, **_kwargs):
+                result = dict(facts)
+                labels = list(github.labels)
+                result["issue_labels"] = labels
+                result["phase"] = next(label.removeprefix("phase:")
+                                        for label in labels if label.startswith("phase:"))
+                return result
+
+            patches = (
+                patch("p_ases.owner_recovery._snapshot", side_effect=live_snapshot),
+                patch("p_ases.owner_recovery._exception_gate_observations",
+                      return_value=plan["details"]["gates"]),
+                patch("p_ases.owner_recovery.worktree_clean", return_value=True),
+                patch("p_ases.owner_recovery.read_verified_owner_decision",
+                      return_value=SimpleNamespace(comment_id=900)),
+            )
+            with contextlib.ExitStack() as stack:
+                for item in patches:
+                    stack.enter_context(item)
+                first = apply_exception(github, root, plan, approval_comment_id=900)
+                second = apply_exception(github, root, plan, approval_comment_id=900)
+
+        self.assertEqual(first["status"], "EXCEPTION_CONTINUED")
+        self.assertEqual(first["quality_status"], "NOT_RUN")
+        self.assertEqual(second["status"], "NOOP")
+        self.assertEqual(len(github.label_writes), 1)
+        self.assertEqual(github.labels, plan["details"]["labels_after"])
+        self.assertEqual(sum(row["body"].startswith("<!-- PASES_OWNER_EXCEPTION_")
+                             for row in github.comments), 2)
+
+    def test_exception_applied_is_the_new_active_epoch_without_quality_pass(self):
+        from p_ases.owner_authorization import _decision_body_v4
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            github = LiveEpochGitHub()
+            adc = install_live_epoch(root, github)
+            live_patches = (
+                patch("p_ases.owner_recovery.verify_remote_repository"),
+                patch("p_ases.owner_recovery.current_branch", return_value=BRANCH),
+                patch("p_ases.owner_recovery.head_sha40", return_value=HEAD),
+                patch("p_ases.owner_recovery.remote_branch_sha", return_value=HEAD),
+                patch("p_ases.owner_recovery.verify_adc", return_value=adc),
+                patch("p_ases.current_epoch.current_branch", return_value=BRANCH),
+                patch("p_ases.current_epoch.head_sha40", return_value=HEAD),
+                patch("p_ases.current_epoch.is_ancestor", return_value=True),
+                patch("p_ases.current_epoch.verify_adc", return_value=adc),
+            )
+            with contextlib.ExitStack() as stack:
+                for item in live_patches:
+                    stack.enter_context(item)
+                facts = _snapshot(github, root, ISSUE, PR)
+                plan = make_exception_plan(root, facts=facts)
+                owner_body = _decision_body_v4(plan, None)
+                decision_row = github.create_issue_comment(ISSUE, owner_body)
+                stack.enter_context(patch("p_ases.owner_recovery.worktree_clean", return_value=True))
+                stack.enter_context(patch(
+                    "p_ases.owner_recovery._exception_gate_observations",
+                    return_value=plan["details"]["gates"],
+                ))
+                stack.enter_context(patch(
+                    "p_ases.owner_recovery.read_verified_owner_decision",
+                    return_value=SimpleNamespace(comment_id=decision_row["id"]),
+                ))
+                result = apply_exception(
+                    github, root, plan, approval_comment_id=decision_row["id"],
+                )
+                active = read_current_epoch(github, root, ISSUE)
+
+        self.assertEqual(result["status"], "EXCEPTION_CONTINUED")
+        self.assertEqual(result["quality_status"], "NOT_RUN")
+        self.assertEqual(active.epoch_id, EPOCH_ID)
+        self.assertEqual(active.applied_comment_id, result["applied_comment_id"])
+        self.assertEqual(github.labels, plan["details"]["labels_after"])
+        self.assertEqual(sum(row["body"].startswith(f"<!-- {EXCEPTION_INTENT_SCHEMA}\n")
+                             for row in github.comments), 1)
+        self.assertEqual(sum(row["body"].startswith(f"<!-- {EXCEPTION_APPLIED_SCHEMA}\n")
+                             for row in github.comments), 1)
 
     def test_adc_pointer_body_mismatch_is_detected_by_real_adc_reader(self):
         payload = adc_bytes(repository=REPOSITORY, issue=ISSUE)

@@ -184,6 +184,9 @@
   - [11.10 REQ-OAC-010 Recovery after a recorded V5 decision](#1110-req-oac-010-recovery-after-a-recorded-v5-decision)
   - [11.11 REQ-OAC-011 Exact Owner Recovery approval](#1111-req-oac-011-exact-owner-recovery-approval)
   - [11.12 REQ-OAC-012 Recovery authority remains limited](#1112-req-oac-012-recovery-authority-remains-limited)
+- [12 Issue #85 Isolated consumer acceptance and documentation](#12-issue-85-isolated-consumer-acceptance-and-documentation)
+  - [12.1 REQ-E2E-001 Isolated two-Issue consumer acceptance](#121-req-e2e-001-isolated-two-issue-consumer-acceptance)
+  - [12.2 Issue #85 documentation acceptance](#122-issue-85-documentation-acceptance)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -354,6 +357,7 @@
 - [REQ-OAC-010](#req-oac-010) — 11.10 REQ-OAC-010 Recovery after a recorded V5 decision
 - [REQ-OAC-011](#req-oac-011) — 11.11 REQ-OAC-011 Exact Owner Recovery approval
 - [REQ-OAC-012](#req-oac-012) — 11.12 REQ-OAC-012 Recovery authority remains limited
+- [REQ-E2E-001](#req-e2e-001) — 12.1 REQ-E2E-001 Isolated two-Issue consumer acceptance
 <!-- heading-map:end -->
 
 
@@ -1492,3 +1496,20 @@ OWNER_RECOVERY uses the existing Owner Decision V4 route and requires direct sam
 ### 11.12 REQ-OAC-012 Recovery authority remains limited
 
 An OWNER_RECOVERY decision authorizes only the operation, paths, Phase target, use limit, and expiry in its exact plan. It does not authorize PR merge, Ruleset/Admin, Setup PR merge, Activation, Issue close, release, or tag push; each remains a separate Owner Decision and operation.
+<a id="issue-85-isolated-consumer-acceptance-and-documentation"></a>
+## 12 Issue #85 Isolated consumer acceptance and documentation
+
+This section defines the portable host procedure and acceptance evidence for the generic Owner Exception and Recovery runtime in [Runtime and CLI Specification](runtime-spec.md#issue-85-owner-exception-and-recovery). It adds no authority to production repositories.
+
+<a id="req-e2e-001"></a>
+<a id="req-e2e-001-isolated-two-issue-consumer-acceptance"></a>
+### 12.1 REQ-E2E-001 Isolated two-Issue consumer acceptance
+
+Acceptance uses an isolated consumer or test repository and at least two distinct ordinary Issue/PR pairs. Each Activation V2 setup or update is separately Owner-authorized for its exact repository, plan, and subject. The scenarios cover ordinary Recovery; repair of a damaged ADC comment with a valid pointer; rejection and separately authorized append-only repair of a damaged pointer; exception continuation; exception completion with merge and without merge; and normal Delivery. The normal Codex and Claude Code paths each use an approved ADC and reach a newly verified current-head Verification, Acceptance, Independent Review, Readiness, and a read-back `PENDING` User Review without recording approval. All actions use canonical P-ASES plans and records. The test does not reopen Issue #71, append evidence to a closed Issue, activate production policy, or use a synthetic quality PASS.
+
+The evidence records the consumer repository ID, Issue/PR numbers, exact ADC/plan/decision IDs and digests, branch/HEAD/base, Activation V2 evidence, readback results, host and runtime versions, and remaining gates. A host or separately authorized Activation scenario that cannot run is `UNVERIFIED`, never inferred as passed.
+
+<a id="issue-85-documentation-acceptance"></a>
+### 12.2 Issue #85 documentation acceptance
+
+This acceptance extends [REQ-DOC-001](documentation-tooling-spec.md#req-doc-001) for this contract. Keep the normative specification, design ownership, independent Oracles, executable tests, runtime/workflow Skills, Issue status, and all three generated host packages aligned with the approved ADC. Cross-document traceability resolves each Issue #85 requirement to its design, Oracle, test, and evidence source. Runtime-generated comment IDs, counts, and digests are read from canonical records rather than manually transcribed. Generate `dist/**` and root marketplace JSON only with `python tools/build_dist.py`; keep OpenAI, Claude Code, and Antigravity packages independent and never edit generated outputs by hand.

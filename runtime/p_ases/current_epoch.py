@@ -38,6 +38,8 @@ REWORK_INTENT = "PASES_ISSUE_VERIFICATION_REWORK_INTENT_V3"
 REWORK_APPLIED = "PASES_ISSUE_VERIFICATION_REWORK_APPLIED_V3"
 RECOVERY_INTENT = "PASES_OWNER_RECOVERY_INTENT_V1"
 RECOVERY_APPLIED = "PASES_OWNER_RECOVERY_ROOT_APPLIED_V1"
+EXCEPTION_INTENT = "PASES_OWNER_EXCEPTION_INTENT_V1"
+EXCEPTION_APPLIED = "PASES_OWNER_EXCEPTION_APPLIED_V1"
 REWORK_TIMESTAMP_MARKER = "PASES_ISSUE71_PHASE_REWORK_TIMESTAMP_CONTINUATION_V2"
 UTC_TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
 
@@ -121,6 +123,59 @@ def _verify_recovery_owner_decision(github: GitHub, issue_number: int,
         raise CurrentEpochError("Owner Recovery decision does not authorize the exact recorded operation")
 
 
+def _verify_exception_owner_decision(github: GitHub, issue_number: int,
+                                     payload: Mapping[str, Any], owner_id: int) -> None:
+    """Verify the exact V4 decision bound by a typed Owner Exception Intent."""
+    try:
+        before_issue = github.issue(issue_number)
+        comment_id = payload["owner_decision_comment_id"]
+        direct_before = github.issue_comment(issue_number, comment_id)
+        listed = github.issue_comments(issue_number)
+        direct_after = github.issue_comment(issue_number, comment_id)
+        after_issue = github.issue(issue_number)
+    except (KeyError, GitHubError) as exc:
+        raise CurrentEpochError("Owner Exception decision direct/list/direct readback failed") from exc
+    rows = [row for row in listed if isinstance(row, dict) and row.get("id") == comment_id]
+    if (not isinstance(before_issue, dict) or not isinstance(after_issue, dict)
+            or type(before_issue.get("comments")) is not int
+            or len(listed) != before_issue["comments"]
+            or after_issue.get("comments") != before_issue["comments"]
+            or len(rows) != 1 or not isinstance(direct_before, dict) or not isinstance(direct_after, dict)
+            or any(row.get(key) != rows[0].get(key) or row.get(key) != direct_after.get(key)
+                   for row in (direct_before,)
+                   for key in ("id", "body", "created_at", "updated_at", "user"))):
+        raise CurrentEpochError("Owner Exception decision changed during direct/list/direct readback")
+    row = rows[0]
+    user = row.get("user")
+    if (not isinstance(user, dict) or user.get("id") != owner_id or user.get("type") != "User"
+            or row.get("created_at") != row.get("updated_at") or not isinstance(row.get("body"), str)):
+        raise CurrentEpochError("Owner Exception decision author or immutable timestamps are invalid")
+    try:
+        decision = parse_owner_decision(row["body"])
+    except ValueError as exc:
+        raise CurrentEpochError("Owner Exception decision has an invalid canonical body") from exc
+    decision_at = _strict_utc(row.get("created_at"), "Owner Exception decision created_at")
+    expiry = _strict_utc(payload.get("expires_at"), "Owner Exception expiry")
+    intent_at = _strict_utc(payload.get("created_at"), "Owner Exception Intent created_at")
+    if decision_at >= expiry or intent_at >= expiry:
+        raise CurrentEpochError("Owner Exception decision or Intent was published after plan expiry")
+    operation = payload.get("operation")
+    subject = _compact_sha({
+        "schema": "PASES_OWNER_EXCEPTION_SUBJECT_V1",
+        "repository": payload["repository"], "issue_number": issue_number,
+        "pr_number": payload["pr_number"], "pr_head_sha40": payload["pr_head_sha40"],
+        "operation": operation, "scope_sha256": payload["scope_sha256"],
+    })
+    if (decision.schema != SCHEMA_V4 or decision.repository.casefold() != github.repo.casefold()
+            or decision.issue_number != issue_number or decision.operation != operation
+            or decision.owner_id != owner_id or decision.subject_sha256 != subject
+            or decision.pr_number != payload["pr_number"]
+            or decision.pr_head_sha40 != payload["pr_head_sha40"]
+            or decision.plan_sha256 != payload["plan_sha256"]
+            or decision.approval_scope_sha256 != payload["approval_scope_sha256"]):
+        raise CurrentEpochError("Owner Exception decision does not authorize the exact recorded operation")
+
+
 def _repo_matches(value: Any, repository: str) -> bool:
     return isinstance(value, str) and value.casefold() == repository.casefold()
 
@@ -177,6 +232,28 @@ def _recovery_candidate_kind(body: str) -> str | None:
     if normalized.startswith(family + "intent"):
         return "intent"
     if normalized.startswith(family + "rootapplied"):
+        return "applied"
+    return "unknown"
+
+
+def _exception_candidate_kind(body: str) -> str | None:
+    """Recognize reserved exception journal headers so malformed records fail closed."""
+    if not isinstance(body, str):
+        return None
+    first_line = body.splitlines()[0] if body.splitlines() else ""
+    header = first_line.lstrip()
+    if not header.startswith("<!--"):
+        return None
+    normalized = "<!--" + "".join(
+        character for character in header[4:]
+        if not character.isspace() and character not in "_-"
+    ).casefold()
+    family = "<!--pasesownerexception"
+    if not normalized.startswith(family):
+        return None
+    if normalized.startswith(family + "intent"):
+        return "intent"
+    if normalized.startswith(family + "applied"):
         return "applied"
     return "unknown"
 
@@ -414,7 +491,8 @@ def _validate_pinned_rework_timestamps(
 
 def read_current_epoch(github: GitHub, root: Path, issue_number: int,
                        verified: VerifiedADC | None = None, *,
-                       allow_pending_recovery_operation_id: str | None = None) -> ActiveExecutionEpoch:
+                       allow_pending_recovery_operation_id: str | None = None,
+                       allow_pending_exception_operation_id: str | None = None) -> ActiveExecutionEpoch:
     """Read the active epoch using the latest current state, never older ADCs.
 
     A recovery writer may opt into reading through its own single unmatched
@@ -425,6 +503,10 @@ def read_current_epoch(github: GitHub, root: Path, issue_number: int,
             and (not isinstance(allow_pending_recovery_operation_id, str)
                  or re.fullmatch(r"[0-9a-f]{64}", allow_pending_recovery_operation_id) is None)):
         raise CurrentEpochError("pending Owner Recovery operation ID is invalid")
+    if (allow_pending_exception_operation_id is not None
+            and (not isinstance(allow_pending_exception_operation_id, str)
+                 or re.fullmatch(r"[0-9a-f]{64}", allow_pending_exception_operation_id) is None)):
+        raise CurrentEpochError("pending Owner Exception operation ID is invalid")
     root = Path(root).resolve()
     epoch_path, attachment_path = epoch_paths(root, issue_number)
     epoch = _private_json(epoch_path, root)
@@ -519,6 +601,8 @@ def read_current_epoch(github: GitHub, root: Path, issue_number: int,
     rework_applied: list[tuple[int, dict[str, Any], str]] = []
     recovery_intents: list[tuple[int, dict[str, Any], str]] = []
     recovery_applied: list[tuple[int, dict[str, Any], str]] = []
+    exception_intents: list[tuple[int, dict[str, Any], str]] = []
+    exception_applied: list[tuple[int, dict[str, Any], str]] = []
     scanned_ids: set[int] = set()
     previous_page_min: int | None = None
     for page in github.issue_comment_pages_newest(issue_number, count):
@@ -746,6 +830,167 @@ def read_current_epoch(github: GitHub, root: Path, issue_number: int,
                 recovery_applied.append((identifier, data, applied_digest))
             elif recovery_kind is not None:
                 raise CurrentEpochError("post-origin Owner Recovery marker has an unsupported or malformed schema")
+            exception_kind = _exception_candidate_kind(body)
+            if exception_kind == "intent":
+                if not body.startswith(f"<!-- {EXCEPTION_INTENT}\n"):
+                    raise CurrentEpochError("post-origin Owner Exception Intent has an unsupported schema")
+                data, _digest, direct = _carrier(
+                    github, issue_number, identifier, EXCEPTION_INTENT, None, owner_id,
+                )
+                if (row.get("body") != direct.get("body")
+                        or row.get("created_at") != direct.get("created_at")
+                        or row.get("updated_at") != direct.get("updated_at")):
+                    raise CurrentEpochError("Owner Exception Intent differs between direct and page reads")
+                _validate_recovery_publication(data, direct, "created_at")
+                required = {
+                    "schema", "operation", "operation_id", "plan_sha256", "scope_sha256",
+                    "approval_scope_sha256", "repository", "repository_id", "issue_number", "issue_id",
+                    "pr_number", "pr_database_id", "pr_base_ref", "pr_base_sha40", "pr_association",
+                    "pr_head_sha40", "branch_ref", "active_epoch_id", "active_epoch_sha256",
+                    "adc_comment_id", "adc_sha256", "from_phase", "to_phase", "labels_before",
+                    "labels_after", "gates", "reason", "residual_risks", "allowed_paths",
+                    "pr_disposition", "follow_up", "expires_at", "exception_status",
+                    "prohibited_operations", "owner_decision_comment_id", "quality_status", "created_at",
+                }
+                operation = data.get("operation") if isinstance(data, dict) else None
+                operation_id = _compact_sha({
+                    "schema": "PASES_OWNER_EXCEPTION_OPERATION_V1",
+                    "plan_sha256": data.get("plan_sha256"), "scope_sha256": data.get("scope_sha256"),
+                    "issue_number": issue_number, "operation": operation,
+                }) if isinstance(data, dict) else ""
+                expected_status = ("EXCEPTION_CONTINUED" if operation == "OWNER_EXCEPTION_CONTINUE"
+                                   else "EXCEPTION_COMPLETED")
+                if (set(data) != required or data.get("schema") != EXCEPTION_INTENT
+                        or operation not in {"OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE"}
+                        or data.get("exception_status") != expected_status
+                        or not _repo_matches(data.get("repository"), github.repo)
+                        or data.get("issue_number") != issue_number
+                        or data.get("issue_id") != issue.get("id")
+                        or data.get("repository_id") != metadata.get("id")
+                        or data.get("active_epoch_id") != epoch["epoch_id"]
+                        or data.get("active_epoch_sha256") != digest
+                        or data.get("branch_ref") != epoch["branch_ref"]
+                        or type(data.get("pr_number")) is not int or data["pr_number"] < 1
+                        or type(data.get("pr_database_id")) is not int or data["pr_database_id"] < 1
+                        or not isinstance(data.get("pr_base_ref"), str) or not data["pr_base_ref"]
+                        or not isinstance(data.get("pr_base_sha40"), str)
+                        or SHA40.fullmatch(data["pr_base_sha40"]) is None
+                        or data.get("pr_association") not in {"auto_close", "deferred_close"}
+                        or not isinstance(data.get("pr_head_sha40"), str)
+                        or SHA40.fullmatch(data["pr_head_sha40"]) is None
+                        or data.get("operation_id") != operation_id
+                        or not isinstance(data.get("plan_sha256"), str)
+                        or SHA256.fullmatch(data["plan_sha256"]) is None
+                        or not isinstance(data.get("scope_sha256"), str)
+                        or SHA256.fullmatch(data["scope_sha256"]) is None
+                        or not isinstance(data.get("approval_scope_sha256"), str)
+                        or SHA256.fullmatch(data["approval_scope_sha256"]) is None
+                        or type(data.get("adc_comment_id")) is not int
+                        or data["adc_comment_id"] != current.pointer.comment_id
+                        or data.get("adc_sha256") != current.contract.sha256
+                        or type(data.get("owner_decision_comment_id")) is not int
+                        or data["owner_decision_comment_id"] < 1
+                        or data.get("quality_status") != "NOT_RUN"):
+                    raise CurrentEpochError("Owner Exception Intent does not bind the active epoch and current ADC")
+                for field in ("pr_head_sha40", "pr_base_ref", "pr_base_sha40"):
+                    if not isinstance(data.get(field), str) or not data[field]:
+                        raise CurrentEpochError("Owner Exception PR refs are incomplete")
+                gates = data.get("gates")
+                if (not isinstance(gates, dict) or not gates
+                        or any(not isinstance(name, str) or not isinstance(value, dict)
+                               or value.get("status") not in {"missing", "invalid", "conflicting",
+                                                               "unavailable", "untrusted"}
+                               for name, value in gates.items())):
+                    raise CurrentEpochError("Owner Exception gate observations are malformed or claim PASS")
+                if (not isinstance(data.get("reason"), str) or not data["reason"].strip()
+                        or not isinstance(data.get("residual_risks"), list)
+                        or not data["residual_risks"]
+                        or any(not isinstance(value, str) or not value.strip()
+                               for value in data["residual_risks"])
+                        or not isinstance(data.get("allowed_paths"), list)
+                        or data["allowed_paths"] != sorted(set(data["allowed_paths"]))
+                        or any(not isinstance(path, str) or not path or path.startswith("/")
+                               or "\\" in path or any(part in {"", ".", ".."}
+                                                   for part in path.split("/"))
+                               for path in data["allowed_paths"])):
+                    raise CurrentEpochError("Owner Exception reason, risks, or path limits are malformed")
+                try:
+                    before, after = tuple(data["labels_before"]), tuple(data["labels_after"])
+                    source = Phase(data["from_phase"])
+                    if operation == "OWNER_EXCEPTION_CONTINUE":
+                        target = Phase(data["to_phase"])
+                        if tuple(Phase).index(target) < tuple(Phase).index(source):
+                            raise CurrentEpochError("Owner Exception cannot move Phase backwards")
+                        _validate_recovery_labels(before, after, source.value, target.value)
+                    elif (data.get("to_phase") is not None or before != after
+                          or parse_phase_labels(before) is not source):
+                        raise CurrentEpochError("Owner Exception completion must preserve Phase labels")
+                except (TypeError, ValueError, PhaseError) as exc:
+                    if isinstance(exc, CurrentEpochError):
+                        raise
+                    raise CurrentEpochError("Owner Exception phase labels are malformed") from exc
+                if data.get("prohibited_operations") != [
+                        "PR_MERGE", "RULESET_PLAN_APPLY", "ADMIN_AUTH", "SETUP_PR_MERGE",
+                        "ACTIVATION_V2", "ISSUE_CLOSE", "RELEASE", "TAG_PUSH"]:
+                    raise CurrentEpochError("Owner Exception prohibited operations are malformed")
+                _strict_utc(data.get("expires_at"), "Owner Exception expiry")
+                _strict_utc(data.get("created_at"), "Owner Exception created_at")
+                _verify_exception_owner_decision(github, issue_number, data, owner_id)
+                try:
+                    live_pr = github.pull_request(data["pr_number"])
+                except GitHubError as exc:
+                    raise CurrentEpochError("Owner Exception PR identity cannot be read") from exc
+                pr_head = live_pr.get("head") if isinstance(live_pr, dict) else None
+                pr_base = live_pr.get("base") if isinstance(live_pr, dict) else None
+                pr_head_repo = pr_head.get("repo") if isinstance(pr_head, dict) else None
+                pr_base_repo = pr_base.get("repo") if isinstance(pr_base, dict) else None
+                if (not isinstance(live_pr, dict) or live_pr.get("id") != data["pr_database_id"]
+                        or not isinstance(pr_head_repo, dict)
+                        or not _repo_matches(pr_head_repo.get("full_name"), github.repo)
+                        or not isinstance(pr_base_repo, dict)
+                        or not _repo_matches(pr_base_repo.get("full_name"), github.repo)
+                        or not isinstance(pr_head, dict) or pr_head.get("sha") != data["pr_head_sha40"]
+                        or not isinstance(pr_base, dict) or pr_base.get("ref") != data["pr_base_ref"]
+                        or pr_base.get("sha") != data["pr_base_sha40"]):
+                    raise CurrentEpochError("Owner Exception PR database identity or refs changed")
+                exception_intents.append((identifier, data, _sha(direct["body"].encode("utf-8"))))
+            elif exception_kind == "applied":
+                if not body.startswith(f"<!-- {EXCEPTION_APPLIED}\n"):
+                    raise CurrentEpochError("post-origin Owner Exception Applied has an unsupported schema")
+                data, applied_digest, direct = _carrier(
+                    github, issue_number, identifier, EXCEPTION_APPLIED, None, owner_id,
+                )
+                if (row.get("body") != direct.get("body")
+                        or row.get("created_at") != direct.get("created_at")
+                        or row.get("updated_at") != direct.get("updated_at")):
+                    raise CurrentEpochError("Owner Exception Applied differs between direct and page reads")
+                _validate_recovery_publication(data, direct, "applied_at")
+                required = {
+                    "schema", "operation", "operation_id", "plan_sha256", "scope_sha256",
+                    "approval_scope_sha256", "repository", "repository_id", "issue_number", "issue_id",
+                    "pr_number", "pr_database_id", "pr_base_ref", "pr_base_sha40", "pr_association",
+                    "pr_head_sha40", "branch_ref", "active_epoch_id", "active_epoch_sha256",
+                    "adc_comment_id", "adc_sha256", "from_phase", "to_phase", "labels_before",
+                    "labels_after", "gates", "reason", "residual_risks", "allowed_paths",
+                    "pr_disposition", "follow_up", "expires_at", "exception_status",
+                    "prohibited_operations", "owner_decision_comment_id", "intent_comment_id",
+                    "intent_body_sha256", "quality_status", "created_at", "applied_at",
+                }
+                if (set(data) != required or data.get("schema") != EXCEPTION_APPLIED
+                        or data.get("issue_number") != issue_number
+                        or data.get("repository_id") != metadata.get("id")
+                        or data.get("active_epoch_id") != epoch["epoch_id"]
+                        or data.get("active_epoch_sha256") != digest
+                        or data.get("branch_ref") != epoch["branch_ref"]
+                        or data.get("exception_status") not in {"EXCEPTION_CONTINUED", "EXCEPTION_COMPLETED"}
+                        or data.get("quality_status") != "NOT_RUN"
+                        or type(data.get("intent_comment_id")) is not int or data["intent_comment_id"] < 1
+                        or not isinstance(data.get("intent_body_sha256"), str)
+                        or SHA256.fullmatch(data["intent_body_sha256"]) is None):
+                    raise CurrentEpochError("Owner Exception Applied does not bind the active epoch and issue")
+                exception_applied.append((identifier, data, applied_digest))
+            elif exception_kind is not None:
+                raise CurrentEpochError("post-origin Owner Exception marker has an unsupported or malformed schema")
         if reached_origin:
             break
     if not reached_origin:
@@ -805,6 +1050,46 @@ def read_current_epoch(github: GitHub, root: Path, issue_number: int,
                 active_id, active_sha = applied_id, applied_sha
     if pending_recovery is not None and pending_recovery[0] <= active_id:
         raise CurrentEpochError("pending Owner Recovery Intent does not follow the active root")
+    exception_intents.sort(key=lambda row: row[0])
+    exception_applied.sort(key=lambda row: row[0])
+    pending_exception: tuple[int, dict[str, Any], str] | None = None
+    if len(exception_intents) != len(exception_applied):
+        if (allow_pending_exception_operation_id is None
+                or len(exception_intents) != len(exception_applied) + 1):
+            raise CurrentEpochError("post-origin Owner Exception has an unmatched Intent or Applied record")
+        pending_exception = exception_intents[-1]
+        if pending_exception[1].get("operation_id") != allow_pending_exception_operation_id:
+            raise CurrentEpochError("unmatched Owner Exception Intent is not this exact pending operation")
+        exception_intents = exception_intents[:-1]
+    if exception_intents:
+        operation_ids = [intent[1].get("operation_id") for intent in exception_intents]
+        if len(operation_ids) != len(set(operation_ids)):
+            raise CurrentEpochError("post-origin Owner Exception replays an operation ID")
+        previous_exception_id = 0
+        common_fields = (
+            "operation", "operation_id", "plan_sha256", "scope_sha256", "approval_scope_sha256",
+            "repository", "repository_id", "issue_number", "issue_id", "pr_number",
+            "pr_database_id", "pr_base_ref", "pr_base_sha40", "pr_association",
+            "pr_head_sha40", "branch_ref", "active_epoch_id", "active_epoch_sha256",
+            "adc_comment_id", "adc_sha256", "from_phase", "to_phase", "labels_before",
+            "labels_after", "gates", "reason", "residual_risks", "allowed_paths",
+            "pr_disposition", "follow_up", "expires_at", "exception_status",
+            "prohibited_operations", "owner_decision_comment_id", "quality_status", "created_at",
+        )
+        for (intent_id, intent_data, intent_sha), (applied_id, applied_data, applied_sha) in zip(
+                exception_intents, exception_applied):
+            if (intent_id <= previous_exception_id or intent_id >= applied_id
+                    or applied_data.get("operation_id") != intent_data.get("operation_id")
+                    or applied_data.get("intent_comment_id") != intent_id
+                    or applied_data.get("intent_body_sha256") != intent_sha
+                    or any(intent_data.get(key) != applied_data.get(key) for key in common_fields)):
+                raise CurrentEpochError("Owner Exception Intent/Applied order, digest, or subject is mismatched")
+            previous_exception_id = applied_id
+            if (applied_data.get("exception_status") == "EXCEPTION_CONTINUED"
+                    and applied_id > active_id):
+                active_id, active_sha = applied_id, applied_sha
+    if pending_exception is not None and pending_exception[0] <= active_id:
+        raise CurrentEpochError("pending Owner Exception Intent does not follow the active root")
     if pinned_rework_ids is not None:
         v3_ids = {identifier for identifier, _data, _sha_value in rework_intents + rework_applied}
         if v3_ids != pinned_v3_ids:
