@@ -57,6 +57,16 @@
   - [11.19 9.139 DES-F01-131 Approved edit-scope audit](#1119-9139-des-f01-131-approved-edit-scope-audit)
   - [11.20 9.140 DES-F01-132 Successor ADC Phase receipt reissue](#1120-9140-des-f01-132-successor-adc-phase-receipt-reissue)
   - [11.21 9.141 DES-F01-133 Append-only implementation-scope records](#1121-9141-des-f01-133-append-only-implementation-scope-records)
+- [12 Issue #88 — Shared immutable Git object reads and performance regression controls](#12-issue-88-shared-immutable-git-object-reads-and-performance-regression-controls)
+  - [12.1 Context and goals](#121-context-and-goals)
+  - [12.2 Requirements traceability](#122-requirements-traceability)
+  - [12.3 DES-PERF-001 Verified object cache and path traversal](#123-des-perf-001-verified-object-cache-and-path-traversal)
+  - [12.4 DES-PERF-002 Command context propagation and derived evidence](#124-des-perf-002-command-context-propagation-and-derived-evidence)
+  - [12.5 DES-PERF-003 Live reads, validation, and bounded failure behavior](#125-des-perf-003-live-reads-validation-and-bounded-failure-behavior)
+  - [12.6 DES-PERF-004 Operation diagnostics and progress](#126-des-perf-004-operation-diagnostics-and-progress)
+  - [12.7 DES-PERF-005 Same-fixture comparison and parity](#127-des-perf-005-same-fixture-comparison-and-parity)
+  - [12.8 Alternatives considered](#128-alternatives-considered)
+  - [12.9 Specification impact](#129-specification-impact)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -102,6 +112,11 @@
 - [DES-F01-131](#des-f01-131) — 11.19 9.139 DES-F01-131 Approved edit-scope audit
 - [DES-F01-132](#des-f01-132) — 11.20 9.140 DES-F01-132 Successor ADC Phase receipt reissue
 - [DES-F01-133](#des-f01-133) — 11.21 9.141 DES-F01-133 Append-only implementation-scope records
+- [DES-PERF-001](#des-perf-001) — 12.3 DES-PERF-001 Verified object cache and path traversal
+- [DES-PERF-002](#des-perf-002) — 12.4 DES-PERF-002 Command context propagation and derived evidence
+- [DES-PERF-003](#des-perf-003) — 12.5 DES-PERF-003 Live reads, validation, and bounded failure behavior
+- [DES-PERF-004](#des-perf-004) — 12.6 DES-PERF-004 Operation diagnostics and progress
+- [DES-PERF-005](#des-perf-005) — 12.7 DES-PERF-005 Same-fixture comparison and parity
 <!-- heading-map:end -->
 
 
@@ -496,6 +511,90 @@ The V2 plan binds repository and stable Issue identity, ADC comment/SHA, executi
 Finalize requires the basis to be an ancestor of current HEAD, a clean tree, and equality between the full Git changed-path set since the basis and planned edit paths. Every evidence commit must postdate the immutable GitHub plan timestamp and end with exact `PASES-Scope-Plan` and `PASES-Scope-Nonce` trailers, binding the commit to values first returned after plan publication. Read-only entries are proven unchanged. Generated paths require the exact configured builder and a clean generated-output check. The V2 applied payload binds its plan comment/digest, exact evidence commit, observed changed paths, and resulting chain digest. A dangling plan is never permission to edit; an ambiguous write requires read-only reconciliation.
 
 Current-worktree audit unions exact initial edit paths with only fully applied record entries. It verifies that every completed evidence commit is on the current audit HEAD's ancestry and that basis/evidence commits form one continuous chain from the immutable Binding start. Effective traceability validation combines the ADC with all completed entries at the exact current HEAD. Phase artifact collection uses the same effective map at the exact receipt commit. Historical V1 record comments keep their original structural checks at their immutable evidence commits; their entries resolve against traceability at a later basis, audit, or receipt subject when the committed files link them. The audit validates the full history and all changed paths before Verification, phase:verification, or Readiness. Per-edge Phase receipt digests include only record entries whose REQ and artifact role intersect that edge's committed specification, design, or test/Oracle evidence; the final ready edge includes auxiliary roles for each covered REQ. Legacy ADCs without a boundary table use only their immutable Exact changes and explicit read-only declarations.
+
+<a id="issue-88-immutable-object-reads-and-performance-regression-controls"></a>
+<a id="issue-88-shared-immutable-git-object-reads-and-performance-regression-controls"></a>
+## 12 Issue #88 — Shared immutable Git object reads and performance regression controls
+
+Owning Issue: [Issue #88](https://github.com/puchinya/ai-agent-workflow/issues/88). Specification: [REQ-PERF-001–005](../specs/runtime-spec.md#issue-88-shared-immutable-git-object-reads-and-performance-regression-controls). Oracle and test owners are in `runtime-tests.md`.
+
+### 12.1 Context and goals
+
+Readiness, Verification, Acceptance, Phase receipt reissue, and scope-record validation currently reach the same immutable commits, trees, and blobs through repeated file-by-file reads. One command-scoped object reader will share only verified immutable objects and derived requirement/traceability parses. Current Issue/PR/ADC/comment/permission/label/HEAD reads keep their existing observation boundaries. `github.py` remains the sole GitHub transport and `git.py` remains the Git subprocess boundary; both are read-only for this Issue.
+
+### 12.2 Requirements traceability
+
+| Requirement | Design | Independent Oracle and test owner |
+|---|---|---|
+| [REQ-PERF-001](../specs/runtime-spec.md#req-perf-001) | [DES-PERF-001](#des-perf-001) | `ORA-PERF-001`; `TST-PERF-001` |
+| [REQ-PERF-002](../specs/runtime-spec.md#req-perf-002) | [DES-PERF-002](#des-perf-002) | `ORA-PERF-002`; `TST-PERF-002` |
+| [REQ-PERF-003](../specs/runtime-spec.md#req-perf-003) | [DES-PERF-003](#des-perf-003) | `ORA-PERF-003`; `TST-PERF-003` |
+| [REQ-PERF-004](../specs/runtime-spec.md#req-perf-004) | [DES-PERF-004](#des-perf-004) | `ORA-PERF-004`; `TST-PERF-004` |
+| [REQ-PERF-005](../specs/runtime-spec.md#req-perf-005) | [DES-PERF-005](#des-perf-005) | `ORA-PERF-005`; `TST-PERF-005` |
+
+<a id="des-perf-001"></a>
+<a id="des-perf-001-verified-object-cache-and-path-traversal"></a>
+### 12.3 DES-PERF-001 Verified object cache and path traversal
+
+`immutable_object_reads.py` owns an operation-scoped reader over the existing `GitHub` instance. It uses `GitHub.request("GET", endpoint)` for immutable-object endpoints and does not create a second transport. Cache identity includes the canonical repository identity, client authentication boundary, object kind, and complete lowercase object SHA or exact verified path. A shared LRU bounds entries and retained payload size.
+
+For a commit SHA, the reader validates the returned commit SHA and root tree SHA. For a tree SHA, it validates the response shape, non-truncated status, unique child names, object type, mode, and full object SHA before retaining entries. Path traversal requires every parent to be a `040000` tree and the leaf to be a regular `100644` or `100755` blob. It rejects missing or duplicate names, malformed identities, symlinks, submodules, and non-file leaves. The existing contents endpoint independently resolves the exact commit and path. Its decoded Git blob digest must match the tree entry before the verified path is cached. Existing `regular_blob_sha_at_ref` and `regular_content_at_ref` stay unchanged for callers outside the approved integration set.
+
+Each object key has one in-flight fetch shared by concurrent callers. A semaphore caps distinct concurrent GitHub reads at eight. Only complete verified successes are retained; exceptions and malformed or truncated responses release waiters with a failure and leave the cache empty for that key. Immutable object reads accept only full commit/object IDs; mutable refs never reach the cache.
+
+- Implementation modules for REQ-PERF-001: `runtime/p_ases/github.py`; `runtime/p_ases/immutable_object_reads.py`.
+
+<a id="des-perf-002"></a>
+<a id="des-perf-002-command-context-propagation-and-derived-evidence"></a>
+### 12.4 DES-PERF-002 Command context propagation and derived evidence
+
+The CLI opens one read operation and binds its reader to the GitHub client passed through the call graph. Nested phase, scope, and preflight operations reuse that context. The context restores the client at command exit. The context ends with the command, so objects cannot leak into a later command or another repository.
+
+Requirement and traceability parse results are keyed by the complete ADC SHA-256, commit SHA, effective-scope SHA-256, role, normalized path, and scope cutoff. A cache hit supplies the same parsed artifact for the same tuple only. It never caches a verdict, readiness result, Phase decision, or mutable GitHub observation; each caller constructs and verifies its own current subject and evidence digest.
+
+- Implementation modules for REQ-PERF-002: `runtime/p_ases/immutable_object_reads.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/implementation_scope.py`; `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/cli.py`.
+
+<a id="des-perf-003"></a>
+<a id="des-perf-003-live-reads-validation-and-bounded-failure-behavior"></a>
+### 12.5 DES-PERF-003 Live reads, validation, and bounded failure behavior
+
+The object context is used only for commit/tree/blob content reads. Issue, PR, ADC pointer and named comment, complete comment history, authenticated identity/permission, labels, branches, mutable refs, and HEAD are read through the current live code paths each time their existing gate requires them. Direct/list/direct comparisons, immediately-before-write validation, post-write readback, external participant filtering, and ambiguity reconciliation are unchanged. No write is parallelized.
+
+The new reader repeats the current path/mode/blob-digest checks before caching. It does not use a recursive tree response, so truncation is rejected rather than interpreted as a complete tree. A GitHub error or rate-limit response fails the operation closed; the immutable reader does not retry a failed key or launch additional work after the failed batch. The caller receives a bounded reason and can retry only after the service's applicable wait interval. The change does not edit `runtime/p_ases/github.py` or `runtime/p_ases/git.py`.
+
+- Implementation modules for REQ-PERF-003: `runtime/p_ases/github.py`; `runtime/p_ases/immutable_object_reads.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/implementation_scope.py`; `runtime/p_ases/adc_preflight.py`.
+
+<a id="des-perf-004"></a>
+<a id="des-perf-004-operation-diagnostics-and-progress"></a>
+### 12.6 DES-PERF-004 Operation diagnostics and progress
+
+`operation_metrics.py` owns a command-scoped diagnostics context. It records monotonic wall time, REST GET counts grouped by endpoint class, immutable-object hit/miss counts, Git subprocess launches observed for the active command, and history records processed. Endpoint labels omit object identifiers and query values. The existing `GitHub.request` instance is observed and then called unchanged; Git calls remain initiated only through the existing `git.py` boundary. Cache counters are reported by the object reader and history counters by the owning parser.
+
+Set `PASES_OPERATION_DIAGNOSTICS=1` to emit stage and target counts and the final summary to stderr. Machine-readable stdout is unchanged. Neither progress nor metrics includes request bodies, tokens, secrets, or comment text. Disabled diagnostics leave command output unchanged.
+
+- Implementation modules for REQ-PERF-004: `runtime/p_ases/github.py`; `runtime/p_ases/git.py`; `runtime/p_ases/immutable_object_reads.py`; `runtime/p_ases/operation_metrics.py`; `runtime/p_ases/cli.py`.
+
+<a id="des-perf-005"></a>
+<a id="des-perf-005-same-fixture-comparison-and-parity"></a>
+### 12.7 DES-PERF-005 Same-fixture comparison and parity
+
+A deterministic #86-scale fixture supplies multiple ADC generations, scope records, and Phase receipts to the old and optimized read paths. The fixture runs the legacy GitHub content reader and the optimized reader against the same fake transport, input records, and measurement environment. It models receipt evidence checks rather than a complete live command. The comparison reports object fetches, total REST GETs by endpoint class, Git subprocesses, history rows, and wall time. Wall time is an observed value rather than a guaranteed duration. A result below the 80 percent object-fetch target is reported with its endpoint and object-type breakdown rather than hidden by timing or other request reductions.
+
+The same fixture compares each gate verdict, evidence subject, and digest before and after. Focused negative cases assert rejection and write-count parity for unsafe tree modes, malformed/truncated objects, repository mismatch, scope cutoff drift, live permission/comment/pointer/HEAD drift, and ambiguous API outcomes. These cases use a fake GitHub boundary and make no writes to Issue #86, #85, or the live repository. The implementation changes no normative gate outcome or approval rule.
+
+- Implementation modules for REQ-PERF-005: `runtime/p_ases/github.py`; `runtime/p_ases/git.py`; `runtime/p_ases/immutable_object_reads.py`; `runtime/p_ases/operation_metrics.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/implementation_scope.py`; `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/cli.py`.
+
+### 12.8 Alternatives considered
+
+- A process-global object cache was rejected because a later command could accidentally reuse data across repository identities, ADC generations, or evidence subjects.
+- Recursive tree lookup was rejected because a truncated GitHub tree could be mistaken for a complete path map; non-recursive verified tree objects are cached by their exact SHA instead.
+- Changes to `github.py` or `git.py` were rejected by the approved ADC's protected read-only scope. The new reader calls the existing GitHub request boundary, while metrics observe calls without adding a transport or subprocess path.
+- A third-party asynchronous client was rejected because it would add a new transport and dependency to the synchronous standard-library runtime.
+
+<a id="specification-impact"></a>
+### 12.9 Specification impact
+
+The implementation changes internal object-read reuse and diagnostics only. It preserves the externally selected gate, evidence subject, verdict, and write boundaries defined by REQ-PERF-001–005.
 
 - Implementation modules for REQ-F01-203: `runtime/p_ases/adc.py`; `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/implementation_scope.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`; `runtime/p_ases/github.py`; `runtime/p_ases/git.py`.
 - Implementation modules for REQ-RT-014: `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`.

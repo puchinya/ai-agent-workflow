@@ -2605,5 +2605,30 @@ class IntakeTests(unittest.TestCase):
         self.assertIs(decide(closed, expected_repository="octo/repo").decision, Decision.BLOCKED)
 
 
+class ScopeCutoffReadTests(unittest.TestCase):
+    def test_initial_edit_paths_include_only_explicit_edit_classified_artifacts(self):
+        from p_ases.adc_preflight import _initial_edit_paths
+
+        sections = {"exact_changes": "Update `runtime/p_ases/cli.py`.",
+                    "artifact_impact": "Update `docs/specs/runtime-spec.md` and inspect `tools/build_dist.py`."}
+        contract = SimpleNamespace(section=sections.__getitem__)
+        classes = {"docs/specs/runtime-spec.md": {"classification": "edit"},
+                   "tools/build_dist.py": {"classification": "read-only"},
+                   "docs/specs/other.md": {"classification": "edit"}}
+        self.assertEqual(_initial_edit_paths(contract, classes),
+                         {"runtime/p_ases/cli.py", "docs/specs/runtime-spec.md"})
+
+    def test_same_commit_different_cutoffs_keep_distinct_scope(self):
+        from p_ases.implementation_scope import ScopeRecordHistory, scope_records_for_commit
+
+        records = tuple({"applied_comment_id": i, "evidence_head_sha40": "a" * 40}
+                        for i in (10, 20, 30))
+        history = ScopeRecordHistory("b" * 64, (), (), (), records, (), ())
+        with patch("p_ases.implementation_scope.is_ancestor", return_value=True):
+            self.assertEqual(scope_records_for_commit(ROOT, history, "a" * 40, 20), records[:1])
+            self.assertEqual(scope_records_for_commit(ROOT, history, "a" * 40, 30), records[:2])
+            self.assertEqual(scope_records_for_commit(ROOT, history, "a" * 40), records)
+
+
 if __name__ == "__main__":
     unittest.main()

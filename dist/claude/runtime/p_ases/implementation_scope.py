@@ -29,6 +29,8 @@ from .adc_preflight import (
 from .execution import (
     ExecutionBinding, ExecutionError, binding_digest, read_binding, read_binding_history,
 )
+from .immutable_object_reads import scoped_reads
+from .operation_metrics import current_metrics
 from .github import GitHub, GitHubError
 from .git import (
     GitError, changed_paths_between, head_sha40, is_ancestor, run_git, worktree_clean,
@@ -483,6 +485,9 @@ def _record_history(github: GitHub, root: Path, verified_adc: VerifiedADC,
         if not boundaries:
             return ScopeRecordHistory(EMPTY_CHAIN_SHA256, (), (), (), (), (), ())
         rows = _read_record_comments(github, contract.issue_number)
+        if (metrics := current_metrics()) is not None:
+            metrics.add("scope_history_records", len(rows))
+            metrics.stage("scope_record_history", len(rows))
         metadata = github.repository_metadata()
         live_issue = github.issue(contract.issue_number)
         repository_id = metadata.get("id") if isinstance(metadata, dict) else None
@@ -666,6 +671,7 @@ def verify_generated_distribution(root: Path) -> None:
         raise ScopeRecordError("generated distribution differs from python tools/build_dist.py output")
 
 
+@scoped_reads
 def verify_scope_record_history(github: GitHub, root: Path, verified_adc: VerifiedADC,
                                 binding: ExecutionBinding, *, allow_pending: bool = False) -> ScopeRecordHistory:
     if not isinstance(binding, ExecutionBinding):
@@ -775,6 +781,7 @@ def _prepare_payload(schema: str, subject: Mapping[str, Any], basis: str, entrie
     return payload
 
 
+@scoped_reads
 def prepare_scope_record(github: GitHub, root: Path, issue_number: int,
                          plan_path: Path) -> dict[str, Any]:
     root = Path(root).resolve()
@@ -837,6 +844,7 @@ def prepare_scope_record(github: GitHub, root: Path, issue_number: int,
         raise ScopeRecordError(f"scope-record prepare failed: {exc}") from exc
 
 
+@scoped_reads
 def finalize_scope_record(github: GitHub, root: Path, issue_number: int,
                           plan_comment_id: int) -> dict[str, Any]:
     root = Path(root).resolve()
@@ -923,6 +931,7 @@ def finalize_scope_record(github: GitHub, root: Path, issue_number: int,
         raise ScopeRecordError(f"scope-record finalize failed: {exc}") from exc
 
 
+@scoped_reads
 def verify_scope_records(github: GitHub, root: Path, issue_number: int) -> dict[str, Any]:
     try:
         subject, _binding, history, _context = _current_history(
