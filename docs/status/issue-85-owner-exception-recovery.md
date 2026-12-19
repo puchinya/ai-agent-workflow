@@ -16,7 +16,9 @@
 - [1 Phase receipts](#1-phase-receipts)
 - [2 設計状態](#2-設計状態)
 - [3 Verification evidence](#3-verification-evidence)
+  - [3.1 Review remediation for PR #90](#31-review-remediation-for-pr-90)
 - [4 別途認可が必要なシナリオ](#4-別途認可が必要なシナリオ)
+  - [4.1 Consumer verification plan](#41-consumer-verification-plan)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -42,6 +44,8 @@
 `ADC_POINTER_REPAIR`は完全なIssue comment観測、最後の検証済みapproved anchor、候補SHA/bytes、別個のV4決定を束ねる。候補前に修復Intentを追記し、各append前に観測を再検証する。ローカルattempt journalとprocess lockを使い、readbackで一意に証明できるcheckpoint後の部分処理だけを再開する。既存コメントは編集・削除しない。
 
 ## 3 Verification evidence
+
+The following entries record earlier verification snapshots. See the review remediation section for the current results.
 
 - `test_adc_intake.py`: PASS（77 tests）
 - `test_owner_authorization.py`: PASS（58 tests）
@@ -74,6 +78,25 @@
 - Activation V2 setup/update: NOT RUN
 - PR: 未作成
 
+<a id="review-remediation-for-pr-90"></a>
+### 3.1 Review remediation for PR #90
+
+- Review [#7850508802](https://github.com/puchinya/ai-agent-workflow/pull/90#issuecomment-7850508802) and [#7860432233](https://github.com/puchinya/ai-agent-workflow/pull/90#issuecomment-7860432233) requested current quality verdicts, resumable exception writes, historical ref validation and a pre-PR subject.
+- Current quality observations include validated subject and record digests and recheck frozen plan sources. A current PASS blocks an exception request.
+- A proven label update resumes at Applied. Completed retries verify the active epoch root. Historical PR ref changes require ancestry and verified binding history.
+- Pre-PR continuation binds the published branch and base and checks complete PR history. It uses the V4 Owner Decision path.
+- Live consumer E2E, Activation V2 and Codex/Claude Code runs remain UNVERIFIED. Repository and Owner IDs are pinned to the production repository; no dedicated consumer with an independently authorized identity was found in the owner's repository inventory. A separate consumer identity and its authorization design are required before those operations.
+- The approved-scope audit still reports main-only paths introduced by the merge of main. The PR diff does not modify those paths. Current-head quality and delivery receipts remain pending while this audit is blocked.
+- Full unit discovery: PASS (1,034 tests, 1 skipped). The generated package tree matches 314 expected files.
+
 ## 4 別途認可が必要なシナリオ
 
 consumer/test repositoryでのActivation V2 setup/updateと、外部PR作成・merge・closeは、各操作のexact planに対するOwner Decisionとreadbackが揃ってから行う。本番repositoryのActivation、Ruleset/Admin変更、Issue #71/PR #75の変更、Issue #85のmerge/closeはこの記録では許可されていない。
+
+<a id="consumer-verification-plan"></a>
+### 4.1 Consumer verification plan
+
+1. Identify an isolated consumer repository and its actual repository and owner IDs. If none exists, propose a dedicated repository for separate owner authorization. Review a consumer identity profile that preserves production identity checks.
+2. Prepare exact Activation V2 setup and update plans for that identity. Obtain separate owner decisions and readbacks before applying them.
+3. Prepare two consumer Issues and PRs. Exercise normal and exception continuation with Codex and Claude Code, recording subject hashes, host outputs, and gate results. Obtain separate decisions for any exception merge and Issue close.
+4. Record the resulting evidence and report any unverified gates. No consumer repository or external operation has been authorized by this plan.

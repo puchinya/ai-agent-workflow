@@ -18,7 +18,7 @@ from pathlib import Path, PureWindowsPath
 from typing import Any, Mapping
 
 from .adc import ADCError, verify_adc
-from .current_epoch import CurrentEpochError, read_current_epoch
+from .current_epoch import CurrentEpochError, _require_no_branch_pr, read_current_epoch
 from .git import GitError, current_branch, head_sha40, remote_branch_sha, verify_remote_repository, worktree_clean
 from .github import GitHubError
 from .issue_association import IssueAssociationError, parse_issue_association
@@ -165,14 +165,15 @@ def _pr_facts(pr: Mapping[str, Any], issue_number: int, repository: str) -> dict
     }
 
 
-def _snapshot(github: Any, root: Path, issue_number: int, pr_number: int, *,
+def _snapshot(github: Any, root: Path, issue_number: int, pr_number: int | None, *,
+              pre_pr_base_ref: str | None = None,
               allow_pending_recovery_operation_id: str | None = None,
               allow_pending_exception_operation_id: str | None = None) -> dict[str, Any]:
     """Read available facts without invoking quality or delivery evaluators."""
     try:
         metadata = github.repository_metadata()
         issue = github.issue(issue_number)
-        pr = github.pull_request(pr_number)
+        pr = github.pull_request(pr_number) if pr_number is not None else None
         repository = github.repo
         if (metadata.get("full_name", "").casefold() != repository.casefold()
                 or metadata.get("id") != REPOSITORY_ID
@@ -188,15 +189,32 @@ def _snapshot(github: Any, root: Path, issue_number: int, pr_number: int, *,
         phase = parse_phase_labels(labels).value
         if parse_attention_labels(labels):
             raise OwnerRecoveryError("attention labels block Recovery writes")
-        pr_data = _pr_facts(pr, issue_number, repository)
         verify_remote_repository(root, repository)
         branch = current_branch(root)
         head = head_sha40(root)
-        if branch != pr.get("head", {}).get("ref") or head != pr_data["pr_head_sha40"]:
-            raise OwnerRecoveryError("local branch or HEAD differs from the exact live PR subject")
+        pre_pr = None
+        if pr_number is None:
+            if (not isinstance(pre_pr_base_ref, str) or not pre_pr_base_ref.strip()
+                    or pre_pr_base_ref == branch or not branch):
+                raise OwnerRecoveryError("pre-PR exception requires distinct exact branch and base refs")
+            try:
+                _require_no_branch_pr(github, branch)
+            except CurrentEpochError as exc:
+                raise OwnerRecoveryError(str(exc)) from exc
+            base_sha = remote_branch_sha(root, pre_pr_base_ref)
+            if (not SHA40.fullmatch(base_sha)
+                    or github.branch(pre_pr_base_ref).get("commit", {}).get("sha") != base_sha):
+                raise OwnerRecoveryError("pre-PR base ref lacks exact remote readback")
+            pre_pr = {"base_ref": pre_pr_base_ref, "base_sha40": base_sha,
+                      "branch_ref": branch, "head_sha40": head}
+            pr_data = None
+        else:
+            pr_data = _pr_facts(pr, issue_number, repository)
+            if branch != pr.get("head", {}).get("ref") or head != pr_data["pr_head_sha40"]:
+                raise OwnerRecoveryError("local branch or HEAD differs from the exact live PR subject")
         remote_head = remote_branch_sha(root, branch)
         if remote_head != head:
-            raise OwnerRecoveryError("local HEAD differs from the tracked remote PR branch")
+            raise OwnerRecoveryError("local HEAD differs from the tracked remote branch")
         adc_facts: dict[str, Any]
         try:
             adc = verify_adc(github, issue_number)
@@ -228,6 +246,7 @@ def _snapshot(github: Any, root: Path, issue_number: int, pr_number: int, *,
             "local_head_sha40": head, "remote_head_sha40": remote_head,
             "epoch": epoch_facts, "adc": adc_facts,
             "frozen_base_sha40": epoch_facts.get("base_sha40"),
+            **({"pre_pr": pre_pr} if pre_pr is not None else {}),
         }
     except (GitError, GitHubError, OSError, ValueError) as exc:
         if isinstance(exc, OwnerRecoveryError):
@@ -417,14 +436,76 @@ EXCEPTION_GATE_NAMES = frozenset({
     "acceptance", "independent_review", "readiness", "predecessor_phase_receipt",
 })
 EXCEPTION_GATE_STATUSES = frozenset({
-    "missing", "invalid", "conflicting", "unavailable", "untrusted",
+    "missing", "invalid", "conflicting", "unavailable", "untrusted", "unmet",
 })
 
 
+def _quality_gate_observation(root: Path, repository: str, issue_number: int, pr_number: int,
+                              components: Mapping[str, Any], component: Mapping[str, Any]) -> dict[str, Any]:
+    """Classify validated records against the live subject and their frozen plans."""
+    from .verification_plan import read_plan, verify_plan_sources
+
+    observation = dict(component)
+    provenance = observation.get("provenance", {})
+    records = observation.get("records", [])
+    if not records:
+        return observation
+    adc, pr = components.get("adc", {}), components.get("pr", {})
+    adc_id = adc.get("provenance", {}).get("comment_id")
+    adc_sha, head = adc.get("sha256"), pr.get("head_sha40")
+    if (adc.get("status") != "verified" or adc.get("state") != "approved"
+            or pr.get("status") != "verified" or pr.get("pr_number") != pr_number
+            or not isinstance(head, str) or not SHA40.fullmatch(head)):
+        return {"status": "untrusted", "provenance": provenance, "records": records,
+                "reason": "current approved ADC or PR subject is unavailable"}
+    current = []
+    for row in records:
+        subject = row["subject"]
+        if (subject["repository"].casefold() != repository.casefold()
+                or subject["issue_number"] != issue_number or subject["pr_number"] != pr_number
+                or subject["adc_comment_id"] != adc_id or subject["adc_sha256"] != adc_sha
+                or subject["pr_head_sha40"] != head):
+            continue
+        digest = subject["plan_sha256"]
+        plan_path = root / ".p_ases" / "plans" / str(issue_number) / f"{digest}.json"
+        try:
+            if path_has_symlink(plan_path, root=root) or not plan_path.is_file():
+                raise OwnerRecoveryError("current frozen Verification Plan is unavailable")
+            plan = read_plan(plan_path.read_bytes())
+            if (plan.sha256 != digest or plan.repository.casefold() != subject["repository"].casefold()
+                    or plan.issue_number != issue_number or plan.adc_comment_id != adc_id
+                    or plan.adc_sha256 != adc_sha):
+                raise OwnerRecoveryError("frozen Verification Plan differs from the current subject")
+            verify_plan_sources(root.resolve(), plan)
+        except (OSError, ValueError) as exc:
+            return {"status": "untrusted", "provenance": provenance, "records": records,
+                    "reason": str(exc)[:240]}
+        current.append(row)
+    if any(row["result"] == "PASS" for row in current):
+        passing = next(row for row in current if row["result"] == "PASS")
+        return {"status": "verified", "provenance": provenance, "records": records,
+                "subject_sha256": passing["subject_sha256"],
+                "record_sha256": passing["record_sha256"], "verdict": "PASS"}
+    if observation.get("status") != "verified":
+        return observation
+    if not current:
+        return {"status": "missing", "provenance": provenance, "records": records,
+                "reason": "no quality record matches the current subject"}
+    if len(current) != 1:
+        return {"status": "conflicting", "provenance": provenance, "records": records,
+                "reason": "multiple quality records match the current subject"}
+    result = current[0]["result"]
+    return {"status": "verified" if result == "PASS" else "unmet",
+            "provenance": provenance, "records": records,
+            "subject_sha256": current[0]["subject_sha256"],
+            "record_sha256": current[0]["record_sha256"], "verdict": result}
+
+
 def _exception_gate_observations(github: Any, root: Path, *, issue_number: int,
-                                 pr_number: int, target_phase: str | None,
+                                 pr_number: int | None, target_phase: str | None,
                                  gate_names: list[str],
                                  source_phase: str | None = None,
+                                 pre_pr_base_ref: str | None = None,
                                  pending_operation_id: str | None = None) -> dict[str, dict[str, Any]]:
     """Read requested gate states independently; an exception cannot waive a PASS."""
     if not gate_names or gate_names != sorted(set(gate_names)):
@@ -442,6 +523,7 @@ def _exception_gate_observations(github: Any, root: Path, *, issue_number: int,
                 raise OwnerRecoveryError("predecessor phase receipt requires an exact target Phase")
             snapshot = _snapshot(
                 github, root, issue_number, pr_number,
+                **({"pre_pr_base_ref": pre_pr_base_ref} if pr_number is None else {}),
                 allow_pending_exception_operation_id=pending_operation_id,
             )
             adc = snapshot.get("adc", {})
@@ -475,6 +557,10 @@ def _exception_gate_observations(github: Any, root: Path, *, issue_number: int,
                                "provenance": component.get("provenance", {})}
                 if isinstance(component.get("reason"), str):
                     observation["reason"] = component["reason"][:240]
+                if name in {"verification", "acceptance", "independent_review", "readiness"}:
+                    observation = _quality_gate_observation(
+                        Path(root), github.repo, issue_number, pr_number, diagnostic["components"], component,
+                    )
         if observation["status"] not in EXCEPTION_GATE_STATUSES:
             raise OwnerRecoveryError(f"gate {name} is not observed as an unmet or untrusted gate")
         observations[name] = observation
@@ -482,16 +568,20 @@ def _exception_gate_observations(github: Any, root: Path, *, issue_number: int,
 
 
 def build_exception_details(
-    github: Any, root: Path, *, operation: str, issue_number: int, pr_number: int,
+    github: Any, root: Path, *, operation: str, issue_number: int, pr_number: int | None,
     gates: list[str], reason: str, residual_risks: list[str],
-    allowed_paths: list[str], expires_at: str, target_phase: str | None = None,
+    allowed_paths: list[str], expires_at: str, pre_pr_base_ref: str | None = None,
+    target_phase: str | None = None,
     pr_disposition: str | None = None, follow_up: str | None = None,
     now: datetime | None = None,
 ) -> tuple[dict[str, Any], str, str]:
     """Build a read-only exact-scope exception plan; this grants no authority."""
     if operation not in {"OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE"}:
         raise OwnerRecoveryError("unsupported owner exception operation")
-    snapshot = _snapshot(github, Path(root), issue_number, pr_number)
+    if pr_number is None and operation != "OWNER_EXCEPTION_CONTINUE":
+        raise OwnerRecoveryError("exception completion requires an existing PR")
+    snapshot = (_snapshot(github, Path(root), issue_number, pr_number, pre_pr_base_ref=pre_pr_base_ref)
+                if pr_number is None else _snapshot(github, Path(root), issue_number, pr_number))
     current_phase = Phase(snapshot["phase"])
     if operation == "OWNER_EXCEPTION_CONTINUE":
         try:
@@ -525,7 +615,7 @@ def build_exception_details(
         raise OwnerRecoveryError("exception plan is already expired")
     observations = _exception_gate_observations(
         github, Path(root), issue_number=issue_number, pr_number=pr_number,
-        target_phase=target_phase, gate_names=gates,
+        target_phase=target_phase, gate_names=gates, pre_pr_base_ref=pre_pr_base_ref,
     )
     if any(not isinstance(value, dict) or value.get("status") not in EXCEPTION_GATE_STATUSES
            for value in observations.values()):
@@ -539,6 +629,7 @@ def build_exception_details(
         "local_head_sha40": snapshot["local_head_sha40"],
         "remote_head_sha40": snapshot["remote_head_sha40"],
         "epoch": snapshot["epoch"], "adc": snapshot["adc"],
+        **({"pre_pr": snapshot["pre_pr"]} if pr_number is None else {}),
     }
     details: dict[str, Any] = {
         "schema": EXCEPTION_SCOPE_SCHEMA, "operation": operation,
@@ -558,7 +649,7 @@ def build_exception_details(
     subject = _sha(_payload({
         "schema": "PASES_OWNER_EXCEPTION_SUBJECT_V1", "repository": facts["repository"],
         "issue_number": issue_number, "pr_number": pr_number,
-        "pr_head_sha40": facts["pr"]["pr_head_sha40"],
+        "pr_head_sha40": facts["pr"]["pr_head_sha40"] if facts["pr"] is not None else None,
         "operation": operation, "scope_sha256": scope,
     }))
     return details, subject, scope
@@ -589,12 +680,28 @@ def validate_exception_plan(plan: Any) -> dict[str, Any]:
             or facts.get("issue_number") != plan.get("target_issue_number")
             or facts.get("issue_state") != "open" or facts.get("repository_id") != REPOSITORY_ID
             or facts.get("owner_id") != OWNER_ID or type(facts.get("issue_id")) is not int
-            or facts["issue_id"] < 1 or not isinstance(facts.get("pr"), dict)
-            or facts["pr"].get("pr_number") != plan.get("pr_number")
-            or facts["pr"].get("pr_head_sha40") != plan.get("pr_head_sha40")
-            or facts.get("local_head_sha40") != plan.get("pr_head_sha40")
-            or facts.get("remote_head_sha40") != plan.get("pr_head_sha40")):
-        raise OwnerRecoveryError("owner exception Issue, PR, branch, or HEAD identity is incomplete")
+            or facts["issue_id"] < 1):
+        raise OwnerRecoveryError("owner exception Issue identity is incomplete")
+    if plan.get("pr_number") is None:
+        pre = facts.get("pre_pr")
+        if (plan["operation"] != "OWNER_EXCEPTION_CONTINUE" or facts.get("pr") is not None
+                or plan.get("pr_head_sha40") is not None or not isinstance(pre, dict)
+                or set(pre) != {"base_ref", "base_sha40", "branch_ref", "head_sha40"}
+                or not isinstance(pre["base_ref"], str) or not pre["base_ref"]
+                or not isinstance(pre["branch_ref"], str) or not pre["branch_ref"]
+                or pre["base_ref"] == pre["branch_ref"] or pre["branch_ref"] != facts.get("branch_ref")
+                or not isinstance(pre["base_sha40"], str) or not SHA40.fullmatch(pre["base_sha40"])
+                or not isinstance(pre["head_sha40"], str) or not SHA40.fullmatch(pre["head_sha40"])
+                or pre["head_sha40"] != facts.get("local_head_sha40")
+                or pre["head_sha40"] != facts.get("remote_head_sha40")):
+            raise OwnerRecoveryError("owner exception pre-PR subject is incomplete")
+    elif (not isinstance(facts.get("pr"), dict)
+          or facts["pr"].get("pr_number") != plan.get("pr_number")
+          or facts["pr"].get("pr_head_sha40") != plan.get("pr_head_sha40")
+          or facts.get("local_head_sha40") != plan.get("pr_head_sha40")
+          or facts.get("remote_head_sha40") != plan.get("pr_head_sha40")
+          or "pre_pr" in facts):
+        raise OwnerRecoveryError("owner exception PR, branch, or HEAD identity is incomplete")
     if (not isinstance(details.get("gates"), dict) or not details["gates"]
             or set(details["gates"]) - EXCEPTION_GATE_NAMES
             or any(not isinstance(value, dict) or value.get("status") not in EXCEPTION_GATE_STATUSES
@@ -655,30 +762,32 @@ def validate_exception_details(github: Any, root: Path, details: Any, *, operati
         raise OwnerRecoveryError("owner exception scope operation changed")
     if operation not in {"OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE"}:
         raise OwnerRecoveryError("unsupported owner exception scope")
-    if not isinstance(details.get("facts"), dict) or not isinstance(details.get("facts", {}).get("pr"), dict):
+    if not isinstance(details.get("facts"), dict):
         raise OwnerRecoveryError("owner exception facts are malformed")
-    plan_fragment = {
-        "schema": PLAN_SCHEMA, "operation": operation,
-        "repository": details.get("facts", {}).get("repository"),
-        "issue_number": details.get("facts", {}).get("issue_number"),
-        "target_issue_number": details.get("facts", {}).get("issue_number"),
-        "pr_number": details.get("facts", {}).get("pr", {}).get("pr_number"),
-        "pr_head_sha40": details.get("facts", {}).get("pr", {}).get("pr_head_sha40"),
-        "subject_sha256": "0" * 64,
-    }
+    facts = details["facts"]
+    issue_number = facts.get("issue_number")
+    pr = facts.get("pr")
+    if type(issue_number) is not int or issue_number < 1:
+        raise OwnerRecoveryError("owner exception Issue is unavailable")
+    if isinstance(pr, dict):
+        pr_number = pr.get("pr_number")
+        if type(pr_number) is not int or pr_number < 1:
+            raise OwnerRecoveryError("owner exception PR is unavailable")
+        current = _snapshot(github, Path(root), issue_number, pr_number,
+                            allow_pending_exception_operation_id=pending_operation_id)
+    else:
+        pre = facts.get("pre_pr")
+        if not isinstance(pre, dict) or operation != "OWNER_EXCEPTION_CONTINUE":
+            raise OwnerRecoveryError("owner exception pre-PR subject is unavailable")
+        pr_number = None
+        current = _snapshot(github, Path(root), issue_number, None, pre_pr_base_ref=pre.get("base_ref"),
+                            allow_pending_exception_operation_id=pending_operation_id)
+        if current.get("pre_pr") != pre:
+            raise OwnerRecoveryError("owner exception pre-PR refs changed")
     probe = dict(details)
     scope = probe.pop("scope_sha256", None)
     if not isinstance(scope, str) or _sha(_payload(probe)) != scope:
         raise OwnerRecoveryError("owner exception scope digest is invalid")
-    if type(plan_fragment["issue_number"]) is not int or type(plan_fragment["pr_number"]) is not int:
-        raise OwnerRecoveryError("owner exception target Issue or PR is unavailable")
-    current = _snapshot(
-        github, Path(root), plan_fragment["issue_number"], plan_fragment["pr_number"],
-        allow_pending_exception_operation_id=pending_operation_id,
-    )
-    facts = details.get("facts")
-    if not isinstance(facts, dict):
-        raise OwnerRecoveryError("owner exception facts are malformed")
     for key in ("repository", "repository_id", "owner_id", "issue_number", "issue_id", "issue_state",
                 "branch_ref", "local_head_sha40", "remote_head_sha40"):
         if current.get(key) != facts.get(key):
@@ -691,18 +800,19 @@ def validate_exception_details(github: Any, root: Path, details: Any, *, operati
             or current.get("adc") != facts.get("adc"):
         raise OwnerRecoveryError("owner exception live PR, epoch, or ADC changed")
     if _exception_gate_observations(
-            github, Path(root), issue_number=plan_fragment["issue_number"],
-            pr_number=plan_fragment["pr_number"], target_phase=details.get("target_phase"),
+            github, Path(root), issue_number=issue_number,
+            pr_number=pr_number, target_phase=details.get("target_phase"),
             gate_names=sorted(details.get("gates", {})),
-            source_phase=facts.get("phase"), pending_operation_id=pending_operation_id) != details.get("gates"):
+            source_phase=facts.get("phase"), pre_pr_base_ref=(facts.get("pre_pr") or {}).get("base_ref"),
+            pending_operation_id=pending_operation_id) != details.get("gates"):
         raise OwnerRecoveryError("owner exception gate observations changed")
     return details
 
 
 def plan_exception(
-    github: Any, root: Path, *, operation: str, issue_number: int, pr_number: int,
+    github: Any, root: Path, *, operation: str, issue_number: int, pr_number: int | None,
     gates: list[str], reason: str, residual_risks: list[str], allowed_paths: list[str],
-    expires_at: str, output: Path, target_phase: str | None = None,
+    expires_at: str, output: Path, pre_pr_base_ref: str | None = None, target_phase: str | None = None,
     pr_disposition: str | None = None, follow_up: str | None = None,
 ) -> dict[str, Any]:
     """Create one immutable, read-only Owner Exception plan."""
@@ -711,12 +821,14 @@ def plan_exception(
         github, root, operation=operation, issue_number=issue_number, pr_number=pr_number,
         gates=gates, reason=reason, residual_risks=residual_risks,
         allowed_paths=allowed_paths, expires_at=expires_at, target_phase=target_phase,
+        pre_pr_base_ref=pre_pr_base_ref,
         pr_disposition=pr_disposition, follow_up=follow_up,
     )
     plan = create_authorization_plan(
         github, root, operation=operation, subject_sha256=subject,
         issue_number=issue_number, target_issue_number=issue_number,
-        pr_number=pr_number, pr_head_sha40=details["facts"]["pr"]["pr_head_sha40"],
+        pr_number=pr_number, pr_head_sha40=(details["facts"]["pr"]["pr_head_sha40"]
+                                           if details["facts"]["pr"] is not None else None),
         details=details,
     )
     validate_exception_plan(plan)
@@ -1643,8 +1755,11 @@ def _exception_snapshot_matches(github: Any, root: Path, plan: dict[str, Any], *
     details, facts = plan["details"], plan["details"]["facts"]
     current = _snapshot(
         github, root, plan["target_issue_number"], plan["pr_number"],
+        **({"pre_pr_base_ref": facts["pre_pr"]["base_ref"]} if plan["pr_number"] is None else {}),
         allow_pending_exception_operation_id=pending_operation_id,
     )
+    if current.get("pre_pr") != facts.get("pre_pr"):
+        raise OwnerRecoveryError("owner exception pre-PR refs changed")
     for key in ("repository", "repository_id", "owner_id", "issue_number", "issue_id",
                 "issue_state", "branch_ref", "local_head_sha40", "remote_head_sha40"):
         if current.get(key) != facts.get(key):
@@ -1658,8 +1773,10 @@ def _exception_snapshot_matches(github: Any, root: Path, plan: dict[str, Any], *
     epoch_keys = ("status", "id", "sha256", "adc_comment_id", "adc_sha256", "base_ref", "base_sha40")
     epoch = current.get("epoch", {})
     planned_epoch = facts.get("epoch", {})
-    if any(epoch.get(key) != planned_epoch.get(key) for key in epoch_keys):
-        raise OwnerRecoveryError("owner exception active epoch identity changed")
+    changed = [key for key in epoch_keys if epoch.get(key) != planned_epoch.get(key)]
+    if changed:
+        raise OwnerRecoveryError(f"owner exception active epoch identity changed at {', '.join(changed)}: "
+                                 f"{epoch.get('reason', epoch.get('status'))}")
     return current
 
 
@@ -1700,14 +1817,12 @@ def _apply_exception_unlocked(github: Any, root: Path, plan: dict[str, Any], *,
         checked["operation"] == "OWNER_EXCEPTION_CONTINUE" and bool(intents or applied)
         and _labels(current_issue) == tuple(details["labels_after"])
     )
-    try:
+    if not applied:
         validate_exception_details(
             github, root, details, operation=checked["operation"],
             allow_after_labels=after_label_state,
-            pending_operation_id=operation_id if intents and not applied else None,
+            pending_operation_id=operation_id if intents else None,
         )
-    except OwnerRecoveryError:
-        raise
     state_path = _state_path(Path(root), checked["target_issue_number"], operation_id)
     state = _read_state(state_path, operation_id, root=Path(root))
     if applied:
@@ -1733,10 +1848,18 @@ def _apply_exception_unlocked(github: Any, root: Path, plan: dict[str, Any], *,
                 or actual_applied != expected_applied
                 or not isinstance(applied_at, str)):
             raise OwnerRecoveryError("completed owner exception has a mismatched Intent/Applied pair")
-        _exception_snapshot_matches(
+        current = _exception_snapshot_matches(
             github, Path(root), checked,
             after_labels=checked["operation"] == "OWNER_EXCEPTION_CONTINUE",
         )
+        if checked["operation"] == "OWNER_EXCEPTION_CONTINUE":
+            epoch = current.get("epoch", {})
+            if checked["pr_number"] is None and epoch.get("status") != "ACTIVE_EPOCH":
+                if epoch != details["facts"]["epoch"]:
+                    raise OwnerRecoveryError("completed pre-PR exception epoch changed")
+            elif (epoch.get("active_phase_record_comment_id") != applied[0][0]
+                    or epoch.get("active_phase_record_sha256") != _sha(applied[0][3]["body"].encode("utf-8"))):
+                raise OwnerRecoveryError("completed exception is not the current active epoch root")
         return {"status": "NOOP", "exception_status": details["exception_status"],
                 "quality_status": "NOT_RUN", "operation_id": operation_id,
                 "intent_comment_id": intents[0][0], "applied_comment_id": applied[0][0],
@@ -1754,10 +1877,14 @@ def _apply_exception_unlocked(github: Any, root: Path, plan: dict[str, Any], *,
         "approval_scope_sha256": checked["approval_scope_sha256"],
         "repository": checked["repository"], "repository_id": checked["repository_id"],
         "issue_number": checked["target_issue_number"], "issue_id": details["facts"]["issue_id"],
-        "pr_number": checked["pr_number"], "pr_database_id": details["facts"]["pr"]["pr_database_id"],
-        "pr_base_ref": details["facts"]["pr"]["pr_base_ref"],
-        "pr_base_sha40": details["facts"]["pr"]["pr_base_sha40"],
-        "pr_association": details["facts"]["pr"]["pr_association"],
+        "pr_number": checked["pr_number"],
+        "pr_database_id": details["facts"]["pr"]["pr_database_id"] if checked["pr_number"] is not None else None,
+        "pr_base_ref": (details["facts"]["pr"]["pr_base_ref"] if checked["pr_number"] is not None
+                        else details["facts"]["pre_pr"]["base_ref"]),
+        "pr_base_sha40": (details["facts"]["pr"]["pr_base_sha40"] if checked["pr_number"] is not None
+                          else details["facts"]["pre_pr"]["base_sha40"]),
+        "pr_association": (details["facts"]["pr"]["pr_association"] if checked["pr_number"] is not None else None),
+        **({"pre_pr_subject": details["facts"]["pre_pr"]} if checked["pr_number"] is None else {}),
         "pr_head_sha40": checked["pr_head_sha40"], "branch_ref": details["facts"]["branch_ref"],
         "active_epoch_id": details["facts"]["epoch"].get("id"),
         "active_epoch_sha256": details["facts"]["epoch"].get("sha256"),
@@ -1794,11 +1921,16 @@ def _apply_exception_unlocked(github: Any, root: Path, plan: dict[str, Any], *,
         if _STAGES[state["stage"]] < _STAGES["intent-readback"]:
             state = _set_stage(state_path, state, "intent-readback", root=Path(root))
 
-    after_labels = checked["operation"] == "OWNER_EXCEPTION_CONTINUE"
+    after_labels = (checked["operation"] == "OWNER_EXCEPTION_CONTINUE"
+                    and details["labels_after"] != details["labels_before"])
+    observed_labels = _labels(github.issue(checked["target_issue_number"]))
+    already_after = after_labels and observed_labels == tuple(details["labels_after"])
+    if already_after and not intents:
+        raise OwnerRecoveryError("exception labels changed without the exact durable Intent")
     current = _exception_snapshot_matches(
-        github, Path(root), checked, after_labels=False, pending_operation_id=operation_id,
+        github, Path(root), checked, after_labels=already_after, pending_operation_id=operation_id,
     )
-    if after_labels and current["issue_labels"] != details["labels_after"]:
+    if after_labels and not already_after:
         if _STAGES[state["stage"]] >= _STAGES["labels-attempted"]:
             raise OwnerRecoveryError("Issue label update was already attempted and is not verified; no retry")
         validate_exception_details(
@@ -1824,8 +1956,8 @@ def _apply_exception_unlocked(github: Any, root: Path, plan: dict[str, Any], *,
     elif after_labels:
         if state["stage"] != "labels-readback" and _STAGES[state["stage"]] < _STAGES["labels-readback"]:
             # An exact after-state can only follow this operation's unique Intent.
-            if not intents:
-                raise OwnerRecoveryError("exception labels changed without the exact durable Intent")
+            if state["stage"] != "labels-attempted":
+                raise OwnerRecoveryError("exception labels changed without a durable label attempt")
             state = _set_stage(state_path, state, "labels-readback", root=Path(root))
         current = _exception_snapshot_matches(
             github, Path(root), checked, after_labels=True, pending_operation_id=operation_id,
@@ -1959,9 +2091,12 @@ def _diagnose_gate_files(root: Path, issue_number: int, area: str, reader: Any,
                     raise OwnerRecoveryError("evidence has no validated subject digest")
                 if not isinstance(record_digest, str) or not SHA256.fullmatch(record_digest):
                     raise OwnerRecoveryError("evidence has no validated record digest")
+                verdict = getattr(record, "verdict", None) or getattr(record, "status", None)
+                if not isinstance(verdict, str):
+                    raise OwnerRecoveryError("evidence has no validated quality verdict")
                 records.append({"path": relative, "subject_sha256": subject_digest,
-                                "record_sha256": record_digest,
-                                "result": getattr(record, "status", "VALIDATED")})
+                                "subject": subject.as_dict(), "record_sha256": record_digest,
+                                "result": verdict})
             except (OSError, TypeError, ValueError) as exc:
                 failures.append({"path": relative, "reason": str(exc)[:240]})
         if failures and records:

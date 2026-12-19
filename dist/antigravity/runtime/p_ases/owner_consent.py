@@ -184,7 +184,8 @@ def parse_owner_decision(body: str) -> OwnerDecision:
         raise OwnerDecisionError("ADC operations must not bind a PR")
     if data["operation"] == "RULESET_PLAN_APPLY" and pr is not None:
         raise OwnerDecisionError("Ruleset plan decisions must not bind a PR")
-    if data["operation"] in PR_BOUND_OPERATIONS and pr is None:
+    if data["operation"] in PR_BOUND_OPERATIONS and pr is None and not (
+            schema == SCHEMA_V4 and data["operation"] == "OWNER_EXCEPTION_CONTINUE"):
         raise OwnerDecisionError("PR-bound owner decision must bind an exact PR")
     if data["operation"] == "EXECUTION_ADOPTION" and pr != 64:
         raise OwnerDecisionError("execution adoption is bound only to PR #64")
@@ -261,7 +262,10 @@ def read_verified_owner_decision(
                 or not isinstance(expected_pr_head_sha40, str)
                 or SHA40.fullmatch(expected_pr_head_sha40) is None))):
         raise OwnerDecisionError("expected PR identity must contain both number and HEAD")
-    if (operation in PR_BOUND_OPERATIONS) != (expected_pr_number is not None):
+    if ((operation in PR_BOUND_OPERATIONS) != (expected_pr_number is not None)
+            and not (operation == "OWNER_EXCEPTION_CONTINUE" and expected_pr_number is None
+                     and expected_schema == SCHEMA_V4 and expected_plan_sha256 is not None
+                     and expected_approval_scope_sha256 is not None)):
         raise OwnerDecisionError("PR-bound operations require an exact PR number and HEAD")
     if operation == "EXECUTION_ADOPTION" and (issue_number != 63 or expected_pr_number != 64):
         raise OwnerDecisionError("execution adoption is restricted to Issue #63 / PR #64")

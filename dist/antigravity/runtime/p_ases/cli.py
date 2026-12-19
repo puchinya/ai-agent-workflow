@@ -7189,7 +7189,8 @@ def _parser() -> argparse.ArgumentParser:
         "exception-plan", help="create a read-only exact-subject Owner Exception authorization plan")
     recovery_plan_exception.add_argument("action", choices=("continue", "complete"))
     recovery_plan_exception.add_argument("issue", type=_positive_number)
-    recovery_plan_exception.add_argument("pr", type=_positive_number)
+    recovery_plan_exception.add_argument("pr", type=_positive_number, nargs="?")
+    recovery_plan_exception.add_argument("--pre-pr-base", help="base ref for continuation before a PR exists")
     recovery_plan_exception.add_argument("--target-phase", choices=tuple(
         phase.value for phase in Phase if phase is not Phase.CLOSED))
     recovery_plan_exception.add_argument("--gate", action="append", required=True,
@@ -7288,6 +7289,7 @@ def _main(argv: list[str] | None = None) -> int:
                         gates=sorted(set(args.gate)), reason=args.reason,
                         residual_risks=sorted(set(args.residual_risk)), allowed_paths=sorted(set(args.allowed_path)),
                         expires_at=args.expires_at, output=args.output, target_phase=args.target_phase,
+                        pre_pr_base_ref=args.pre_pr_base,
                         pr_disposition=args.pr_disposition, follow_up=args.follow_up,
                     )
                     details = plan["details"]

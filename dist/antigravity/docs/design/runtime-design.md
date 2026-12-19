@@ -623,6 +623,8 @@ This design adds generic, exact-subject recovery operations to the existing P-AS
 <a id="des-oex-001-action-plan-types"></a>
 ### 13.1 DES-OEX-001 Action plan types
 
+Before PR creation, the continuation subject contains the published branch, HEAD and base. The runtime checks repository identity and the complete PR history for the branch. It records the absence of a PR explicitly and uses the existing V4 decision for the plan digest.
+
 - Implementation modules for REQ-OEX-001: `runtime/p_ases/owner_recovery.py`; `runtime/p_ases/cli.py`.
 
 Action plans reuse the canonical P-ASES owner-plan envelope and exact repository/Issue/PR/branch/HEAD/base/ADC subject. They use distinct operations for ordinary Recovery, exception continuation, exception disposition, PR merge, and Issue close. Continuation details bind the exact target Phase, waived gates and observed gate states, rationale, residual risk, allowed paths, expiry, and one-use limit. Completion details bind the chosen merge/no-merge result and PR disposition. A plan builder reads the live subject and current gate evidence but never requires a quality PASS and never writes a remote record. A plan digest only identifies the proposal; it is not approval.
@@ -630,6 +632,8 @@ Action plans reuse the canonical P-ASES owner-plan envelope and exact repository
 <a id="des-oex-002"></a>
 <a id="des-oex-002-exact-owner-application-and-quality-separation"></a>
 ### 13.2 DES-OEX-002 Exact Owner application and quality separation
+
+The diagnostic reader validates each record and its frozen plan sources. Continuation classifies the current verdict and pins the subject and record digests. The epoch reader verifies historical refs using Git ancestry and PRBinding history when a PR advances. It passes the validated epoch origin to the history reader to avoid recursive verification.
 
 - Implementation modules for REQ-OEX-002: `runtime/p_ases/owner_recovery.py`; `runtime/p_ases/owner_authorization.py`; `runtime/p_ases/owner_consent.py`; `runtime/p_ases/current_epoch.py`.
 

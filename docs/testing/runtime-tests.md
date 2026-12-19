@@ -889,6 +889,8 @@ Requirement: [REQ-OEX-001](../specs/runtime-spec.md#req-oex-001). Design: [DES-O
 
 **Setup and action:** Use tests/test_owner_recovery.py, tests/test_owner_authorization.py, and tests/test_p_ases_cli.py. For multiple active Phases, prepare an Issue/PR with at least one failed or unavailable quality gate. Request ordinary Retry, ordinary Recovery, exception continuation, completion with merge, and completion without merge plans. Compare each canonical plan's operation, exact subject, target Phase where applicable, gates and their states, reason, residual risks, allowed paths, expiry/use limit, and prohibited actions. Count all GitHub and Git writes during planning.
 
+Also exercise continuation before PR creation using exact branch and base refs, and reject a branch with existing PR history. Use real evidence readers for current FAIL and CONCERNS, stale PASS, and current PASS. Exercise the real epoch reader after a label write interruption, an exact retry, a proven HEAD/base advance, and an unproven advance.
+
 <a id="ora-oex-001"></a>
 <a id="ora-oex-001-distinct-read-only-plans"></a>
 #### 6.1.1 ORA-OEX-001 Distinct read-only plans

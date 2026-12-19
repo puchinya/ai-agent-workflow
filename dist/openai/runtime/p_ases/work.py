@@ -619,7 +619,8 @@ def _verify_pr_binding_successor(github: GitHub, issue_number: int,
         raise WorkError("PRBinding successor does not match the current approved ADC")
 
 def _read_pr_binding_history(work_directory: Path, issue_number: int, *,
-                             github: GitHub | None, resolve_latest: bool) -> list[tuple[Path, PRBinding]]:
+                             github: GitHub | None, resolve_latest: bool,
+                             execution_epoch: ExecutionEpochIdentity | None = None) -> list[tuple[Path, PRBinding]]:
     directory = execution_binding_path(work_directory, issue_number).parent
     _reject_symlink_path(directory, "PRBinding history directory")
     if not directory.exists():
@@ -678,7 +679,7 @@ def _read_pr_binding_history(work_directory: Path, issue_number: int, *,
         from .main_integration import MainIntegrationError, resolve_main_integration, validate_main_integration_history
         root = Path(work_directory).resolve()
         try:
-            epoch = read_current_epoch(github, root, issue_number)
+            epoch = execution_epoch or read_current_epoch(github, root, issue_number)
             seen_proofs: set[str] = set()
             for _path, item in main_rows:
                 if item.main_integration_sha256 not in seen_proofs:

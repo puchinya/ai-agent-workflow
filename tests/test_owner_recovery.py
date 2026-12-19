@@ -337,6 +337,163 @@ class OwnerRecoveryTests(unittest.TestCase):
         self.assertEqual(github.label_writes, [])
         self.assertEqual(github.comments, [])
 
+    def test_quality_observations_use_current_real_records_and_frozen_plan(self):
+        from p_ases.owner_recovery import _diagnose_gate_files, _quality_gate_observation
+        from p_ases.verification import VerificationResult, read_verification_result
+        from p_ases.audits import IndependentReview, read_independent_review
+        from test_verification_plan import plan, subject
+
+        from dataclasses import replace
+        frozen = plan()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sources = []
+            for kind, name, _digest in frozen.source_digests:
+                source = root / name
+                source.parent.mkdir(parents=True, exist_ok=True)
+                source.write_bytes(kind.encode("utf-8"))
+                sources.append((kind, name, hashlib.sha256(source.read_bytes()).hexdigest()))
+            frozen = replace(frozen, source_digests=tuple(sources))
+            current = subject(frozen)
+            stale = subject(frozen, head="f" * 40)
+            components = {
+                "adc": {"status": "verified", "state": "approved",
+                        "provenance": {"comment_id": current.adc_comment_id}, "sha256": current.adc_sha256},
+                "pr": {"status": "verified", "pr_number": current.pr_number, "head_sha40": current.pr_head_sha40},
+            }
+            plan_path = root / ".p_ases" / "plans" / str(current.issue_number) / f"{frozen.sha256}.json"
+            plan_path.parent.mkdir(parents=True)
+            plan_path.write_bytes(frozen.to_bytes())
+            area = root / ".p_ases" / "verification" / str(current.issue_number)
+            for record in (VerificationResult("PASS", stale, (), "1"*64, "2"*64, ("3"*64,), ()),
+                           VerificationResult("FAIL", current, (), None, None, (), ("failed check",))):
+                path = area / record.subject.sha256 / f"{record.sha256}.json"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(record.to_bytes())
+            diagnostic = _diagnose_gate_files(root, current.issue_number, "verification", read_verification_result)
+            observation = _quality_gate_observation(root, current.repository, current.issue_number,
+                                                    current.pr_number, components, diagnostic)
+            self.assertEqual(observation["status"], "unmet")
+            self.assertEqual(observation["verdict"], "FAIL")
+            self.assertEqual(len(observation["records"]), 2)
+            passing = VerificationResult("PASS", current, (), "1"*64, "2"*64, ("3"*64,), ())
+            path = area / current.sha256 / f"{passing.sha256}.json"
+            path.write_bytes(passing.to_bytes())
+            diagnostic = _diagnose_gate_files(root, current.issue_number, "verification", read_verification_result)
+            observation = _quality_gate_observation(root, current.repository, current.issue_number,
+                                                    current.pr_number, components, diagnostic)
+            self.assertEqual(observation["status"], "verified")
+            self.assertEqual(observation["verdict"], "PASS")
+            review = IndependentReview(current, "reviewer", "implementer", "context", "a"*64, (), "CONCERNS")
+            path = root / ".p_ases" / "audits" / str(current.issue_number) / current.sha256 / "independent-review.json"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(review.to_bytes())
+            diagnostic = _diagnose_gate_files(root, current.issue_number, "audits", read_independent_review,
+                                              filename_prefix="independent-")
+            observation = _quality_gate_observation(root, current.repository, current.issue_number,
+                                                    current.pr_number, components, diagnostic)
+            self.assertEqual(observation["verdict"], "CONCERNS")
+            self.assertEqual(observation["status"], "unmet")
+
+    def test_pre_pr_continuation_binds_real_refs_and_rejects_existing_pr(self):
+        from p_ases.current_epoch import CurrentEpochError
+        from p_ases.owner_authorization import _decision_body_v4
+        from p_ases.owner_consent import parse_owner_decision
+        from p_ases.owner_recovery import plan_exception
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            github = LiveEpochGitHub()
+            matches = []
+            adc = SimpleNamespace(pointer=SimpleNamespace(state="approved", comment_id=702,
+                                                           sha256=ADC_SHA, byte_length=1000),
+                                  contract=SimpleNamespace(sha256=ADC_SHA))
+            with contextlib.ExitStack() as stack:
+                for item in (
+                    patch("p_ases.owner_recovery.verify_remote_repository"),
+                    patch("p_ases.owner_recovery.current_branch", return_value=BRANCH),
+                    patch("p_ases.owner_recovery.head_sha40", return_value=HEAD),
+                    patch("p_ases.owner_recovery.remote_branch_sha",
+                          side_effect=lambda _root, ref: HEAD if ref == BRANCH else "e"*40),
+                    patch.object(github, "pull_requests_all", side_effect=lambda: [
+                        {"head": {"ref": BRANCH, "repo": {"full_name": REPOSITORY}}} for _ in matches
+                    ], create=True),
+                    patch.object(github, "branch", side_effect=lambda ref: {
+                        "commit": {"sha": HEAD if ref == BRANCH else "e"*40}}),
+                    patch("p_ases.owner_recovery.verify_adc", return_value=adc),
+                    patch("p_ases.owner_recovery.read_current_epoch",
+                          side_effect=CurrentEpochError("epoch not yet created")),
+                    patch("p_ases.owner_recovery._exception_gate_observations",
+                          return_value={"active_epoch": {"status": "missing", "provenance": "epoch"}}),
+                    patch("p_ases.owner_authorization.worktree_clean", return_value=True),
+                    patch("p_ases.owner_authorization.head_sha40", return_value=HEAD),
+                    patch("p_ases.owner_recovery.worktree_clean", return_value=True),
+                    patch("p_ases.owner_recovery.read_verified_owner_decision",
+                          return_value=SimpleNamespace(comment_id=900)),
+                ):
+                    stack.enter_context(item)
+                plan = plan_exception(
+                    github, root, operation="OWNER_EXCEPTION_CONTINUE", issue_number=ISSUE, pr_number=None,
+                    pre_pr_base_ref="main", gates=["active_epoch"], reason="resume before PR",
+                    residual_risks=["epoch missing"], allowed_paths=[], expires_at="2099-01-01T00:00:00Z",
+                    target_phase="verification", output=root / "plan.json",
+                )
+                self.assertIsNone(plan["pr_number"])
+                self.assertEqual(plan["details"]["facts"]["pre_pr"]["head_sha40"], HEAD)
+                self.assertIsNone(parse_owner_decision(_decision_body_v4(plan, None)).pr_number)
+                matches.append({"number": PR})
+                with self.assertRaisesRegex(OwnerRecoveryError, "no existing PR"):
+                    apply_exception(github, root, plan, approval_comment_id=900)
+                self.assertEqual(github.label_writes, [])
+                matches.clear()
+                result = apply_exception(github, root, plan, approval_comment_id=900)
+                self.assertEqual(result["status"], "EXCEPTION_CONTINUED")
+                self.assertEqual(apply_exception(github, root, plan, approval_comment_id=900)["status"], "NOOP")
+
+    def test_pre_pr_exception_is_readable_as_active_epoch(self):
+        from p_ases.owner_authorization import _decision_body_v4
+        from p_ases.owner_recovery import plan_exception
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            github = LiveEpochGitHub()
+            adc = install_live_epoch(root, github)
+            with contextlib.ExitStack() as stack:
+                for item in (
+                    patch("p_ases.owner_recovery.verify_remote_repository"),
+                    patch("p_ases.owner_recovery.current_branch", return_value=BRANCH),
+                    patch("p_ases.owner_recovery.head_sha40", return_value=HEAD),
+                    patch("p_ases.owner_recovery.remote_branch_sha",
+                          side_effect=lambda _root, ref: HEAD if ref == BRANCH else "e"*40),
+                    patch.object(github, "pull_requests_all", return_value=[], create=True),
+                    patch.object(github, "branch", side_effect=lambda ref: {
+                        "commit": {"sha": HEAD if ref == BRANCH else "e"*40}}),
+                    patch("p_ases.owner_recovery.verify_adc", return_value=adc),
+                    patch("p_ases.current_epoch.verify_adc", return_value=adc),
+                    patch("p_ases.current_epoch.current_branch", return_value=BRANCH),
+                    patch("p_ases.current_epoch.head_sha40", return_value=HEAD),
+                    patch("p_ases.current_epoch.is_ancestor", return_value=True),
+                    patch("p_ases.owner_recovery._exception_gate_observations",
+                          return_value={"verification": {"status": "missing", "provenance": "fixture"}}),
+                    patch("p_ases.owner_authorization.worktree_clean", return_value=True),
+                    patch("p_ases.owner_authorization.head_sha40", return_value=HEAD),
+                    patch("p_ases.owner_recovery.worktree_clean", return_value=True),
+                ):
+                    stack.enter_context(item)
+                plan = plan_exception(
+                    github, root, operation="OWNER_EXCEPTION_CONTINUE", issue_number=ISSUE, pr_number=None,
+                    pre_pr_base_ref="main", gates=["verification"], reason="resume before PR",
+                    residual_risks=["verification missing"], allowed_paths=[], expires_at="2099-01-01T00:00:00Z",
+                    target_phase="verification", output=root / "plan.json",
+                )
+                decision = github.create_issue_comment(ISSUE, _decision_body_v4(plan, None))
+                result = apply_exception(github, root, plan, approval_comment_id=decision["id"])
+                active = read_current_epoch(github, root, ISSUE)
+                self.assertEqual(active.applied_comment_id, result["applied_comment_id"])
+                self.assertEqual(apply_exception(github, root, plan, approval_comment_id=decision["id"])["status"], "NOOP")
+                self.assertEqual(len(github.label_writes), 1)
+                self.assertLess(decision["id"], result["intent_comment_id"])
+
     def test_exception_plan_is_exact_and_keeps_quality_status_separate(self):
         with tempfile.TemporaryDirectory() as directory:
             plan = make_exception_plan(Path(directory))
@@ -516,6 +673,11 @@ class OwnerRecoveryTests(unittest.TestCase):
                 result["issue_labels"] = labels
                 result["phase"] = next(label.removeprefix("phase:")
                                         for label in labels if label.startswith("phase:"))
+                applied = [row for row in github.comments
+                           if row["body"].startswith(f"<!-- {EXCEPTION_APPLIED_SCHEMA}\n")]
+                if applied:
+                    result["epoch"] = {**facts["epoch"], "active_phase_record_comment_id": applied[-1]["id"],
+                                       "active_phase_record_sha256": _sha(applied[-1]["body"].encode("utf-8"))}
                 return result
 
             patches = (
@@ -574,10 +736,45 @@ class OwnerRecoveryTests(unittest.TestCase):
                     "p_ases.owner_recovery.read_verified_owner_decision",
                     return_value=SimpleNamespace(comment_id=decision_row["id"]),
                 ))
-                result = apply_exception(
-                    github, root, plan, approval_comment_id=decision_row["id"],
-                )
+                from p_ases.owner_recovery import _set_stage
+
+                def crash_after_label_write(path, state, stage, *, root):
+                    if stage == "labels-readback":
+                        raise RuntimeError("simulated crash after label write")
+                    return _set_stage(path, state, stage, root=root)
+
+                with patch("p_ases.owner_recovery._set_stage", side_effect=crash_after_label_write):
+                    with self.assertRaisesRegex(RuntimeError, "simulated crash"):
+                        apply_exception(github, root, plan, approval_comment_id=decision_row["id"])
+                result = apply_exception(github, root, plan, approval_comment_id=decision_row["id"])
+                retry = apply_exception(github, root, plan, approval_comment_id=decision_row["id"])
                 active = read_current_epoch(github, root, ISSUE)
+                self.assertEqual(retry["status"], "NOOP")
+                self.assertEqual(len(github.label_writes), 1)
+                from p_ases.current_epoch import CurrentEpochError
+                advanced_head = "9" * 40
+                github.pr["head"]["sha"] = advanced_head
+                binding = SimpleNamespace(repository=REPOSITORY, issue_number=ISSUE, pr_number=PR,
+                                          branch_ref=BRANCH, current_base_sha40=None,
+                                          base_sha40="e"*40, pr_head_sha40=HEAD)
+                with patch("p_ases.current_epoch.head_sha40", return_value=advanced_head), \
+                        patch.object(github, "branch", return_value={"commit": {"sha": advanced_head}}), \
+                        patch("p_ases.work._read_pr_binding_history", return_value=[(root, binding)]):
+                    advanced = read_current_epoch(github, root, ISSUE)
+                    self.assertEqual(advanced.applied_comment_id, result["applied_comment_id"])
+                    github.pr["base"]["sha"] = "8"*40
+                    with self.assertRaisesRegex(CurrentEpochError, "verified PRBinding proof"):
+                        read_current_epoch(github, root, ISSUE)
+                    binding.current_base_sha40 = "8"*40
+                    self.assertEqual(read_current_epoch(github, root, ISSUE).applied_comment_id,
+                                     result["applied_comment_id"])
+                    github.pr["base"]["sha"] = "e"*40
+                    with patch("p_ases.current_epoch.is_ancestor",
+                               side_effect=lambda _root, old, _new: old != HEAD):
+                        from p_ases.current_epoch import CurrentEpochError
+                        with self.assertRaisesRegex(CurrentEpochError, "not an ancestor"):
+                            read_current_epoch(github, root, ISSUE)
+                github.pr["head"]["sha"] = HEAD
 
         self.assertEqual(result["status"], "EXCEPTION_CONTINUED")
         self.assertEqual(result["quality_status"], "NOT_RUN")

@@ -583,11 +583,15 @@ This section adds bounded exception operations and independent recovery diagnost
 <a id="req-oex-001-separate-action-plans"></a>
 ### 19.1 REQ-OEX-001 Separate action plans
 
+Continuation may be planned before a PR exists when the exact Issue, published branch, HEAD and base can be independently verified. The runtime checks the complete PR history for that branch. The Owner Decision binds the plan containing these refs. Completion and merge still require an existing PR.
+
 At any supported active lifecycle Phase, the runtime can present independently executable, read-only plans for ordinary Retry, ordinary Recovery, exception continuation, exception completion with merge, and exception completion without merge. Each plan identifies the exact repository/Issue/PR/branch/HEAD/base and ADC generation, requested action and target Phase where applicable, affected gates and their observed results, reason, residual risks, allowed paths, expiry or one-use limit, and prohibited operations. Planning does not require Verification, Acceptance, Review, Readiness, or other quality gates to pass. A plan is a proposal and creates no authority or remote mutation. The existing ordinary Recovery plan retains its Phase-reentry meaning.
 
 <a id="req-oex-002"></a>
 <a id="req-oex-002-exact-exception-continuation"></a>
 ### 19.2 REQ-OEX-002 Exact exception continuation
+
+Quality evidence is evaluated for the current Issue, PR, ADC, HEAD and frozen Verification Plan. A current PASS cannot be waived. Valid FAIL, BLOCKED and CONCERNS results remain unmet and their record and subject digests are included in the plan. Historical results and invalid evidence are reported separately.
 
 Applying an exception-continuation plan requires one authenticated repository Owner decision through the existing versioned exact-plan Owner Decision path. The decision binds the canonical plan digest, approval-scope digest, live subject, operation, target Phase, gates being waived, and allowed paths; it expires or is consumed after one use. Missing, indirect, wrong-actor, wrong-operation, reused, expired, changed, or drifted authorization fails before mutation. A successful operation emits a typed exception record and resumes the ordinary workflow at the plan's exact re-entry point. Each waived gate remains `WAIVED` or `FAILED` in exception evidence and never becomes `PASS`; subsequent ordinary gates evaluate normally against the then-current subject. Historical ADCs, Bindings, Phase receipts, gate selections, reviews, and Owner decisions remain unchanged.
 

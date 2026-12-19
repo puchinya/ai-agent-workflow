@@ -643,7 +643,10 @@ def create_authorization_plan(
             or ((operation in {"PR_MERGE", "USER_REVIEW", "USER_REVIEW_REWORK",
                                "USER_REVIEW_REWORK_RECOVERY", "EXECUTION_ADOPTION", "OWNER_RECOVERY",
                                "OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE", "ISSUE_CLOSE"})
-                != (pr_number is not None))):
+                != (pr_number is not None)
+                and not (operation == "OWNER_EXCEPTION_CONTINUE" and pr_number is None
+                         and isinstance(details, dict) and isinstance(details.get("facts"), dict)
+                         and isinstance(details["facts"].get("pre_pr"), dict)))):
         raise OwnerAuthorizationError("operation plan has an invalid exact subject")
     if operation == "ADC_APPROVE" and not ordinary_target:
         raise OwnerAuthorizationError("ADC_APPROVE is available only for an ordinary Issue")
@@ -672,7 +675,12 @@ def create_authorization_plan(
         raise OwnerAuthorizationError("OWNER_RECOVERY requires one exact ordinary Issue, PR and HEAD")
     if operation in {"OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE", "ISSUE_CLOSE"} and (
             target_issue_number is None or target_issue_number in {57, 63}
-            or issue_number != target_issue_number or pr_number is None or pr_head_sha40 is None):
+            or issue_number != target_issue_number
+            or ((pr_number is None or pr_head_sha40 is None)
+                and not (operation == "OWNER_EXCEPTION_CONTINUE" and pr_number is None
+                         and pr_head_sha40 is None and isinstance(details, dict)
+                         and isinstance(details.get("facts"), dict)
+                         and isinstance(details["facts"].get("pre_pr"), dict)))):
         raise OwnerAuthorizationError(f"{operation} requires one exact ordinary Issue, PR and HEAD")
     root = Path(root)
     if root.is_symlink() or not root.is_dir():
@@ -892,7 +900,12 @@ def _validate_plan(value: Any) -> dict[str, Any]:
                                         "USER_REVIEW_REWORK_RECOVERY", "EXECUTION_ADOPTION",
                                         "OWNER_RECOVERY", "OWNER_EXCEPTION_CONTINUE",
                                         "OWNER_EXCEPTION_COMPLETE", "ISSUE_CLOSE"})
-                != (plan.get("pr_number") is not None))
+                != (plan.get("pr_number") is not None)
+                and not (plan["operation"] == "OWNER_EXCEPTION_CONTINUE"
+                         and plan.get("pr_number") is None
+                         and isinstance(plan.get("details"), dict)
+                         and isinstance(plan["details"].get("facts"), dict)
+                         and isinstance(plan["details"]["facts"].get("pre_pr"), dict)))
             or not isinstance(plan.get("source_head_sha40"), str)
             or SHA40.fullmatch(plan["source_head_sha40"]) is None
             or not isinstance(plan.get("details"), dict)
@@ -1439,7 +1452,10 @@ def _decision_body_v4(plan: dict[str, Any], predecessor: int | None, *,
                                       "OWNER_EXCEPTION_COMPLETE", "ISSUE_CLOSE"}
                 and (not _positive(plan["pr_number"])
                      or not isinstance(plan["pr_head_sha40"], str)
-                     or SHA40.fullmatch(plan["pr_head_sha40"]) is None))):
+                     or SHA40.fullmatch(plan["pr_head_sha40"]) is None)
+                and not (plan["operation"] == "OWNER_EXCEPTION_CONTINUE"
+                         and plan["pr_number"] is None and plan["pr_head_sha40"] is None
+                         and isinstance(plan.get("details", {}).get("facts", {}).get("pre_pr"), dict)))):
         raise OwnerAuthorizationError("V4 owner decision channel or exact PR subject is invalid")
     payload = {
         "schema": SCHEMA_V4, "repository": REPOSITORY, "issue_number": plan["issue_number"],

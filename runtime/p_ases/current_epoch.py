@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from .adc import VerifiedADC, verify_adc
-from .git import current_branch, head_sha40, is_ancestor
+from .git import GitError, current_branch, head_sha40, is_ancestor
 from .github import GitHub, GitHubError
 from .path_safety import path_has_symlink
 from .phases import Phase, PhaseError, parse_phase_labels
@@ -174,6 +174,93 @@ def _verify_exception_owner_decision(github: GitHub, issue_number: int,
             or decision.plan_sha256 != payload["plan_sha256"]
             or decision.approval_scope_sha256 != payload["approval_scope_sha256"]):
         raise CurrentEpochError("Owner Exception decision does not authorize the exact recorded operation")
+
+
+def _require_no_branch_pr(github: GitHub, branch: str) -> None:
+    """Require complete PR history for this repository branch before a pre-PR action."""
+    rows = github.pull_requests_all()
+    if not isinstance(rows, list):
+        raise CurrentEpochError("pre-PR pull request history is unavailable")
+    for row in rows:
+        head = row.get("head") if isinstance(row, dict) else None
+        if not isinstance(head, dict) or not isinstance(head.get("ref"), str):
+            raise CurrentEpochError("pre-PR pull request history is malformed")
+        if head["ref"] == branch:
+            repository = head.get("repo")
+            if repository is None or (isinstance(repository, dict)
+                                      and _repo_matches(repository.get("full_name"), github.repo)):
+                raise CurrentEpochError("pre-PR exception requires no existing PR for this branch")
+            if not isinstance(repository, dict) or not isinstance(repository.get("full_name"), str):
+                raise CurrentEpochError("pre-PR branch repository identity is unavailable")
+
+
+def _verify_exception_live_refs(root: Path, github: GitHub, payload: Mapping[str, Any],
+                                *, applied: bool, execution_epoch: ActiveExecutionEpoch) -> None:
+    """Validate historical exception refs against the current PR and binding proofs."""
+    def verified_binding() -> Any:
+        from .work import _read_pr_binding_history
+        history = _read_pr_binding_history(root, payload["issue_number"], github=github,
+                                           resolve_latest=False, execution_epoch=execution_epoch)
+        return history[-1][1] if history else None
+
+    try:
+        pre = payload.get("pre_pr_subject")
+        if pre is not None:
+            if (not isinstance(pre, dict) or set(pre) != {"base_ref", "base_sha40", "branch_ref", "head_sha40"}
+                    or pre["branch_ref"] != payload["branch_ref"]
+                    or pre["base_ref"] != payload["pr_base_ref"]
+                    or pre["base_sha40"] != payload["pr_base_sha40"]
+                    or not isinstance(pre["head_sha40"], str) or not SHA40.fullmatch(pre["head_sha40"])
+                    or pre["base_ref"] == pre["branch_ref"]):
+                raise CurrentEpochError("Owner Exception pre-PR subject is malformed")
+            live_head = head_sha40(root)
+            live_base = github.branch(pre["base_ref"]).get("commit", {}).get("sha")
+            if github.branch(pre["branch_ref"]).get("commit", {}).get("sha") != live_head:
+                raise CurrentEpochError("Owner Exception pre-PR branch changed")
+            if not applied:
+                if live_head != pre["head_sha40"] or live_base != pre["base_sha40"]:
+                    raise CurrentEpochError("pending Owner Exception pre-PR refs changed")
+                _require_no_branch_pr(github, pre["branch_ref"])
+            elif live_base != pre["base_sha40"]:
+                binding = verified_binding()
+                if (binding is None or binding.repository.casefold() != github.repo.casefold()
+                        or binding.issue_number != payload["issue_number"]
+                        or binding.branch_ref != pre["branch_ref"]
+                        or binding.current_base_sha40 != live_base
+                        or not is_ancestor(root, pre["base_sha40"], live_base)):
+                    raise CurrentEpochError("Owner Exception pre-PR base advance lacks binding proof")
+            if not is_ancestor(root, pre["head_sha40"], live_head):
+                raise CurrentEpochError("Owner Exception pre-PR HEAD is not an ancestor")
+            return
+        pr = github.pull_request(payload["pr_number"])
+        head, base = pr.get("head"), pr.get("base")
+        if (pr.get("id") != payload["pr_database_id"] or not isinstance(head, dict)
+                or not isinstance(base, dict) or head.get("ref") != payload["branch_ref"]
+                or base.get("ref") != payload["pr_base_ref"]):
+            raise CurrentEpochError("Owner Exception PR identity changed")
+        live_head, live_base = head.get("sha"), base.get("sha")
+        if (not isinstance(live_head, str) or not SHA40.fullmatch(live_head)
+                or not isinstance(live_base, str) or not SHA40.fullmatch(live_base)
+                or live_head != head_sha40(root)
+                or github.branch(payload["branch_ref"]).get("commit", {}).get("sha") != live_head):
+            raise CurrentEpochError("Owner Exception live PR refs are invalid")
+        if not applied:
+            if live_head != payload["pr_head_sha40"] or live_base != payload["pr_base_sha40"]:
+                raise CurrentEpochError("pending Owner Exception PR refs changed")
+            return
+        if not is_ancestor(root, payload["pr_head_sha40"], live_head):
+            raise CurrentEpochError("Owner Exception HEAD is not an ancestor of the current PR")
+        if live_head != payload["pr_head_sha40"] or live_base != payload["pr_base_sha40"]:
+            binding = verified_binding()
+            if (binding is None or binding.repository.casefold() != github.repo.casefold()
+                    or binding.issue_number != payload["issue_number"]
+                    or binding.pr_number != payload["pr_number"] or binding.branch_ref != payload["branch_ref"]
+                    or (binding.current_base_sha40 or binding.base_sha40) != live_base
+                    or not is_ancestor(root, binding.pr_head_sha40, live_head)
+                    or not is_ancestor(root, payload["pr_base_sha40"], live_base)):
+                raise CurrentEpochError("Owner Exception advance lacks a verified PRBinding proof")
+    except (GitHubError, GitError, KeyError, IndexError, TypeError, AttributeError) as exc:
+        raise CurrentEpochError("Owner Exception PR history cannot be verified") from exc
 
 
 def _repo_matches(value: Any, repository: str) -> bool:
@@ -860,6 +947,25 @@ def read_current_epoch(github: GitHub, root: Path, issue_number: int,
                 }) if isinstance(data, dict) else ""
                 expected_status = ("EXCEPTION_CONTINUED" if operation == "OWNER_EXCEPTION_CONTINUE"
                                    else "EXCEPTION_COMPLETED")
+                pre = data.get("pre_pr_subject")
+                if pre is not None:
+                    required.add("pre_pr_subject")
+                pr_valid = (
+                    type(data.get("pr_number")) is int and data["pr_number"] > 0
+                    and type(data.get("pr_database_id")) is int and data["pr_database_id"] > 0
+                    and data.get("pr_association") in {"auto_close", "deferred_close"}
+                    and isinstance(data.get("pr_head_sha40"), str)
+                    and SHA40.fullmatch(data["pr_head_sha40"]) is not None
+                ) if pre is None else (
+                    operation == "OWNER_EXCEPTION_CONTINUE" and data.get("pr_number") is None
+                    and data.get("pr_database_id") is None and data.get("pr_association") is None
+                    and data.get("pr_head_sha40") is None and isinstance(pre, dict)
+                    and set(pre) == {"base_ref", "base_sha40", "branch_ref", "head_sha40"}
+                    and pre.get("base_ref") == data.get("pr_base_ref")
+                    and pre.get("base_sha40") == data.get("pr_base_sha40")
+                    and pre.get("branch_ref") == data.get("branch_ref")
+                    and isinstance(pre.get("head_sha40"), str) and SHA40.fullmatch(pre["head_sha40"]) is not None
+                )
                 if (set(data) != required or data.get("schema") != EXCEPTION_INTENT
                         or operation not in {"OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE"}
                         or data.get("exception_status") != expected_status
@@ -870,14 +976,10 @@ def read_current_epoch(github: GitHub, root: Path, issue_number: int,
                         or data.get("active_epoch_id") != epoch["epoch_id"]
                         or data.get("active_epoch_sha256") != digest
                         or data.get("branch_ref") != epoch["branch_ref"]
-                        or type(data.get("pr_number")) is not int or data["pr_number"] < 1
-                        or type(data.get("pr_database_id")) is not int or data["pr_database_id"] < 1
+                        or not pr_valid
                         or not isinstance(data.get("pr_base_ref"), str) or not data["pr_base_ref"]
                         or not isinstance(data.get("pr_base_sha40"), str)
                         or SHA40.fullmatch(data["pr_base_sha40"]) is None
-                        or data.get("pr_association") not in {"auto_close", "deferred_close"}
-                        or not isinstance(data.get("pr_head_sha40"), str)
-                        or SHA40.fullmatch(data["pr_head_sha40"]) is None
                         or data.get("operation_id") != operation_id
                         or not isinstance(data.get("plan_sha256"), str)
                         or SHA256.fullmatch(data["plan_sha256"]) is None
@@ -892,14 +994,15 @@ def read_current_epoch(github: GitHub, root: Path, issue_number: int,
                         or data["owner_decision_comment_id"] < 1
                         or data.get("quality_status") != "NOT_RUN"):
                     raise CurrentEpochError("Owner Exception Intent does not bind the active epoch and current ADC")
-                for field in ("pr_head_sha40", "pr_base_ref", "pr_base_sha40"):
+                for field in (("pr_base_ref", "pr_base_sha40") if pre is not None
+                              else ("pr_head_sha40", "pr_base_ref", "pr_base_sha40")):
                     if not isinstance(data.get(field), str) or not data[field]:
                         raise CurrentEpochError("Owner Exception PR refs are incomplete")
                 gates = data.get("gates")
                 if (not isinstance(gates, dict) or not gates
                         or any(not isinstance(name, str) or not isinstance(value, dict)
                                or value.get("status") not in {"missing", "invalid", "conflicting",
-                                                               "unavailable", "untrusted"}
+                                                               "unavailable", "untrusted", "unmet"}
                                for name, value in gates.items())):
                     raise CurrentEpochError("Owner Exception gate observations are malformed or claim PASS")
                 if (not isinstance(data.get("reason"), str) or not data["reason"].strip()
@@ -936,6 +1039,9 @@ def read_current_epoch(github: GitHub, root: Path, issue_number: int,
                 _strict_utc(data.get("expires_at"), "Owner Exception expiry")
                 _strict_utc(data.get("created_at"), "Owner Exception created_at")
                 _verify_exception_owner_decision(github, issue_number, data, owner_id)
+                if pre is not None:
+                    exception_intents.append((identifier, data, _sha(direct["body"].encode("utf-8"))))
+                    continue
                 try:
                     live_pr = github.pull_request(data["pr_number"])
                 except GitHubError as exc:
@@ -949,9 +1055,8 @@ def read_current_epoch(github: GitHub, root: Path, issue_number: int,
                         or not _repo_matches(pr_head_repo.get("full_name"), github.repo)
                         or not isinstance(pr_base_repo, dict)
                         or not _repo_matches(pr_base_repo.get("full_name"), github.repo)
-                        or not isinstance(pr_head, dict) or pr_head.get("sha") != data["pr_head_sha40"]
-                        or not isinstance(pr_base, dict) or pr_base.get("ref") != data["pr_base_ref"]
-                        or pr_base.get("sha") != data["pr_base_sha40"]):
+                        or not isinstance(pr_head, dict) or pr_head.get("ref") != data["branch_ref"]
+                        or not isinstance(pr_base, dict) or pr_base.get("ref") != data["pr_base_ref"]):
                     raise CurrentEpochError("Owner Exception PR database identity or refs changed")
                 exception_intents.append((identifier, data, _sha(direct["body"].encode("utf-8"))))
             elif exception_kind == "applied":
@@ -976,6 +1081,8 @@ def read_current_epoch(github: GitHub, root: Path, issue_number: int,
                     "prohibited_operations", "owner_decision_comment_id", "intent_comment_id",
                     "intent_body_sha256", "quality_status", "created_at", "applied_at",
                 }
+                if "pre_pr_subject" in data:
+                    required.add("pre_pr_subject")
                 if (set(data) != required or data.get("schema") != EXCEPTION_APPLIED
                         or data.get("issue_number") != issue_number
                         or data.get("repository_id") != metadata.get("id")
@@ -1058,6 +1165,11 @@ def read_current_epoch(github: GitHub, root: Path, issue_number: int,
                 or len(exception_intents) != len(exception_applied) + 1):
             raise CurrentEpochError("post-origin Owner Exception has an unmatched Intent or Applied record")
         pending_exception = exception_intents[-1]
+        _verify_exception_live_refs(root, github, pending_exception[1], applied=False,
+                                    execution_epoch=ActiveExecutionEpoch(
+                                        epoch, current.pointer.comment_id, current.pointer.sha256,
+                                        epoch["applied_comment_id"], epoch["applied_body_sha256"],
+                                    ).validate())
         if pending_exception[1].get("operation_id") != allow_pending_exception_operation_id:
             raise CurrentEpochError("unmatched Owner Exception Intent is not this exact pending operation")
         exception_intents = exception_intents[:-1]
@@ -1082,8 +1194,14 @@ def read_current_epoch(github: GitHub, root: Path, issue_number: int,
                     or applied_data.get("operation_id") != intent_data.get("operation_id")
                     or applied_data.get("intent_comment_id") != intent_id
                     or applied_data.get("intent_body_sha256") != intent_sha
+                        or intent_data.get("pre_pr_subject") != applied_data.get("pre_pr_subject")
                     or any(intent_data.get(key) != applied_data.get(key) for key in common_fields)):
                 raise CurrentEpochError("Owner Exception Intent/Applied order, digest, or subject is mismatched")
+            _verify_exception_live_refs(root, github, intent_data, applied=True,
+                                        execution_epoch=ActiveExecutionEpoch(
+                                            epoch, current.pointer.comment_id, current.pointer.sha256,
+                                            epoch["applied_comment_id"], epoch["applied_body_sha256"],
+                                        ).validate())
             previous_exception_id = applied_id
             if (applied_data.get("exception_status") == "EXCEPTION_CONTINUED"
                     and applied_id > active_id):

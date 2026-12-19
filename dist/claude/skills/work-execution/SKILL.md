@@ -67,6 +67,8 @@ Closed Issue, changed ADC pointer, dirty worktree, wrong base SHA, foreign remot
 Next owner: work-checkpoint records and resumes the same frozen context; verification-evidence binds results to the final HEAD. See the [workflow specification](../../docs/specs/workflow-spec.md).
 ### Exception and Recovery continuation
 
+For continuation before a PR exists, provide the Issue and `--pre-pr-base` with the published branch checked out. The plan binds the branch HEAD and base and checks that the branch has no PR history. Obtain the exact V4 Owner Decision before applying the plan.
+
 Use the read-only recovery diagnostic even when ADC, Binding, epoch, Verification, Acceptance, Independent Review, or Readiness inputs are broken. Report each independently observed status and provenance; do not let a normal validator failure hide other diagnostics.
 
 Present ordinary Retry, ordinary Recovery, exception continuation, completion with merge, and completion without merge as separate exact plans. Show the current repository/Issue/PR/branch/HEAD/base/ADC, target Phase, affected gates and their current states, rationale, residual risk, allowed paths, expiry/use limit, and prohibited operations. A plan is not approval. The normal Recovery route retains its existing Phase-reentry meaning.
