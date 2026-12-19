@@ -1,0 +1,102 @@
+# Issue #85 Owner Exception and Recovery 状況
+
+- 状態: execution。初回 PR の advanced-base 経路を修正し、検証中。
+- Issue: https://github.com/puchinya/ai-agent-workflow/issues/85
+- 承認済みADC comment: 7848852581
+- ADC SHA-256: 127668d94eddae57f5f6520a1024d8c561158ad08465bfcf22a927772a78be0d
+- Predecessor ADC: comment 7639717434、SHA-256 a1f47877adcdfd462db942bd5dea879564b5b523d915bb27d6102debb1c07dbc
+- ADC_SUPERSEDE decision: comment 7848837153、plan SHA-256 6a6c3dcf22fb6fe8fea470f151f1d4bc56721d10ecd7381a2f8594c06d7eebbc
+- Binding SHA-256: a951e894d5285381d99f5fcd07627b94fe101d55f366d6a4ceca1fce8f99314c
+- 作業branch: feature/issue-85-owner-exception-recovery
+- frozen base: main@7dd50071907600a6c62f941bed2ef8ddbca83736
+- PR ensure 時の remote main: 5391c7eb9a25e24db574a4e0e6c4d5cae14d87e2
+
+<!-- contents:start -->
+**Contents**
+- [1 Phase receipts](#1-phase-receipts)
+- [2 設計状態](#2-設計状態)
+- [3 Verification evidence](#3-verification-evidence)
+  - [3.1 Review remediation for PR #90](#31-review-remediation-for-pr-90)
+- [4 別途認可が必要なシナリオ](#4-別途認可が必要なシナリオ)
+  - [4.1 Consumer verification plan](#41-consumer-verification-plan)
+<!-- contents:end -->
+
+<!-- heading-map:start -->
+**Stable heading map**
+<!-- heading-map:end -->
+
+
+## 1 Phase receipts
+
+| 遷移 | receipt | commit |
+|---|---:|---|
+| requirements → specification | 7594372813 | ae83412f3f6c28ddad93719eede2351bc9a16dd5 |
+| specification → design | 7594762330 | e8fe0e4744debd71e430def94a29fe56c21114ca |
+
+#86 の汎用 phase-reissue により #7848360108 / #7848392504 を再発行した。design→ready の証跡 #7848447506 を使用し、Issue は ready を経て execution に遷移した。後継 ADC の receipt #7849135064 / #7849183232 / #7849224518 を再発行した。従来の Phase receipt は保持する。
+
+## 2 設計状態
+
+仕様では例外継続・例外完了・通常Recovery・通常Retryを別操作として定義し、診断の読取専用性、破損pointerの認可済みappend-only修復、mergeとcloseの分離、通常品質PASSとの分離を定めた。設計では既存Owner Decision V4、Intent/Applied journal、ADC pointer reader、effective-base chainを担当境界として指定した。
+
+独立Oracle、traceability、work-execution/delivery-control Skill、テストソース対応はcanonical文書に存在する。`recovery diagnose ISSUE [--pr PR]`は通常validatorが失敗してもIssue、ADC、ExecutionBinding、PRBinding、PR、active epoch、Verification、Acceptance、Independent Review、Readinessを個別に報告する。診断は`quality_status=NOT_RUN`、`mutation=NONE`を返す。例外継続・完了は既存V4決定、型付きIntent/Applied、ローカル排他ロック、明示的な品質状態を使う。merge policy判定とIssue close writerは`delivery.py`が所有する。
+
+`ADC_POINTER_REPAIR`は完全なIssue comment観測、最後の検証済みapproved anchor、候補SHA/bytes、別個のV4決定を束ねる。候補前に修復Intentを追記し、各append前に観測を再検証する。ローカルattempt journalとprocess lockを使い、readbackで一意に証明できるcheckpoint後の部分処理だけを再開する。既存コメントは編集・削除しない。
+
+## 3 Verification evidence
+
+The following entries record earlier verification snapshots. See the review remediation section for the current results.
+
+- `test_adc_intake.py`: PASS（77 tests）
+- `test_owner_authorization.py`: PASS（58 tests）
+- `test_owner_recovery.py`: PASS（27 tests）
+- `test_owner_consent.py`: PASS（10 tests）
+- `test_p_ases_cli.py`: PASS（63 tests）
+- `test_final_delivery.py`: PASS（10 tests）
+- `test_main_integration.py`: PASS（28 tests）
+- `test_current_base_advance.py`: PASS（4 tests）
+- 全unit discovery: PASS（957 tests、sandbox外。配布物破損/復元テストの一時書込みに必要）
+- 実Issue #85の`recovery diagnose 85`: PASS（read-only、Issue/ADC/Binding verified、PRBinding/PR/active epoch/全gate evidence missing、mutation NONE）
+- `python -m p_ases docs validate --root .`: PASS（status更新後の最終確認）
+- `python -m p_ases docs format --check --root .`: PASS（CLEAN）
+- `python tools/build_dist.py`: PASS（3 host、299 generated files）
+- `python tools/build_dist.py --check`: PASS（生成path/content一致）
+- `python tools/validate_dist.py`: PASS（OpenAI、Claude Code、Antigravityを個別検証）
+- `python -m compileall -q runtime tools tests`: PASS（Python 3.13、pycacheは`/private/tmp/issue-85-pycache`）
+- `git diff --check`: PASS（status最終編集後に再確認予定）
+- P-ASES design→ready evidence（現行ADC）: BLOCKED（`required predecessor phase receipt is missing for this approved ADC generation`）
+- 現行ADC `adc verify`: PASS（comment 7639717434、approved）
+- 2026-12-18 再開時に実装を 898a482 に保存。全 unit discovery は 957 tests PASS。設計モジュール対応を df16582 / 33e5acd に記録し、生成配布物を再生成した。
+- 旧 legacy ADC の scope audit は日本語パス記述を解釈できず BLOCKED。後継 ADC は明示的なパスマップと分類を追加し、Owner Decision 後に公開・VERIFIED。
+- 個別に許可された DES-DOC-001 の実装モジュール対応行のみを更新した。現行 ADC の candidate preflight と current-worktree scope audit は PASS。
+- docs validate、docs format --check、compileall、build_dist --check、validate_dist、git diff --check は PASS。
+- 修正前の PR ensure は `Activation base advance requires one exact existing target PR` で BLOCKED。修正後は初回観測を V7 PRBinding に保存し、frozen base からの祖先関係と live refs を検証する。
+- Scope plan #7849459093 / Applied #7849613154。実装 commit 29ce9a5。初回 PR の base 観測は merge 済みの証明として扱わず、さらに base が進んだ場合は別の証跡を要求して停止する。ExecutionBinding と履歴は保持する。
+- 全 unit discovery: PASS（961 tests）。初回 PR、応答喪失、HEAD/ADC 後継、再度の base 変更、分岐拒否、Final Delivery 証跡の回帰を追加した。
+- PR required checks / Self-Audit / Independent Review / Readiness / User Review: NOT RUN（PR未作成、Phase receipt blocker）
+- Consumer E2E / Codex / Claude Code: NOT RUN
+- Activation V2 setup/update: NOT RUN
+- PR: 未作成
+
+<a id="review-remediation-for-pr-90"></a>
+### 3.1 Review remediation for PR #90
+
+- Review [#7850508802](https://github.com/puchinya/ai-agent-workflow/pull/90#issuecomment-7850508802) and [#7860432233](https://github.com/puchinya/ai-agent-workflow/pull/90#issuecomment-7860432233) requested current quality verdicts, resumable exception writes, historical ref validation and a pre-PR subject.
+- Current quality observations include validated subject and record digests and recheck frozen plan sources. A current PASS blocks an exception request.
+- A proven label update resumes at Applied. Completed retries verify the active epoch root. Historical PR ref changes require ancestry and verified binding history.
+- Pre-PR continuation binds the published branch and base and checks complete PR history. It uses the V4 Owner Decision path.
+- Live consumer E2E, Activation V2 and Codex/Claude Code runs remain UNVERIFIED. Repository and Owner IDs are pinned to the production repository; no dedicated consumer with an independently authorized identity was found in the owner's repository inventory. A separate consumer identity and its authorization design are required before those operations.
+- The approved-scope audit still reports main-only paths introduced by the merge of main. The PR diff does not modify those paths. Current-head quality and delivery receipts remain pending while this audit is blocked.
+- Full unit discovery: PASS (1,034 tests, 1 skipped). The generated package tree matches 314 expected files.
+
+## 4 別途認可が必要なシナリオ
+
+consumer/test repositoryでのActivation V2 setup/updateと、外部PR作成・merge・closeは、各操作のexact planに対するOwner Decisionとreadbackが揃ってから行う。本番repositoryのActivation、Ruleset/Admin変更、Issue #71/PR #75の変更、Issue #85のmerge/closeはこの記録では許可されていない。
+
+<a id="consumer-verification-plan"></a>
+### 4.1 Consumer verification plan
+
+1. Identify an isolated consumer repository and its actual repository and owner IDs. If none exists, propose a dedicated repository for separate owner authorization. Review a consumer identity profile that preserves production identity checks.
+2. Prepare exact Activation V2 setup and update plans for that identity. Obtain separate owner decisions and readbacks before applying them.
+3. Prepare two consumer Issues and PRs. Exercise normal and exception continuation with Codex and Claude Code, recording subject hashes, host outputs, and gate results. Obtain separate decisions for any exception merge and Issue close.
+4. Record the resulting evidence and report any unverified gates. No consumer repository or external operation has been authorized by this plan.

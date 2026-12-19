@@ -305,6 +305,60 @@ class OwnerDecisionRecordTests(unittest.TestCase):
                 subject_sha256=SUBJECT_SHA, expected_pr_number=64, expected_pr_head_sha40="d" * 40,
             )
 
+    def test_closed_issue_close_recovery_requires_exact_owner_merged_pr(self):
+        head = "d" * 40
+        body = operator_reported_decision_body(
+            issue_number=82, operation="ISSUE_CLOSE", pr_number=83, pr_head_sha40=head,
+            subject_sha256=SUBJECT_SHA,
+        )
+        row = {
+            "id": 301, "body": body,
+            "created_at": "2026-12-12T00:00:00Z", "updated_at": "2026-12-12T00:00:00Z",
+            "user": {"id": OWNER_ID, "login": "puchinya", "type": "User"},
+            "url": f"https://api.github.com/repos/{REPOSITORY}/issues/comments/301",
+            "issue_url": f"https://api.github.com/repos/{REPOSITORY}/issues/82",
+            "html_url": f"https://github.com/{REPOSITORY}/issues/82#issuecomment-301",
+        }
+
+        class FakeGitHub:
+            repo = REPOSITORY
+
+            def repository_metadata(self):
+                return {"id": 1401910271, "full_name": REPOSITORY,
+                        "owner": {"id": OWNER_ID, "login": "puchinya", "type": "User"}}
+
+            def issue(self, number):
+                return {"number": number, "state": "closed", "closed_at": "2026-12-12T00:01:00Z",
+                        "pull_request": None, "labels": [{"name": "kind:single"}],
+                        "repository_url": f"https://api.github.com/repos/{REPOSITORY}"}
+
+            def pull_request(self, number):
+                return {"number": number, "state": "closed", "merged": True,
+                        "head": {"sha": head, "repo": {"full_name": REPOSITORY}},
+                        "base": {"repo": {"full_name": REPOSITORY}},
+                        "merged_by": {"id": OWNER_ID, "type": "User"},
+                        "merge_commit_sha": "e" * 40}
+
+            def issue_comments(self, number):
+                return [row]
+
+            def issue_comment(self, number, comment_id):
+                return row if comment_id == row["id"] else None
+
+        github = FakeGitHub()
+        with self.assertRaisesRegex(OwnerDecisionError, "authorized state"):
+            read_verified_owner_decision(
+                github, issue_number=82, owner_id=OWNER_ID, operation="ISSUE_CLOSE",
+                subject_sha256=SUBJECT_SHA, expected_pr_number=83, expected_pr_head_sha40=head,
+                expected_schema="PASES_OWNER_DECISION_V4",
+            )
+        verified = read_verified_owner_decision(
+            github, issue_number=82, owner_id=OWNER_ID, operation="ISSUE_CLOSE",
+            subject_sha256=SUBJECT_SHA, expected_pr_number=83, expected_pr_head_sha40=head,
+            expected_schema="PASES_OWNER_DECISION_V4", allow_closed_issue_close_recovery=True,
+        )
+        self.assertEqual(verified.comment_id, 301)
+
 
 if __name__ == "__main__":
     unittest.main()

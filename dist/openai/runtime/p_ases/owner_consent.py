@@ -22,7 +22,15 @@ SCHEMA_V3 = "PASES_OWNER_DECISION_V3"
 SCHEMA_V4 = "PASES_OWNER_DECISION_V4"
 SCHEMAS = frozenset({SCHEMA, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4})
 OPERATIONS = frozenset({"ADC_SUPERSEDE", "RULESET_PLAN_APPLY", "PR_MERGE", "EXECUTION_ADOPTION"})
-OPERATIONS_V4 = OPERATIONS | {"ADC_APPROVE", "OWNER_RECOVERY"}
+EXCEPTION_OPERATIONS = frozenset({"OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE"})
+PR_BOUND_OPERATIONS = frozenset({
+    "PR_MERGE", "EXECUTION_ADOPTION", "OWNER_RECOVERY", *EXCEPTION_OPERATIONS,
+    "ISSUE_CLOSE",
+})
+OPERATIONS_V4 = OPERATIONS | {
+    "ADC_APPROVE", "OWNER_RECOVERY", *EXCEPTION_OPERATIONS,
+    "ISSUE_CLOSE", "ADC_POINTER_REPAIR",
+}
 FIELDS = frozenset({
     "schema", "repository", "issue_number", "operation", "subject_sha256",
     "pr_number", "pr_head_sha40", "owner_id", "evidence_channel",
@@ -127,7 +135,7 @@ def parse_owner_decision(body: str) -> OwnerDecision:
         raise OwnerDecisionError("unexpected owner decision fields")
     valid_channel = (data.get("evidence_channel") == "operator_reported_cli_v1"
                      or (data.get("evidence_channel") == "operator_reported_chat_v1"
-                         and data.get("operation") == "OWNER_RECOVERY")) if schema == SCHEMA_V4 else (
+                         and data.get("operation") in {"OWNER_RECOVERY", *EXCEPTION_OPERATIONS})) if schema == SCHEMA_V4 else (
                              data.get("evidence_channel") == channel)
     if (json.dumps(data, sort_keys=True, ensure_ascii=True, separators=(",", ":")) != raw
             or data["schema"] != schema
@@ -176,8 +184,9 @@ def parse_owner_decision(body: str) -> OwnerDecision:
         raise OwnerDecisionError("ADC operations must not bind a PR")
     if data["operation"] == "RULESET_PLAN_APPLY" and pr is not None:
         raise OwnerDecisionError("Ruleset plan decisions must not bind a PR")
-    if data["operation"] in {"PR_MERGE", "EXECUTION_ADOPTION"} and pr is None:
-        raise OwnerDecisionError("PR merge/adoption decision must bind an exact PR")
+    if data["operation"] in PR_BOUND_OPERATIONS and pr is None and not (
+            schema == SCHEMA_V4 and data["operation"] == "OWNER_EXCEPTION_CONTINUE"):
+        raise OwnerDecisionError("PR-bound owner decision must bind an exact PR")
     if data["operation"] == "EXECUTION_ADOPTION" and pr != 64:
         raise OwnerDecisionError("execution adoption is bound only to PR #64")
     return OwnerDecision(
@@ -233,14 +242,15 @@ def read_verified_owner_decision(
     expected_pr_head_sha40: str | None = None, expected_plan_sha256: str | None = None,
     repository_id: int | None = None, expected_approval_scope_sha256: str | None = None,
     expected_schema: str | None = None, allow_closed_pr_merge_recovery: bool = False,
+    allow_closed_issue_close_recovery: bool = False,
 ) -> VerifiedOwnerDecision:
     """Read one exact owner decision after full issue and direct/list/direct checks.
 
     This is a read-only verifier. Chat-origin handling belongs to the in-process
     host integration and is reported rather than cryptographically attested; a
     GitHub comment alone never creates consent. Closed ordinary Issues are
-    readable only for a caller-proven, exact PR_MERGE attempt whose PR already
-    reads back as merged by the configured owner at the authorized HEAD.
+    readable only for a caller-proven exact merge attempt or ISSUE_CLOSE
+    recovery whose PR reads back as merged by the configured owner at the HEAD.
     """
     repository = getattr(github, "repo", None)
     if (not isinstance(repository, str) or REPOSITORY.fullmatch(repository) is None
@@ -252,8 +262,11 @@ def read_verified_owner_decision(
                 or not isinstance(expected_pr_head_sha40, str)
                 or SHA40.fullmatch(expected_pr_head_sha40) is None))):
         raise OwnerDecisionError("expected PR identity must contain both number and HEAD")
-    if (operation in {"PR_MERGE", "EXECUTION_ADOPTION", "OWNER_RECOVERY"}) != (expected_pr_number is not None):
-        raise OwnerDecisionError("PR merge/adoption/recovery operations require an exact PR number and HEAD")
+    if ((operation in PR_BOUND_OPERATIONS) != (expected_pr_number is not None)
+            and not (operation == "OWNER_EXCEPTION_CONTINUE" and expected_pr_number is None
+                     and expected_schema == SCHEMA_V4 and expected_plan_sha256 is not None
+                     and expected_approval_scope_sha256 is not None)):
+        raise OwnerDecisionError("PR-bound operations require an exact PR number and HEAD")
     if operation == "EXECUTION_ADOPTION" and (issue_number != 63 or expected_pr_number != 64):
         raise OwnerDecisionError("execution adoption is restricted to Issue #63 / PR #64")
     if repository_id is not None and not _positive(repository_id):
@@ -286,10 +299,17 @@ def read_verified_owner_decision(
             and expected_pr_head_sha40 is not None and isinstance(issue, dict)
             and issue.get("number") == issue_number and issue.get("state") == "closed"
         )
-        if (not (issue_is_open or closed_pr_merge_recovery)
+        closed_issue_close_recovery = (
+            allow_closed_issue_close_recovery and operation == "ISSUE_CLOSE"
+            and issue_number not in {57, 63} and expected_pr_number is not None
+            and expected_pr_head_sha40 is not None and isinstance(issue, dict)
+            and issue.get("number") == issue_number and issue.get("state") == "closed"
+            and isinstance(issue.get("closed_at"), str)
+        )
+        if (not (issue_is_open or closed_pr_merge_recovery or closed_issue_close_recovery)
                 or issue.get("pull_request") is not None or issue.get("repository_url") != expected_repo_url):
-            raise OwnerDecisionError("owner decision target is not the configured open repository Issue")
-        if closed_pr_merge_recovery:
+            raise OwnerDecisionError("owner decision target is not the configured Issue in its authorized state")
+        if closed_pr_merge_recovery or closed_issue_close_recovery:
             pr = github.pull_request(expected_pr_number)
             head = pr.get("head") if isinstance(pr, dict) else None
             base = pr.get("base") if isinstance(pr, dict) else None

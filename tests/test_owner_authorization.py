@@ -31,7 +31,7 @@ from p_ases import owner_authorization as owner_module
 from p_ases.owner_consent import SCHEMA_V4, parse_owner_decision
 from p_ases.admin_auth import AdminAuthError
 from p_ases.github import GitHubError
-from p_ases.adc import ADCError
+from p_ases.adc import ADCPointer, ADCError
 from p_ases.cli import (
     _create_merge_attempt, _merge_readback, _perform_authorized_merge,
     _owner_authorization_plan_command, _owner_authorization_resume_command,
@@ -243,6 +243,24 @@ class FakeMergeGitHub:
 
 
 class OwnerAuthorizationTests(unittest.TestCase):
+    def test_exception_decision_uses_exact_v4_chat_scope(self):
+        plan = {
+            "operation": "OWNER_EXCEPTION_CONTINUE", "repository": REPOSITORY,
+            "issue_number": 71, "target_issue_number": 71,
+            "subject_sha256": "a" * 64, "plan_sha256": "b" * 64,
+            "approval_scope_sha256": "c" * 64,
+            "pr_number": 75, "pr_head_sha40": PLAN_HEAD,
+        }
+        body = _decision_body_v4(
+            plan, 700, evidence_channel="operator_reported_chat_v1",
+        )
+        decision = parse_owner_decision(body)
+        self.assertEqual(decision.operation, "OWNER_EXCEPTION_CONTINUE")
+        self.assertEqual(decision.schema, SCHEMA_V4)
+        self.assertEqual(decision.evidence_channel, "operator_reported_chat_v1")
+        self.assertEqual(decision.pr_number, 75)
+        self.assertEqual(decision.predecessor_comment_id, 700)
+
     def test_bootstrap_path_allowlist_contains_only_canonical_and_generated_mirrors(self):
         self.assertIn("runtime/p_ases/cli.py", BOOTSTRAP_REWORK_PATHS)
         self.assertIn("dist/openai/runtime/p_ases/cli.py", BOOTSTRAP_REWORK_PATHS)
@@ -385,6 +403,58 @@ class OwnerAuthorizationTests(unittest.TestCase):
         write_authorization_plan(path, plan)
         self.assertEqual(read_authorization_plan(path), plan)
         return path
+
+    def test_adc_pointer_repair_plan_and_v4_decision_bind_anchor_and_damage(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            github = FakeGitHub()
+            anchor = ADCPointer(410, "9" * 64, 1234, "approved")
+            observation = {
+                "schema": "PASES_ADC_POINTER_REPAIR_OBSERVATION_V1",
+                "anchor_comment_id": anchor.comment_id,
+                "anchor_sha256": anchor.sha256,
+                "anchor_byte_length": anchor.byte_length,
+                "anchor_state": anchor.state,
+                "anchor_record_comment_id": 420,
+                "anchor_record_sha256": "8" * 64,
+                "damaged_records": [{"comment_id": 430, "body_sha256": "7" * 64}],
+                "journal_observation_sha256": "6" * 64,
+                "observed_comment_count": 12,
+                "observed_last_comment_id": 430,
+            }
+            details = {
+                "predecessor_comment_id": anchor.comment_id,
+                "predecessor_sha256": anchor.sha256,
+                "predecessor_byte_length": anchor.byte_length,
+                "predecessor_state": anchor.state,
+                "pointer_repair": observation,
+            }
+            with patch("p_ases.owner_authorization.worktree_clean", return_value=True), \
+                    patch("p_ases.owner_authorization.head_sha40", return_value=PLAN_HEAD), \
+                    patch("p_ases.adc.inspect_adc_pointer_repair", return_value=(anchor, observation)):
+                plan = create_authorization_plan(
+                    github, root, operation="ADC_POINTER_REPAIR", subject_sha256=SUBJECT_SHA,
+                    issue_number=71, target_issue_number=71, details=details,
+                )
+            decision_body = _decision_body_v4(plan, None, evidence_channel="operator_reported_cli_v1")
+            decision = parse_owner_decision(decision_body)
+            self.assertEqual(decision.operation, "ADC_POINTER_REPAIR")
+            self.assertEqual(decision.operation_plan_sha256, SUBJECT_SHA)
+            self.assertEqual(decision.plan_sha256, plan["plan_sha256"])
+            self.assertEqual(decision.approval_scope_sha256, plan["approval_scope_sha256"])
+
+            changed = dict(plan)
+            changed["details"] = {**details, "pointer_repair": {
+                **observation, "damaged_records": [
+                    {"comment_id": 430, "body_sha256": "7" * 64},
+                    {"comment_id": 430, "body_sha256": "5" * 64},
+                ],
+            }}
+            changed.pop("plan_sha256")
+            changed["approval_scope_sha256"] = _approval_scope_sha256(changed)
+            changed["plan_sha256"] = hashlib.sha256(_canonical(changed)).hexdigest()
+            with self.assertRaisesRegex(OwnerAuthorizationError, "duplicated or unordered"):
+                _validate_plan(changed)
 
     def test_adc_plan_preview_rejects_draft_candidate_before_plan_creation(self):
         args = SimpleNamespace(
