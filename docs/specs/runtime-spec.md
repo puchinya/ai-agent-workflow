@@ -45,6 +45,7 @@
   - [18.3 REQ-PERF-003 Live-state and object-validation guarantees](#183-req-perf-003-live-state-and-object-validation-guarantees)
   - [18.4 REQ-PERF-004 Operation diagnostics and progress](#184-req-perf-004-operation-diagnostics-and-progress)
   - [18.5 REQ-PERF-005 Measured performance and evidence parity](#185-req-perf-005-measured-performance-and-evidence-parity)
+- [19 REQ-BSI-001 Bound base integration scope audit](#19-req-bsi-001-bound-base-integration-scope-audit)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -71,6 +72,7 @@
 - [REQ-PERF-003](#req-perf-003) — 18.3 REQ-PERF-003 Live-state and object-validation guarantees
 - [REQ-PERF-004](#req-perf-004) — 18.4 REQ-PERF-004 Operation diagnostics and progress
 - [REQ-PERF-005](#req-perf-005) — 18.5 REQ-PERF-005 Measured performance and evidence parity
+- [REQ-BSI-001](#req-bsi-001) — 19 REQ-BSI-001 Bound base integration scope audit
 <!-- heading-map:end -->
 
 
@@ -558,3 +560,9 @@ An in-scope command can report wall-clock duration, GitHub GET count by endpoint
 ### 18.5 REQ-PERF-005 Measured performance and evidence parity
 
 The implementation records before-and-after measurements from the same fixed #86-scale history fixture and environment, including immutable-object fetch count, total GitHub GET count, and wall-clock duration. An immutable-object fetch reduction of at least 80 percent is the target; the measured result and category breakdown are reported, with an explanation when the target is missed. No timing or reduction is claimed before measurement. On complete normal fixtures, gate verdicts, subjects, and evidence digests remain equal. Negative conditions retain their rejection outcomes and write counts. Measurements use fixed fixtures; any live repository reads are read-only and do not alter Issue #86 or #85 history.
+
+<a id="req-bsi-001"></a>
+<a id="req-bsi-001-bound-base-integration-scope-audit"></a>
+## 19 REQ-BSI-001 Bound base integration scope audit
+
+Before excluding inherited paths from the current-worktree audit, verify the execution binding's base identity, live PR binding, integration parents and trees. Any valid base branch name is supported. Audit issue-side edits and merge resolutions, including changes to the same inherited path. Reject unverified merges and base drift. Preserve the frozen start and existing behavior when integration proof is absent. Support V6 bindings and V7 initial-base proofs when available.

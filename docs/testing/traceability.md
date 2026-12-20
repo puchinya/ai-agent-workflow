@@ -33,6 +33,7 @@ A row is complete only when each linked stable ID resolves to its owning documen
 
 | REQ | DES | Oracle | Test | Evidence |
 |---|---|---|---|---|
+| [REQ-BSI-001](../specs/runtime-spec.md#req-bsi-001) | [DES-BSI-001](../design/runtime-design.md#des-bsi-001) | [ORA-BSI-001](runtime-tests.md#ora-bsi-001) | [TST-BSI-001](runtime-tests.md#tst-bsi-001) | [test source](../../tests/test_adc_intake.py), [test source](../../tests/test_scope_base_integration.py) |
 | [REQ-WF-001](../specs/workflow-spec.md#req-wf-001) | [DES-WF-001](../design/workflow-design.md#des-wf-001) | [ORA-WF-001](workflow-tests.md#ora-wf-001) | [TST-WF-001](workflow-tests.md#tst-wf-001) | [test source](../../tests/test_issue_phases.py) |
 | [REQ-WF-001](../specs/workflow-spec.md#req-wf-001) | [DES-WF-002](../design/workflow-design.md#des-wf-002) | [ORA-WF-009](workflow-tests.md#ora-wf-009) | [TST-WF-009](workflow-tests.md#tst-wf-009) | [phase evidence tests](../../tests/test_issue_phases.py), [phase advance CLI tests](../../tests/test_p_ases_cli.py) |
 | [REQ-WF-002](../specs/workflow-spec.md#req-wf-002) | [DES-WF-003](../design/workflow-design.md#des-wf-003) | [ORA-WF-002](workflow-tests.md#ora-wf-002) | [TST-WF-002](workflow-tests.md#tst-wf-002) | [test source](../../tests/test_work_execution.py) |

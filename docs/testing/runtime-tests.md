@@ -114,6 +114,8 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [5.4.1 ORA-PERF-004 Observable metrics without schema drift](#541-ora-perf-004-observable-metrics-without-schema-drift)
   - [5.5 TST-PERF-005 Fixed-history performance and verdict parity](#55-tst-perf-005-fixed-history-performance-and-verdict-parity)
     - [5.5.1 ORA-PERF-005 Measured reduction and unchanged evidence](#551-ora-perf-005-measured-reduction-and-unchanged-evidence)
+- [6 TST-BSI-001 Bound base integration histories](#6-tst-bsi-001-bound-base-integration-histories)
+  - [6.1 ORA-BSI-001 Bound base audit outcome](#61-ora-bsi-001-bound-base-audit-outcome)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -216,6 +218,8 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
 - [ORA-PERF-004](#ora-perf-004) — 5.4.1 ORA-PERF-004 Observable metrics without schema drift
 - [TST-PERF-005](#tst-perf-005) — 5.5 TST-PERF-005 Fixed-history performance and verdict parity
 - [ORA-PERF-005](#ora-perf-005) — 5.5.1 ORA-PERF-005 Measured reduction and unchanged evidence
+- [TST-BSI-001](#tst-bsi-001) — 6 TST-BSI-001 Bound base integration histories
+- [ORA-BSI-001](#ora-bsi-001) — 6.1 ORA-BSI-001 Bound base audit outcome
 <!-- heading-map:end -->
 
 
@@ -850,3 +854,17 @@ Requirement: [REQ-PERF-005](../specs/runtime-spec.md#req-perf-005). Design: [DES
 #### 5.5.1 ORA-PERF-005 Measured reduction and unchanged evidence
 
 The fixture reports actual before/after counters and wall time. The optimized object-fetch count is at least 80 percent lower for the fixed shared-object fixture; if a fixture subcase cannot reach that target, its count and reason are explicit. Every complete normal gate produces an equal verdict, subject, and evidence digest. Every negative case preserves its rejection and write count. No live Issue history is changed.
+
+<a id="tst-bsi-001"></a>
+<a id="tst-bsi-001-bound-base-integration-histories"></a>
+## 6 TST-BSI-001 Bound base integration histories
+
+Requirement: [REQ-BSI-001](../specs/runtime-spec.md#req-bsi-001). Design: [DES-BSI-001](../design/runtime-design.md#des-bsi-001).
+
+**Setup and action:** Exercise real Git histories with a non-main base, V6 and V7 proof forms, inherited changes, issue edits to the same path, restored content, invalid merge parents and live base drift. Run the existing ADC scope regression suite.
+
+<a id="ora-bsi-001"></a>
+<a id="ora-bsi-001-bound-base-audit-outcome"></a>
+### 6.1 ORA-BSI-001 Bound base audit outcome
+
+Only verified inherited paths are excluded. Issue-side edits and merge resolutions remain subject to the approved scope. Invalid proofs and drift block the audit. Without integration evidence the frozen-start audit remains in force.

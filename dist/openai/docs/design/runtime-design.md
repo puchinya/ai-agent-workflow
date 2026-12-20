@@ -67,6 +67,7 @@
   - [12.7 DES-PERF-005 Same-fixture comparison and parity](#127-des-perf-005-same-fixture-comparison-and-parity)
   - [12.8 Alternatives considered](#128-alternatives-considered)
   - [12.9 Specification impact](#129-specification-impact)
+- [13 DES-BSI-001 Bound base integration accounting](#13-des-bsi-001-bound-base-integration-accounting)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -117,6 +118,7 @@
 - [DES-PERF-003](#des-perf-003) — 12.5 DES-PERF-003 Live reads, validation, and bounded failure behavior
 - [DES-PERF-004](#des-perf-004) — 12.6 DES-PERF-004 Operation diagnostics and progress
 - [DES-PERF-005](#des-perf-005) — 12.7 DES-PERF-005 Same-fixture comparison and parity
+- [DES-BSI-001](#des-bsi-001) — 13 DES-BSI-001 Bound base integration accounting
 <!-- heading-map:end -->
 
 
@@ -598,3 +600,13 @@ The implementation changes internal object-read reuse and diagnostics only. It p
 
 - Implementation modules for REQ-F01-203: `runtime/p_ases/adc.py`; `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/implementation_scope.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`; `runtime/p_ases/github.py`; `runtime/p_ases/git.py`.
 - Implementation modules for REQ-RT-014: `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`.
+
+<a id="des-bsi-001"></a>
+<a id="des-bsi-001-bound-base-integration-accounting"></a>
+## 13 DES-BSI-001 Bound base integration accounting
+
+Requirement: [REQ-BSI-001](../specs/runtime-spec.md#req-bsi-001).
+
+The scope auditor owns path classification. It verifies the immutable execution and PR bindings against the live PR base identity, then uses Git ancestry, first-parent merge history and tree differences to distinguish inherited paths from issue edits and merge resolutions. The base name is supplied by the binding. Missing or conflicting evidence blocks exclusion. V7 initial-base proof is checked when present; V6 retains its existing integration evidence route. No binding or historical receipt is rewritten.
+
+- Implementation modules for REQ-BSI-001: `runtime/p_ases/adc_preflight.py`.

@@ -2031,6 +2031,16 @@ class ADCPreflightTests(unittest.TestCase):
         with self.assertRaisesRegex(ADCPreflightError, "read-only path"):
             _build_scoped_paths(contract, allow_legacy=False)
 
+    def test_scope_without_integration_evidence_retains_existing_audit(self):
+        from p_ases.adc_preflight import _scope_paths_with_base_integrations
+        from unittest.mock import patch
+
+        with patch("p_ases.adc_preflight.changed_paths_between", return_value=("outside.txt",)):
+            paths, integrations = _scope_paths_with_base_integrations(
+                Path("."), None, None, "a" * 40, "b" * 40)
+        self.assertEqual(paths, {"outside.txt"})
+        self.assertEqual(integrations, [])
+
     def test_approved_scope_allows_declared_edit_and_blocks_read_only_change(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
