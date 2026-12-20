@@ -961,6 +961,8 @@ Requirement: [REQ-JRN-001](../specs/runtime-spec.md#req-jrn-001). Design: [DES-J
 
 **Setup and action:** Use tests/test_owner_recovery.py, tests/test_adc_intake.py, tests/test_final_delivery.py, tests/test_deferred_issue_close.py, and tests/test_owner_consent.py. Inject process restart or transport failure immediately before and after Intent, ADC candidate, pointer/Applied record, merge, merge readback, close, and close readback. Test exact retry, each uniquely proven partial resume, ambiguous responses, duplicate records, exhausted retry, subject drift, and a real cross-process lock conflict. Count every remote mutation.
 
+For exception re-entry, exercise a real V1 Binding without an epoch and require planning to block without writes. With a verified epoch, apply a pre-PR exception, run normal epoch PR ensure and read the frozen-binding gate. In the real Git main-integration history fixture, reject a mismatched projected epoch and fail if the history successor rereads the current epoch.
+
 <a id="ora-jrn-001"></a>
 <a id="ora-jrn-001-at-most-once-side-effects"></a>
 #### 6.6.1 ORA-JRN-001 At-most-once side effects

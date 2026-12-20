@@ -585,6 +585,8 @@ This section adds bounded exception operations and independent recovery diagnost
 
 Continuation may be planned before a PR exists when the exact Issue, published branch, HEAD and base can be independently verified. The runtime checks the complete PR history for that branch. The Owner Decision binds the plan containing these refs. Completion and merge still require an existing PR.
 
+Exception plans require a verified active execution epoch. A V1 ExecutionBinding or missing or invalid epoch cannot consume an exception through ordinary re-entry; planning blocks before any write. Restore the epoch or obtain separate authorization for a supported rebaseline or migration. A V1 Binding is never converted implicitly.
+
 At any supported active lifecycle Phase, the runtime can present independently executable, read-only plans for ordinary Retry, ordinary Recovery, exception continuation, exception completion with merge, and exception completion without merge. Each plan identifies the exact repository/Issue/PR/branch/HEAD/base and ADC generation, requested action and target Phase where applicable, affected gates and their observed results, reason, residual risks, allowed paths, expiry or one-use limit, and prohibited operations. Planning does not require Verification, Acceptance, Review, Readiness, or other quality gates to pass. A plan is a proposal and creates no authority or remote mutation. The existing ordinary Recovery plan retains its Phase-reentry meaning.
 
 <a id="req-oex-002"></a>

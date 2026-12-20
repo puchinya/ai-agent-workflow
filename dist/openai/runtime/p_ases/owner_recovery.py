@@ -582,6 +582,13 @@ def build_exception_details(
         raise OwnerRecoveryError("exception completion requires an existing PR")
     snapshot = (_snapshot(github, Path(root), issue_number, pr_number, pre_pr_base_ref=pre_pr_base_ref)
                 if pr_number is None else _snapshot(github, Path(root), issue_number, pr_number))
+    if snapshot["epoch"].get("status") != "ACTIVE_EPOCH":
+        raise OwnerRecoveryError(
+            "exception is BLOCKED: no verified active execution epoch; ordinary re-entry cannot "
+            "consume an exception on a V1 Binding. Restore the epoch or obtain a separately "
+            "authorized epoch rebaseline/migration before planning: " +
+            str(snapshot["epoch"].get("reason", "epoch unavailable"))
+        )
     current_phase = Phase(snapshot["phase"])
     if operation == "OWNER_EXCEPTION_CONTINUE":
         try:
@@ -682,6 +689,11 @@ def validate_exception_plan(plan: Any) -> dict[str, Any]:
             or facts.get("owner_id") != OWNER_ID or type(facts.get("issue_id")) is not int
             or facts["issue_id"] < 1):
         raise OwnerRecoveryError("owner exception Issue identity is incomplete")
+    epoch = facts.get("epoch")
+    if (not isinstance(epoch, dict) or epoch.get("status") != "ACTIVE_EPOCH"
+            or not isinstance(epoch.get("id"), str) or not SHA256.fullmatch(epoch["id"])
+            or not isinstance(epoch.get("sha256"), str) or not SHA256.fullmatch(epoch["sha256"])):
+        raise OwnerRecoveryError("owner exception requires a verified active execution epoch for re-entry")
     if plan.get("pr_number") is None:
         pre = facts.get("pre_pr")
         if (plan["operation"] != "OWNER_EXCEPTION_CONTINUE" or facts.get("pr") is not None

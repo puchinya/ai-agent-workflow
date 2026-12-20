@@ -534,7 +534,8 @@ def _verify_pr_binding_successor(github: GitHub, issue_number: int,
                                  old: PRBinding, new: PRBinding, *,
                                  current_base_evidence: CurrentBaseAdvanceEvidence | None = None,
                                  allow_historical_adc_target: bool = False,
-                                 repository_root: Path | None = None) -> None:
+                                 repository_root: Path | None = None,
+                                 execution_epoch: ExecutionEpochIdentity | None = None) -> None:
     if not _same_pr_execution_identity(old, new):
         raise WorkError("PRBinding successor changes its frozen PR execution identity")
     if (old.adoption_id is not None or new.adoption_id is not None) and old.adoption_id != new.adoption_id:
@@ -566,7 +567,10 @@ def _verify_pr_binding_successor(github: GitHub, issue_number: int,
         from .main_integration import MainIntegrationError, validate_main_integration_history
         root = Path(repository_root or Path.cwd()).resolve()
         try:
-            epoch = read_current_epoch(github, root, issue_number)
+            epoch = execution_epoch or read_current_epoch(github, root, issue_number)
+            if (not is_execution_epoch(epoch) or epoch.repository.casefold() != new.repository.casefold()
+                    or epoch.issue_number != issue_number or epoch.sha256 != new.execution_epoch_sha256):
+                raise WorkError("PRBinding main-integration execution epoch differs from its successor")
             proof = validate_main_integration_history(
                 root, github, repository=new.repository, issue_number=issue_number,
                 execution_epoch=epoch, pr_binding=new,
@@ -730,6 +734,7 @@ def _read_pr_binding_history(work_directory: Path, issue_number: int, *,
             current_base_evidence=current_base_evidence,
             allow_historical_adc_target=True,
             repository_root=Path(work_directory).resolve(),
+            execution_epoch=epoch if main_rows else execution_epoch,
         )
     return rows
 

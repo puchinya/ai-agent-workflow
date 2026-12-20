@@ -395,60 +395,47 @@ class OwnerRecoveryTests(unittest.TestCase):
             self.assertEqual(observation["verdict"], "CONCERNS")
             self.assertEqual(observation["status"], "unmet")
 
-    def test_pre_pr_continuation_binds_real_refs_and_rejects_existing_pr(self):
-        from p_ases.current_epoch import CurrentEpochError
-        from p_ases.owner_authorization import _decision_body_v4
-        from p_ases.owner_consent import parse_owner_decision
+    def test_pre_pr_v1_binding_blocks_exception_before_any_write(self):
+        from p_ases.execution import ExecutionBinding, read_binding, write_binding
         from p_ases.owner_recovery import plan_exception
+        from p_ases.work import execution_binding_path
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             github = LiveEpochGitHub()
-            matches = []
+            binding = ExecutionBinding(
+                REPOSITORY, ISSUE, 702, ADC_SHA, "main", "f" * 40, BRANCH,
+                str(root.resolve()), "f" * 40,
+            ).validate()
+            path = execution_binding_path(root, ISSUE)
+            write_binding(path, binding)
+            self.assertEqual(read_binding(path), binding)
             adc = SimpleNamespace(pointer=SimpleNamespace(state="approved", comment_id=702,
                                                            sha256=ADC_SHA, byte_length=1000),
                                   contract=SimpleNamespace(sha256=ADC_SHA))
-            with contextlib.ExitStack() as stack:
-                for item in (
-                    patch("p_ases.owner_recovery.verify_remote_repository"),
-                    patch("p_ases.owner_recovery.current_branch", return_value=BRANCH),
-                    patch("p_ases.owner_recovery.head_sha40", return_value=HEAD),
-                    patch("p_ases.owner_recovery.remote_branch_sha",
-                          side_effect=lambda _root, ref: HEAD if ref == BRANCH else "e"*40),
-                    patch.object(github, "pull_requests_all", side_effect=lambda: [
-                        {"head": {"ref": BRANCH, "repo": {"full_name": REPOSITORY}}} for _ in matches
-                    ], create=True),
-                    patch.object(github, "branch", side_effect=lambda ref: {
-                        "commit": {"sha": HEAD if ref == BRANCH else "e"*40}}),
-                    patch("p_ases.owner_recovery.verify_adc", return_value=adc),
-                    patch("p_ases.owner_recovery.read_current_epoch",
-                          side_effect=CurrentEpochError("epoch not yet created")),
-                    patch("p_ases.owner_recovery._exception_gate_observations",
-                          return_value={"active_epoch": {"status": "missing", "provenance": "epoch"}}),
-                    patch("p_ases.owner_authorization.worktree_clean", return_value=True),
-                    patch("p_ases.owner_authorization.head_sha40", return_value=HEAD),
-                    patch("p_ases.owner_recovery.worktree_clean", return_value=True),
-                    patch("p_ases.owner_recovery.read_verified_owner_decision",
-                          return_value=SimpleNamespace(comment_id=900)),
-                ):
-                    stack.enter_context(item)
-                plan = plan_exception(
-                    github, root, operation="OWNER_EXCEPTION_CONTINUE", issue_number=ISSUE, pr_number=None,
-                    pre_pr_base_ref="main", gates=["active_epoch"], reason="resume before PR",
-                    residual_risks=["epoch missing"], allowed_paths=[], expires_at="2099-01-01T00:00:00Z",
-                    target_phase="verification", output=root / "plan.json",
-                )
-                self.assertIsNone(plan["pr_number"])
-                self.assertEqual(plan["details"]["facts"]["pre_pr"]["head_sha40"], HEAD)
-                self.assertIsNone(parse_owner_decision(_decision_body_v4(plan, None)).pr_number)
-                matches.append({"number": PR})
-                with self.assertRaisesRegex(OwnerRecoveryError, "no existing PR"):
-                    apply_exception(github, root, plan, approval_comment_id=900)
-                self.assertEqual(github.label_writes, [])
-                matches.clear()
-                result = apply_exception(github, root, plan, approval_comment_id=900)
-                self.assertEqual(result["status"], "EXCEPTION_CONTINUED")
-                self.assertEqual(apply_exception(github, root, plan, approval_comment_id=900)["status"], "NOOP")
+            with (
+                patch("p_ases.owner_recovery.verify_remote_repository"),
+                patch("p_ases.owner_recovery.current_branch", return_value=BRANCH),
+                patch("p_ases.owner_recovery.head_sha40", return_value=HEAD),
+                patch("p_ases.owner_recovery.remote_branch_sha",
+                      side_effect=lambda _root, ref: HEAD if ref == BRANCH else "e" * 40),
+                patch.object(github, "pull_requests_all", return_value=[], create=True),
+                patch.object(github, "branch", side_effect=lambda ref: {
+                    "commit": {"sha": HEAD if ref == BRANCH else "e" * 40}}),
+                patch("p_ases.owner_recovery.verify_adc", return_value=adc),
+            ):
+                with self.assertRaisesRegex(OwnerRecoveryError, "BLOCKED: no verified active execution epoch"):
+                    plan_exception(
+                        github, root, operation="OWNER_EXCEPTION_CONTINUE", issue_number=ISSUE,
+                        pr_number=None, pre_pr_base_ref="main", gates=["verification"],
+                        reason="resume before PR", residual_risks=["verification missing"],
+                        allowed_paths=[], expires_at="2099-01-01T00:00:00Z",
+                        target_phase="verification", output=root / "plan.json",
+                    )
+            self.assertEqual(github.label_writes, [])
+            self.assertEqual(github.comments, [])
+            self.assertFalse((root / "plan.json").exists())
+            self.assertEqual(read_binding(path), binding)
 
     def test_pre_pr_exception_is_readable_as_active_epoch(self):
         from p_ases.owner_authorization import _decision_body_v4
@@ -464,10 +451,10 @@ class OwnerRecoveryTests(unittest.TestCase):
                     patch("p_ases.owner_recovery.current_branch", return_value=BRANCH),
                     patch("p_ases.owner_recovery.head_sha40", return_value=HEAD),
                     patch("p_ases.owner_recovery.remote_branch_sha",
-                          side_effect=lambda _root, ref: HEAD if ref == BRANCH else "e"*40),
+                          side_effect=lambda _root, ref: HEAD if ref == BRANCH else "f"*40),
                     patch.object(github, "pull_requests_all", return_value=[], create=True),
                     patch.object(github, "branch", side_effect=lambda ref: {
-                        "commit": {"sha": HEAD if ref == BRANCH else "e"*40}}),
+                        "commit": {"sha": HEAD if ref == BRANCH else "f"*40}}),
                     patch("p_ases.owner_recovery.verify_adc", return_value=adc),
                     patch("p_ases.current_epoch.verify_adc", return_value=adc),
                     patch("p_ases.current_epoch.current_branch", return_value=BRANCH),
@@ -493,6 +480,33 @@ class OwnerRecoveryTests(unittest.TestCase):
                 self.assertEqual(apply_exception(github, root, plan, approval_comment_id=decision["id"])["status"], "NOOP")
                 self.assertEqual(len(github.label_writes), 1)
                 self.assertLess(decision["id"], result["intent_comment_id"])
+                from p_ases.work import ensure_epoch_pull_request, read_pr_binding_history
+                from p_ases.phase_evidence import _verify_frozen_binding
+
+                def create_pr(*, title, body, head_ref, base_ref):
+                    github.pr.update(title=title, body=body)
+                    github.pr["base"].update(ref=base_ref, sha="f" * 40, repo={"full_name": REPOSITORY})
+                    github.pr["head"].update(ref=head_ref, repo={"full_name": REPOSITORY})
+                    return {"number": PR}
+
+                for item in (
+                    patch("p_ases.work.worktree_clean", return_value=True),
+                    patch("p_ases.work.current_branch", return_value=BRANCH),
+                    patch("p_ases.work.head_sha40", return_value=HEAD),
+                    patch("p_ases.work.remote_branch_sha",
+                          side_effect=lambda _root, ref: HEAD if ref == BRANCH else "f" * 40),
+                    patch("p_ases.work.is_ancestor", return_value=True),
+                    patch("p_ases.phase_evidence.is_ancestor", return_value=True),
+                    patch.object(github, "pull_requests_for_refs", return_value=[], create=True),
+                    patch.object(github, "create_pull_request", side_effect=create_pr, create=True),
+                ):
+                    stack.enter_context(item)
+                ensured = ensure_epoch_pull_request(
+                    root, github, repository=REPOSITORY, issue_number=ISSUE, execution_epoch=active,
+                    branch_ref=BRANCH, base_ref="main", title="Issue work", body=f"Refs #{ISSUE}\n",
+                )
+                self.assertEqual(read_pr_binding_history(root, ISSUE, github=github)[-1][1], ensured.binding)
+                _verify_frozen_binding(github, root, ISSUE, adc, BRANCH, HEAD)
 
     def test_exception_plan_is_exact_and_keeps_quality_status_separate(self):
         with tempfile.TemporaryDirectory() as directory:

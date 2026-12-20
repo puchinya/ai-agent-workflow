@@ -19,6 +19,8 @@
   - [3.1 Review remediation for PR #90](#31-review-remediation-for-pr-90)
 - [4 別途認可が必要なシナリオ](#4-別途認可が必要なシナリオ)
   - [4.1 Consumer verification plan](#41-consumer-verification-plan)
+  - [4.2 Scope audit blocker and separate design proposal](#42-scope-audit-blocker-and-separate-design-proposal)
+  - [4.3 Review remediation for the epoch paths](#43-review-remediation-for-the-epoch-paths)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -100,3 +102,15 @@ consumer/test repositoryでのActivation V2 setup/updateと、外部PR作成・m
 2. Prepare exact Activation V2 setup and update plans for that identity. Obtain separate owner decisions and readbacks before applying them.
 3. Prepare two consumer Issues and PRs. Exercise normal and exception continuation with Codex and Claude Code, recording subject hashes, host outputs, and gate results. Obtain separate decisions for any exception merge and Issue close.
 4. Record the resulting evidence and report any unverified gates. No consumer repository or external operation has been authorized by this plan.
+
+### 4.2 Scope audit blocker and separate design proposal
+
+Review [#7860832712](https://github.com/puchinya/ai-agent-workflow/pull/90#issuecomment-7860832712) identified the audit's frozen-start tree comparison as a cross-cutting defect. The approved scope does not authorize changes to `runtime/p_ases/adc_preflight.py`. Keep the audit BLOCKED until a separate Issue and approved scope cover the correction.
+
+The proposed change is to validate each authorized main-integration edge using its immutable PRBinding, integration proof, Git parents and approved ADC. Account for inherited paths only on those verified edges; continue auditing issue changes before and after each edge, including changes to the same path. Preserve the original frozen start and reject unapproved merges, missing proofs and changes to read-only paths. The separate scope should cover the audit module, its regression tests and specification and design evidence. After approval, run tests for inherited main paths, issue edits on those same paths, unapproved merges and read-only changes, then rerun #85's unmodified scope audit on its current HEAD.
+
+### 4.3 Review remediation for the epoch paths
+
+The PRBinding history successor now reuses the validated epoch and checks its identity before main-integration validation. The real Git history fixture checks this without permitting another epoch read. An absent or invalid epoch blocks exception planning before any writes; V1 migration requires separate authorization. The pre-PR test exercises normal epoch PR ensure and frozen-binding validation after an authorized exception. No V1 Binding is converted.
+
+Full unit discovery: PASS (1,034 tests, 1 skipped). Documentation and distribution validation: PASS. The scope audit and live consumer verification remain separate completion gates.
