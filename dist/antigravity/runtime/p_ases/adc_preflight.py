@@ -928,6 +928,7 @@ def _scope_paths_with_base_integrations(root: Path, binding: Any, github: Any,
     """Exclude only tree entries proven to come from the bound base branch."""
     from .work import WorkError, _readback_pull, read_pr_binding_history
     from .github import GitHubError
+    from .execution import execution_identity_base
 
     def paths_between(left: str, right: str) -> set[str]:
         return set(changed_paths_between(root, left, right)) | set(changed_paths_between(root, right, left))
@@ -940,28 +941,25 @@ def _scope_paths_with_base_integrations(root: Path, binding: Any, github: Any,
         if not history:
             return net, []
         latest = history[-1][1]
-        initial_proof = getattr(latest, "initial_base_proof", None)
-        integrations = [item for _path, item in history if item.main_integration_sha256 is not None]
-        if initial_proof is None and not integrations:
-            return net, []
-        base_ref = binding.base_ref
+        base_ref, frozen_base = execution_identity_base(binding)
         branch_ref = binding.branch_ref
-        effective_base = latest.current_base_sha40
-        if (not isinstance(base_ref, str) or not isinstance(effective_base, str)
-                or current_branch(root) != branch_ref or latest.branch_ref != branch_ref
-                or latest.repository.casefold() != binding.repository.casefold()):
-            raise ADCPreflightError("base integration identity differs from the execution binding")
+        if (not isinstance(base_ref, str) or current_branch(root) != branch_ref
+                or latest.repository.casefold() != binding.repository.casefold()
+                or latest.issue_number != binding.issue_number or latest.branch_ref != branch_ref
+                or latest.base_sha40 != frozen_base
+                or (getattr(binding, "pr_number", latest.pr_number) != latest.pr_number)
+                or not is_ancestor(root, latest.pr_head_sha40, current_head)):
+            raise ADCPreflightError("PRBinding identity or forward HEAD differs from the execution binding")
+        effective_base = latest.current_base_sha40 or frozen_base
         pull = github.pull_request(latest.pr_number)
         from .issue_association import parse_issue_association
         mode = parse_issue_association(pull.get("body"), binding.issue_number)
         _readback_pull(github, pull, repository=binding.repository, issue_number=binding.issue_number,
                        base_ref=base_ref, base_sha40=effective_base, head_ref=branch_ref,
                        head_sha40=current_head, expected_association_mode=mode)
+        initial_proof = getattr(latest, "initial_base_proof", None)
+        integrations = [item for _path, item in history if item.main_integration_sha256 is not None]
         approved_merges: dict[str, str] = {}
-        if initial_proof is not None:
-            # V7 proves the base observed at initial PR binding. The actual merge
-            # must independently name that exact base as its second parent.
-            approved_merges["initial"] = initial_proof.current_base_sha40
         if integrations:
             if not is_execution_epoch(binding):
                 raise ADCPreflightError("base integration requires a verified execution epoch")
@@ -981,6 +979,7 @@ def _scope_paths_with_base_integrations(root: Path, binding: Any, github: Any,
         issue_paths: set[str] = set()
         inherited: set[str] = set()
         edges: list[dict] = []
+        initial_merge_used = False
         for commit in commits:
             parents = commit_parents_sha40(root, commit)
             if not parents or parents[0] != parent:
@@ -989,15 +988,17 @@ def _scope_paths_with_base_integrations(root: Path, binding: Any, github: Any,
             if len(parents) > 1:
                 issue_paths.update(paths_between(segment_start, parent))
                 base = approved_merges.get(commit)
+                # An initial-base observation covers only the first integration
+                # of that base before the recorded initial PR HEAD.
                 if base is None and initial_proof is not None and len(parents) == 2:
-                    if (parents[1] == initial_proof.current_base_sha40
-                            and (is_ancestor(root, initial_proof.initial_head_sha40, commit)
-                                 or is_ancestor(root, commit, initial_proof.initial_head_sha40))):
+                    if (not initial_merge_used and parents[1] == initial_proof.current_base_sha40
+                            and (is_ancestor(root, commit, initial_proof.initial_head_sha40)
+                                 or is_ancestor(root, initial_proof.initial_head_sha40, parent))
+                            and not is_ancestor(root, parents[1], parent)):
                         base = parents[1]
+                        initial_merge_used = True
                 if len(parents) != 2 or base != parents[1]:
                     raise ADCPreflightError("merge lacks verified base integration evidence")
-                # A merge result that differs from its base parent remains an
-                # issue change, including conflict resolutions.
                 inherited_here = changed - paths_between(base, commit)
                 inherited.update(inherited_here)
                 issue_paths.update(changed - inherited_here)
@@ -1009,7 +1010,7 @@ def _scope_paths_with_base_integrations(root: Path, binding: Any, github: Any,
             raise ADCPreflightError("execution history does not reach current HEAD")
         issue_paths.update(paths_between(segment_start, current_head))
         return (net - inherited) | issue_paths, edges
-    except (WorkError, GitHubError, ValueError) as exc:
+    except (WorkError, GitHubError, GitError, ValueError) as exc:
         if isinstance(exc, ADCPreflightError):
             raise
         raise ADCPreflightError(f"base integration evidence cannot be verified: {exc}") from exc

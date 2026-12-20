@@ -607,6 +607,6 @@ The implementation changes internal object-read reuse and diagnostics only. It p
 
 Requirement: [REQ-BSI-001](../specs/runtime-spec.md#req-bsi-001).
 
-The scope auditor owns path classification. It verifies the immutable execution and PR bindings against the live PR base identity, then uses Git ancestry, first-parent merge history and tree differences to distinguish inherited paths from issue edits and merge resolutions. The base name is supplied by the binding. Missing or conflicting evidence blocks exclusion. V7 initial-base proof is checked when present; V6 retains its existing integration evidence route. No binding or historical receipt is rewritten.
+The scope auditor owns path classification. It verifies the immutable execution and PR bindings against the live PR base identity, then uses Git ancestry, first-parent merge history and tree differences to distinguish inherited paths from issue edits and merge resolutions. The base name is supplied by the binding. Missing or conflicting evidence blocks exclusion. The latest PRBinding HEAD must precede the audited HEAD. A V7 initial-base proof permits one merge of the observed base, provided that base was not already in the first parent. V6 retains its canonical integration evidence route. Live PR base and head are checked even without integration evidence. No binding or historical receipt is rewritten.
 
 - Implementation modules for REQ-BSI-001: `runtime/p_ases/adc_preflight.py`.
