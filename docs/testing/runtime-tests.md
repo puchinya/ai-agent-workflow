@@ -861,7 +861,7 @@ The fixture reports actual before/after counters and wall time. The optimized ob
 
 Requirement: [REQ-BSI-001](../specs/runtime-spec.md#req-bsi-001). Design: [DES-BSI-001](../design/runtime-design.md#des-bsi-001).
 
-**Setup and action:** Exercise real Git histories with a non-main base, V6 canonical receipt readback and V7 proof forms, inherited changes, issue edits to the same path, restored content, duplicate and invalid merge parents, rewritten bound HEAD, and live base drift without proof. Exercise the V7 reader with the read-only Issue #85 history. Run the existing ADC scope regression suite.
+**Setup and action:** Exercise real Git histories with a non-main base, V6 canonical receipt readback and V7 proof forms, inherited changes, issue edits to the same path, restored content, duplicate and invalid merge parents, rewritten bound HEAD, and live base drift without proof. Exercise the V7 reader with the read-only Issue #85 history. Focused integration cases are in [test_scope_base_integration.py](../../tests/test_scope_base_integration.py). Run the existing ADC scope regression suite.
 
 <a id="ora-bsi-001"></a>
 <a id="ora-bsi-001-bound-base-audit-outcome"></a>
