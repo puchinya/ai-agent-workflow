@@ -10,8 +10,9 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Mapping
 
 from .adc import ADC, ADCError, VerifiedADC, parse_adc
-from .execution import ExecutionBinding
-from .git import GitError, changed_paths_between, head_sha40, is_ancestor, worktree_clean
+from .execution import ExecutionBinding, is_execution_epoch
+from .git import (GitError, changed_paths_between, commit_parents_sha40, current_branch,
+                  head_sha40, is_ancestor, run_git, worktree_clean)
 from .immutable_object_reads import read_operation
 
 
@@ -922,6 +923,99 @@ def _initial_edit_paths(contract: Any, classifications: Mapping[str, Mapping[str
     return paths
 
 
+def _scope_paths_with_base_integrations(root: Path, binding: Any, github: Any,
+                                        initial_head: str, current_head: str) -> tuple[set[str], list[dict]]:
+    """Exclude only tree entries proven to come from the bound base branch."""
+    from .work import WorkError, _readback_pull, read_pr_binding_history
+    from .github import GitHubError
+    from .execution import execution_identity_base
+
+    def paths_between(left: str, right: str) -> set[str]:
+        return set(changed_paths_between(root, left, right)) | set(changed_paths_between(root, right, left))
+
+    net = paths_between(initial_head, current_head)
+    if github is None:
+        return net, []
+    try:
+        history = read_pr_binding_history(root, binding.issue_number, github=github)
+        if not history:
+            return net, []
+        latest = history[-1][1]
+        base_ref, frozen_base = execution_identity_base(binding)
+        branch_ref = binding.branch_ref
+        if (not isinstance(base_ref, str) or current_branch(root) != branch_ref
+                or latest.repository.casefold() != binding.repository.casefold()
+                or latest.issue_number != binding.issue_number or latest.branch_ref != branch_ref
+                or latest.base_sha40 != frozen_base
+                or (getattr(binding, "pr_number", latest.pr_number) != latest.pr_number)
+                or not is_ancestor(root, latest.pr_head_sha40, current_head)):
+            raise ADCPreflightError("PRBinding identity or forward HEAD differs from the execution binding")
+        effective_base = latest.current_base_sha40 or frozen_base
+        pull = github.pull_request(latest.pr_number)
+        from .issue_association import parse_issue_association
+        mode = parse_issue_association(pull.get("body"), binding.issue_number)
+        _readback_pull(github, pull, repository=binding.repository, issue_number=binding.issue_number,
+                       base_ref=base_ref, base_sha40=effective_base, head_ref=branch_ref,
+                       head_sha40=current_head, expected_association_mode=mode)
+        initial_proof = getattr(latest, "initial_base_proof", None)
+        integrations = [item for _path, item in history if item.main_integration_sha256 is not None]
+        approved_merges: dict[str, str] = {}
+        if integrations:
+            if not is_execution_epoch(binding):
+                raise ADCPreflightError("base integration requires a verified execution epoch")
+            from .main_integration import validate_main_integration_history
+            for item in integrations:
+                proof = validate_main_integration_history(
+                    root, github, repository=binding.repository, issue_number=binding.issue_number,
+                    execution_epoch=binding, pr_binding=item,
+                )
+                if proof.base_ref != base_ref:
+                    raise ADCPreflightError("base integration refers to a different base branch")
+                approved_merges[proof.merge_head_sha40] = proof.new_effective_base_sha40
+        commits = run_git(root, "rev-list", "--first-parent", "--reverse",
+                          f"{initial_head}..{current_head}").splitlines()
+        parent = initial_head
+        segment_start = initial_head
+        issue_paths: set[str] = set()
+        inherited: set[str] = set()
+        edges: list[dict] = []
+        initial_merge_used = False
+        for commit in commits:
+            parents = commit_parents_sha40(root, commit)
+            if not parents or parents[0] != parent:
+                raise ADCPreflightError("execution history does not follow the first parent")
+            changed = paths_between(parent, commit)
+            if len(parents) > 1:
+                issue_paths.update(paths_between(segment_start, parent))
+                base = approved_merges.get(commit)
+                # An initial-base observation covers only the first integration
+                # of that base before the recorded initial PR HEAD.
+                if base is None and initial_proof is not None and len(parents) == 2:
+                    if (not initial_merge_used and parents[1] == initial_proof.current_base_sha40
+                            and (is_ancestor(root, commit, initial_proof.initial_head_sha40)
+                                 or is_ancestor(root, initial_proof.initial_head_sha40, parent))
+                            and not is_ancestor(root, parents[1], parent)):
+                        base = parents[1]
+                        initial_merge_used = True
+                if len(parents) != 2 or base != parents[1]:
+                    raise ADCPreflightError("merge lacks verified base integration evidence")
+                inherited_here = changed - paths_between(base, commit)
+                inherited.update(inherited_here)
+                issue_paths.update(changed - inherited_here)
+                edges.append({"merge_sha40": commit, "base_sha40": base,
+                              "inherited_paths": sorted(inherited_here)})
+                segment_start = commit
+            parent = commit
+        if parent != current_head:
+            raise ADCPreflightError("execution history does not reach current HEAD")
+        issue_paths.update(paths_between(segment_start, current_head))
+        return (net - inherited) | issue_paths, edges
+    except (WorkError, GitHubError, GitError, ValueError) as exc:
+        if isinstance(exc, ADCPreflightError):
+            raise
+        raise ADCPreflightError(f"base integration evidence cannot be verified: {exc}") from exc
+
+
 def approved_path_scope(root: Path, verified_adc: VerifiedADC, binding: Any,
                         github: Any | None = None) -> dict[str, Any]:
     """Audit the complete committed diff from the immutable V1 binding start."""
@@ -938,6 +1032,7 @@ def _approved_path_scope(root: Path, verified_adc: VerifiedADC, binding: Any,
     initial_head: str | None = None
     record_edit_paths: set[str] = set()
     record_readonly_paths: set[str] = set()
+    base_integrations: list[dict] = []
     scope_record_sha256 = hashlib.sha256(b"PASES_IMPLEMENTATION_SCOPE_EMPTY_V1").hexdigest()
     try:
         contract = verified_adc.contract
@@ -1005,9 +1100,10 @@ def _approved_path_scope(root: Path, verified_adc: VerifiedADC, binding: Any,
                 raise ADCPreflightError("scope records conflict with immutable ADC path classifications")
             edits = sorted(set(edits) | record_edit_paths)
             readonly = sorted(set(readonly) | record_readonly_paths)
-        forward = set(changed_paths_between(root, initial_head, current_head))
-        reverse = set(changed_paths_between(root, current_head, initial_head))
-        changed = sorted(forward | reverse)
+        audited_paths, base_integrations = _scope_paths_with_base_integrations(
+            root, binding, github, initial_head, current_head,
+        )
+        changed = sorted(audited_paths)
         initial_paths = _initial_edit_paths(contract, classifications)
         generated_initial = ("dist/**" in initial_paths and any(
             row["family"] == "dist/**" and row["generated_only"] for row in boundaries
@@ -1049,6 +1145,7 @@ def _approved_path_scope(root: Path, verified_adc: VerifiedADC, binding: Any,
         "read_only_paths": readonly,
         "changed_paths": changed,
         "outside_paths": outside,
+        "base_integrations": base_integrations,
         "scope_record_sha256": scope_record_sha256,
         "scope_record_edit_paths": sorted(record_edit_paths),
         "scope_record_read_only_paths": sorted(record_readonly_paths),
