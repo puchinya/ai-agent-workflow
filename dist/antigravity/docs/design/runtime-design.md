@@ -67,6 +67,7 @@
   - [12.7 DES-PERF-005 Same-fixture comparison and parity](#127-des-perf-005-same-fixture-comparison-and-parity)
   - [12.8 Alternatives considered](#128-alternatives-considered)
   - [12.9 Specification impact](#129-specification-impact)
+- [13 DES-URR-001 Review reconfirmation](#13-des-urr-001-review-reconfirmation)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -117,6 +118,7 @@
 - [DES-PERF-003](#des-perf-003) — 12.5 DES-PERF-003 Live reads, validation, and bounded failure behavior
 - [DES-PERF-004](#des-perf-004) — 12.6 DES-PERF-004 Operation diagnostics and progress
 - [DES-PERF-005](#des-perf-005) — 12.7 DES-PERF-005 Same-fixture comparison and parity
+- [DES-URR-001](#des-urr-001) — 13 DES-URR-001 Review reconfirmation
 <!-- heading-map:end -->
 
 
@@ -598,3 +600,8 @@ The implementation changes internal object-read reuse and diagnostics only. It p
 
 - Implementation modules for REQ-F01-203: `runtime/p_ases/adc.py`; `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/implementation_scope.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`; `runtime/p_ases/github.py`; `runtime/p_ases/git.py`.
 - Implementation modules for REQ-RT-014: `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`.
+
+<a id="des-urr-001"></a>
+## 13 DES-URR-001 Review reconfirmation
+
+The CLI supplies complete target identities to shared read-only plan validation. Owner authorization validates the exact plan before writes. The review relay verifies append-only predecessor links and the review evaluator compares the latest approved feedback with the live complete snapshot. Final Delivery consumes the same evaluation.
