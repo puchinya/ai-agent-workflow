@@ -454,6 +454,33 @@ class UserReviewResult:
                    value.get("selected_change_request_evidence")).validate()
 
 
+def validate_review_reconfirmation(snapshot: FeedbackSnapshot, approval: Any,
+                                   owner_id: int) -> None:
+    """Require an intact approved prefix and new non-blocking feedback."""
+    from .user_review_relay import UserReviewRelayApproval
+    if not isinstance(approval, UserReviewRelayApproval):
+        raise UserReviewError("reconfirmation requires a preceding owner approval")
+    snapshot.validate()
+    if snapshot.unresolved_thread_ids:
+        raise UserReviewError("unresolved review threads prevent reconfirmation")
+    carriers = [row for row in snapshot.events if row.channel == "issue-comment"
+                and row.event_id == str(approval.comment_id)]
+    if (len(carriers) != 1 or carriers[0].body_sha256 != approval.body_sha256
+            or carriers[0].actor_id != owner_id or carriers[0].created_at != approval.created_at
+            or approval.owner_id != owner_id):
+        raise UserReviewError("preceding approval is missing or changed")
+    if any(row.deleted or row.edited for row in snapshot.events):
+        raise UserReviewError("edited or deleted feedback prevents reconfirmation")
+    others = [row for row in snapshot.events if row != carriers[0]]
+    before = [row for row in others if _time(row.created_at) <= _time(approval.created_at)]
+    if feedback_digest(before) != approval.feedback_sha256:
+        raise UserReviewError("preceding approval feedback was changed or deleted")
+    if feedback_digest(others) == approval.feedback_sha256:
+        raise UserReviewError("reconfirmation requires new feedback")
+    if any(row.actor_id == owner_id and row.kind in {"changes_requested", "blocked"}
+           and _time(row.updated_at) >= _time(approval.created_at) for row in others):
+        raise UserReviewError("unresolved human feedback prevents reconfirmation")
+
 def _evaluate_typed_relay_review(
     session: UserReviewSession,
     readiness: ReadinessResult,

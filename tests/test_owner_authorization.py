@@ -2037,3 +2037,39 @@ class OwnerAuthorizationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class ReviewPlanPreflightTests(unittest.TestCase):
+    def test_ordinary_review_requires_explicit_target_before_publication(self):
+        with self.assertRaisesRegex(OwnerAuthorizationError, "exact target Issue"):
+            create_authorization_plan(
+                FakeGitHub(), Path("."), operation="USER_REVIEW", subject_sha256="1" * 64,
+                issue_number=82, target_issue_number=None, pr_number=90,
+                pr_head_sha40="d" * 40, details={},
+            )
+
+    def test_cli_review_plan_passes_session_issue_as_target(self):
+        args = SimpleNamespace(operation="USER_REVIEW", target_issue=None, subject_file=None,
+                               ruleset_plan=None, session=Path("session.json"), output=Path("plan.json"))
+        session = SimpleNamespace(subject=SimpleNamespace(
+            verification_subject=SimpleNamespace(issue_number=82)))
+        context = {"subject_sha256": "1" * 64, "pr_number": 90,
+                   "pr_head_sha40": "d" * 40, "details": {}}
+        with patch("p_ases.cli.read_review_session", return_value=session), \
+                patch("p_ases.cli._user_review_owner_context", return_value=context), \
+                patch("p_ases.cli.create_authorization_plan", return_value={"issue_number": 82,
+                      "plan_sha256": "2" * 64}) as create, \
+                patch("p_ases.cli.write_authorization_plan"):
+            _owner_authorization_plan_command(args, REPOSITORY, ROOT, FakeGitHub())
+        self.assertEqual(create.call_args.kwargs["target_issue_number"], 82)
+
+    def test_cli_merge_preflight_receives_repository(self):
+        args = SimpleNamespace(operation="PR_MERGE", target_issue=82, subject_file=None,
+                               ruleset_plan=None, pr=90, head="d" * 40, output=Path("plan.json"))
+        with patch("p_ases.cli._owner_merge_gate", return_value={
+                "final_delivery_sha256": "1" * 64, "subject": {"issue": 82}}) as gate, \
+                patch("p_ases.cli.ordinary_merge_details", return_value={}), \
+                patch("p_ases.cli.create_authorization_plan", return_value={
+                    "issue_number": 82, "plan_sha256": "2" * 64}), \
+                patch("p_ases.cli.write_authorization_plan"):
+            _owner_authorization_plan_command(args, REPOSITORY, ROOT, FakeGitHub())
+        self.assertEqual(gate.call_args.args[3]["repository"], REPOSITORY)

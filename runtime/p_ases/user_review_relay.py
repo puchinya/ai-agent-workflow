@@ -609,9 +609,7 @@ def verify_user_review_decision_history(
         raise UserReviewRelayError("V5 CHANGES_REQUESTED cannot satisfy a User Review approval")
     if not current:
         return None
-    if len(current) != 1:
-        raise UserReviewRelayError("expected exactly one current-session approval carrier")
-    comment_id, decision, identity = current[0]
+    comment_id, decision, identity = current[-1]
     if (_timestamp(identity[2]) <= _timestamp(session.started_at)
             or decision["readiness_sha256"] != readiness_sha256
             or decision["adc_sha256"] != adc_sha256
@@ -673,11 +671,11 @@ def _history_rows(history: UserReviewDecisionHistory, repository: str, issue_num
             raise UserReviewRelayError("dedicated carrier history has a skipped or wrong predecessor")
         session_id, schema = decision["review_session_id"], decision["schema"]
         prior = session_records.get(session_id)
+        approvals = {USER_REVIEW_DECISION_SCHEMA_V2, USER_REVIEW_DECISION_SCHEMA_V3,
+                     USER_REVIEW_DECISION_SCHEMA_V4}
         if prior is not None and not (
-                schema == USER_REVIEW_DECISION_SCHEMA_V5
-                and prior["schema"] in {USER_REVIEW_DECISION_SCHEMA_V2, USER_REVIEW_DECISION_SCHEMA_V3,
-                                         USER_REVIEW_DECISION_SCHEMA_V4}
-                and previous_session_id == session_id):
+                schema in {USER_REVIEW_DECISION_SCHEMA_V4, USER_REVIEW_DECISION_SCHEMA_V5}
+                and prior["schema"] in approvals and previous_session_id == session_id):
             raise UserReviewRelayError("dedicated User Review session is replayed across evidence versions")
         if prior is not None:
             immutable_fields = (
@@ -685,7 +683,14 @@ def _history_rows(history: UserReviewDecisionHistory, repository: str, issue_num
                 "readiness_sha256", "adc_sha256", "pr_head_sha40",
             )
             if any(decision.get(key) != prior.get(key) for key in immutable_fields):
-                raise UserReviewRelayError("same-session V5 subject differs from its prior approval")
+                raise UserReviewRelayError("same-session V5 subject differs from its prior approval"
+                                           if schema == USER_REVIEW_DECISION_SCHEMA_V5
+                                           else "same-session approval subject differs")
+            if schema == USER_REVIEW_DECISION_SCHEMA_V4 and (
+                    decision["feedback_sha256"] == prior.get("feedback_sha256")
+                    or decision["plan_sha256"] == prior.get("plan_sha256")
+                    or decision["approval_scope_sha256"] == prior.get("approval_scope_sha256")):
+                raise UserReviewRelayError("reconfirmation requires distinct feedback, plan and approval scope")
         session_records[session_id] = decision
         previous_session_id = session_id
         predecessor = comment_id
@@ -762,10 +767,10 @@ def verify_user_review_rework_history(
     }]
     changes = [item for item in selected if item[1]["schema"] == USER_REVIEW_DECISION_SCHEMA_V5]
     prior_review_id = details.get("prior_review_decision_comment_id")
-    if (len(changes) != 1 or len(prior_approvals) > 1
+    if (len(changes) != 1
             or (prior_review_id is None and prior_approvals)
             or (prior_review_id is not None
-                and (len(prior_approvals) != 1 or prior_approvals[0][0] != prior_review_id))
+                and (not prior_approvals or prior_approvals[-1][0] != prior_review_id))
             or changes[0][0] != rows[-1][0]):
         raise UserReviewRelayError("exact V5 decision or its prior review carrier is missing, duplicated or replayed")
     comment_id, decision, identity = changes[0]
@@ -882,7 +887,7 @@ def publish_owner_local_user_review_decision(
     repository_owner_user_id: int, session: Any, readiness_sha256: str,
     adc_sha256: str, pr_head_sha40: str, feedback_sha256: str,
     plan_sha256: str, approval_scope_sha256: str | None = None,
-    operator_reported: bool = False,
+    operator_reported: bool = False, prior_review_comment_id: int | None = None,
 ) -> UserReviewRelayApproval:
     """Append a V2, V3, or operator-reported V4 carrier after its approval gate."""
     if type(operator_reported) is not bool:
@@ -922,8 +927,18 @@ def publish_owner_local_user_review_decision(
         raise UserReviewRelayError("owner-local User Review plan differs from its immutable session")
     history = read_history()
     rows = _history_rows(history, repository, issue_number, pr_number, repository_owner_user_id)
-    if any(decision["review_session_id"] == session.sha256 for _id, decision, _row in rows):
-        raise UserReviewRelayError("this immutable User Review session already has a decision")
+    same_session = [row for row in rows if row[1]["review_session_id"] == session.sha256]
+    if same_session:
+        prior_id, prior, _identity_row = same_session[-1]
+        if (not operator_reported or prior_review_comment_id != prior_id or rows[-1][0] != prior_id
+                or prior["schema"] not in {USER_REVIEW_DECISION_SCHEMA_V2, USER_REVIEW_DECISION_SCHEMA_V3,
+                                           USER_REVIEW_DECISION_SCHEMA_V4}
+                or prior.get("feedback_sha256") == feedback_sha256
+                or prior.get("plan_sha256") == plan_sha256
+                or prior.get("approval_scope_sha256") == approval_scope_sha256):
+            raise UserReviewRelayError("this immutable User Review session cannot be reconfirmed")
+    elif prior_review_comment_id is not None:
+        raise UserReviewRelayError("preceding User Review approval changed before publication")
     predecessor = rows[-1][0] if rows else None
     if operator_reported:
         body = user_review_decision_v4_body(
@@ -1000,7 +1015,7 @@ def publish_operator_reported_user_review_decision(
     github: Any, *, repository: str, issue_number: int, pr_number: int,
     repository_owner_user_id: int, session: Any, readiness_sha256: str,
     adc_sha256: str, pr_head_sha40: str, feedback_sha256: str,
-    plan_sha256: str, approval_scope_sha256: str,
+    plan_sha256: str, approval_scope_sha256: str, prior_review_comment_id: int | None = None,
 ) -> UserReviewRelayApproval:
     """Publish ordinary-Issue V4 evidence after the host reports direct approval."""
     return publish_owner_local_user_review_decision(
@@ -1009,7 +1024,7 @@ def publish_operator_reported_user_review_decision(
         readiness_sha256=readiness_sha256, adc_sha256=adc_sha256,
         pr_head_sha40=pr_head_sha40, feedback_sha256=feedback_sha256,
         plan_sha256=plan_sha256, approval_scope_sha256=approval_scope_sha256,
-        operator_reported=True,
+        operator_reported=True, prior_review_comment_id=prior_review_comment_id,
     )
 
 
@@ -1065,10 +1080,9 @@ def publish_operator_reported_user_review_rework_decision(
                        }]
     if (any(decision["schema"] == USER_REVIEW_DECISION_SCHEMA_V5
             for _comment_id, decision in same_session)
-            or len(prior_approvals) > 1
             or (prior_review_id is None and prior_approvals)
             or (prior_review_id is not None
-                and (len(prior_approvals) != 1 or prior_approvals[0][0] != prior_review_id))
+                and (not prior_approvals or prior_approvals[-1][0] != prior_review_id))
             or (prior_review_id is not None and (not rows or rows[-1][0] != prior_review_id))):
         raise UserReviewRelayError("this rework plan does not match the current User Review carrier predecessor")
     body = user_review_decision_v5_body(

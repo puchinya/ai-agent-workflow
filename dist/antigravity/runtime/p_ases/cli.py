@@ -3436,6 +3436,14 @@ def _user_review_owner_context(args: argparse.Namespace, repository: str,
     if (current.events != snapshot.events
             or current.unresolved_thread_ids != snapshot.unresolved_thread_ids):
         raise OwnerAuthorizationError("current complete GitHub feedback differs from the User Review snapshot")
+    prior = None
+    if issue_number not in {57, 63}:
+        prior = _read_user_review_relay_approval(
+            github, session=session, readiness=readiness, owner_id=owner_id, verifier_id=verifier_id,
+        )
+        if prior is not None:
+            from .user_review import validate_review_reconfirmation
+            validate_review_reconfirmation(snapshot, prior, owner_id)
     details = {
         "review_session_sha256": session.sha256,
         "readiness_sha256": readiness.sha256,
@@ -3463,6 +3471,7 @@ def _user_review_owner_context(args: argparse.Namespace, repository: str,
             "pr_number": verification_subject.pr_number,
             "pr_head_sha40": verification_subject.pr_head_sha40,
             "owner_id": owner_id, "pr_author_id": pr_author_id,
+            "prior_review_comment_id": prior.comment_id if prior is not None else None,
             "verifier_id": verifier_id, "issue_number": issue_number}
 
 
@@ -3601,7 +3610,7 @@ def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
         subject_sha256 = context["subject_sha256"]
         pr_number, pr_head = context["pr_number"], context["pr_head_sha40"]
         details = context["details"]
-        target_issue = None
+        target_issue = None if subject_issue == 63 else subject_issue
     elif operation == "USER_REVIEW_REWORK":
         if (args.subject_file is not None or args.ruleset_plan is not None
                 or args.target_issue is None):
@@ -3628,7 +3637,7 @@ def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
         if target_issue not in {57, 63}:
             gate = _owner_merge_gate(
                 args, root, github,
-                {"target_issue_number": target_issue, "pr_number": pr_number,
+                {"repository": repository, "target_issue_number": target_issue, "pr_number": pr_number,
                  "pr_head_sha40": pr_head},
             )
             gate_sha = gate["final_delivery_sha256"]

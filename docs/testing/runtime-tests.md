@@ -866,3 +866,8 @@ Exercise plan generation and publication preflight, exact predecessor chains, fe
 ### 6.1 ORA-URR-001 Reconfirmation outcomes
 
 New feedback invalidates prior approval. Only a new explicit approval for the unchanged subject and current complete feedback permits delivery. Replay, invalid predecessor, unresolved threads, edits, deletions and identity drift remain blocked. Invalid plans fail before any write.
+
+The focused tests cover CLI target and repository propagation, canonical plan
+validation, V4 reconfirmation with a distinct plan and scope, predecessor
+rejection, feedback edits and deletions, unresolved threads and change requests,
+and Final Delivery with a reconfirmed approval and a changed HEAD.

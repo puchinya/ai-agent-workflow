@@ -201,6 +201,28 @@ class FinalDeliveryTests(unittest.TestCase):
         self.assertEqual(result.as_dict()["schema"], "PASES_FINAL_DELIVERY_V3")
         self.assertFalse(result.as_dict()["merge_authorized"])
 
+    def test_reconfirmed_v4_remains_bound_to_current_delivery_subject(self):
+        from dataclasses import replace
+        evidence = {**SOLO_USER_REVIEW.selected_approval_evidence,
+                    "evidence_type": "PASES_USER_REVIEW_DECISION_V4",
+                    "evidence_channel": "operator_reported_cli_v1",
+                    "predecessor_comment_id": 54}
+        review = replace(SOLO_USER_REVIEW, selected_approval_evidence=evidence).validate()
+        result = evaluate_final_delivery(
+            subject=SOLO_SUBJECT, user_review=review, verification=SOLO_VERIFICATION,
+            current_pr_head_sha40=HEAD, current_pr_state="open", current_pr_draft=False,
+            github_review_decision=None, github_review_head_sha40=None, branch_protection=None,
+            required_check_names=("ci",), mergeable=True, review_mode="solo_owner",
+        )
+        self.assertEqual(result.status, "READY_FOR_EXPLICIT_MERGE_AUTHORIZATION")
+        stale = evaluate_final_delivery(
+            subject=SOLO_SUBJECT, user_review=review, verification=SOLO_VERIFICATION,
+            current_pr_head_sha40="b" * 40, current_pr_state="open", current_pr_draft=False,
+            github_review_decision=None, github_review_head_sha40=None, branch_protection=None,
+            required_check_names=("ci",), mergeable=True, review_mode="solo_owner",
+        )
+        self.assertNotEqual(stale.status, "READY_FOR_EXPLICIT_MERGE_AUTHORIZATION")
+
     def test_solo_owner_still_requires_all_pases_gates_and_exact_current_head(self):
         base = dict(
             subject=SOLO_SUBJECT, user_review=SOLO_USER_REVIEW, verification=SOLO_VERIFICATION,
