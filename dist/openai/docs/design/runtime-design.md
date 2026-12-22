@@ -605,3 +605,5 @@ The implementation changes internal object-read reuse and diagnostics only. It p
 ## 13 DES-URR-001 Review reconfirmation
 
 The CLI supplies complete target identities to shared read-only plan validation. Owner authorization validates the exact plan before writes. The review relay verifies append-only predecessor links and the review evaluator compares the latest approved feedback with the live complete snapshot. Final Delivery consumes the same evaluation.
+
+- Implementation modules for REQ-URR-001: `runtime/p_ases/cli.py`; `runtime/p_ases/owner_authorization.py`; `runtime/p_ases/user_review.py`; `runtime/p_ases/user_review_relay.py`.
