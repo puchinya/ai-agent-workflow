@@ -616,3 +616,5 @@ publication the live snapshot must preserve the prior approved feedback and
 contain no unresolved threads, edits, deletions or change requests. The
 publication writer checks the expected predecessor again. Existing V1–V5
 records remain readable.
+
+The relay checks each reconfirmation against every earlier approval in the session, both before publication and during history readback. The CLI resolves the saved snapshot by the preceding approval's feedback digest and validates its content and subject. The evaluator compares those saved events with the live snapshot by channel and ID, preserving their complete values. This permits additions in the same second across feedback surfaces. Missing evidence or changed events blocks the plan.

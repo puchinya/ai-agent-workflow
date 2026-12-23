@@ -1502,7 +1502,8 @@ class ReviewReconfirmationTests(unittest.TestCase):
         snapshot = FeedbackSnapshot(review_subject, tuple(sorted((carrier, technical),
                                     key=lambda row: (row.channel, row.event_id))), (),
                                     "2026-10-17T09:02:30Z").validate()
-        validate_review_reconfirmation(snapshot, first, OWNER_ID)
+        approved_snapshot = FeedbackSnapshot(review_subject, (), (), "2026-10-17T09:00:00Z").validate()
+        validate_review_reconfirmation(snapshot, first, OWNER_ID, approved_snapshot)
         digest = feedback_digest(snapshot.events)
         with self.assertRaises(UserReviewRelayError):
             publish_operator_reported_user_review_decision(
@@ -1534,9 +1535,11 @@ class ReviewReconfirmationTests(unittest.TestCase):
                     replace(technical, deleted=True, deleted_at="2026-10-17T09:03:00Z"),
                     replace(technical, edited=True)):
             with self.assertRaises(UserReviewError):
-                validate_review_reconfirmation(replace(snapshot, events=(carrier, bad)), first, OWNER_ID)
+                validate_review_reconfirmation(replace(snapshot, events=(carrier, bad)), first, OWNER_ID,
+                                               approved_snapshot)
         with self.assertRaises(UserReviewError):
-            validate_review_reconfirmation(replace(snapshot, unresolved_thread_ids=("thread",)), first, OWNER_ID)
+            validate_review_reconfirmation(replace(snapshot, unresolved_thread_ids=("thread",)), first, OWNER_ID,
+                                           approved_snapshot)
 
     def test_reconfirmation_cannot_replay_a_changed_subject(self):
         from p_ases.user_review_relay import _history_rows
@@ -1549,3 +1552,138 @@ class ReviewReconfirmationTests(unittest.TestCase):
         ), comment_id=101, source_issue=82, html_url_issue=82)
         with self.assertRaises(UserReviewRelayError):
             _history_rows(decision_history(first, second), REPOSITORY, 82, PR_NUMBER, OWNER_ID)
+
+
+class ReviewHistoryReplayTests(unittest.TestCase):
+    def setUp(self):
+        subject = replace(VERIFICATION_SUBJECT, issue_number=82).validate()
+        self.readiness = ReadinessResult("PASS", subject, (), ("f" * 64,), "a" * 64).validate()
+        self.subject = UserReviewSubject(subject, self.readiness.sha256).validate()
+        self.session = UserReviewSession(self.subject, SESSION_STARTED_AT).validate()
+        self.comments = []
+        test = self
+
+        class GitHub:
+            def issue_comments(self, number):
+                return list(test.comments)
+
+            def issue_comment(self, number, comment_id):
+                return next(row for row in test.comments if row["id"] == comment_id)
+
+            def create_issue_comment(self, number, body):
+                index = len(test.comments)
+                row = github_comment(body, comment_id=100 + index, source_issue=82, html_url_issue=82,
+                                     created_at=f"2026-10-17T09:0{index + 1}:00Z")
+                test.comments.append(vars(row))
+
+        self.github = GitHub()
+        self.args = dict(repository=REPOSITORY, issue_number=82, pr_number=PR_NUMBER,
+                         repository_owner_user_id=OWNER_ID, session=self.session,
+                         readiness_sha256=self.readiness.sha256, adc_sha256=ADC_SHA256,
+                         pr_head_sha40=PR_HEAD_SHA40)
+
+    def publish(self, feedback, plan, scope, predecessor=None):
+        return publish_operator_reported_user_review_decision(
+            self.github, **self.args, feedback_sha256=feedback * 64, plan_sha256=plan * 64,
+            approval_scope_sha256=scope * 64, prior_review_comment_id=predecessor,
+        )
+
+    def verify(self, comments):
+        return verify_user_review_decision_history(
+            UserReviewDecisionHistory(tuple(comments), {r["id"]: r for r in comments},
+                                      {r["id"]: r for r in comments}, True),
+            repository=REPOSITORY, issue_number=82, pr_number=PR_NUMBER,
+            repository_owner_user_id=OWNER_ID, authenticated_verifier_user_id=READ_ONLY_VERIFIER_ID,
+            session=self.session, readiness_sha256=self.readiness.sha256,
+            adc_sha256=ADC_SHA256, pr_head_sha40=PR_HEAD_SHA40,
+        )
+
+    def test_all_prior_digests_are_rejected_before_write_and_on_readback(self):
+        first = self.publish("1", "2", "3")
+        second = self.publish("4", "5", "6", first.comment_id)
+        for feedback, plan, scope in (("1", "8", "9"), ("7", "2", "9"),
+                                      ("7", "8", "3"), ("7", "2", "3"),
+                                      ("4", "8", "9"), ("7", "5", "9"), ("7", "8", "6")):
+            with self.subTest(feedback=feedback, plan=plan, scope=scope):
+                with self.assertRaises(UserReviewRelayError):
+                    self.publish(feedback, plan, scope, second.comment_id)
+                self.assertEqual(len(self.comments), 2)
+                payload = json.loads(self.comments[1]["body"])
+                payload.update(feedback_sha256=feedback * 64, plan_sha256=plan * 64,
+                               approval_scope_sha256=scope * 64, predecessor_comment_id=second.comment_id)
+                forged = vars(github_comment(json.dumps(payload, sort_keys=True, separators=(",", ":")),
+                                             comment_id=102, source_issue=82, html_url_issue=82,
+                                             created_at="2026-10-17T09:03:00Z"))
+                with self.assertRaises(UserReviewRelayError):
+                    self.verify([*self.comments, forged])
+        third = self.publish("7", "8", "9", second.comment_id)
+        self.assertEqual(self.verify(self.comments).comment_id, third.comment_id)
+
+    def test_saved_snapshot_preflight_handles_same_second_additions(self):
+        from p_ases.cli import _approved_review_snapshot, _user_review_owner_context
+        from p_ases.user_review import (feedback_snapshot_path, validate_review_reconfirmation,
+                                        write_feedback_snapshot)
+        baseline_event = carrier_feedback_event(github_comment(
+            "Earlier feedback", comment_id=42, source_issue=82, html_url_issue=82,
+            created_at="2026-10-17T09:01:00Z",
+        ))
+        baseline = FeedbackSnapshot(self.subject, (baseline_event,), (), COMMENT_CREATED_AT).validate()
+        first = publish_operator_reported_user_review_decision(
+            self.github, **{k: v for k, v in self.args.items() if k != "repository_owner_user_id"},
+            repository_owner_user_id=OWNER_ID, feedback_sha256=feedback_digest(baseline.events),
+            plan_sha256="1" * 64, approval_scope_sha256="2" * 64,
+        )
+        carrier = carrier_feedback_event(SimpleNamespace(**self.comments[0]))
+        same_second = replace(baseline_event, event_id="43", body_sha256="a" * 64)
+        other_surface = replace(same_second, channel="pr-comment", event_id="44", body_sha256="b" * 64)
+        current = FeedbackSnapshot(self.subject, tuple(sorted(
+            (baseline_event, carrier, same_second, other_surface), key=lambda r: (r.channel, r.event_id),
+        )), (), "2026-10-17T09:01:30Z").validate()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / ".agent").mkdir()
+            (root / ".agent/project.json").write_bytes((ROOT / ".agent/project.json").read_bytes())
+            saved_path = feedback_snapshot_path(root, baseline)
+            write_feedback_snapshot(saved_path, baseline)
+            current_path = feedback_snapshot_path(root, current)
+            write_feedback_snapshot(current_path, current)
+            args = SimpleNamespace(session=Path("session"), readiness=Path("readiness"),
+                                   feedback_snapshot=current_path)
+            with patch("p_ases.cli._read_only_github", return_value=self.github), \
+                    patch("p_ases.cli.read_review_session", return_value=self.session), \
+                    patch("p_ases.cli.read_readiness", return_value=self.readiness), \
+                    patch("p_ases.cli._require_current_user_review_authority"), \
+                    patch("p_ases.cli._solo_owner_identity", return_value=(OWNER_ID, OWNER_ID, READ_ONLY_VERIFIER_ID)), \
+                    patch("p_ases.cli._review_payload_from_github", return_value=current), \
+                    patch("p_ases.cli._read_user_review_relay_approval", return_value=first):
+                context = _user_review_owner_context(args, REPOSITORY, root, self.github, issue_number=82)
+            self.assertEqual(context["prior_review_comment_id"], first.comment_id)
+            self.assertEqual(context["details"]["feedback_sha256"], feedback_digest(current.events))
+            for changed in (replace(baseline_event, body_sha256="c" * 64), None):
+                events = [r for r in current.events if r != baseline_event]
+                if changed is not None:
+                    events.append(changed)
+                altered = replace(current, events=tuple(sorted(events, key=lambda r: (r.channel, r.event_id))))
+                with self.assertRaises(UserReviewError):
+                    validate_review_reconfirmation(altered, first, OWNER_ID, baseline)
+            saved_path.unlink()
+            with self.assertRaisesRegex(Exception, "saved feedback"):
+                _approved_review_snapshot(root, self.session, first.feedback_sha256)
+        second = publish_operator_reported_user_review_decision(
+            self.github, **{k: v for k, v in self.args.items() if k != "repository_owner_user_id"},
+            repository_owner_user_id=OWNER_ID, feedback_sha256=context["details"]["feedback_sha256"],
+            plan_sha256="3" * 64, approval_scope_sha256="4" * 64, prior_review_comment_id=first.comment_id,
+        )
+        self.comments[1]["created_at"] = self.comments[0]["created_at"]
+        self.comments[1]["updated_at"] = self.comments[0]["created_at"]
+        second = self.verify(self.comments)
+        new_carrier = carrier_feedback_event(SimpleNamespace(**self.comments[1]))
+        final = replace(current, events=tuple(sorted((*current.events, new_carrier),
+                                                    key=lambda r: (r.channel, r.event_id))))
+        self.assertEqual(self.verify(self.comments).comment_id, second.comment_id)
+        result = evaluate_user_review(self.session, self.readiness, PR_HEAD_SHA40, final,
+                                      relay_approval=second, review_mode="solo_owner",
+                                      pr_author_user_id=OWNER_ID, repository_owner_user_id=OWNER_ID,
+                                      authenticated_verifier_user_id=READ_ONLY_VERIFIER_ID,
+                                      allowed_human_user_ids=(OWNER_ID,))
+        self.assertEqual(result.status, "APPROVED")

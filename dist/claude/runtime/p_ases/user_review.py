@@ -455,30 +455,37 @@ class UserReviewResult:
 
 
 def validate_review_reconfirmation(snapshot: FeedbackSnapshot, approval: Any,
-                                   owner_id: int) -> None:
-    """Require an intact approved prefix and new non-blocking feedback."""
+                                   owner_id: int, approved_snapshot: FeedbackSnapshot) -> None:
+    """Compare saved approved events with live feedback, including same-second additions."""
     from .user_review_relay import UserReviewRelayApproval
     if not isinstance(approval, UserReviewRelayApproval):
         raise UserReviewError("reconfirmation requires a preceding owner approval")
     snapshot.validate()
-    if snapshot.unresolved_thread_ids:
+    approved_snapshot.validate()
+    if (approved_snapshot.subject != snapshot.subject
+            or feedback_digest(approved_snapshot.events) != approval.feedback_sha256):
+        raise UserReviewError("saved approved feedback does not match the preceding approval")
+    if snapshot.unresolved_thread_ids or approved_snapshot.unresolved_thread_ids:
         raise UserReviewError("unresolved review threads prevent reconfirmation")
     carriers = [row for row in snapshot.events if row.channel == "issue-comment"
                 and row.event_id == str(approval.comment_id)]
     if (len(carriers) != 1 or carriers[0].body_sha256 != approval.body_sha256
-            or carriers[0].actor_id != owner_id or carriers[0].created_at != approval.created_at
+            or carriers[0].actor_id != owner_id or carriers[0].actor_type != "User"
+            or carriers[0].created_at != approval.created_at or carriers[0].updated_at != approval.created_at
             or approval.owner_id != owner_id):
         raise UserReviewError("preceding approval is missing or changed")
     if any(row.deleted or row.edited for row in snapshot.events):
         raise UserReviewError("edited or deleted feedback prevents reconfirmation")
-    others = [row for row in snapshot.events if row != carriers[0]]
-    before = [row for row in others if _time(row.created_at) <= _time(approval.created_at)]
-    if feedback_digest(before) != approval.feedback_sha256:
+    baseline = {(row.channel, row.event_id): row for row in approved_snapshot.events}
+    current = {(row.channel, row.event_id): row for row in snapshot.events}
+    carrier_key = (carriers[0].channel, carriers[0].event_id)
+    if carrier_key in baseline or any(current.get(key) != row for key, row in baseline.items()):
         raise UserReviewError("preceding approval feedback was changed or deleted")
-    if feedback_digest(others) == approval.feedback_sha256:
+    additions = [row for key, row in current.items() if key not in baseline and key != carrier_key]
+    if not additions:
         raise UserReviewError("reconfirmation requires new feedback")
     if any(row.actor_id == owner_id and row.kind in {"changes_requested", "blocked"}
-           and _time(row.updated_at) >= _time(approval.created_at) for row in others):
+           for row in additions):
         raise UserReviewError("unresolved human feedback prevents reconfirmation")
 
 def _evaluate_typed_relay_review(
@@ -553,16 +560,20 @@ def _evaluate_typed_relay_review(
                     and row.updated_at == approval.created_at and not row.edited and not row.deleted]
         if len(matching) != 1:
             reasons.append("dedicated carrier is absent or changed in complete feedback snapshot")
-        if approval.evidence_type in {
+        feedback_bound = approval.evidence_type in {
             "PASES_USER_REVIEW_DECISION_V2", "PASES_USER_REVIEW_DECISION_V3",
             "PASES_USER_REVIEW_DECISION_V4",
-        }:
+        }
+        if feedback_bound:
             prior_events = [row for row in rows
                             if not (row.channel == "issue-comment" and row.event_id == str(approval.comment_id))]
             if (not isinstance(approval.feedback_sha256, str)
                     or feedback_digest(prior_events) != approval.feedback_sha256):
                 reasons.append("owner-local User Review approval is bound to a different prior feedback snapshot")
-        for row in rows:
+        # The digest covers every event before publication, including events in
+        # the same GitHub timestamp second. Unbound V1 evidence still needs
+        # the timestamp check.
+        for row in (() if feedback_bound else rows):
             if (row.actor_id in allowed and row.kind in {"questions", "changes_requested", "blocked"}
                     and not (row.channel == "issue-comment" and row.event_id == str(approval.comment_id))
                     and _time(row.updated_at) >= _time(approval.created_at)):

@@ -665,6 +665,7 @@ def _history_rows(history: UserReviewDecisionHistory, repository: str, issue_num
         raise UserReviewRelayError("dedicated carrier comment ID is duplicated")
     predecessor: int | None = None
     session_records: dict[str, dict[str, Any]] = {}
+    session_approvals: dict[str, list[dict[str, Any]]] = {}
     previous_session_id: str | None = None
     for comment_id, decision, _identity_row in collected:
         if decision["predecessor_comment_id"] != predecessor:
@@ -686,15 +687,21 @@ def _history_rows(history: UserReviewDecisionHistory, repository: str, issue_num
                 raise UserReviewRelayError("same-session V5 subject differs from its prior approval"
                                            if schema == USER_REVIEW_DECISION_SCHEMA_V5
                                            else "same-session approval subject differs")
-            if schema == USER_REVIEW_DECISION_SCHEMA_V4 and (
-                    decision["feedback_sha256"] == prior.get("feedback_sha256")
-                    or decision["plan_sha256"] == prior.get("plan_sha256")
-                    or decision["approval_scope_sha256"] == prior.get("approval_scope_sha256")):
-                raise UserReviewRelayError("reconfirmation requires distinct feedback, plan and approval scope")
+            if schema == USER_REVIEW_DECISION_SCHEMA_V4:
+                _require_fresh_approval(decision, session_approvals[session_id])
+        if schema in approvals:
+            session_approvals.setdefault(session_id, []).append(decision)
         session_records[session_id] = decision
         previous_session_id = session_id
         predecessor = comment_id
     return tuple(collected)
+
+
+def _require_fresh_approval(decision: Mapping[str, Any], prior: list[dict[str, Any]]) -> None:
+    """Reject reuse of any earlier approval digest in this session."""
+    for key in ("feedback_sha256", "plan_sha256", "approval_scope_sha256"):
+        if any(row.get(key) is not None and row[key] == decision.get(key) for row in prior):
+            raise UserReviewRelayError("reconfirmation requires distinct feedback, plan and approval scope")
 
 
 def user_review_decision_v5_body(
@@ -932,11 +939,13 @@ def publish_owner_local_user_review_decision(
         prior_id, prior, _identity_row = same_session[-1]
         if (not operator_reported or prior_review_comment_id != prior_id or rows[-1][0] != prior_id
                 or prior["schema"] not in {USER_REVIEW_DECISION_SCHEMA_V2, USER_REVIEW_DECISION_SCHEMA_V3,
-                                           USER_REVIEW_DECISION_SCHEMA_V4}
-                or prior.get("feedback_sha256") == feedback_sha256
-                or prior.get("plan_sha256") == plan_sha256
-                or prior.get("approval_scope_sha256") == approval_scope_sha256):
+                                           USER_REVIEW_DECISION_SCHEMA_V4}):
             raise UserReviewRelayError("this immutable User Review session cannot be reconfirmed")
+        _require_fresh_approval(
+            {"feedback_sha256": feedback_sha256, "plan_sha256": plan_sha256,
+             "approval_scope_sha256": approval_scope_sha256},
+            [row[1] for row in same_session],
+        )
     elif prior_review_comment_id is not None:
         raise UserReviewRelayError("preceding User Review approval changed before publication")
     predecessor = rows[-1][0] if rows else None

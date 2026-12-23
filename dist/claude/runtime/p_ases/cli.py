@@ -2696,6 +2696,25 @@ def _review_payload_from_github(github: GitHub, subject: UserReviewSubject,
     return FeedbackSnapshot(subject, ordered, unresolved, observed_at).validate()
 
 
+def _approved_review_snapshot(root: Path, session: UserReviewSession,
+                              feedback_sha256: str | None) -> FeedbackSnapshot:
+    """Find the immutable snapshot whose events the preceding approval bound."""
+    if not isinstance(feedback_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", feedback_sha256):
+        raise OwnerAuthorizationError("preceding approval has no valid feedback digest")
+    folder = review_session_path(root, session.subject).parent
+    if path_has_symlink(folder) or not folder.is_dir():
+        raise OwnerAuthorizationError("saved approved feedback directory is unavailable")
+    for path in sorted(folder.iterdir()):
+        if not re.fullmatch(r"[0-9a-f]{64}\.json", path.name):
+            continue
+        snapshot = read_feedback_snapshot(path)
+        if snapshot.sha256 != path.stem or snapshot.subject != session.subject:
+            raise OwnerAuthorizationError("saved feedback snapshot identity is invalid")
+        if feedback_digest(snapshot.events) == feedback_sha256:
+            return snapshot
+    raise OwnerAuthorizationError("saved feedback for the preceding approval is missing")
+
+
 def _latest_review_snapshot(root: Path, subject: UserReviewSubject) -> FeedbackSnapshot | None:
     folder = Path(root).absolute() / ".p_ases" / "user-review" / str(subject.verification_subject.issue_number) / subject.sha256
     if path_has_symlink(folder):
@@ -3443,7 +3462,8 @@ def _user_review_owner_context(args: argparse.Namespace, repository: str,
         )
         if prior is not None:
             from .user_review import validate_review_reconfirmation
-            validate_review_reconfirmation(snapshot, prior, owner_id)
+            approved_snapshot = _approved_review_snapshot(root, session, prior.feedback_sha256)
+            validate_review_reconfirmation(snapshot, prior, owner_id, approved_snapshot)
     details = {
         "review_session_sha256": session.sha256,
         "readiness_sha256": readiness.sha256,
