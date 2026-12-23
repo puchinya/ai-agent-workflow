@@ -567,3 +567,5 @@ The implementation records before-and-after measurements from the same fixed #86
 Reject owner plans that cannot pass publication preflight. After new feedback, keep the previous approval stale until a separately authorized, append-only reconfirmation binds the unchanged subject, preceding approval and complete current feedback. Reject replay, changed identity, unresolved threads, change requests, edited or deleted feedback and HEAD or ADC drift. Final Delivery must recheck the latest approval and full feedback.
 
 Each reconfirmation must use feedback, plan and approval scope digests unused by any prior approval in the session. Compare the saved snapshot bound by the preceding approval with current events by identity and complete content. New events may share the approval timestamp. Missing or inconsistent saved evidence blocks reconfirmation.
+
+Current change requests and blocked reviews from any reviewer prevent approval during planning and final evaluation.

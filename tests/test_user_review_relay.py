@@ -1687,3 +1687,22 @@ class ReviewHistoryReplayTests(unittest.TestCase):
                                       authenticated_verifier_user_id=READ_ONLY_VERIFIER_ID,
                                       allowed_human_user_ids=(OWNER_ID,))
         self.assertEqual(result.status, "APPROVED")
+        foreign_request = replace(other_surface, channel="pr-review", event_id="45", actor_id=12345,
+                                  kind="changes_requested", head_sha40=PR_HEAD_SHA40)
+        with_request = replace(final, events=tuple(sorted((*final.events, foreign_request),
+                                                         key=lambda r: (r.channel, r.event_id))))
+        with self.assertRaises(UserReviewError):
+            validate_review_reconfirmation(with_request, second, OWNER_ID, current)
+        third = publish_operator_reported_user_review_decision(
+            self.github, **self.args, feedback_sha256=feedback_digest(with_request.events),
+            plan_sha256="5" * 64, approval_scope_sha256="6" * 64, prior_review_comment_id=second.comment_id,
+        )
+        third_carrier = carrier_feedback_event(SimpleNamespace(**self.comments[2]))
+        with_request = replace(with_request, events=tuple(sorted((*with_request.events, third_carrier),
+                                                               key=lambda r: (r.channel, r.event_id))))
+        result = evaluate_user_review(self.session, self.readiness, PR_HEAD_SHA40, with_request,
+                                      relay_approval=third, review_mode="solo_owner",
+                                      pr_author_user_id=OWNER_ID, repository_owner_user_id=OWNER_ID,
+                                      authenticated_verifier_user_id=READ_ONLY_VERIFIER_ID,
+                                      allowed_human_user_ids=(OWNER_ID,))
+        self.assertEqual(result.status, "BLOCKED")

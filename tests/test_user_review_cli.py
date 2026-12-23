@@ -426,6 +426,7 @@ class UserReviewCliRegressionTests(unittest.TestCase):
                     patch("p_ases.cli._require_current_user_review_authority"), \
                     patch("p_ases.cli._solo_owner_identity", return_value=(3744776, 3744776, 9881)), \
                     patch("p_ases.cli._review_payload_from_github", return_value=current), \
+                    patch("p_ases.user_review.validate_review_approval_feedback"), \
                     patch("p_ases.cli._read_user_review_relay_approval", return_value=None):
                 result = _user_review_owner_context(
                     args, "puchinya/ai-agent-workflow", root,

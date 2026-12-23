@@ -454,6 +454,18 @@ class UserReviewResult:
                    value.get("selected_change_request_evidence")).validate()
 
 
+def validate_review_approval_feedback(snapshot: FeedbackSnapshot) -> None:
+    """Reject change requests for the current subject from any reviewer."""
+    snapshot.validate()
+    subject = snapshot.subject
+    head = subject.verification_subject.pr_head_sha40
+    if any(not row.deleted and row.kind in {"changes_requested", "blocked"}
+           and (row.head_sha40 == head or row.subject_sha256 == subject.sha256
+                or (row.channel == "pr-review" and row.head_sha40 is None))
+           for row in snapshot.events):
+        raise UserReviewError("current subject has unresolved change requests or blocked reviews")
+
+
 def validate_review_reconfirmation(snapshot: FeedbackSnapshot, approval: Any,
                                    owner_id: int, approved_snapshot: FeedbackSnapshot) -> None:
     """Compare saved approved events with live feedback, including same-second additions."""
@@ -484,7 +496,7 @@ def validate_review_reconfirmation(snapshot: FeedbackSnapshot, approval: Any,
     additions = [row for key, row in current.items() if key not in baseline and key != carrier_key]
     if not additions:
         raise UserReviewError("reconfirmation requires new feedback")
-    if any(row.actor_id == owner_id and row.kind in {"changes_requested", "blocked"}
+    if any(row.kind in {"changes_requested", "blocked"}
            for row in additions):
         raise UserReviewError("unresolved human feedback prevents reconfirmation")
 
@@ -536,6 +548,10 @@ def _evaluate_typed_relay_review(
         reasons.append("GitHub feedback enumeration is incomplete")
     if snapshot.unresolved_thread_ids:
         reasons.append("unresolved GitHub review threads remain")
+    try:
+        validate_review_approval_feedback(snapshot)
+    except UserReviewError as exc:
+        reasons.append(str(exc))
     review_started = _time(session.started_at)
     for row in rows:
         if row.deleted or (row.edited and _time(row.updated_at) >= review_started):
