@@ -29,7 +29,7 @@ from p_ases.user_review_relay import (
 )
 from p_ases.cli import (
     CLIError, _latest_review_snapshot, _parser, _read_only_github,
-    _project_review_snapshot, _readiness_phase_blocker, _review_participant_ids, _review_payload_from_github, _review_phase_transition, _review_repository_owner_id, _solo_owner_identity,
+    _readiness_phase_blocker, _review_participant_ids, _review_payload_from_github, _review_phase_transition, _review_repository_owner_id, _solo_owner_identity,
     _user_review_owner_context, _user_review_rework_recovery_run, _user_review_run,
 )
 
@@ -64,16 +64,15 @@ class UserReviewCliRegressionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "identity"):
             _review_repository_owner_id(github)
 
-    def test_external_review_projects_historical_feedback_before_merging(self):
+    def test_external_review_preserves_historical_feedback_before_merging(self):
         event = FeedbackEvent("pr-comment", "12", 2, "outsider", "User", "2026-01-01T00:00:00Z",
                               "2026-01-01T00:00:00Z", "questions", None, "a" * 64, "https://example.com/12")
         historical = FeedbackSnapshot(USER_SUBJECT, (event,), (), "2026-01-01T00:00:00Z").validate()
         with tempfile.TemporaryDirectory() as temporary, \
                 patch("p_ases.cli._latest_review_snapshot", return_value=historical), \
-                patch("p_ases.cli._review_repository_owner_id", return_value=0), \
-                patch("p_ases.cli._project_review_snapshot", return_value=replace(historical, events=())) as project:
+                patch("p_ases.cli.merge_feedback_history", return_value=historical) as merge:
             self._run_review(Path(temporary), self.FakeGitHub(), "start")
-            self.assertEqual(project.call_args.args[1:], (historical, 0))
+            self.assertEqual(merge.call_args.args[0], historical)
 
     def test_review_threads_only_block_for_verified_participants(self):
         class Permissions:
@@ -92,7 +91,9 @@ class UserReviewCliRegressionTests(unittest.TestCase):
                               "2026-01-01T00:00:00Z", "questions", HEAD, "a" * 64, "https://example.com/12")
         deleted = replace(event, deleted=True, deleted_at="2026-01-02T00:00:00Z")
         history = FeedbackSnapshot(USER_SUBJECT, (deleted,), (), "2026-01-02T00:00:00Z").validate()
-        self.assertEqual(_project_review_snapshot(Permissions(), history, 1).events, (deleted,))
+        from p_ases.user_review import merge_feedback_history
+        current = replace(history, events=(), observed_at="2026-01-03T00:00:00Z")
+        self.assertTrue(merge_feedback_history(history, current).events[0].deleted)
         with patch("p_ases.cli._review_repository_owner_id", return_value=1), \
                 patch("p_ases.cli.normalize_github_feedback", return_value=(event,)):
             snapshot = _review_payload_from_github(Permissions(), USER_SUBJECT, observed_at="2026-01-01T00:00:00Z", verify_participants=True)

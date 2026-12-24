@@ -1531,8 +1531,12 @@ class ReviewReconfirmationTests(unittest.TestCase):
         outsider = replace(technical, actor_id=12345, actor_login="outsider")
         historical = replace(approved_snapshot, events=(outsider,))
         historical_approval = replace(first, feedback_sha256=feedback_digest(historical.events))
-        validate_review_reconfirmation(replace(snapshot, events=(carrier,)), historical_approval,
-                                       OWNER_ID, historical, (), approved_snapshot)
+        with self.assertRaisesRegex(ValueError, "changed or deleted"):
+            validate_review_reconfirmation(replace(snapshot, events=(carrier,)), historical_approval,
+                                           OWNER_ID, historical)
+        with self.assertRaisesRegex(ValueError, "requires new feedback"):
+            validate_review_reconfirmation(replace(snapshot, events=(carrier, outsider)), first,
+                                           OWNER_ID, approved_snapshot)
         digest = feedback_digest(snapshot.events)
         with self.assertRaises(UserReviewRelayError):
             publish_operator_reported_user_review_decision(
@@ -1789,7 +1793,8 @@ class ReviewHistoryReplayTests(unittest.TestCase):
                                   kind="changes_requested", head_sha40=PR_HEAD_SHA40)
         with_request = replace(final, events=tuple(sorted((*final.events, foreign_request),
                                                          key=lambda r: (r.channel, r.event_id))))
-        validate_review_reconfirmation(with_request, second, OWNER_ID, current)
+        with self.assertRaisesRegex(UserReviewError, "requires new feedback"):
+            validate_review_reconfirmation(with_request, second, OWNER_ID, current)
         with self.assertRaises(UserReviewError):
             validate_review_reconfirmation(with_request, second, OWNER_ID, current, (12345,))
         third = publish_operator_reported_user_review_decision(

@@ -281,7 +281,7 @@ A row is complete only when each linked stable ID resolves to its owning documen
 | [REQ-PERF-004](../specs/runtime-spec.md#req-perf-004) | [DES-PERF-004](../design/runtime-design.md#des-perf-004) | [ORA-PERF-004](runtime-tests.md#ora-perf-004) | [TST-PERF-004](runtime-tests.md#tst-perf-004) | [Readiness diagnostics](../../tests/test_cli_work_readiness.py), [CLI tests](../../tests/test_p_ases_cli.py) |
 | [REQ-PERF-005](../specs/runtime-spec.md#req-perf-005) | [DES-PERF-005](../design/runtime-design.md#des-perf-005) | [ORA-PERF-005](runtime-tests.md#ora-perf-005) | [TST-PERF-005](runtime-tests.md#tst-perf-005) | [Phase evidence and immutable reads](../../tests/test_phase_evidence.py), [ADC intake](../../tests/test_adc_intake.py), [Readiness](../../tests/test_cli_work_readiness.py), [Verification](../../tests/test_verification_cli.py) |
 
-| [REQ-URR-001](../specs/runtime-spec.md#req-urr-001) | [DES-URR-001](../design/runtime-design.md#des-urr-001) | [ORA-URR-001](runtime-tests.md#ora-urr-001) | [TST-URR-001](runtime-tests.md#tst-urr-001) | [Review relay tests](../../tests/test_user_review_relay.py) |
+| [REQ-URR-001](../specs/runtime-spec.md#req-urr-001) | [DES-URR-001](../design/runtime-design.md#des-urr-001) | [ORA-URR-001](runtime-tests.md#ora-urr-001) | [TST-URR-001](runtime-tests.md#tst-urr-001) | [Review relay tests](../../tests/test_user_review_relay.py), [CLI reader tests](../../tests/test_p_ases_cli.py) |
 
 <a id="artifact-impact"></a>
 ## 3 Artifact impact

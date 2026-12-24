@@ -470,8 +470,7 @@ def validate_review_approval_feedback(snapshot: FeedbackSnapshot, participant_id
 
 def validate_review_reconfirmation(snapshot: FeedbackSnapshot, approval: Any,
                                    owner_id: int, approved_snapshot: FeedbackSnapshot,
-                                   participant_ids: Iterable[int] = (),
-                                   approved_projection: FeedbackSnapshot | None = None) -> None:
+                                   participant_ids: Iterable[int] = ()) -> None:
     """Compare saved approved events with live feedback, including same-second additions."""
     from .user_review_relay import UserReviewRelayApproval
     if not isinstance(approval, UserReviewRelayApproval):
@@ -492,20 +491,18 @@ def validate_review_reconfirmation(snapshot: FeedbackSnapshot, approval: Any,
         raise UserReviewError("preceding approval is missing or changed")
     if any(row.deleted or row.edited for row in snapshot.events):
         raise UserReviewError("edited or deleted feedback prevents reconfirmation")
-    projected = approved_projection or approved_snapshot
-    projected.validate()
-    if (projected.subject != approved_snapshot.subject
-            or any(row not in approved_snapshot.events for row in projected.events)):
-        raise UserReviewError("approved feedback projection is invalid")
-    baseline = {(row.channel, row.event_id): row for row in projected.events}
+    # The approval bound these exact events. Current permission cannot prove
+    # that a historical author was a nonparticipant when approval was given.
+    baseline = {(row.channel, row.event_id): row for row in approved_snapshot.events}
     current = {(row.channel, row.event_id): row for row in snapshot.events}
     carrier_key = (carriers[0].channel, carriers[0].event_id)
     if carrier_key in baseline or any(current.get(key) != row for key, row in baseline.items()):
         raise UserReviewError("preceding approval feedback was changed or deleted")
     additions = [row for key, row in current.items() if key not in baseline and key != carrier_key]
-    if not additions and projected.events == approved_snapshot.events:
-        raise UserReviewError("reconfirmation requires new feedback")
     participants = frozenset(participant_ids) | {owner_id}
+    additions = [row for row in additions if row.actor_type == "User" and row.actor_id in participants]
+    if not additions:
+        raise UserReviewError("reconfirmation requires new feedback")
     if any(row.actor_type == "User" and row.actor_id in participants
            and row.kind in {"changes_requested", "blocked"}
            for row in additions):
