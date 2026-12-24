@@ -435,6 +435,24 @@ class UserReviewRelayTests(unittest.TestCase):
         self.assertEqual(record.original_v5_comment_id, 101)
         self.assertEqual(posted.writes, 1)
 
+        from p_ases.user_review_relay import _read_user_review_history
+        for body in ('{"schema":"PASES\\u005fUSER_REVIEW_REWORK_RECOVERY_V1",',
+                     '{"schema":"PASES_USER_REVIEW_REWORK_RECOVER\\u0059_V1","schema":"x"}'):
+            with self.subTest(body=body):
+                malformed = github_comment(body, comment_id=103, created_at="2026-10-17T09:03:00Z",
+                                           source_issue=81, html_url_issue=81)
+                posted.comments.append(malformed)
+                try:
+                    history = _read_user_review_history(posted, 81, OWNER_ID)
+                    with self.assertRaisesRegex(UserReviewRelayError, "malformed.*recovery marker"):
+                        verify_user_review_rework_recovery_history(
+                            history, plan=recovery_plan, original_plan=old_plan, session=session,
+                            readiness=readiness, verifier_id=READ_ONLY_VERIFIER_ID,
+                            original_v5=original_v5, allow_absent=True,
+                        )
+                finally:
+                    posted.comments.pop()
+
         missing = FakeGitHub(omit_post=True)
         with self.assertRaisesRegex(UserReviewRelayError, "no retry was attempted"):
             publish_operator_reported_user_review_rework_recovery(
@@ -1638,6 +1656,37 @@ class ReviewHistoryReplayTests(unittest.TestCase):
         with self.assertRaises(UserReviewRelayError):
             self.publish("7", "8", "9", second.comment_id)
         self.assertEqual(len(self.comments), count)
+
+    def test_malformed_escaped_reserved_markers_block_participants(self):
+        from p_ases.user_review_relay import (
+            _user_review_decision_marker, _user_review_rework_recovery_marker,
+        )
+
+        first = self.publish("1", "2", "3")
+        owner = self.comments[0]
+        cases = (
+            ('{"schema":"PASES_USER_REVIEW_DECISIO\\u004e_V5","schema":"x"}',
+             _user_review_decision_marker),
+            ('{"schema":"PASES\\u005fUSER_REVIEW_DECISION_V5",', _user_review_decision_marker),
+            ('{"schema":"PASES\\u005fUSER_REVIEW_REWORK_RECOVERY_V1",',
+             _user_review_rework_recovery_marker),
+            ('{"schema":"PASES_USER_REVIEW_REWORK_RECOVER\\u0059_V1","schema":"x"}',
+             _user_review_rework_recovery_marker),
+        )
+        for body, marker in cases:
+            with self.subTest(body=body):
+                self.assertIsNotNone(marker(body))
+                if marker is _user_review_rework_recovery_marker:
+                    continue
+                self.comments.append({**owner, "id": 999, "body": body})
+                try:
+                    with self.assertRaises(UserReviewRelayError):
+                        self.publish("4", "5", "6", first.comment_id)
+                    self.assertEqual(len(self.comments), 2)
+                finally:
+                    self.comments.pop()
+        self.assertIsNone(_user_review_decision_marker('{"schema":"unrelated",'))
+        self.assertIsNone(_user_review_rework_recovery_marker('{"schema":"unrelated",'))
 
     def verify(self, comments):
         return verify_user_review_decision_history(

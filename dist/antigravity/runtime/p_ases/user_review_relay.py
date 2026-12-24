@@ -174,6 +174,13 @@ def has_user_review_rework_recovery_marker(body: Any) -> bool:
     return _user_review_rework_recovery_marker(body) is not None
 
 
+def _malformed_json_contains_marker(body: str, prefix: str) -> bool:
+    # A broken object cannot be decoded as JSON. Recognize ASCII Unicode escapes
+    # before checking its reserved marker, including truncated or duplicate keys.
+    decoded = re.sub(r"\\u([0-9a-fA-F]{4})", lambda match: chr(int(match[1], 16)), body)
+    return prefix in decoded
+
+
 def _user_review_decision_marker(body: Any) -> str | None:
     if not isinstance(body, str) or not body.lstrip().startswith("{"):
         return None
@@ -182,7 +189,8 @@ def _user_review_decision_marker(body: Any) -> str | None:
     except (ValueError, TypeError):
         # Malformed JSON that presents itself as a decision carrier remains a
         # blocker; ordinary prose containing the same text is ignored.
-        return "PASES_USER_REVIEW_DECISION_MALFORMED" if USER_REVIEW_SCHEMA_PREFIX in body else None
+        return ("PASES_USER_REVIEW_DECISION_MALFORMED"
+                if _malformed_json_contains_marker(body, USER_REVIEW_SCHEMA_PREFIX) else None)
     if not isinstance(payload, dict):
         return None
     schema = payload.get("schema")
@@ -196,7 +204,7 @@ def _user_review_rework_recovery_marker(body: Any) -> str | None:
         payload = json.loads(body, object_pairs_hook=_unique)
     except (ValueError, TypeError):
         return ("PASES_USER_REVIEW_REWORK_RECOVERY_MALFORMED"
-                if USER_REVIEW_RECOVERY_SCHEMA_PREFIX in body else None)
+                if _malformed_json_contains_marker(body, USER_REVIEW_RECOVERY_SCHEMA_PREFIX) else None)
     if not isinstance(payload, dict):
         return None
     schema = payload.get("schema")
