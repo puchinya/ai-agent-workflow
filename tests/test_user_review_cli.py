@@ -20,7 +20,7 @@ from p_ases.github import GitHub, GitHubError, ReadOnlyGitHub
 from p_ases.phases import Attention, IssueKind, Phase
 from p_ases.profile import canonical_project_profile_sha256
 from p_ases.user_review import (
-    FeedbackSnapshot, UserReviewError, UserReviewResult, UserReviewSession, UserReviewSubject,
+    FeedbackEvent, FeedbackSnapshot, UserReviewError, UserReviewResult, UserReviewSession, UserReviewSubject,
     feedback_snapshot_path, read_review_session, review_session_path, write_review_session,
 )
 from p_ases.user_review_relay import (
@@ -28,7 +28,7 @@ from p_ases.user_review_relay import (
 )
 from p_ases.cli import (
     CLIError, _latest_review_snapshot, _parser, _read_only_github,
-    _readiness_phase_blocker, _review_participant_ids, _review_phase_transition, _solo_owner_identity,
+    _readiness_phase_blocker, _review_participant_ids, _review_payload_from_github, _review_phase_transition, _solo_owner_identity,
     _user_review_owner_context, _user_review_rework_recovery_run, _user_review_run,
 )
 
@@ -54,6 +54,36 @@ def readonly_fake(github):
 
 
 class UserReviewCliRegressionTests(unittest.TestCase):
+    def test_review_threads_only_block_for_verified_participants(self):
+        class Permissions:
+            def issue_comments(self, number): return []
+            def pull_conversation_comments(self, number): return []
+            def pull_reviews(self, number): return []
+            def pull_diff_comments(self, number): return []
+            def pull_review_threads(self, number):
+                return [{"id": "thread", "isResolved": False, "isOutdated": False,
+                         "comments": [{"databaseId": 12}]}]
+            def collaborator_permission(self, login):
+                return {"permission": "write" if login == "writer" else "read",
+                        "user": {"id": 2, "login": login, "type": "User"}}
+
+        event = FeedbackEvent("diff-comment", "12", 2, "writer", "User", "2026-01-01T00:00:00Z",
+                              "2026-01-01T00:00:00Z", "questions", HEAD, "a" * 64, "https://example.com/12")
+        with patch("p_ases.adc._repository_owner_id", return_value=1), \
+                patch("p_ases.cli.normalize_github_feedback", return_value=(event,)):
+            snapshot = _review_payload_from_github(Permissions(), USER_SUBJECT, observed_at="2026-01-01T00:00:00Z")
+            self.assertEqual(snapshot.unresolved_thread_ids, ("thread",))
+        outsider = FeedbackEvent(**{**event.__dict__, "actor_login": "outsider"})
+        with patch("p_ases.adc._repository_owner_id", return_value=1), \
+                patch("p_ases.cli.normalize_github_feedback", return_value=(outsider,)):
+            snapshot = _review_payload_from_github(Permissions(), USER_SUBJECT, observed_at="2026-01-01T00:00:00Z")
+            self.assertEqual(snapshot.unresolved_thread_ids, ())
+            self.assertEqual(snapshot.events, (outsider,))
+        with patch("p_ases.adc._repository_owner_id", return_value=1), \
+                patch("p_ases.cli.normalize_github_feedback", return_value=()):
+            with self.assertRaises(GitHubError):
+                _review_payload_from_github(Permissions(), USER_SUBJECT, observed_at="2026-01-01T00:00:00Z")
+
     def test_review_participants_require_verified_repository_permission(self):
         class Permissions:
             def __init__(self):

@@ -11,6 +11,7 @@ import os
 import re
 import sys
 import tempfile
+from collections.abc import Iterable
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
@@ -196,7 +197,7 @@ from .verification_plan import (
 )
 from .path_safety import path_has_symlink
 from .user_review import (
-    FeedbackSnapshot, ParentFeedbackSnapshot, ParentReviewSubject,
+    FeedbackEvent, FeedbackSnapshot, ParentFeedbackSnapshot, ParentReviewSubject,
     ParentUserReviewSession, UserReviewError, UserReviewResult, UserReviewSession, UserReviewSubject,
     capture_authenticated_chat_event, evaluate_parent_user_review, feedback_digest,
     feedback_snapshot_path, merge_feedback_history, merge_parent_feedback_history,
@@ -2688,22 +2689,40 @@ def _review_payload_from_github(github: GitHub, subject: UserReviewSubject,
     threads = github.pull_review_threads(verification_subject.pr_number)
     if any(not isinstance(thread, dict) for thread in threads):
         raise GitHubError("GitHub review thread readback is malformed")
-    unresolved = tuple(sorted(thread["id"] for thread in threads
-                              if thread.get("isResolved") is False and thread.get("isOutdated") is False))
     events = normalize_github_feedback(issue_comments=issue_comments, pr_comments=pr_comments,
                                        pr_reviews=pr_reviews, diff_comments=diff_comments)
     ordered = tuple(sorted(events, key=lambda row: (row.channel, row.event_id)))
-    return FeedbackSnapshot(subject, ordered, unresolved, observed_at).validate()
+    snapshot = FeedbackSnapshot(subject, ordered, (), observed_at).validate()
+    active = [thread for thread in threads if thread.get("isResolved") is False
+              and thread.get("isOutdated") is False]
+    unresolved: list[str] = []
+    if active:
+        from .adc import _repository_owner_id
+
+        owner_id = _repository_owner_id(github)
+        by_id = {event.event_id: event for event in ordered if event.channel == "diff-comment"}
+        for thread in active:
+            comments = thread.get("comments")
+            if (not isinstance(thread.get("id"), str) or not isinstance(comments, list) or not comments
+                    or any(not isinstance(row, dict) or type(row.get("databaseId")) is not int
+                           or str(row["databaseId"]) not in by_id for row in comments)):
+                raise GitHubError("GitHub review thread author evidence is incomplete")
+            thread_events = tuple(by_id[str(row["databaseId"])] for row in comments)
+            participants = _review_participant_ids(github, snapshot, owner_id, events=thread_events)
+            if any(event.actor_id in participants for event in thread_events):
+                unresolved.append(thread["id"])
+    return FeedbackSnapshot(subject, ordered, tuple(sorted(unresolved)), observed_at).validate()
 
 
-def _review_participant_ids(github: GitHub, snapshot: FeedbackSnapshot, owner_id: int) -> frozenset[int]:
+def _review_participant_ids(github: GitHub, snapshot: FeedbackSnapshot, owner_id: int, *,
+                            events: Iterable[FeedbackEvent] | None = None) -> frozenset[int]:
     """Verify current repository permission for feedback that could block approval."""
     from .adc import _comment_carrier_role
 
     cache: dict[str, tuple[int, str | None]] = {}
     participants: set[int] = set()
-    for event in snapshot.events:
-        if event.deleted or event.kind not in {"changes_requested", "blocked"}:
+    for event in (snapshot.events if events is None else events):
+        if event.deleted or (events is None and event.kind not in {"changes_requested", "blocked"}):
             continue
         role = _comment_carrier_role(github, {"user": {
             "id": event.actor_id, "login": event.actor_login, "type": event.actor_type,
