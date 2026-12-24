@@ -6,6 +6,7 @@ import json
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -28,7 +29,7 @@ from p_ases.user_review_relay import (
 )
 from p_ases.cli import (
     CLIError, _latest_review_snapshot, _parser, _read_only_github,
-    _readiness_phase_blocker, _review_participant_ids, _review_payload_from_github, _review_phase_transition, _solo_owner_identity,
+    _project_review_snapshot, _readiness_phase_blocker, _review_participant_ids, _review_payload_from_github, _review_phase_transition, _solo_owner_identity,
     _user_review_owner_context, _user_review_rework_recovery_run, _user_review_run,
 )
 
@@ -69,20 +70,23 @@ class UserReviewCliRegressionTests(unittest.TestCase):
 
         event = FeedbackEvent("diff-comment", "12", 2, "writer", "User", "2026-01-01T00:00:00Z",
                               "2026-01-01T00:00:00Z", "questions", HEAD, "a" * 64, "https://example.com/12")
+        deleted = replace(event, deleted=True, deleted_at="2026-01-02T00:00:00Z")
+        history = FeedbackSnapshot(USER_SUBJECT, (deleted,), (), "2026-01-02T00:00:00Z").validate()
+        self.assertEqual(_project_review_snapshot(Permissions(), history, 1).events, (deleted,))
         with patch("p_ases.adc._repository_owner_id", return_value=1), \
                 patch("p_ases.cli.normalize_github_feedback", return_value=(event,)):
-            snapshot = _review_payload_from_github(Permissions(), USER_SUBJECT, observed_at="2026-01-01T00:00:00Z")
+            snapshot = _review_payload_from_github(Permissions(), USER_SUBJECT, observed_at="2026-01-01T00:00:00Z", verify_participants=True)
             self.assertEqual(snapshot.unresolved_thread_ids, ("thread",))
         outsider = FeedbackEvent(**{**event.__dict__, "actor_login": "outsider"})
         with patch("p_ases.adc._repository_owner_id", return_value=1), \
                 patch("p_ases.cli.normalize_github_feedback", return_value=(outsider,)):
-            snapshot = _review_payload_from_github(Permissions(), USER_SUBJECT, observed_at="2026-01-01T00:00:00Z")
+            snapshot = _review_payload_from_github(Permissions(), USER_SUBJECT, observed_at="2026-01-01T00:00:00Z", verify_participants=True)
             self.assertEqual(snapshot.unresolved_thread_ids, ())
             self.assertEqual(snapshot.events, ())
         with patch("p_ases.adc._repository_owner_id", return_value=1), \
                 patch("p_ases.cli.normalize_github_feedback", return_value=()):
             with self.assertRaises(GitHubError):
-                _review_payload_from_github(Permissions(), USER_SUBJECT, observed_at="2026-01-01T00:00:00Z")
+                _review_payload_from_github(Permissions(), USER_SUBJECT, observed_at="2026-01-01T00:00:00Z", verify_participants=True)
 
     def test_review_participants_require_verified_repository_permission(self):
         class Permissions:
@@ -208,7 +212,7 @@ class UserReviewCliRegressionTests(unittest.TestCase):
             pointer=SimpleNamespace(state="approved", comment_id=5, sha256="f" * 64),
         )
 
-        def feedback(_github, subject, *, observed_at):
+        def feedback(_github, subject, *, observed_at, verify_participants=False):
             return FeedbackSnapshot(subject, (), (), observed_at).validate()
 
         argv = ["user-review", verb, str(issue_number), str(pr_number), requested_head,
