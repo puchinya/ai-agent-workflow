@@ -5394,8 +5394,10 @@ def _user_review_run(args: argparse.Namespace, repository: str, root: Path, gith
         observed_at = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
         current = _review_payload_from_github(github, user_review_subject, observed_at=observed_at, verify_participants=True)
         previous = _latest_review_snapshot(root, user_review_subject)
-        if previous is not None and review_mode == "solo_owner":
-            previous = _project_review_snapshot(github, previous, owner_id)
+        if previous is not None and previous.events:
+            previous = _project_review_snapshot(
+                github, previous, owner_id if review_mode == "solo_owner" else _review_repository_owner_id(github),
+            )
         snapshot = merge_feedback_history(previous, current)
         if review_mode == "solo_owner":
             participants = _review_participant_ids(github, snapshot, owner_id)
@@ -5602,8 +5604,10 @@ def _delivery_final(args: argparse.Namespace, repository: str, root: Path, githu
         observed_at = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
         fresh = _review_payload_from_github(github, fresh_subject, observed_at=observed_at, verify_participants=True)
         previous = _latest_review_snapshot(root, fresh_subject)
-        if previous is not None and review_mode == "solo_owner":
-            previous = _project_review_snapshot(github, previous, owner_id)
+        if previous is not None and previous.events:
+            previous = _project_review_snapshot(
+                github, previous, owner_id if review_mode == "solo_owner" else _review_repository_owner_id(github),
+            )
         fresh = merge_feedback_history(previous, fresh)
         if review_mode == "solo_owner":
             relay_approval = _read_user_review_relay_approval(

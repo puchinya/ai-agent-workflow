@@ -64,6 +64,17 @@ class UserReviewCliRegressionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "identity"):
             _review_repository_owner_id(github)
 
+    def test_external_review_projects_historical_feedback_before_merging(self):
+        event = FeedbackEvent("pr-comment", "12", 2, "outsider", "User", "2026-01-01T00:00:00Z",
+                              "2026-01-01T00:00:00Z", "questions", None, "a" * 64, "https://example.com/12")
+        historical = FeedbackSnapshot(USER_SUBJECT, (event,), (), "2026-01-01T00:00:00Z").validate()
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch("p_ases.cli._latest_review_snapshot", return_value=historical), \
+                patch("p_ases.cli._review_repository_owner_id", return_value=0), \
+                patch("p_ases.cli._project_review_snapshot", return_value=replace(historical, events=())) as project:
+            self._run_review(Path(temporary), self.FakeGitHub(), "start")
+            self.assertEqual(project.call_args.args[1:], (historical, 0))
+
     def test_review_threads_only_block_for_verified_participants(self):
         class Permissions:
             def issue_comments(self, number): return []
