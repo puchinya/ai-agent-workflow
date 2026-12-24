@@ -222,7 +222,7 @@ from .user_review_relay import (
     UserReviewDecisionHistory, UserReviewRelayApproval, UserReviewRelayChangeRequest,
     UserReviewRelayError, has_user_review_decision_marker,
     has_user_review_rework_recovery_marker,
-    publish_operator_reported_user_review_rework_recovery, _read_user_review_history,
+    publish_operator_reported_user_review_rework_recovery, _read_user_review_history, _history_rows,
     verify_user_review_decision_history, verify_user_review_rework_history,
     verify_user_review_rework_recovery_history,
 )
@@ -4870,6 +4870,7 @@ def _read_user_review_relay_approval(
     subject = session.subject.verification_subject
 
     history = _read_user_review_history(github, subject.issue_number, owner_id)
+    _history_rows(history, subject.repository, subject.issue_number, subject.pr_number, owner_id)
     listed = history.listed_comments
     listed_ids = tuple(row["id"] for row in listed if has_user_review_decision_marker(row.get("body")))
     direct_before, direct_after = history.direct_before, history.direct_after

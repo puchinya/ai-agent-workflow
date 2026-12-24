@@ -311,8 +311,6 @@ class UserReviewCliRegressionTests(unittest.TestCase):
             remediation_scope_sha256="a" * 64, bootstrap=False,
             predecessor_comment_id=100,
         )
-        recovery = "{\"schema\":\"PASES_USER_REVIEW_REWORK_RECOVERY_V1\"}"
-
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / ".agent").mkdir()
@@ -324,7 +322,6 @@ class UserReviewCliRegressionTests(unittest.TestCase):
             github.comments = [
                 issue_comment(100, v4, "2026-11-28T09:00:00Z"),
                 issue_comment(101, v5, "2026-11-28T09:01:00Z"),
-                issue_comment(102, recovery, "2026-11-28T09:02:00Z"),
             ]
             current_adc = SimpleNamespace(pointer=SimpleNamespace(
                 state="approved", comment_id=subject.adc_comment_id,
@@ -376,6 +373,17 @@ class UserReviewCliRegressionTests(unittest.TestCase):
                              "PASES_USER_REVIEW_DECISION_V4")
             self.assertEqual(read_review_session(review_session_path(root, review_subject)), saved_session)
             self.assertEqual(github.label_writes, [["kind:child", "phase:user-review"]])
+            github.comments.append(issue_comment(
+                104, '{"schema":"PASES\\u005fUSER_REVIEW_REWORK_RECOVERY_V1",',
+                "2026-11-28T09:03:00Z",
+            ))
+            status, blocked, _transition = self._run_review(
+                root, github, "status", readiness=readiness, current_adc=current_adc,
+                review_mode="solo_owner", real_pr_subject=True, real_feedback=True,
+                repository=repository, issue_number=issue_number, pr_number=pr_number,
+            )
+            self.assertEqual((status, blocked["status"]), (2, "BLOCKED"), blocked)
+            self.assertEqual(github.comment_writes, 0)
 
     def test_solo_owner_identity_rejects_generic_writable_github_client(self):
         with self.assertRaisesRegex(CLIError, "dedicated read-only"):

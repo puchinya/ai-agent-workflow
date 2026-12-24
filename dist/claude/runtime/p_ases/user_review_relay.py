@@ -662,6 +662,23 @@ def _history_rows(history: UserReviewDecisionHistory, repository: str, issue_num
     collected: list[tuple[int, dict[str, Any], tuple[Any, ...]]] = []
     for row in history.listed_comments:
         body = _field(row, "body")
+        recovery_marker = _user_review_rework_recovery_marker(body)
+        if recovery_marker is not None:
+            # Recovery is a separate chain, but every reader must reject an
+            # invalid eligible recovery carrier before accepting a decision.
+            if recovery_marker != USER_REVIEW_REWORK_RECOVERY_SCHEMA_V1:
+                raise UserReviewRelayError("unknown or malformed User Review recovery marker")
+            recovery = parse_user_review_rework_recovery(body)
+            if (recovery["repository"] != repository or recovery["issue_number"] != issue_number
+                    or recovery["pr_number"] != pr_number or recovery["owner_id"] != owner_id):
+                raise UserReviewRelayError("recovery carrier has a different review subject")
+            identity = _identity(row, repository, issue_number, owner_id)
+            before, after = history.direct_before.get(identity[0]), history.direct_after.get(identity[0])
+            if (before is None or after is None
+                    or _identity(before, repository, issue_number, owner_id) != identity
+                    or _identity(after, repository, issue_number, owner_id) != identity):
+                raise UserReviewRelayError("recovery carrier direct/list/direct readback disagrees")
+            continue
         marker = _user_review_decision_marker(body)
         if marker is None:
             continue

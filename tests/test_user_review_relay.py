@@ -1676,8 +1676,6 @@ class ReviewHistoryReplayTests(unittest.TestCase):
         for body, marker in cases:
             with self.subTest(body=body):
                 self.assertIsNotNone(marker(body))
-                if marker is _user_review_rework_recovery_marker:
-                    continue
                 self.comments.append({**owner, "id": 999, "body": body})
                 try:
                     with self.assertRaises(UserReviewRelayError):
