@@ -2734,6 +2734,13 @@ def _review_participant_ids(github: GitHub, snapshot: FeedbackSnapshot, owner_id
     return frozenset(participants)
 
 
+def _project_review_snapshot(github: GitHub, snapshot: FeedbackSnapshot, owner_id: int) -> FeedbackSnapshot:
+    """Project historical feedback without treating excluded actors as deleted."""
+    participants = _review_participant_ids(github, snapshot, owner_id, events=snapshot.events)
+    return replace(snapshot, events=tuple(event for event in snapshot.events
+                                         if event.actor_type == "User" and event.actor_id in participants))
+
+
 def _approved_review_snapshot(root: Path, session: UserReviewSession,
                               feedback_sha256: str | None) -> FeedbackSnapshot:
     """Find the immutable snapshot whose events the preceding approval bound."""
@@ -3504,7 +3511,10 @@ def _user_review_owner_context(args: argparse.Namespace, repository: str,
         if prior is not None:
             from .user_review import validate_review_reconfirmation
             approved_snapshot = _approved_review_snapshot(root, session, prior.feedback_sha256)
-            validate_review_reconfirmation(snapshot, prior, owner_id, approved_snapshot, participants)
+            validate_review_reconfirmation(
+                snapshot, prior, owner_id, approved_snapshot, participants,
+                _project_review_snapshot(github, approved_snapshot, owner_id),
+            )
     details = {
         "review_session_sha256": session.sha256,
         "readiness_sha256": readiness.sha256,
@@ -5368,6 +5378,8 @@ def _user_review_run(args: argparse.Namespace, repository: str, root: Path, gith
         observed_at = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
         current = _review_payload_from_github(github, user_review_subject, observed_at=observed_at)
         previous = _latest_review_snapshot(root, user_review_subject)
+        if previous is not None and review_mode == "solo_owner":
+            previous = _project_review_snapshot(github, previous, owner_id)
         snapshot = merge_feedback_history(previous, current)
         if review_mode == "solo_owner":
             participants = _review_participant_ids(github, snapshot, owner_id)
@@ -5574,6 +5586,8 @@ def _delivery_final(args: argparse.Namespace, repository: str, root: Path, githu
         observed_at = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
         fresh = _review_payload_from_github(github, fresh_subject, observed_at=observed_at)
         previous = _latest_review_snapshot(root, fresh_subject)
+        if previous is not None and review_mode == "solo_owner":
+            previous = _project_review_snapshot(github, previous, owner_id)
         fresh = merge_feedback_history(previous, fresh)
         if review_mode == "solo_owner":
             relay_approval = _read_user_review_relay_approval(

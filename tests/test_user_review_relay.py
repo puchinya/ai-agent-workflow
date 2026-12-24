@@ -1504,6 +1504,11 @@ class ReviewReconfirmationTests(unittest.TestCase):
                                     "2026-10-17T09:02:30Z").validate()
         approved_snapshot = FeedbackSnapshot(review_subject, (), (), "2026-10-17T09:00:00Z").validate()
         validate_review_reconfirmation(snapshot, first, OWNER_ID, approved_snapshot)
+        outsider = replace(technical, actor_id=12345, actor_login="outsider")
+        historical = replace(approved_snapshot, events=(outsider,))
+        historical_approval = replace(first, feedback_sha256=feedback_digest(historical.events))
+        validate_review_reconfirmation(replace(snapshot, events=(carrier,)), historical_approval,
+                                       OWNER_ID, historical, (), approved_snapshot)
         digest = feedback_digest(snapshot.events)
         with self.assertRaises(UserReviewRelayError):
             publish_operator_reported_user_review_decision(
