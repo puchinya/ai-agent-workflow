@@ -222,7 +222,7 @@ from .user_review_relay import (
     UserReviewDecisionHistory, UserReviewRelayApproval, UserReviewRelayChangeRequest,
     UserReviewRelayError, has_user_review_decision_marker,
     has_user_review_rework_recovery_marker,
-    publish_operator_reported_user_review_rework_recovery,
+    publish_operator_reported_user_review_rework_recovery, _read_user_review_history,
     verify_user_review_decision_history, verify_user_review_rework_history,
     verify_user_review_rework_recovery_history,
 )
@@ -4869,30 +4869,10 @@ def _read_user_review_relay_approval(
         raise UserReviewRelayError("User Review carrier reads lack a verified read-only GitHub route") from exc
     subject = session.subject.verification_subject
 
-    def carrier_ids(rows: list[dict[str, Any]]) -> tuple[int, ...]:
-        selected: list[int] = []
-        for row in rows:
-            body = row.get("body") if isinstance(row, dict) else None
-            if not has_user_review_decision_marker(body):
-                continue
-            comment_id = row.get("id") if isinstance(row, dict) else None
-            if type(comment_id) is not int or comment_id < 1:
-                raise UserReviewRelayError("dedicated review carrier has no valid comment ID")
-            selected.append(comment_id)
-        if len(selected) != len(set(selected)):
-            raise UserReviewRelayError("dedicated review carrier ID is duplicated")
-        return tuple(selected)
-
-    initial = github.issue_comments(subject.issue_number)
-    initial_ids = carrier_ids(initial)
-    direct_before = {comment_id: github.issue_comment(subject.issue_number, comment_id)
-                     for comment_id in initial_ids}
-    listed = github.issue_comments(subject.issue_number)
-    listed_ids = carrier_ids(listed)
-    if listed_ids != initial_ids:
-        raise UserReviewRelayError("complete dedicated review history changed during readback")
-    direct_after = {comment_id: github.issue_comment(subject.issue_number, comment_id)
-                    for comment_id in listed_ids}
+    history = _read_user_review_history(github, subject.issue_number, owner_id)
+    listed = history.listed_comments
+    listed_ids = tuple(row["id"] for row in listed if has_user_review_decision_marker(row.get("body")))
+    direct_before, direct_after = history.direct_before, history.direct_after
     if through_comment_id is not None and (
             type(through_comment_id) is not int or through_comment_id not in listed_ids):
         raise UserReviewRelayError("historical User Review carrier prefix is missing or malformed")
@@ -4935,19 +4915,7 @@ def _read_user_review_rework_decision(
         raise UserReviewRelayError("V5 verification requires the dedicated read-only GitHub client")
     github.verify_read_only_scope()
     issue_number = plan["issue_number"]
-    first = github.issue_comments(issue_number)
-    ids = tuple(row.get("id") for row in first
-                if isinstance(row, dict) and has_user_review_decision_marker(row.get("body")))
-    if any(type(comment_id) is not int or comment_id < 1 for comment_id in ids) or ids != tuple(sorted(set(ids))):
-        raise UserReviewRelayError("dedicated V5 history IDs are invalid or nonmonotonic")
-    before = {comment_id: github.issue_comment(issue_number, comment_id) for comment_id in ids}
-    listed = github.issue_comments(issue_number)
-    listed_ids = tuple(row.get("id") for row in listed
-                        if isinstance(row, dict) and has_user_review_decision_marker(row.get("body")))
-    if listed_ids != ids:
-        raise UserReviewRelayError("dedicated V5 history changed during direct/list/direct readback")
-    after = {comment_id: github.issue_comment(issue_number, comment_id) for comment_id in ids}
-    history = UserReviewDecisionHistory(tuple(listed), before, after, True)
+    history = _read_user_review_history(github, issue_number, plan["owner_id"])
     return verify_user_review_rework_history(
         history, repository=plan["repository"], owner_id=plan["owner_id"],
         verifier_id=context["verifier_id"], session=context["session"],
@@ -4963,26 +4931,7 @@ def _read_user_review_rework_recovery_decision(
         raise UserReviewRelayError("recovery verification requires the dedicated read-only GitHub client")
     github.verify_read_only_scope()
     issue_number = plan["issue_number"]
-    def carrier_ids(rows: Any) -> tuple[int, ...]:
-        ids = tuple(
-            row.get("id") for row in rows
-            if isinstance(row, dict) and (
-                has_user_review_decision_marker(row.get("body"))
-                or has_user_review_rework_recovery_marker(row.get("body"))
-            )
-        )
-        if any(type(value) is not int or value < 1 for value in ids) or ids != tuple(sorted(set(ids))):
-            raise UserReviewRelayError("recovery carrier history IDs are invalid or nonmonotonic")
-        return ids
-
-    first = github.issue_comments(issue_number)
-    ids = carrier_ids(first)
-    before = {comment_id: github.issue_comment(issue_number, comment_id) for comment_id in ids}
-    listed = github.issue_comments(issue_number)
-    if carrier_ids(listed) != ids:
-        raise UserReviewRelayError("recovery carrier history changed during direct/list/direct readback")
-    after = {comment_id: github.issue_comment(issue_number, comment_id) for comment_id in ids}
-    history = UserReviewDecisionHistory(tuple(listed), before, after, True)
+    history = _read_user_review_history(github, issue_number, plan["owner_id"])
     record = verify_user_review_rework_recovery_history(
         history, plan=plan, original_plan=context["original_plan"],
         session=context["session"], readiness=context["readiness"],

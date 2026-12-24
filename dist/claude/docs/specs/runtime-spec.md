@@ -569,3 +569,5 @@ Reject owner plans that cannot pass publication preflight. After new feedback, k
 Each reconfirmation must use feedback, plan and approval scope digests unused by any prior approval in the session. Compare the saved snapshot bound by the preceding approval with current events by identity and complete content. New events may share the approval timestamp. Missing or inconsistent saved evidence blocks reconfirmation.
 
 Current change requests and blocked reviews from verified repository participants prevent approval during planning, reconfirmation and final evaluation. Apply REQ-WF-008 to verify the owner or a human with write, maintain or admin permission. Exclude verified nonparticipants from the review snapshot and blocking decisions. Fail closed when permission cannot be verified. Owner approval remains restricted to the owner. Native GitHub merge restrictions remain a separate gate.
+
+Exclude verified nonparticipants from reserved User Review carrier histories before parsing. Apply this boundary to approval, rework and recovery readers and publishers. Malformed eligible records and owner identity mismatches remain blocking.

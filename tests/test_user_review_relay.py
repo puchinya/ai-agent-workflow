@@ -25,7 +25,7 @@ from p_ases.cli import (
     OwnerAuthorizationError, _read_review_record, _verified_rework_feedback_events,
     _verified_bootstrap_additional_post_v5_feedback_event, _verified_rework_feedback_scope,
 )
-from p_ases.github import ReadOnlyGitHub
+from p_ases.github import GitHubError, ReadOnlyGitHub
 from p_ases.owner_authorization import BOOTSTRAP_REWORK_ADDITIONAL_POST_V5_FEEDBACK
 from p_ases.user_review import (
     FeedbackEvent,
@@ -395,9 +395,15 @@ class UserReviewRelayTests(unittest.TestCase):
             repo = REPOSITORY
 
             def __init__(self, *, omit_post: bool):
-                self.comments = [original_v5_row]
+                outsider = github_comment(v5_body, comment_id=999, actor_id=900,
+                                          source_issue=81, html_url_issue=81)
+                outsider.user["login"] = "outsider"
+                self.comments = [original_v5_row, outsider]
                 self.omit_post = omit_post
                 self.writes = 0
+
+            def collaborator_permission(self, login):
+                return {"permission": "read", "user": {"id": 900, "login": login, "type": "User"}}
 
             def issue_comments(self, issue_number):
                 if issue_number != 81:
@@ -1592,6 +1598,37 @@ class ReviewHistoryReplayTests(unittest.TestCase):
             self.github, **self.args, feedback_sha256=feedback * 64, plan_sha256=plan * 64,
             approval_scope_sha256=scope * 64, prior_review_comment_id=predecessor,
         )
+
+    def test_reserved_markers_from_nonparticipants_do_not_block_carriers(self):
+        from p_ases.user_review_relay import _read_user_review_history, _history_rows
+
+        first = self.publish("1", "2", "3")
+        owner = self.comments[0]
+        outsider = {"id": 900, "login": "outsider", "type": "User"}
+        self.github.collaborator_permission = lambda login: {"permission": "read", "user": outsider}
+        self.comments.extend((
+            {**owner, "id": 900, "user": outsider},
+            {**owner, "id": 901, "user": outsider, "body": '{"schema":"PASES_USER_REVIEW_DECISION_V99"'},
+        ))
+        history = _read_user_review_history(self.github, 82, OWNER_ID)
+        self.assertEqual([row[0] for row in _history_rows(history, REPOSITORY, 82, PR_NUMBER, OWNER_ID)],
+                         [first.comment_id])
+        second = self.publish("4", "5", "6", first.comment_id)
+        self.assertEqual(second.predecessor_comment_id, first.comment_id)
+
+        self.github.collaborator_permission = lambda login: {"permission": "write", "user": outsider}
+        count = len(self.comments)
+        with self.assertRaises(UserReviewRelayError):
+            self.publish("7", "8", "9", second.comment_id)
+        self.assertEqual(len(self.comments), count)
+
+        def unavailable(_login):
+            raise GitHubError("permission unavailable", status_code=503)
+
+        self.github.collaborator_permission = unavailable
+        with self.assertRaises(UserReviewRelayError):
+            self.publish("7", "8", "9", second.comment_id)
+        self.assertEqual(len(self.comments), count)
 
     def verify(self, comments):
         return verify_user_review_decision_history(

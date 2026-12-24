@@ -400,23 +400,37 @@ def verify_user_review_rework_recovery_history(
     )
 
 
-def _read_user_review_history(github: Any, issue_number: int) -> UserReviewDecisionHistory:
-    first = github.issue_comments(issue_number)
-    ids = [
-        _field(row, "id") for row in first
-        if has_user_review_decision_marker(_field(row, "body"))
-        or has_user_review_rework_recovery_marker(_field(row, "body"))
-    ]
+def _user_review_carrier_rows(github: Any, rows: Any, owner_id: int) -> list[Any]:
+    """Verify publisher authority before interpreting any reserved carrier body."""
+    from .adc import ADCError, _comment_carrier_role
+    from .github import GitHubError
+
+    cache: dict[str, tuple[int, str | None]] = {}
+    selected = []
+    for row in rows:
+        body = _field(row, "body")
+        if (not isinstance(body, str) or not body.lstrip().startswith("{")
+                or not (USER_REVIEW_SCHEMA_PREFIX in body or USER_REVIEW_RECOVERY_SCHEMA_PREFIX in body)):
+            continue
+        try:
+            role = _comment_carrier_role(github, {"user": _field(row, "user")}, owner_id, cache)
+        except (ADCError, GitHubError, AttributeError) as exc:
+            raise UserReviewRelayError("cannot verify User Review carrier author permission") from exc
+        if role is not None and (has_user_review_decision_marker(body)
+                                 or has_user_review_rework_recovery_marker(body)):
+            selected.append(row)
+    return selected
+
+
+def _read_user_review_history(github: Any, issue_number: int, owner_id: int) -> UserReviewDecisionHistory:
+    first = _user_review_carrier_rows(github, github.issue_comments(issue_number), owner_id)
+    ids = [_field(row, "id") for row in first]
     if (any(not _positive(comment_id) for comment_id in ids)
             or ids != sorted(set(ids))):
         raise UserReviewRelayError("dedicated User Review carrier IDs are invalid or nonmonotonic")
     before = {comment_id: github.issue_comment(issue_number, comment_id) for comment_id in ids}
-    listed = github.issue_comments(issue_number)
-    listed_ids = [
-        _field(row, "id") for row in listed
-        if has_user_review_decision_marker(_field(row, "body"))
-        or has_user_review_rework_recovery_marker(_field(row, "body"))
-    ]
+    listed = _user_review_carrier_rows(github, github.issue_comments(issue_number), owner_id)
+    listed_ids = [_field(row, "id") for row in listed]
     if listed_ids != ids:
         raise UserReviewRelayError("complete User Review history changed during direct/list/direct readback")
     after = {comment_id: github.issue_comment(issue_number, comment_id) for comment_id in ids}
@@ -432,7 +446,7 @@ def publish_operator_reported_user_review_rework_recovery(
     if (not isinstance(plan, Mapping) or plan.get("operation") != "USER_REVIEW_REWORK_RECOVERY"
             or not isinstance(original_v5, UserReviewRelayChangeRequest)):
         raise UserReviewRelayError("recovery writer requires one exact approved plan and original V5")
-    history = _read_user_review_history(github, plan["issue_number"])
+    history = _read_user_review_history(github, plan["issue_number"], plan["owner_id"])
     if verify_user_review_rework_recovery_history(
             history, plan=plan, original_plan=original_plan, session=session,
             readiness=readiness, verifier_id=verifier_id, original_v5=original_v5,
@@ -453,7 +467,7 @@ def publish_operator_reported_user_review_rework_recovery(
         write_error = exc
     try:
         record = verify_user_review_rework_recovery_history(
-            _read_user_review_history(github, plan["issue_number"]), plan=plan,
+            _read_user_review_history(github, plan["issue_number"], plan["owner_id"]), plan=plan,
             original_plan=original_plan, session=session, readiness=readiness,
             verifier_id=verifier_id, original_v5=original_v5,
         )
@@ -904,25 +918,7 @@ def publish_owner_local_user_review_decision(
     session.validate()
 
     def read_history() -> UserReviewDecisionHistory:
-        first = github.issue_comments(issue_number)
-        ids = []
-        for row in first:
-            body = row.get("body") if isinstance(row, dict) else None
-            if has_user_review_decision_marker(body):
-                comment_id = row.get("id") if isinstance(row, dict) else None
-                if not _positive(comment_id):
-                    raise UserReviewRelayError("dedicated User Review carrier has no valid ID")
-                ids.append(comment_id)
-        if ids != sorted(ids) or len(ids) != len(set(ids)):
-            raise UserReviewRelayError("dedicated User Review history IDs are not append-only")
-        before = {comment_id: github.issue_comment(issue_number, comment_id) for comment_id in ids}
-        listed = github.issue_comments(issue_number)
-        second_ids = [row.get("id") for row in listed
-                      if isinstance(row, dict) and has_user_review_decision_marker(row.get("body"))]
-        if second_ids != ids:
-            raise UserReviewRelayError("dedicated User Review history changed during readback")
-        after = {comment_id: github.issue_comment(issue_number, comment_id) for comment_id in ids}
-        history = UserReviewDecisionHistory(tuple(listed), before, after, True)
+        history = _read_user_review_history(github, issue_number, repository_owner_user_id)
         _history_rows(history, repository, issue_number, pr_number, repository_owner_user_id)
         return history
 
@@ -1055,25 +1051,7 @@ def publish_operator_reported_user_review_rework_decision(
         raise UserReviewRelayError("V5 writer session or Readiness changed after plan creation")
 
     def read_history() -> UserReviewDecisionHistory:
-        first = github.issue_comments(plan["issue_number"])
-        ids: list[int] = []
-        for row in first:
-            body = _field(row, "body")
-            if has_user_review_decision_marker(body):
-                comment_id = _field(row, "id")
-                if not _positive(comment_id):
-                    raise UserReviewRelayError("dedicated User Review carrier has no valid ID")
-                ids.append(comment_id)
-        if ids != sorted(ids) or len(ids) != len(set(ids)):
-            raise UserReviewRelayError("dedicated User Review history IDs are not append-only")
-        before = {comment_id: github.issue_comment(plan["issue_number"], comment_id) for comment_id in ids}
-        listed = github.issue_comments(plan["issue_number"])
-        second_ids = [_field(row, "id") for row in listed
-                      if has_user_review_decision_marker(_field(row, "body"))]
-        if second_ids != ids:
-            raise UserReviewRelayError("dedicated User Review history changed during readback")
-        after = {comment_id: github.issue_comment(plan["issue_number"], comment_id) for comment_id in ids}
-        history = UserReviewDecisionHistory(tuple(listed), before, after, True)
+        history = _read_user_review_history(github, plan["issue_number"], owner_id)
         _history_rows(history, repository, plan["issue_number"], plan["pr_number"], owner_id)
         return history
 
