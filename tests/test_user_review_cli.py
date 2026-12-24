@@ -28,7 +28,7 @@ from p_ases.user_review_relay import (
 )
 from p_ases.cli import (
     CLIError, _latest_review_snapshot, _parser, _read_only_github,
-    _readiness_phase_blocker, _review_phase_transition, _solo_owner_identity,
+    _readiness_phase_blocker, _review_participant_ids, _review_phase_transition, _solo_owner_identity,
     _user_review_owner_context, _user_review_rework_recovery_run, _user_review_run,
 )
 
@@ -54,6 +54,35 @@ def readonly_fake(github):
 
 
 class UserReviewCliRegressionTests(unittest.TestCase):
+    def test_review_participants_require_verified_repository_permission(self):
+        class Permissions:
+            def __init__(self):
+                self.calls = []
+
+            def collaborator_permission(self, login):
+                self.calls.append(login)
+                if login == "unavailable":
+                    raise GitHubError("unavailable", status_code=503)
+                permission = {"writer": "write", "outsider": "read"}[login]
+                return {"permission": permission, "user": {
+                    "id": {"writer": 2, "outsider": 3}[login], "login": login, "type": "User",
+                }}
+
+        def event(identifier, login, actor_type="User"):
+            return SimpleNamespace(actor_id=identifier, actor_login=login, actor_type=actor_type,
+                                   kind="changes_requested", deleted=False)
+
+        github = Permissions()
+        snapshot = SimpleNamespace(events=(event(1, "owner"), event(2, "writer"),
+                                           event(2, "writer"), event(3, "outsider"),
+                                           event(4, "robot[bot]", "Bot")))
+        self.assertEqual(_review_participant_ids(github, snapshot, 1), {1, 2})
+        self.assertEqual(github.calls, ["writer", "outsider"])
+        with self.assertRaisesRegex(ValueError, "permission"):
+            _review_participant_ids(github, SimpleNamespace(events=(event(9, "unavailable"),)), 1)
+        with self.assertRaisesRegex(ValueError, "mismatched"):
+            _review_participant_ids(github, SimpleNamespace(events=(event(9, "writer"),)), 1)
+
     class FakeGitHub:
         def __init__(self, phase="verification", attention=None, kind_labels=None,
                      repository="octo/repo", issue_number=31, pr_number=37):

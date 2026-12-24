@@ -874,4 +874,4 @@ and Final Delivery with a reconfirmed approval and a changed HEAD.
 
 Exercise three successive approvals, replay of each digest from earlier approvals, zero writes on rejection, same-second additions across feedback surfaces, and missing, changed or deleted saved events. Check the plan and publication preflight against the saved snapshot and verify the latest carrier at the final gate.
 
-Include a current change request from a different reviewer and confirm that both planning and final evaluation reject it.
+Include current change requests from a verified collaborator and a nonparticipant. Confirm that planning, reconfirmation and final evaluation reject the collaborator's request and retain the nonparticipant's feedback without blocking approval. Exercise permission lookup failure, mismatched identity and permission caching.

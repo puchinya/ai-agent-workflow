@@ -454,12 +454,14 @@ class UserReviewResult:
                    value.get("selected_change_request_evidence")).validate()
 
 
-def validate_review_approval_feedback(snapshot: FeedbackSnapshot) -> None:
-    """Reject change requests for the current subject from any reviewer."""
+def validate_review_approval_feedback(snapshot: FeedbackSnapshot, participant_ids: Iterable[int]) -> None:
+    """Reject current change requests from verified repository participants."""
     snapshot.validate()
+    participants = frozenset(participant_ids)
     subject = snapshot.subject
     head = subject.verification_subject.pr_head_sha40
-    if any(not row.deleted and row.kind in {"changes_requested", "blocked"}
+    if any(not row.deleted and row.actor_type == "User" and row.actor_id in participants
+           and row.kind in {"changes_requested", "blocked"}
            and (row.head_sha40 == head or row.subject_sha256 == subject.sha256
                 or (row.channel == "pr-review" and row.head_sha40 is None))
            for row in snapshot.events):
@@ -467,7 +469,8 @@ def validate_review_approval_feedback(snapshot: FeedbackSnapshot) -> None:
 
 
 def validate_review_reconfirmation(snapshot: FeedbackSnapshot, approval: Any,
-                                   owner_id: int, approved_snapshot: FeedbackSnapshot) -> None:
+                                   owner_id: int, approved_snapshot: FeedbackSnapshot,
+                                   participant_ids: Iterable[int] = ()) -> None:
     """Compare saved approved events with live feedback, including same-second additions."""
     from .user_review_relay import UserReviewRelayApproval
     if not isinstance(approval, UserReviewRelayApproval):
@@ -496,7 +499,9 @@ def validate_review_reconfirmation(snapshot: FeedbackSnapshot, approval: Any,
     additions = [row for key, row in current.items() if key not in baseline and key != carrier_key]
     if not additions:
         raise UserReviewError("reconfirmation requires new feedback")
-    if any(row.kind in {"changes_requested", "blocked"}
+    participants = frozenset(participant_ids) | {owner_id}
+    if any(row.actor_type == "User" and row.actor_id in participants
+           and row.kind in {"changes_requested", "blocked"}
            for row in additions):
         raise UserReviewError("unresolved human feedback prevents reconfirmation")
 
@@ -513,6 +518,7 @@ def _evaluate_typed_relay_review(
     previous_feedback_sha256: str | None,
     new_scope_requested: bool,
     approval: Any,
+    participant_ids: Iterable[int],
 ) -> UserReviewResult:
     """Keep delegated owner evidence separate from formal and attested chat."""
     from .user_review_relay import UserReviewRelayApproval, UserReviewRelayChangeRequest
@@ -549,7 +555,7 @@ def _evaluate_typed_relay_review(
     if snapshot.unresolved_thread_ids:
         reasons.append("unresolved GitHub review threads remain")
     try:
-        validate_review_approval_feedback(snapshot)
+        validate_review_approval_feedback(snapshot, participant_ids)
     except UserReviewError as exc:
         reasons.append(str(exc))
     review_started = _time(session.started_at)
@@ -706,6 +712,7 @@ def evaluate_user_review(
     all_feedback_surfaces_read: bool = True,
     new_scope_requested: bool = False,
     unresolved_thread_ids: Iterable[str] = (),
+    participant_ids: Iterable[int] = (),
 ) -> UserReviewResult:
     """Read-only gate. This function never calls GitHub or changes an Issue."""
     if review_mode is not None and review_mode not in {"solo_owner", "external_reviewer"}:
@@ -743,6 +750,7 @@ def evaluate_user_review(
                 previous_feedback_sha256=previous_feedback_sha256,
                 new_scope_requested=new_scope_requested,
                 approval=relay_approval,
+                participant_ids=frozenset(participant_ids) | ({repository_owner_user_id} if repository_owner_user_id else set()),
             )
         events = snapshot.events
         required_after = session.started_at

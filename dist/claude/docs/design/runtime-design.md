@@ -613,8 +613,10 @@ approval in the same immutable session. The predecessor, unchanged subject,
 distinct feedback, plan and approval-scope digests are checked on readback.
 The plan binds the complete feedback including the preceding carrier. Before
 publication the live snapshot must preserve the prior approved feedback and
-contain no unresolved threads, edits, deletions or change requests. The
+contain no unresolved threads, edits, deletions or verified participant change requests. The
 publication writer checks the expected predecessor again. Existing V1–V5
 records remain readable.
 
 The relay checks each reconfirmation against every earlier approval in the session, both before publication and during history readback. The CLI resolves the saved snapshot by the preceding approval's feedback digest and validates its content and subject. The evaluator compares those saved events with the live snapshot by channel and ID, preserving their complete values. This permits additions in the same second across feedback surfaces. Missing evidence or changed events blocks the plan.
+
+For blocking feedback, the CLI verifies each actor using the repository owner identity and the collaborator permission read boundary described in REQ-WF-008. Only the owner and verified human collaborators with write, maintain or admin permission can block approval. Unknown permission fails closed. The full snapshot retains nonparticipant feedback. Planning, reconfirmation and Final Delivery use the same participant check, and User Review rereads permissions before persisting its result.

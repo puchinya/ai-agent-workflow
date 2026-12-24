@@ -2696,6 +2696,23 @@ def _review_payload_from_github(github: GitHub, subject: UserReviewSubject,
     return FeedbackSnapshot(subject, ordered, unresolved, observed_at).validate()
 
 
+def _review_participant_ids(github: GitHub, snapshot: FeedbackSnapshot, owner_id: int) -> frozenset[int]:
+    """Verify current repository permission for feedback that could block approval."""
+    from .adc import _comment_carrier_role
+
+    cache: dict[str, tuple[int, str | None]] = {}
+    participants: set[int] = set()
+    for event in snapshot.events:
+        if event.deleted or event.kind not in {"changes_requested", "blocked"}:
+            continue
+        role = _comment_carrier_role(github, {"user": {
+            "id": event.actor_id, "login": event.actor_login, "type": event.actor_type,
+        }}, owner_id, cache)
+        if role is not None and event.actor_id is not None:
+            participants.add(event.actor_id)
+    return frozenset(participants)
+
+
 def _approved_review_snapshot(root: Path, session: UserReviewSession,
                               feedback_sha256: str | None) -> FeedbackSnapshot:
     """Find the immutable snapshot whose events the preceding approval bound."""
@@ -3456,7 +3473,8 @@ def _user_review_owner_context(args: argparse.Namespace, repository: str,
             or current.unresolved_thread_ids != snapshot.unresolved_thread_ids):
         raise OwnerAuthorizationError("current complete GitHub feedback differs from the User Review snapshot")
     from .user_review import validate_review_approval_feedback
-    validate_review_approval_feedback(snapshot)
+    participants = _review_participant_ids(github, snapshot, owner_id)
+    validate_review_approval_feedback(snapshot, participants)
     prior = None
     if issue_number not in {57, 63}:
         prior = _read_user_review_relay_approval(
@@ -3465,7 +3483,7 @@ def _user_review_owner_context(args: argparse.Namespace, repository: str,
         if prior is not None:
             from .user_review import validate_review_reconfirmation
             approved_snapshot = _approved_review_snapshot(root, session, prior.feedback_sha256)
-            validate_review_reconfirmation(snapshot, prior, owner_id, approved_snapshot)
+            validate_review_reconfirmation(snapshot, prior, owner_id, approved_snapshot, participants)
     details = {
         "review_session_sha256": session.sha256,
         "readiness_sha256": readiness.sha256,
@@ -5331,6 +5349,7 @@ def _user_review_run(args: argparse.Namespace, repository: str, root: Path, gith
         previous = _latest_review_snapshot(root, user_review_subject)
         snapshot = merge_feedback_history(previous, current)
         if review_mode == "solo_owner":
+            participants = _review_participant_ids(github, snapshot, owner_id)
             relay_approval = _read_user_review_relay_approval(
                 github, session=session, readiness=readiness,
                 owner_id=owner_id, verifier_id=verifier_id,
@@ -5340,6 +5359,7 @@ def _user_review_run(args: argparse.Namespace, repository: str, root: Path, gith
                 review_mode=review_mode, pr_author_user_id=pr_author_id,
                 repository_owner_user_id=owner_id, authenticated_verifier_user_id=verifier_id,
                 allowed_human_user_ids=allowed_user_ids, relay_approval=relay_approval,
+                participant_ids=participants,
                 all_feedback_surfaces_read=True,
                 new_scope_requested=bool(getattr(args, "new_scope", False)),
             )
@@ -5383,6 +5403,8 @@ def _user_review_run(args: argparse.Namespace, repository: str, root: Path, gith
         second_observed = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
         second = _review_payload_from_github(github, user_review_subject, observed_at=second_observed)
         second = merge_feedback_history(previous, second)
+        if review_mode == "solo_owner" and _review_participant_ids(github, second, current_owner_id) != participants:
+            raise CLIError("review participant permissions changed during User Review readback")
         if (current_issue.get("state") != "open" or current_adc.pointer != verified_adc.pointer
                 or current_pr_identity != pr_identity or current_readiness != readiness
                 or current_execution_identity != review_execution_identity
@@ -5542,6 +5564,7 @@ def _delivery_final(args: argparse.Namespace, repository: str, root: Path, githu
                 review_mode=review_mode, pr_author_user_id=pr_author_id,
                 repository_owner_user_id=owner_id, authenticated_verifier_user_id=verifier_id,
                 allowed_human_user_ids=allowed_user_ids, relay_approval=relay_approval,
+                participant_ids=_review_participant_ids(github, fresh, owner_id),
                 all_feedback_surfaces_read=True,
             )
         else:
@@ -5615,6 +5638,7 @@ def _delivery_final(args: argparse.Namespace, repository: str, root: Path, githu
                 review_mode=review_mode, pr_author_user_id=final_identity[1],
                 repository_owner_user_id=final_identity[0], authenticated_verifier_user_id=final_identity[2],
                 allowed_human_user_ids=(final_identity[0],), relay_approval=final_relay_approval,
+                participant_ids=_review_participant_ids(github, final_feedback, final_identity[0]),
                 all_feedback_surfaces_read=True,
             )
             identity_unchanged = (final_identity == identity and final_relay_approval == relay_approval)
