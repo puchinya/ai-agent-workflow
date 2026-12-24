@@ -1609,6 +1609,7 @@ class ReviewHistoryReplayTests(unittest.TestCase):
         self.comments.extend((
             {**owner, "id": 900, "user": outsider},
             {**owner, "id": 901, "user": outsider, "body": '{"schema":"PASES_USER_REVIEW_DECISION_V99"'},
+            {**owner, "id": 902, "user": outsider, "body": '{"schema":"PASES_USER_REVIEW_DECISIO\\u004e_V99"}'},
         ))
         history = _read_user_review_history(self.github, 82, OWNER_ID)
         self.assertEqual([row[0] for row in _history_rows(history, REPOSITORY, 82, PR_NUMBER, OWNER_ID)],
@@ -1621,6 +1622,14 @@ class ReviewHistoryReplayTests(unittest.TestCase):
         with self.assertRaises(UserReviewRelayError):
             self.publish("7", "8", "9", second.comment_id)
         self.assertEqual(len(self.comments), count)
+
+        self.github.collaborator_permission = lambda login: {"permission": "read", "user": outsider}
+        self.comments[-1]["body"] = '{"schema":"PASES_USER_REVIEW_DECISIO\\u004e_V99"}'
+        self.comments[-1]["user"] = owner["user"]
+        with self.assertRaises(UserReviewRelayError):
+            self.publish("7", "8", "9", second.comment_id)
+        self.assertEqual(len(self.comments), count)
+        self.comments[-1]["user"] = outsider
 
         def unavailable(_login):
             raise GitHubError("permission unavailable", status_code=503)

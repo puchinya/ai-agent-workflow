@@ -409,8 +409,7 @@ def _user_review_carrier_rows(github: Any, rows: Any, owner_id: int) -> list[Any
     selected = []
     for row in rows:
         body = _field(row, "body")
-        if (not isinstance(body, str) or not body.lstrip().startswith("{")
-                or not (USER_REVIEW_SCHEMA_PREFIX in body or USER_REVIEW_RECOVERY_SCHEMA_PREFIX in body)):
+        if not isinstance(body, str) or not body.lstrip().startswith("{"):
             continue
         try:
             role = _comment_carrier_role(github, {"user": _field(row, "user")}, owner_id, cache)
