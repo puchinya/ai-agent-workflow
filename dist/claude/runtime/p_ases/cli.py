@@ -2697,9 +2697,7 @@ def _review_payload_from_github(github: GitHub, subject: UserReviewSubject,
         unresolved = tuple(sorted(thread["id"] for thread in threads
                                   if thread.get("isResolved") is False and thread.get("isOutdated") is False))
         return replace(snapshot, unresolved_thread_ids=unresolved).validate()
-    from .adc import _repository_owner_id
-
-    owner_id = _repository_owner_id(github) if ordered else None
+    owner_id = _review_repository_owner_id(github) if ordered else None
     participants = (_review_participant_ids(github, snapshot, owner_id, events=ordered)
                     if owner_id is not None else frozenset())
     active = [thread for thread in threads if thread.get("isResolved") is False
@@ -2718,6 +2716,20 @@ def _review_payload_from_github(github: GitHub, subject: UserReviewSubject,
                 unresolved.append(thread["id"])
     authoritative = tuple(event for event in ordered if event.actor_type == "User" and event.actor_id in participants)
     return FeedbackSnapshot(subject, authoritative, tuple(sorted(unresolved)), observed_at).validate()
+
+
+def _review_repository_owner_id(github: GitHub) -> int:
+    """Resolve a human owner; organization owners grant no implicit human authority."""
+    metadata = github.repository_metadata()
+    owner = metadata.get("owner") if isinstance(metadata, dict) else None
+    if (not isinstance(metadata, dict) or not isinstance(metadata.get("full_name"), str)
+            or metadata["full_name"].casefold() != github.repo.casefold()
+            or not isinstance(owner, dict) or type(owner.get("id")) is not int or owner["id"] < 1
+            or owner.get("type") not in {"User", "Organization"}
+            or not isinstance(owner.get("login"), str)
+            or owner["login"].casefold() != github.repo.split("/", 1)[0].casefold()):
+        raise ADCError("repository owner identity is incomplete or mismatched")
+    return owner["id"] if owner["type"] == "User" else 0
 
 
 def _review_participant_ids(github: GitHub, snapshot: FeedbackSnapshot, owner_id: int, *,
