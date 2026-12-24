@@ -78,7 +78,7 @@ class UserReviewCliRegressionTests(unittest.TestCase):
                 patch("p_ases.cli.normalize_github_feedback", return_value=(outsider,)):
             snapshot = _review_payload_from_github(Permissions(), USER_SUBJECT, observed_at="2026-01-01T00:00:00Z")
             self.assertEqual(snapshot.unresolved_thread_ids, ())
-            self.assertEqual(snapshot.events, (outsider,))
+            self.assertEqual(snapshot.events, ())
         with patch("p_ases.adc._repository_owner_id", return_value=1), \
                 patch("p_ases.cli.normalize_github_feedback", return_value=()):
             with self.assertRaises(GitHubError):

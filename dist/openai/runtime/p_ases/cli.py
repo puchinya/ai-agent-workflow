@@ -2693,13 +2693,15 @@ def _review_payload_from_github(github: GitHub, subject: UserReviewSubject,
                                        pr_reviews=pr_reviews, diff_comments=diff_comments)
     ordered = tuple(sorted(events, key=lambda row: (row.channel, row.event_id)))
     snapshot = FeedbackSnapshot(subject, ordered, (), observed_at).validate()
+    from .adc import _repository_owner_id
+
+    owner_id = _repository_owner_id(github) if ordered else None
+    participants = (_review_participant_ids(github, snapshot, owner_id, events=ordered)
+                    if owner_id is not None else frozenset())
     active = [thread for thread in threads if thread.get("isResolved") is False
               and thread.get("isOutdated") is False]
     unresolved: list[str] = []
     if active:
-        from .adc import _repository_owner_id
-
-        owner_id = _repository_owner_id(github)
         by_id = {event.event_id: event for event in ordered if event.channel == "diff-comment"}
         for thread in active:
             comments = thread.get("comments")
@@ -2708,10 +2710,10 @@ def _review_payload_from_github(github: GitHub, subject: UserReviewSubject,
                            or str(row["databaseId"]) not in by_id for row in comments)):
                 raise GitHubError("GitHub review thread author evidence is incomplete")
             thread_events = tuple(by_id[str(row["databaseId"])] for row in comments)
-            participants = _review_participant_ids(github, snapshot, owner_id, events=thread_events)
             if any(event.actor_id in participants for event in thread_events):
                 unresolved.append(thread["id"])
-    return FeedbackSnapshot(subject, ordered, tuple(sorted(unresolved)), observed_at).validate()
+    authoritative = tuple(event for event in ordered if event.actor_type == "User" and event.actor_id in participants)
+    return FeedbackSnapshot(subject, authoritative, tuple(sorted(unresolved)), observed_at).validate()
 
 
 def _review_participant_ids(github: GitHub, snapshot: FeedbackSnapshot, owner_id: int, *,
