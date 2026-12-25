@@ -123,3 +123,5 @@ The proposed change is to validate each authorized main-integration edge using i
 The PRBinding history successor now reuses the validated epoch and checks its identity before main-integration validation. The real Git history fixture checks this without permitting another epoch read. An absent or invalid epoch blocks exception planning before any writes; V1 migration requires separate authorization. The pre-PR test exercises normal epoch PR ensure and frozen-binding validation after an authorized exception. No V1 Binding is converted.
 
 Full unit discovery: PASS (1,034 tests, 1 skipped). Documentation and distribution validation: PASS. The scope audit and live consumer verification remain separate completion gates.
+
+隔離 consumer [Issue #1](https://github.com/puchinya/pases-issue85-consumer-e2e/issues/1) と [PR #2](https://github.com/puchinya/pases-issue85-consumer-e2e/pull/2) を、明示スキップの承認後に準備した。Ruleset 書き込みと PR マージは未実施。V3 設定 PR の検証を consumer の実 ID に対応させ、既存の PR_MERGE 認可経路で正確な HEAD と base を確認する。独立した人間の承認と実 Activation は未検証。

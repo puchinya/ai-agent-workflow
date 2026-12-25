@@ -86,7 +86,8 @@ def is_production_owner_repository() -> bool:
 def _exception_identity_operation(operation: Any, details: Any) -> bool:
     return (operation in {"OWNER_RECOVERY", "OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE"}
             or operation == "PR_MERGE" and isinstance(details, dict)
-            and details.get("schema") == "PASES_OWNER_EXCEPTION_MERGE_SCOPE_V1"
+            and details.get("schema") in {"PASES_OWNER_EXCEPTION_MERGE_SCOPE_V1",
+                                          "PASES_CONSUMER_ACTIVATION_SKIP_MERGE_SCOPE_V1"}
             or operation == "ISSUE_CLOSE" and isinstance(details, dict)
             and details.get("schema") == "PASES_OWNER_EXCEPTION_CLOSE_SCOPE_V1")
 
@@ -182,8 +183,22 @@ def verified_exception_owner(function):
         identity = OwnerRepositoryIdentity(github.repo, metadata["id"], owner["id"])
         if plan is not None and _identity_from_plan(plan) != identity:
             raise OwnerDecisionError("consumer owner plan identity differs from the verified repository")
-        from .phase_evidence import _check_activation
-        _check_activation(github, issue_number)
+        details = plan.get("details") if isinstance(plan, dict) else bound.get("details")
+        if isinstance(details, dict) and details.get("schema") == "PASES_CONSUMER_ACTIVATION_SKIP_MERGE_SCOPE_V1":
+            from .consumer_activation import skipped_setup_merge_details
+            pr_number = plan.get("pr_number") if isinstance(plan, dict) else bound.get("pr_number")
+            head = plan.get("pr_head_sha40") if isinstance(plan, dict) else bound.get("pr_head_sha40")
+            pr = github.pull_request(pr_number)
+            merged = pr.get("merged") is True
+            current = skipped_setup_merge_details(
+                github, issue_number=issue_number, pr_number=pr_number, pr_head_sha40=head,
+                merged=merged, frozen_base_sha40=details.get("pr_base_sha40") if merged else None,
+            )
+            if current != details:
+                raise OwnerDecisionError("Activation Setup merge scope differs from the live PR")
+        else:
+            from .phase_evidence import _check_activation
+            _check_activation(github, issue_number)
         with _owner_identity_scope(identity):
             return function(*args, **kwargs)
     return wrapped

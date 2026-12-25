@@ -3795,12 +3795,21 @@ def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
                 or args.pr is None or args.head is None or args.target_issue is None):
             raise OwnerAuthorizationError("PR_MERGE plan requires --pr, --head, and --target-issue")
         pr_number, pr_head, target_issue = args.pr, args.head, args.target_issue
+        from .consumer_activation import SETUP_MARKER_V3, skipped_setup_merge_details
+        pr_body = github.pull_request(pr_number).get("body")
+        skipped_setup = isinstance(pr_body, str) and pr_body.startswith(SETUP_MARKER_V3)
         if getattr(args, "exception_completion_id", None) is not None:
             from .owner_recovery import exception_merge_details
             details = exception_merge_details(
                 github, issue_number=target_issue, pr_number=pr_number,
                 pr_head_sha40=pr_head, completion_comment_id=args.exception_completion_id,
             )
+        elif skipped_setup:
+            details = skipped_setup_merge_details(
+                github, issue_number=target_issue, pr_number=pr_number, pr_head_sha40=pr_head,
+            )
+            _owner_merge_gate(args, root, github, {"target_issue_number": target_issue,
+                              "pr_number": pr_number, "pr_head_sha40": pr_head, "details": details})
         elif target_issue not in {57, 63}:
             gate = _owner_merge_gate(
                 args, root, github,
@@ -3821,7 +3830,7 @@ def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
         subject_value = {"repository": repository, "target_issue_number": target_issue,
                          "pr_number": pr_number, "pr_head_sha40": pr_head}
         if (target_issue != 57 or repository.casefold() != "puchinya/ai-agent-workflow"
-                or getattr(args, "exception_completion_id", None) is not None):
+                or getattr(args, "exception_completion_id", None) is not None or skipped_setup):
             subject_value["details"] = details
         subject_sha256 = hashlib.sha256(_canonical(subject_value)).hexdigest()
     elif operation == "ISSUE_CLOSE":
@@ -3935,6 +3944,19 @@ def _validate_owner_authorization_source(args: argparse.Namespace, plan: dict[st
             raise OwnerAuthorizationError("Ruleset plan changed or no longer requires an approved write")
     elif plan["operation"] == "PR_MERGE":
         target = plan["target_issue_number"]
+        if plan["details"].get("schema") == "PASES_CONSUMER_ACTIVATION_SKIP_MERGE_SCOPE_V1":
+            from .consumer_activation import skipped_setup_merge_details
+            details = skipped_setup_merge_details(
+                github, issue_number=target, pr_number=plan["pr_number"], pr_head_sha40=plan["pr_head_sha40"],
+            )
+            expected = hashlib.sha256(_canonical({
+                "repository": repository, "target_issue_number": target, "pr_number": plan["pr_number"],
+                "pr_head_sha40": plan["pr_head_sha40"], "details": details,
+            })).hexdigest()
+            if details != plan["details"] or expected != plan["subject_sha256"]:
+                raise OwnerAuthorizationError("Activation PR_MERGE scope differs from the exact setup PR")
+            _owner_merge_gate(args, _runtime_root(args), github, plan)
+            return details
         if plan["details"].get("schema") == "PASES_OWNER_EXCEPTION_MERGE_SCOPE_V1":
             from .owner_recovery import exception_merge_details
             details = exception_merge_details(
@@ -4440,7 +4462,18 @@ def _merge_readback(github: GitHub, plan: dict[str, Any]) -> dict[str, Any]:
         raise OwnerAuthorizationError("PR merge readback does not prove the exact owner-merged HEAD")
     body = pr.get("body")
     exception_merge = plan["details"].get("schema") == "PASES_OWNER_EXCEPTION_MERGE_SCOPE_V1"
-    if exception_merge:
+    activation_skip = plan["details"].get("schema") == "PASES_CONSUMER_ACTIVATION_SKIP_MERGE_SCOPE_V1"
+    if activation_skip:
+        from .consumer_activation import skipped_setup_merge_details
+        details = skipped_setup_merge_details(
+            github, issue_number=plan["target_issue_number"], pr_number=plan["pr_number"],
+            pr_head_sha40=plan["pr_head_sha40"], merged=True,
+            frozen_base_sha40=plan["details"]["pr_base_sha40"],
+        )
+        message = github.commit_details(pr["merge_commit_sha"]).get("message")
+        if details != plan["details"] or not isinstance(message, str) or closing_issue_references(message):
+            raise OwnerAuthorizationError("Merged Activation Setup PR differs from the approved scope")
+    elif exception_merge:
         from .owner_recovery import exception_merge_details
         details = exception_merge_details(
             github, issue_number=plan["target_issue_number"], pr_number=plan["pr_number"],
@@ -4508,7 +4541,7 @@ def _merge_readback(github: GitHub, plan: dict[str, Any]) -> dict[str, Any]:
             raise OwnerAuthorizationError("ordinary merge did not close the exact target Issue; read-only recovery required")
     return {"pr_number": plan["pr_number"], "head_sha40": plan["pr_head_sha40"],
             "merge_commit_sha40": pr["merge_commit_sha"], "merged_by_id": merger["id"],
-            "issue_state": ("open" if exception_merge or plan["target_issue_number"] == 63 else
+            "issue_state": ("open" if exception_merge or activation_skip or plan["target_issue_number"] == 63 else
                             target_issue["state"] if plan["target_issue_number"] not in {57, 63} else None)}
 
 
@@ -4524,6 +4557,8 @@ def _exception_merge_gate(github: GitHub, plan: dict[str, Any]) -> dict[str, Any
 def _owner_merge_gate(args: argparse.Namespace, root: Path, github: GitHub,
                       plan: dict[str, Any], *,
                       policy_github: GitHub | None = None) -> dict[str, Any]:
+    if plan.get("details", {}).get("schema") == "PASES_CONSUMER_ACTIVATION_SKIP_MERGE_SCOPE_V1":
+        return verify_setup_pr_ready_to_merge(github, plan["pr_number"], policy_github=policy_github)
     if plan.get("details", {}).get("schema") == "PASES_OWNER_EXCEPTION_MERGE_SCOPE_V1":
         from .owner_recovery import exception_merge_details
         current = exception_merge_details(
@@ -4621,8 +4656,9 @@ def _perform_authorized_merge(args: argparse.Namespace, root: Path, github: GitH
                               plan: dict[str, Any], decision: dict[str, Any]) -> dict[str, Any]:
     """Revalidate target gates and make at most one exact-HEAD merge request."""
     exception_merge = plan["details"].get("schema") == "PASES_OWNER_EXCEPTION_MERGE_SCOPE_V1"
+    activation_skip = plan["details"].get("schema") == "PASES_CONSUMER_ACTIVATION_SKIP_MERGE_SCOPE_V1"
     legacy_target = (plan["repository"].casefold() == "puchinya/ai-agent-workflow"
-                     and plan["target_issue_number"] in {57, 63} and not exception_merge)
+                     and plan["target_issue_number"] in {57, 63} and not exception_merge and not activation_skip)
     if (decision.get("status") != "AUTHORIZED" or decision.get("operation") != "PR_MERGE"
             or (decision.get("evidence_type"), decision.get("evidence_channel")) not in {
                 ("PASES_OWNER_DECISION_V3", "chat_confirmed_gh_v1"),
@@ -4671,14 +4707,19 @@ def _perform_authorized_merge(args: argparse.Namespace, root: Path, github: GitH
             ) from exc
     else:
         gates = _owner_merge_gate(args, root, github, plan)
-    if not legacy_target and not exception_merge:
+    if not legacy_target and not exception_merge and not activation_skip:
         if (gates["final_delivery_sha256"] != plan["details"]["final_delivery_sha256"]
                 or hashlib.sha256(_canonical(gates["subject"])).hexdigest()
                    != plan["details"]["final_delivery_subject_sha256"]):
             raise OwnerAuthorizationError("Final Delivery changed after explicit merge-plan approval")
     if not legacy_target or plan["target_issue_number"] != 57:
         target = plan["target_issue_number"]
-        if exception_merge:
+        if activation_skip:
+            from .consumer_activation import skipped_setup_merge_details
+            live_details = skipped_setup_merge_details(
+                github, issue_number=target, pr_number=plan["pr_number"], pr_head_sha40=plan["pr_head_sha40"],
+            )
+        elif exception_merge:
             from .owner_recovery import exception_merge_details
             live_details = exception_merge_details(
                 github, issue_number=target, pr_number=plan["pr_number"],
@@ -4715,7 +4756,7 @@ def _perform_authorized_merge(args: argparse.Namespace, root: Path, github: GitH
     _create_merge_attempt(path, intent, root=root)
     response_error: GitHubError | None = None
     try:
-        if exception_merge or (legacy_target and plan["target_issue_number"] == 63):
+        if exception_merge or activation_skip or (legacy_target and plan["target_issue_number"] == 63):
             github.merge_pull_request(
                 plan["pr_number"], plan["pr_head_sha40"],
                 commit_title=plan["details"]["merge_commit_title"],

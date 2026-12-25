@@ -277,7 +277,7 @@ def _positive(value: Any) -> bool:
 def _check_identity(github: Any, issue_number: int, target_issue_number: int | None,
                     pr_number: int | None, pr_head_sha40: str | None, *,
                     check_pr_association: bool = True,
-                    allow_merged_pr: bool = False) -> None:
+                    allow_merged_pr: bool = False, activation_skip: bool = False) -> None:
     if getattr(github, "repo", None) != owner_identity().repository:
         raise OwnerAuthorizationError("owner authorization is configured only for the approved repository")
     metadata = github.repository_metadata()
@@ -299,7 +299,7 @@ def _check_identity(github: Any, issue_number: int, target_issue_number: int | N
                 or target.get("state") != "open" or target.get("pull_request") is not None
                 or target.get("repository_url") != repo_url):
             raise OwnerAuthorizationError("operation target is not the configured open repository Issue")
-        if ((not _legacy_issue(target_issue_number))
+        if (not activation_skip and (not _legacy_issue(target_issue_number))
                 and not is_ordinary_issue_target(target, target_issue_number, repository=github.repo)):
             raise OwnerAuthorizationError("V4 operation target must be an ordinary single or child Issue")
     if (pr_number is None) != (pr_head_sha40 is None):
@@ -321,7 +321,7 @@ def _check_identity(github: Any, issue_number: int, target_issue_number: int | N
                 or not isinstance(head_repo, dict) or head_repo.get("full_name") != owner_identity().repository
                 or not isinstance(base_repo, dict) or base_repo.get("full_name") != owner_identity().repository):
             raise OwnerAuthorizationError("live PR identity, state, repository, or HEAD differs from the plan")
-        if target_issue_number is not None and check_pr_association:
+        if target_issue_number is not None and check_pr_association and not activation_skip:
             body = pr.get("body")
             if not _legacy_activation(target_issue_number):
                 try:
@@ -734,6 +734,8 @@ def create_authorization_plan(
                 "PR_MERGE", "OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE", "ISSUE_CLOSE",
             },
             allow_merged_pr=operation == "ISSUE_CLOSE",
+            activation_skip=(operation == "PR_MERGE" and
+                             details.get("schema") == "PASES_CONSUMER_ACTIVATION_SKIP_MERGE_SCOPE_V1"),
         )
         if operation == "OWNER_RECOVERY":
             from .owner_recovery import validate_recovery_details
@@ -782,7 +784,18 @@ def create_authorization_plan(
                 pr_head_sha40=pr_head_sha40, details=details,
             )
         if operation == "PR_MERGE":
-            if details.get("schema") == "PASES_OWNER_EXCEPTION_MERGE_SCOPE_V1":
+            if details.get("schema") == "PASES_CONSUMER_ACTIVATION_SKIP_MERGE_SCOPE_V1":
+                from .consumer_activation import skipped_setup_merge_details
+                expected_details = skipped_setup_merge_details(
+                    github, issue_number=target_issue_number, pr_number=pr_number, pr_head_sha40=pr_head_sha40,
+                )
+                expected_subject = hashlib.sha256(_canonical({
+                    "repository": owner_identity().repository, "target_issue_number": target_issue_number,
+                    "pr_number": pr_number, "pr_head_sha40": pr_head_sha40, "details": expected_details,
+                })).hexdigest()
+                if details != expected_details or subject_sha256 != expected_subject:
+                    raise OwnerAuthorizationError("Activation PR_MERGE scope differs from the exact setup PR")
+            elif details.get("schema") == "PASES_OWNER_EXCEPTION_MERGE_SCOPE_V1":
                 from .owner_recovery import exception_merge_details
                 expected_details = exception_merge_details(
                     github, issue_number=target_issue_number, pr_number=pr_number,
@@ -1101,6 +1114,20 @@ def _validate_plan(value: Any) -> dict[str, Any]:
                                          "exception_intent_sha256", "exception_applied_sha256",
                                          "exception_plan_sha256", "exception_scope_sha256"))):
                 raise OwnerAuthorizationError("exception PR merge plan is not bound to one applied completion")
+        elif details.get("schema") == "PASES_CONSUMER_ACTIVATION_SKIP_MERGE_SCOPE_V1":
+            expected_fields = {"schema", "target_issue_number", "pr_base_ref", "pr_base_sha40",
+                               "pr_title_sha256", "pr_body_sha256", "merge_commit_title", "merge_commit_message"}
+            if (set(details) != expected_fields or details.get("target_issue_number") != target
+                    or plan["issue_number"] != target or not isinstance(details.get("pr_base_ref"), str)
+                    or not details["pr_base_ref"] or not isinstance(details.get("pr_base_sha40"), str)
+                    or SHA40.fullmatch(details["pr_base_sha40"]) is None
+                    or any(not isinstance(details.get(field), str) or SHA256.fullmatch(details[field]) is None
+                           for field in ("pr_title_sha256", "pr_body_sha256"))
+                    or details.get("merge_commit_title") != f"Merge PR #{plan['pr_number']} at {plan['pr_head_sha40'][:12]}"
+                    or details.get("merge_commit_message") != "Merge the approved Activation Setup PR. Keep the Activation Issue open."
+                    or closing_issue_references(details["merge_commit_title"])
+                    or closing_issue_references(details["merge_commit_message"])):
+                raise OwnerAuthorizationError("Activation PR merge authorization scope is invalid")
         elif _legacy_activation(target):
             if details != {"target_issue_number": 57}:
                 raise OwnerAuthorizationError("Activation Setup PR merge authorization target is invalid")
@@ -1121,7 +1148,8 @@ def _validate_plan(value: Any) -> dict[str, Any]:
                     or closing_issue_references(details.get("merge_commit_title", ""))
                     or closing_issue_references(details.get("merge_commit_message", ""))):
                 raise OwnerAuthorizationError("deferred-close PR merge authorization plan details are invalid")
-        if not _legacy_issue(target) and details.get("schema") != "PASES_OWNER_EXCEPTION_MERGE_SCOPE_V1":
+        if not _legacy_issue(target) and details.get("schema") not in {
+                "PASES_OWNER_EXCEPTION_MERGE_SCOPE_V1", "PASES_CONSUMER_ACTIVATION_SKIP_MERGE_SCOPE_V1"}:
             if (not _positive(target) or plan["issue_number"] != target
                     or set(details) != {"target_issue_number", "association_mode",
                                         "pr_body_sha256", "pr_title_sha256", "pr_commits_sha256",

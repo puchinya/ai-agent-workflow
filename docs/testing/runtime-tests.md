@@ -999,3 +999,5 @@ Exercise an ordinary auto-close merge with its canonical plan and no deferred-cl
 Include current change requests and unresolved threads from a verified collaborator and a nonparticipant. Confirm that planning, reconfirmation and final evaluation reject verified participant change requests and unresolved threads. Verify that nonparticipant comments and threads do not change saved review or delivery feedback. Verify external-reviewer approval from an explicitly authenticated read-only reviewer. Exercise permission lookup failure, mismatched identity, missing thread authors and permission caching.
 
 Exercise valid and malformed reserved carriers from nonparticipants through readback and publication. Reject eligible non-owner carriers and unknown permission before writing, and preserve the owner predecessor chain.
+
+Exercise V3 setup merge planning for a non-production consumer identity, exact HEAD and base drift, independent review and trusted checks, rejection of auto-close references, and owner-merged readback. Retain the existing V2 identity restrictions.

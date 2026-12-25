@@ -681,6 +681,65 @@ def _check_setup_pr(github: GitHub, pr: dict[str, Any], expected: dict[str, Any]
     return pr
 
 
+def skipped_setup_merge_details(github: GitHub, *, issue_number: int, pr_number: int,
+                                pr_head_sha40: str, merged: bool = False,
+                                frozen_base_sha40: str | None = None) -> dict[str, Any]:
+    """Bind an exact V3 setup PR to the existing PR_MERGE authorization."""
+    metadata = github.repository_metadata()
+    owner = metadata.get("owner") if isinstance(metadata, dict) else None
+    if (not isinstance(metadata, dict) or type(metadata.get("id")) is not int or metadata["id"] < 1
+            or not isinstance(metadata.get("full_name"), str)
+            or metadata["full_name"].casefold() != github.repo.casefold()
+            or not isinstance(owner, dict) or owner.get("type") != "User"
+            or type(owner.get("id")) is not int or owner["id"] < 1):
+        raise ConsumerActivationError("Activation repository owner identity is invalid")
+    pr = github.pull_request(pr_number)
+    expected = _decode(pr.get("body"), SETUP_MARKER_V3, "Activation Setup PR", allow_trailer=True)
+    _validate_skipped_setup_fields(expected)
+    base, head = pr.get("base"), pr.get("head")
+    branch = metadata.get("default_branch")
+    base_repo = base.get("repo") if isinstance(base, dict) else None
+    head_repo = head.get("repo") if isinstance(head, dict) else None
+    base_sha = frozen_base_sha40 if merged else base.get("sha") if isinstance(base, dict) else None
+    if (expected["activation_issue_number"] != issue_number or pr.get("number") != pr_number
+            or not isinstance(branch, str) or not branch or not isinstance(base, dict) or base.get("ref") != branch
+            or not isinstance(head, dict) or head.get("sha") != pr_head_sha40
+            or not isinstance(pr_head_sha40, str) or not SHA40.fullmatch(pr_head_sha40)
+            or not isinstance(base_sha, str) or not SHA40.fullmatch(base_sha)
+            or not _repositories_match(base_repo, head_repo, github.repo, expected_id=metadata["id"])
+            or head.get("ref") != expected["setup_branch"]):
+        raise ConsumerActivationError("Activation Setup PR identity differs from its exact merge subject")
+    if merged:
+        if pr.get("state") != "closed" or pr.get("merged") is not True:
+            raise ConsumerActivationError("Activation Setup PR was not merged")
+        files = github.pull_request_files(pr_number)
+        if len(files) != 1 or files[0].get("filename") != ".agent/project.json":
+            raise ConsumerActivationError("Activation Setup PR files changed")
+    else:
+        _check_setup_pr(github, pr, expected, branch, metadata["id"])
+        if github.branch(branch).get("commit", {}).get("sha") != base_sha:
+            raise ConsumerActivationError("Activation Setup PR base is stale")
+    issue = github.issue(issue_number)
+    if (issue.get("number") != issue_number or issue.get("state") != "open"
+            or issue.get("pull_request") is not None or not _has_issue_marker(issue.get("body"))
+            or str(issue.get("repository_url", "")).casefold() != f"https://api.github.com/repos/{github.repo}".casefold()):
+        raise ConsumerActivationError("Activation Issue identity or marker is invalid")
+    title, body = pr.get("title"), pr.get("body")
+    if not isinstance(title, str) or not title or not isinstance(body, str):
+        raise ConsumerActivationError("Activation Setup PR title or body is invalid")
+    from .issue_association import closing_issue_references
+    if closing_issue_references(title, github.repo) or closing_issue_references(body, github.repo):
+        raise ConsumerActivationError("Activation Setup PR must leave its Issue open")
+    return {
+        "schema": "PASES_CONSUMER_ACTIVATION_SKIP_MERGE_SCOPE_V1",
+        "target_issue_number": issue_number, "pr_base_ref": branch, "pr_base_sha40": base_sha,
+        "pr_title_sha256": hashlib.sha256(title.encode()).hexdigest(),
+        "pr_body_sha256": hashlib.sha256(body.encode()).hexdigest(),
+        "merge_commit_title": f"Merge PR #{pr_number} at {pr_head_sha40[:12]}",
+        "merge_commit_message": "Merge the approved Activation Setup PR. Keep the Activation Issue open.",
+    }
+
+
 def verify_setup_pr_ready_to_merge(github: GitHub, pr_number: int, *,
                                    policy_github: GitHub | None = None) -> dict[str, Any]:
     """Require fresh Activation V2 policy, checks and independent review before merge."""
@@ -702,10 +761,15 @@ def verify_setup_pr_ready_to_merge(github: GitHub, pr_number: int, *,
     def snapshot() -> dict[str, Any]:
         metadata = github.repository_metadata()
         owner = metadata.get("owner") if isinstance(metadata, dict) else None
-        if (not isinstance(metadata, dict) or metadata.get("id") != 1401910271
-                or metadata.get("full_name") != "puchinya/ai-agent-workflow"
-                or not isinstance(owner, dict) or owner.get("id") != 3744776 or owner.get("type") != "User"):
-            raise ConsumerActivationError("Activation merge repository identity differs from its pinned owner/repository")
+        if (not isinstance(metadata, dict) or type(metadata.get("id")) is not int or metadata["id"] < 1
+                or not isinstance(metadata.get("full_name"), str)
+                or metadata["full_name"].casefold() != github.repo.casefold()
+                or not isinstance(owner, dict) or type(owner.get("id")) is not int
+                or owner["id"] < 1 or owner.get("type") != "User"):
+            raise ConsumerActivationError("Activation merge repository identity is invalid")
+        if marker != SETUP_MARKER_V3 and (metadata["id"] != 1401910271
+                or metadata["full_name"] != "puchinya/ai-agent-workflow" or owner["id"] != 3744776):
+            raise ConsumerActivationError("Activation V2 merge repository differs from its pinned owner/repository")
         default_branch = metadata.get("default_branch")
         if not isinstance(default_branch, str) or not default_branch:
             raise ConsumerActivationError("Activation merge default branch is unavailable")
@@ -715,13 +779,14 @@ def verify_setup_pr_ready_to_merge(github: GitHub, pr_number: int, *,
             raise ConsumerActivationError("Activation Setup PR is not open, mergeable and non-draft")
         expected = _decode(pr.get("body"), marker, "Activation Setup PR", allow_trailer=True)
         version = 3 if marker == SETUP_MARKER_V3 else 2
-        if (expected.get("activation_issue_number") != 57
+        issue_number = _positive(expected.get("activation_issue_number"), "Activation Issue number")
+        if ((version == 2 and issue_number != 57)
                 or expected.get("schema") != f"PASES_CONSUMER_ACTIVATION_SETUP_V{version}"
                 or marker not in (SETUP_MARKER_V2, SETUP_MARKER_V3)):
-            raise ConsumerActivationError("PR is not the configured Activation V2 Setup PR for Issue #57")
+            raise ConsumerActivationError("PR is not the configured Activation Setup PR")
         if version == 3:
             _validate_skipped_setup_fields(expected)
-        _check_setup_pr(github, pr, expected, default_branch, 1401910271)
+        _check_setup_pr(github, pr, expected, default_branch, metadata["id"])
         base, head = pr.get("base"), pr.get("head")
         base_sha = base.get("sha") if isinstance(base, dict) else None
         head_sha = head.get("sha") if isinstance(head, dict) else None
@@ -735,23 +800,23 @@ def verify_setup_pr_ready_to_merge(github: GitHub, pr_number: int, *,
         if branch_sha != base_sha:
             raise ConsumerActivationError("Activation Setup PR base is stale; regenerate it from current default branch")
 
-        issue = github.issue(57)
-        if (issue.get("number") != 57 or issue.get("state") != "open" or issue.get("pull_request") is not None
+        issue = github.issue(issue_number)
+        if (issue.get("number") != issue_number or issue.get("state") != "open" or issue.get("pull_request") is not None
                 or not _has_issue_marker(issue.get("body"))
-                or issue.get("repository_url") != "https://api.github.com/repos/puchinya/ai-agent-workflow"):
-            raise ConsumerActivationError("Activation Issue #57 identity or marker is invalid")
-        history = read_consumer_activation_history(github, github.repo, 57, allow_pending_approval=True)
+                or str(issue.get("repository_url", "")).casefold() != f"https://api.github.com/repos/{github.repo}".casefold()):
+            raise ConsumerActivationError("Activation Issue identity or marker is invalid")
+        history = read_consumer_activation_history(github, github.repo, issue_number, allow_pending_approval=True)
         predecessor = history[-1][1] if history else None
         if expected.get("predecessor_record_id") != predecessor:
             raise ConsumerActivationError("Activation Setup PR predecessor is stale")
-        current_adc = verify_adc(github, 57)
+        current_adc = verify_adc(github, issue_number)
         if (expected.get("adc_comment_id") != current_adc.pointer.comment_id
                 or expected.get("adc_sha256") != current_adc.pointer.sha256
                 or expected.get("adc_state") != current_adc.pointer.state):
             raise ConsumerActivationError("Activation ADC changed after this Setup PR was created")
 
         profile_bytes = github.regular_content_at_ref(".agent/project.json", head_sha)
-        profile, required_checks = _validate_profile_bytes(profile_bytes, 57)
+        profile, required_checks = _validate_profile_bytes(profile_bytes, issue_number)
         expected_checks = tuple(sorted((row.get("context"), row.get("integration_id"))
                                        for row in expected.get("required_checks", [])
                                        if isinstance(row, dict)))
@@ -768,7 +833,7 @@ def verify_setup_pr_ready_to_merge(github: GitHub, pr_number: int, *,
         else:
             try:
                 policy = read_verified_managed_policy(
-                    policy_github, default_branch, required_checks, "solo_owner", 57,
+                    policy_github, default_branch, required_checks, "solo_owner", issue_number,
                 )
             except RulesetManagementError as exc:
                 raise ConsumerActivationError(f"Activation effective policy is not VERIFIED: {exc}") from exc

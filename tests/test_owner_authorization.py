@@ -2201,6 +2201,7 @@ class ReviewPlanPreflightTests(unittest.TestCase):
                                ruleset_plan=None, pr=90, head="d" * 40, output=Path("plan.json"))
         with patch("p_ases.cli._owner_merge_gate", return_value={
                 "final_delivery_sha256": "1" * 64, "subject": {"issue": 82}}) as gate, \
+                patch.object(FakeGitHub, "pull_request", return_value={"body": "Closes #82"}), \
                 patch("p_ases.cli.ordinary_merge_details", return_value={}), \
                 patch("p_ases.cli.create_authorization_plan", return_value={
                     "issue_number": 82, "plan_sha256": "2" * 64}), \

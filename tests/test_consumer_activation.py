@@ -461,9 +461,9 @@ class ConsumerActivationTests(unittest.TestCase):
             self.assertIsNone(consumer_activation.record_ruleset_write_denial(root, github, plan, []))
 
     def test_skipped_setup_merge_gate_still_requires_checks_and_review(self):
-        repository = "puchinya/ai-agent-workflow"
-        branch = consumer_activation._setup_branch(57, "a" * 64, None, version=3)
-        expected = {"schema": "PASES_CONSUMER_ACTIVATION_SETUP_V3", "activation_issue_number": 57,
+        repository = REPO
+        branch = consumer_activation._setup_branch(ISSUE, "a" * 64, None, version=3)
+        expected = {"schema": "PASES_CONSUMER_ACTIVATION_SETUP_V3", "activation_issue_number": ISSUE,
                     "activation_profile_sha256": hashlib.sha256(b"profile").hexdigest(),
                     "adc_comment_id": 10, "adc_sha256": "a" * 64, "adc_state": "approved",
                     "predecessor_record_id": None, "review_mode": "solo_owner", "setup_branch": branch,
@@ -471,14 +471,17 @@ class ConsumerActivationTests(unittest.TestCase):
                     "required_checks": [{"context": "ci", "integration_id": APP_ID}]}
         github = FakeGitHub()
         github.repo = repository
-        github.repository_metadata = lambda: {"id": 1401910271, "full_name": repository, "default_branch": "main",
+        github.repository_metadata = lambda: {"id": 9001, "full_name": repository, "default_branch": "main",
                                                "owner": {"id": 3744776, "type": "User"}}
         github.pull_request = lambda _n: {"number": PR, "state": "open", "draft": False, "mergeable": True,
             "body": consumer_activation._body(consumer_activation.SETUP_MARKER_V3, expected),
-            "base": {"ref": "main", "sha": MAIN_SHA}, "head": {"ref": branch, "sha": HEAD_SHA},
+            "title": "Activation setup",
+            "base": {"ref": "main", "sha": MAIN_SHA, "repo": {"id": 9001, "full_name": repository}},
+            "head": {"ref": branch, "sha": HEAD_SHA, "repo": {"id": 9001, "full_name": repository}},
             "user": {"id": 43, "type": "User"}}
-        github.issue = lambda _n: {"number": 57, "state": "open", "body": ISSUE_MARKER,
+        github.issue = lambda _n: {"number": ISSUE, "state": "open", "body": ISSUE_MARKER,
                                     "repository_url": f"https://api.github.com/repos/{repository}"}
+        github.branch = lambda _n: {"commit": {"sha": MAIN_SHA}}
         github.regular_content_at_ref = lambda *_args: b"profile"
         github.pull_review_decision = lambda _n: {"state": "OPEN", "headRefOid": HEAD_SHA,
                                                   "reviewDecision": "APPROVED"}
@@ -496,6 +499,45 @@ class ConsumerActivationTests(unittest.TestCase):
                       side_effect=AssertionError("skipped policy must not be read")):
             result = consumer_activation.verify_setup_pr_ready_to_merge(github, PR)
             self.assertIsNone(result["ruleset_id"])
+            details = consumer_activation.skipped_setup_merge_details(
+                github, issue_number=ISSUE, pr_number=PR, pr_head_sha40=HEAD_SHA)
+            self.assertEqual(details["pr_base_sha40"], MAIN_SHA)
+            self.assertEqual(details["target_issue_number"], ISSUE)
+            with self.assertRaisesRegex(ConsumerActivationError, "identity differs"):
+                consumer_activation.skipped_setup_merge_details(
+                    github, issue_number=ISSUE, pr_number=PR, pr_head_sha40="d" * 40)
+            original_pr = github.pull_request
+            with patch.object(github, "pull_request", side_effect=lambda n: {**original_pr(n), "title": "Fixes #2"}):
+                with self.assertRaisesRegex(ConsumerActivationError, "leave its Issue open"):
+                    consumer_activation.skipped_setup_merge_details(
+                        github, issue_number=ISSUE, pr_number=PR, pr_head_sha40=HEAD_SHA)
+            from p_ases import owner_authorization
+            subject = hashlib.sha256(owner_authorization._canonical({
+                "repository": repository, "target_issue_number": ISSUE, "pr_number": PR,
+                "pr_head_sha40": HEAD_SHA, "details": details,
+            })).hexdigest()
+            with patch("p_ases.owner_authorization.worktree_clean", return_value=True), \
+                    patch("p_ases.owner_authorization.head_sha40", return_value=MAIN_SHA):
+                plan = owner_authorization.create_authorization_plan(
+                    github, ROOT, operation="PR_MERGE", subject_sha256=subject, issue_number=ISSUE,
+                    target_issue_number=ISSUE, pr_number=PR, pr_head_sha40=HEAD_SHA, details=details)
+                self.assertEqual(plan["repository"], repository)
+                self.assertEqual(plan["repository_id"], 9001)
+                with self.assertRaises(ValueError):
+                    owner_authorization.create_authorization_plan(
+                        github, ROOT, operation="PR_MERGE", subject_sha256="0" * 64, issue_number=ISSUE,
+                        target_issue_number=ISSUE, pr_number=PR, pr_head_sha40=HEAD_SHA, details=details)
+            with patch.object(github, "pull_request", side_effect=lambda n: {
+                    **original_pr(n), "state": "closed", "merged": True, "merge_commit_sha": MERGE_SHA,
+                    "merged_by": {"id": 3744776, "type": "User"}}):
+                merged_details = consumer_activation.skipped_setup_merge_details(
+                    github, issue_number=ISSUE, pr_number=PR, pr_head_sha40=HEAD_SHA,
+                    merged=True, frozen_base_sha40=MAIN_SHA)
+                self.assertEqual(merged_details, details)
+                from p_ases.cli import _merge_readback
+                with patch.object(github, "commit_details", create=True, return_value={"message": "Merge approved setup"}):
+                    readback = _merge_readback(github, plan)
+                self.assertEqual(readback["issue_state"], "open")
             github.pull_reviews = lambda _n: []
             with self.assertRaisesRegex(ConsumerActivationError, "independent human approval"):
                 consumer_activation.verify_setup_pr_ready_to_merge(github, PR)
