@@ -75,6 +75,7 @@
   - [13.5 DES-ADC-001 Anchored pointer-journal repair](#135-des-adc-001-anchored-pointer-journal-repair)
   - [13.6 DES-JRN-001 Durable at-most-once journal](#136-des-jrn-001-durable-at-most-once-journal)
   - [13.7 DES-INT-001 Cumulative Base Advance evidence](#137-des-int-001-cumulative-base-advance-evidence)
+- [14 DES-URR-001 Review reconfirmation](#14-des-urr-001-review-reconfirmation)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -132,6 +133,7 @@
 - [DES-ADC-001](#des-adc-001) — 13.5 DES-ADC-001 Anchored pointer-journal repair
 - [DES-JRN-001](#des-jrn-001) — 13.6 DES-JRN-001 Durable at-most-once journal
 - [DES-INT-001](#des-int-001) — 13.7 DES-INT-001 Cumulative Base Advance evidence
+- [DES-URR-001](#des-urr-001) — 14 DES-URR-001 Review reconfirmation
 <!-- heading-map:end -->
 
 
@@ -686,3 +688,27 @@ Every new write derives its operation ID from the canonical plan, exact subject,
 For a first PR whose base advanced before PR creation, work.py verifies the frozen base is an ancestor of both the live base and the branch HEAD, and that the exact remote refs and clean checkout agree. A new PRBinding schema records the initially observed base and the immutable originating execution binding and HEAD. Its proof is revalidated against the original binding history and live PR; it does not claim the branch contains the newer base. Later HEAD and ADC successors retain the original proof. A further base change requires a separately verified continuation and otherwise blocks. GitHub merge protection remains authoritative.
 
 Each authorized continuation is one append-only edge from the latest verified PR Binding and direct-predecessor ADC to the next effective base and exact current PR HEAD. Historical Evidence remains pinned to the ADC that created it; a later ADC is only the continuation authority and cannot rewrite the evidence's original digest or predecessor. The resolver verifies every edge's exact repository/Issue/PR, ADC comment/body, operation marker, base ancestry, branch, first-parent path set, current ref, and resulting Binding/Checkpoint before accepting the new effective base. Multiple successor ADCs and HEADs form a validated generic chain, with no Issue-number branch. Self-host repairs are reviewed against the stable predecessor contract and tests; the runtime path being repaired cannot authorize its own change.
+
+<a id="des-urr-001"></a>
+## 14 DES-URR-001 Review reconfirmation
+
+The CLI supplies complete target identities to shared read-only plan validation. Owner authorization validates the exact plan before writes. The review relay verifies append-only predecessor links and the review evaluator compares the latest approved feedback with the live complete snapshot. Final Delivery consumes the same evaluation.
+
+- Implementation modules for REQ-URR-001: `runtime/p_ases/cli.py`; `runtime/p_ases/owner_authorization.py`; `runtime/p_ases/user_review.py`; `runtime/p_ases/user_review_relay.py`.
+
+For an ordinary Issue, a separately approved V4 record may follow the latest
+approval in the same immutable session. The predecessor, unchanged subject,
+distinct feedback, plan and approval-scope digests are checked on readback.
+The plan binds the complete feedback including the preceding carrier. Before
+publication the live snapshot must preserve the prior approved feedback and
+contain no unresolved threads, edits, deletions or verified participant change requests. The
+publication writer checks the expected predecessor again. Existing V1–V5
+records remain readable. For ordinary rework, verify the prior approval against its saved snapshot, then bind the complete current snapshot separately. Exclude only the new decision carrier when rechecking the approved rework snapshot.
+
+The relay checks each reconfirmation against every earlier approval in the session, both before publication and during history readback. The CLI resolves the saved snapshot by the preceding approval's feedback digest and validates its content and subject. The evaluator compares those saved events with the live snapshot by channel and ID, preserving their complete values. This permits additions in the same second across feedback surfaces. Missing evidence or changed events blocks the plan.
+
+The CLI verifies approval authority using the repository owner identity and the collaborator permission boundary in REQ-WF-008. Unknown permission fails closed. Active unresolved threads require matching comment identities and block when they contain a verified participant or explicitly authenticated external reviewer. Feedback from verified nonparticipants is excluded from the snapshot and blocking decisions. External review includes the explicitly authenticated reviewer even when that reviewer has read-only repository access. Verified participants' current change requests remain blocking. External-reviewer mode retains the complete formal-review snapshot. Historical snapshots remain immutable and reconfirmation compares their exact events with current feedback.
+
+The shared User Review carrier reader verifies publisher permission before parsing reserved records. It excludes verified nonparticipants and applies direct/list/direct identity checks to eligible records for approval, rework and recovery. Eligible collaborators cannot publish owner decisions. Unknown permission and malformed eligible records fail closed, including truncated JSON or duplicate keys containing Unicode-escaped reserved markers.
+
+Feedback collection records the verified participant events. Subsequent reads preserve that historical snapshot and merge it with the newly verified events. A later permission downgrade cannot remove an already recorded event from the approval baseline. Reconfirmation checks every event bound by the prior approval and requires new feedback from a current participant. Older snapshots without historical permission evidence remain subject to the same conservative preservation rule.

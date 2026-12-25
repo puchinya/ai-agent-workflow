@@ -127,6 +127,8 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [6.5.1 ORA-ADC-001 No history rewrite](#651-ora-adc-001-no-history-rewrite)
   - [6.6 TST-JRN-001 Write-once fault injection](#66-tst-jrn-001-write-once-fault-injection)
     - [6.6.1 ORA-JRN-001 At-most-once side effects](#661-ora-jrn-001-at-most-once-side-effects)
+- [7 TST-URR-001 Review reconfirmation and plan preflight](#7-tst-urr-001-review-reconfirmation-and-plan-preflight)
+  - [7.1 ORA-URR-001 Reconfirmation outcomes](#71-ora-urr-001-reconfirmation-outcomes)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -241,6 +243,8 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
 - [ORA-ADC-001](#ora-adc-001) — 6.5.1 ORA-ADC-001 No history rewrite
 - [TST-JRN-001](#tst-jrn-001) — 6.6 TST-JRN-001 Write-once fault injection
 - [ORA-JRN-001](#ora-jrn-001) — 6.6.1 ORA-JRN-001 At-most-once side effects
+- [TST-URR-001](#tst-urr-001) — 7 TST-URR-001 Review reconfirmation and plan preflight
+- [ORA-URR-001](#ora-urr-001) — 7.1 ORA-URR-001 Reconfirmation outcomes
 <!-- heading-map:end -->
 
 
@@ -968,3 +972,30 @@ For exception re-entry, exercise a real V1 Binding without an epoch and require 
 #### 6.6.1 ORA-JRN-001 At-most-once side effects
 
 The exact completed retry is read-only NOOP. A uniquely verified partial operation performs only its next missing step. Every ambiguous, competing, stale, duplicate, or untrusted state blocks before another write; merge, close, ADC pointer, and receipt effects never duplicate.
+
+<a id="tst-urr-001"></a>
+## 7 TST-URR-001 Review reconfirmation and plan preflight
+
+Requirement: [REQ-URR-001](../specs/runtime-spec.md#req-urr-001). Design: [DES-URR-001](../design/runtime-design.md#des-urr-001).
+
+Exercise plan generation and publication preflight, exact predecessor chains, feedback drift and Final Delivery with typed carriers and fake GitHub.
+
+<a id="ora-urr-001"></a>
+### 7.1 ORA-URR-001 Reconfirmation outcomes
+
+New feedback invalidates prior approval. Only a new explicit approval for the unchanged subject and current complete feedback permits delivery. Replay, invalid predecessor, unresolved threads, edits, deletions and identity drift remain blocked. Invalid plans fail before any write.
+
+The focused tests cover CLI target and repository propagation, canonical plan
+validation, V4 reconfirmation with a distinct plan and scope, predecessor
+rejection, feedback edits and deletions, unresolved threads and change requests,
+and Final Delivery with a reconfirmed approval and a changed HEAD.
+
+Exercise three successive approvals, replay of each digest from earlier approvals, zero writes on rejection, same-second additions across feedback surfaces, and missing, changed or deleted saved events. Check the plan and publication preflight against the saved snapshot and verify the latest carrier at the final gate.
+
+Exercise ordinary rework after an approved review with new owner feedback. Preserve the prior approval and saved events, reject edits and subsequent unapproved feedback, and verify the V5 carrier on readback.
+
+Exercise an ordinary auto-close merge with its canonical plan and no deferred-close commit metadata. Verify one exact-HEAD merge request and read-only recovery on a repeated invocation. Preserve explicit commit metadata for the deferred-close path.
+
+Include current change requests and unresolved threads from a verified collaborator and a nonparticipant. Confirm that planning, reconfirmation and final evaluation reject verified participant change requests and unresolved threads. Verify that nonparticipant comments and threads do not change saved review or delivery feedback. Verify external-reviewer approval from an explicitly authenticated read-only reviewer. Exercise permission lookup failure, mismatched identity, missing thread authors and permission caching.
+
+Exercise valid and malformed reserved carriers from nonparticipants through readback and publication. Reject eligible non-owner carriers and unknown permission before writing, and preserve the owner predecessor chain.

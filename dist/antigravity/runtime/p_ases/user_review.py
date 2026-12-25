@@ -454,6 +454,87 @@ class UserReviewResult:
                    value.get("selected_change_request_evidence")).validate()
 
 
+def validate_review_approval_feedback(snapshot: FeedbackSnapshot, participant_ids: Iterable[int], *,
+                                      session_started_at: str | None = None,
+                                      pr_author_user_id: int | None = None) -> None:
+    """Reject current change requests from verified repository participants."""
+    snapshot.validate()
+    participants = frozenset(participant_ids)
+    subject = snapshot.subject
+    head = subject.verification_subject.pr_head_sha40
+    if session_started_at is not None:
+        started = _time(session_started_at)
+        if any(row.deleted or (row.edited and _time(row.updated_at) >= started)
+               for row in snapshot.events):
+            raise UserReviewError("GitHub feedback was deleted or edited during this review session")
+    if pr_author_user_id is not None and any(
+            row.channel == "pr-review" and row.kind == "approved" and row.actor_id == pr_author_user_id
+            for row in snapshot.events):
+        raise UserReviewError("formal self-approval is not accepted as solo_owner User Review evidence")
+    for row in snapshot.events:
+        if (row.deleted or row.actor_type != "User" or row.actor_id not in participants
+                or row.kind not in {"changes_requested", "blocked"}
+                or not (row.head_sha40 == head or row.subject_sha256 == subject.sha256
+                        or (row.channel == "pr-review" and row.head_sha40 is None))):
+            continue
+        # GitHub represents a dismissed formal review as blocked. A dismissal
+        # removes that review's opinion, and a later approval by the same
+        # reviewer supersedes an earlier request on the same commit.
+        if row.channel == "pr-review" and row.kind == "blocked":
+            continue
+        if row.channel == "pr-review" and row.head_sha40 == head and any(
+                later.channel == "pr-review" and later.kind == "approved"
+                and later.actor_type == "User" and later.actor_id == row.actor_id
+                and later.head_sha40 == head and not later.deleted and not later.edited
+                and _time(later.created_at) > _time(row.created_at)
+                for later in snapshot.events):
+            continue
+        raise UserReviewError("current subject has unresolved change requests or blocked reviews")
+
+
+def validate_review_reconfirmation(snapshot: FeedbackSnapshot, approval: Any,
+                                   owner_id: int, approved_snapshot: FeedbackSnapshot,
+                                   participant_ids: Iterable[int] = ()) -> None:
+    """Compare saved approved events with live feedback, including same-second additions."""
+    from .user_review_relay import UserReviewRelayApproval
+    if not isinstance(approval, UserReviewRelayApproval):
+        raise UserReviewError("reconfirmation requires a preceding owner approval")
+    snapshot.validate()
+    approved_snapshot.validate()
+    if (approved_snapshot.subject != snapshot.subject
+            or feedback_digest(approved_snapshot.events) != approval.feedback_sha256):
+        raise UserReviewError("saved approved feedback does not match the preceding approval")
+    if snapshot.unresolved_thread_ids or approved_snapshot.unresolved_thread_ids:
+        raise UserReviewError("unresolved review threads prevent reconfirmation")
+    carriers = [row for row in snapshot.events if row.channel == "issue-comment"
+                and row.event_id == str(approval.comment_id)]
+    if (len(carriers) != 1 or carriers[0].body_sha256 != approval.body_sha256
+            or carriers[0].actor_id != owner_id or carriers[0].actor_type != "User"
+            or carriers[0].created_at != approval.created_at or carriers[0].updated_at != approval.created_at
+            or carriers[0].edited or carriers[0].deleted
+            or approval.owner_id != owner_id):
+        raise UserReviewError("preceding approval is missing or changed")
+    if any(row.deleted for row in snapshot.events):
+        raise UserReviewError("edited or deleted feedback prevents reconfirmation")
+    # The approval bound these exact events. Current permission cannot prove
+    # that a historical author was a nonparticipant when approval was given.
+    baseline = {(row.channel, row.event_id): row for row in approved_snapshot.events}
+    current = {(row.channel, row.event_id): row for row in snapshot.events}
+    carrier_key = (carriers[0].channel, carriers[0].event_id)
+    if carrier_key in baseline or any(current.get(key) != row for key, row in baseline.items()):
+        raise UserReviewError("preceding approval feedback was changed or deleted")
+    additions = [row for key, row in current.items() if key not in baseline and key != carrier_key]
+    if any(row.edited for row in additions):
+        raise UserReviewError("edited or deleted feedback prevents reconfirmation")
+    participants = frozenset(participant_ids) | {owner_id}
+    additions = [row for row in additions if row.actor_type == "User" and row.actor_id in participants]
+    if not additions:
+        raise UserReviewError("reconfirmation requires new feedback")
+    if any(row.channel != "pr-review" and row.kind in {"changes_requested", "blocked"}
+           for row in additions):
+        raise UserReviewError("unresolved human feedback prevents reconfirmation")
+    validate_review_approval_feedback(snapshot, participants)
+
 def _evaluate_typed_relay_review(
     session: UserReviewSession,
     readiness: ReadinessResult,
@@ -467,6 +548,7 @@ def _evaluate_typed_relay_review(
     previous_feedback_sha256: str | None,
     new_scope_requested: bool,
     approval: Any,
+    participant_ids: Iterable[int],
 ) -> UserReviewResult:
     """Keep delegated owner evidence separate from formal and attested chat."""
     from .user_review_relay import UserReviewRelayApproval, UserReviewRelayChangeRequest
@@ -502,13 +584,11 @@ def _evaluate_typed_relay_review(
         reasons.append("GitHub feedback enumeration is incomplete")
     if snapshot.unresolved_thread_ids:
         reasons.append("unresolved GitHub review threads remain")
-    review_started = _time(session.started_at)
-    for row in rows:
-        if row.deleted or (row.edited and _time(row.updated_at) >= review_started):
-            reasons.append("GitHub feedback was deleted or edited during this review session")
-        if (row.channel == "pr-review" and row.kind == "approved"
-                and row.actor_id == pr_author_user_id):
-            reasons.append("formal self-approval is not accepted as solo_owner User Review evidence")
+    try:
+        validate_review_approval_feedback(snapshot, participant_ids, session_started_at=session.started_at,
+                                          pr_author_user_id=pr_author_user_id)
+    except UserReviewError as exc:
+        reasons.append(str(exc))
     if isinstance(approval, UserReviewRelayApproval):
         if (approval.review_session_sha256 != session.sha256
                 or approval.owner_id != repository_owner_user_id):
@@ -526,16 +606,20 @@ def _evaluate_typed_relay_review(
                     and row.updated_at == approval.created_at and not row.edited and not row.deleted]
         if len(matching) != 1:
             reasons.append("dedicated carrier is absent or changed in complete feedback snapshot")
-        if approval.evidence_type in {
+        feedback_bound = approval.evidence_type in {
             "PASES_USER_REVIEW_DECISION_V2", "PASES_USER_REVIEW_DECISION_V3",
             "PASES_USER_REVIEW_DECISION_V4",
-        }:
+        }
+        if feedback_bound:
             prior_events = [row for row in rows
                             if not (row.channel == "issue-comment" and row.event_id == str(approval.comment_id))]
             if (not isinstance(approval.feedback_sha256, str)
                     or feedback_digest(prior_events) != approval.feedback_sha256):
                 reasons.append("owner-local User Review approval is bound to a different prior feedback snapshot")
-        for row in rows:
+        # The digest covers every event before publication, including events in
+        # the same GitHub timestamp second. Unbound V1 evidence still needs
+        # the timestamp check.
+        for row in (() if feedback_bound else rows):
             if (row.actor_id in allowed and row.kind in {"questions", "changes_requested", "blocked"}
                     and not (row.channel == "issue-comment" and row.event_id == str(approval.comment_id))
                     and _time(row.updated_at) >= _time(approval.created_at)):
@@ -652,6 +736,7 @@ def evaluate_user_review(
     all_feedback_surfaces_read: bool = True,
     new_scope_requested: bool = False,
     unresolved_thread_ids: Iterable[str] = (),
+    participant_ids: Iterable[int] = (),
 ) -> UserReviewResult:
     """Read-only gate. This function never calls GitHub or changes an Issue."""
     if review_mode is not None and review_mode not in {"solo_owner", "external_reviewer"}:
@@ -689,6 +774,7 @@ def evaluate_user_review(
                 previous_feedback_sha256=previous_feedback_sha256,
                 new_scope_requested=new_scope_requested,
                 approval=relay_approval,
+                participant_ids=frozenset(participant_ids) | ({repository_owner_user_id} if repository_owner_user_id else set()),
             )
         events = snapshot.events
         required_after = session.started_at

@@ -460,14 +460,16 @@ class PasesCLITests(unittest.TestCase):
         session = UserReviewSession(
             UserReviewSubject(subject, readiness.sha256).validate(), "2026-11-29T04:00:00Z",
         ).validate()
-        v4 = {"id": 7250847719, "body": '{"schema":"PASES_USER_REVIEW_DECISION_V4"}'}
-        v5 = {"id": 7251900000, "body": '{"schema":"PASES_USER_REVIEW_DECISION_V5"}'}
+        owner = {"id": 3744776, "login": "puchinya", "type": "User"}
+        v4 = {"id": 7250847719, "user": owner, "body": '{"schema":"PASES_USER_REVIEW_DECISION_V4"}'}
+        v5 = {"id": 7251900000, "user": owner, "body": '{"schema":"PASES_USER_REVIEW_DECISION_V5"}'}
         github = ReadOnlyGitHub("puchinya/ai-agent-workflow")
         direct_rows = [copy.deepcopy(v4), copy.deepcopy(v5), copy.deepcopy(v4), copy.deepcopy(v5)]
         approval = SimpleNamespace(comment_id=7250847719)
         with patch.object(github, "verify_read_only_scope", return_value=None), \
                 patch.object(github, "issue_comments", side_effect=[[v4, v5], [v4, v5]]), \
                 patch.object(github, "issue_comment", side_effect=direct_rows), \
+                patch("p_ases.cli._history_rows") as validate_history, \
                 patch("p_ases.cli.verify_user_review_decision_history", return_value=approval) as verify:
             result = _read_user_review_relay_approval(
                 github, session=session, readiness=readiness, owner_id=3744776,
@@ -475,6 +477,7 @@ class PasesCLITests(unittest.TestCase):
                 through_comment_id=7250847719,
             )
         self.assertIs(result, approval)
+        self.assertEqual(len(validate_history.call_args.args[0].listed_comments), 2)
         history = verify.call_args.args[0]
         self.assertEqual([row["id"] for row in history.listed_comments], [7250847719])
         self.assertEqual(set(history.direct_before), {7250847719})
@@ -489,19 +492,22 @@ class PasesCLITests(unittest.TestCase):
         session = UserReviewSession(
             UserReviewSubject(subject, readiness.sha256).validate(), "2026-11-30T04:00:00Z",
         ).validate()
-        v4 = {"id": 7250847719, "body": '{"schema":"PASES_USER_REVIEW_DECISION_V4"}'}
-        v5 = {"id": 7251900000, "body": '{"schema":"PASES_USER_REVIEW_DECISION_V5"}'}
+        owner = {"id": 3744776, "login": "puchinya", "type": "User"}
+        v4 = {"id": 7250847719, "user": owner, "body": '{"schema":"PASES_USER_REVIEW_DECISION_V4"}'}
+        v5 = {"id": 7251900000, "user": owner, "body": '{"schema":"PASES_USER_REVIEW_DECISION_V5"}'}
         github = ReadOnlyGitHub("puchinya/ai-agent-workflow")
         direct_rows = [copy.deepcopy(v4), copy.deepcopy(v5), copy.deepcopy(v4), copy.deepcopy(v5)]
         with patch.object(github, "verify_read_only_scope", return_value=None), \
                 patch.object(github, "issue_comments", side_effect=[[v4, v5], [v4, v5]]), \
                 patch.object(github, "issue_comment", side_effect=direct_rows), \
+                patch("p_ases.cli._history_rows") as validate_history, \
                 patch("p_ases.cli.verify_user_review_decision_history", return_value=None) as verify:
             result = _read_user_review_relay_approval(
                 github, session=session, readiness=readiness, owner_id=3744776,
                 verifier_id=3744776,
             )
         self.assertIsNone(result)
+        validate_history.assert_called_once()
         self.assertNotIn("allow_missing_current_approval", verify.call_args.kwargs)
         history = verify.call_args.args[0]
         self.assertEqual([row["id"] for row in history.listed_comments], [7250847719, 7251900000])

@@ -290,6 +290,8 @@ A row is complete only when each linked stable ID resolves to its owning documen
 | [REQ-INT-001](../specs/runtime-spec.md#req-int-001) | [DES-INT-001](../design/runtime-design.md#des-int-001) | [ORA-INT-001](pases-lifecycle-tests.md#ora-int-001) | [TST-INT-001](pases-lifecycle-tests.md#tst-int-001) | [main integration tests](../../tests/test_main_integration.py), [base advance tests](../../tests/test_current_base_advance.py), [Binding tests](../../tests/test_checkpoint_schema.py), [initial PR tests](../../tests/test_pr_ensure.py) |
 | [REQ-E2E-001](../specs/workflow-spec.md#req-e2e-001) | [DES-E2E-001](../design/workflow-design.md#des-e2e-001) | [ORA-E2E-001](workflow-tests.md#ora-e2e-001) | [TST-E2E-001](workflow-tests.md#tst-e2e-001) | [distribution tests](../../tests/test_distribution.py), [lifecycle CLI tests](../../tests/test_p_ases_cli.py), [Final Delivery tests](../../tests/test_final_delivery.py), [User Review tests](../../tests/test_user_review_cli.py) |
 | [REQ-E2E-001](../specs/workflow-spec.md#req-e2e-001) | [DES-E2E-002](../design/workflow-design.md#des-e2e-002) | [ORA-E2E-001](workflow-tests.md#ora-e2e-001) | [TST-E2E-001](workflow-tests.md#tst-e2e-001) | [distribution tests](../../tests/test_distribution.py), [lifecycle CLI tests](../../tests/test_p_ases_cli.py) |
+| [REQ-URR-001](../specs/runtime-spec.md#req-urr-001) | [DES-URR-001](../design/runtime-design.md#des-urr-001) | [ORA-URR-001](runtime-tests.md#ora-urr-001) | [TST-URR-001](runtime-tests.md#tst-urr-001) | [Review relay tests](../../tests/test_user_review_relay.py), [CLI reader tests](../../tests/test_p_ases_cli.py) |
+
 <a id="artifact-impact"></a>
 ## 3 Artifact impact
 

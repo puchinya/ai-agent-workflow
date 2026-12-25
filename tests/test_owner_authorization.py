@@ -1118,6 +1118,39 @@ class OwnerAuthorizationTests(unittest.TestCase):
             self.assertEqual(first["issue_state"], "open")
             self.assertEqual(github.calls, 1)
 
+    def test_ordinary_merge_uses_bound_head_without_deferred_close_metadata(self):
+        head = "d" * 40
+        details = {
+            "target_issue_number": 93, "association_mode": "auto_close",
+            "pr_base_ref": "main", "pr_base_sha40": "a" * 40, "merge_method": "merge",
+            "final_delivery_sha256": "b" * 64,
+            "final_delivery_subject_sha256": hashlib.sha256(
+                owner_module._canonical({"issue_number": 93})).hexdigest(),
+        }
+        plan = {"repository": REPOSITORY, "owner_id": OWNER_ID, "plan_sha256": "f" * 64,
+                "source_head_sha40": PLAN_HEAD, "target_issue_number": 93, "pr_number": 94,
+                "pr_head_sha40": head, "details": details}
+        decision = {"status": "AUTHORIZED", "operation": "PR_MERGE",
+                    "evidence_type": "PASES_OWNER_DECISION_V4",
+                    "evidence_channel": "operator_reported_cli_v1", "chat_signature": False,
+                    "owner_decision_comment_id": 123}
+        github = SimpleNamespace(
+            pull_request=Mock(return_value={"state": "open", "merged": False,
+                                            "head": {"sha": head},
+                                            "base": {"ref": "main", "sha": "a" * 40}}),
+            merge_pull_request=Mock(),
+        )
+        gate = {"final_delivery_sha256": "b" * 64, "subject": {"issue_number": 93}}
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch("p_ases.cli._owner_merge_gate", return_value=gate), \
+                patch("p_ases.cli.ordinary_merge_details", return_value=details), \
+                patch("p_ases.cli._merge_readback", return_value={"issue_state": "closed"}):
+            first = _perform_authorized_merge(object(), Path(temporary), github, plan, decision)
+            second = _perform_authorized_merge(object(), Path(temporary), github, plan, decision)
+        self.assertEqual(first["status"], "MERGED")
+        self.assertEqual(second["status"], "MERGED_READBACK")
+        github.merge_pull_request.assert_called_once_with(94, head)
+
     def test_issue63_merge_preflight_rejects_auto_close_tokens_and_incomplete_metadata(self):
         cases = (
             ("commit", lambda github: github.commit_rows[0]["commit"].update({"message": "Fixes #63"}),
@@ -2107,3 +2140,39 @@ class OwnerAuthorizationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class ReviewPlanPreflightTests(unittest.TestCase):
+    def test_ordinary_review_requires_explicit_target_before_publication(self):
+        with self.assertRaisesRegex(OwnerAuthorizationError, "exact target Issue"):
+            create_authorization_plan(
+                FakeGitHub(), Path("."), operation="USER_REVIEW", subject_sha256="1" * 64,
+                issue_number=82, target_issue_number=None, pr_number=90,
+                pr_head_sha40="d" * 40, details={},
+            )
+
+    def test_cli_review_plan_passes_session_issue_as_target(self):
+        args = SimpleNamespace(operation="USER_REVIEW", target_issue=None, subject_file=None,
+                               ruleset_plan=None, session=Path("session.json"), output=Path("plan.json"))
+        session = SimpleNamespace(subject=SimpleNamespace(
+            verification_subject=SimpleNamespace(issue_number=82)))
+        context = {"subject_sha256": "1" * 64, "pr_number": 90,
+                   "pr_head_sha40": "d" * 40, "details": {}}
+        with patch("p_ases.cli.read_review_session", return_value=session), \
+                patch("p_ases.cli._user_review_owner_context", return_value=context), \
+                patch("p_ases.cli.create_authorization_plan", return_value={"issue_number": 82,
+                      "plan_sha256": "2" * 64}) as create, \
+                patch("p_ases.cli.write_authorization_plan"):
+            _owner_authorization_plan_command(args, REPOSITORY, ROOT, FakeGitHub())
+        self.assertEqual(create.call_args.kwargs["target_issue_number"], 82)
+
+    def test_cli_merge_preflight_receives_repository(self):
+        args = SimpleNamespace(operation="PR_MERGE", target_issue=82, subject_file=None,
+                               ruleset_plan=None, pr=90, head="d" * 40, output=Path("plan.json"))
+        with patch("p_ases.cli._owner_merge_gate", return_value={
+                "final_delivery_sha256": "1" * 64, "subject": {"issue": 82}}) as gate, \
+                patch("p_ases.cli.ordinary_merge_details", return_value={}), \
+                patch("p_ases.cli.create_authorization_plan", return_value={
+                    "issue_number": 82, "plan_sha256": "2" * 64}), \
+                patch("p_ases.cli.write_authorization_plan"):
+            _owner_authorization_plan_command(args, REPOSITORY, ROOT, FakeGitHub())
+        self.assertEqual(gate.call_args.args[3]["repository"], REPOSITORY)

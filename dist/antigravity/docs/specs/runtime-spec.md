@@ -53,6 +53,7 @@
   - [19.5 REQ-ADC-001 Authorized append-only pointer repair](#195-req-adc-001-authorized-append-only-pointer-repair)
   - [19.6 REQ-JRN-001 Write-once recovery journals](#196-req-jrn-001-write-once-recovery-journals)
   - [19.7 REQ-INT-001 Successive Base Advance continuation](#197-req-int-001-successive-base-advance-continuation)
+- [20 REQ-URR-001 Review reconfirmation](#20-req-urr-001-review-reconfirmation)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -86,6 +87,7 @@
 - [REQ-ADC-001](#req-adc-001) — 19.5 REQ-ADC-001 Authorized append-only pointer repair
 - [REQ-JRN-001](#req-jrn-001) — 19.6 REQ-JRN-001 Write-once recovery journals
 - [REQ-INT-001](#req-int-001) — 19.7 REQ-INT-001 Successive Base Advance continuation
+- [REQ-URR-001](#req-urr-001) — 20 REQ-URR-001 Review reconfirmation
 <!-- heading-map:end -->
 
 
@@ -630,3 +632,16 @@ Every new remote write uses an operation-specific canonical plan, persistent app
 When the base advances before the first PR, the runtime may create and bind the PR only after verifying the frozen base is an ancestor of both the live base and the exact branch HEAD. The initial observed base and originating execution binding are recorded in a distinct PRBinding schema. This observation does not assert that the newer base is merged into the branch. A later base change requires separately verified continuation evidence. Historical bindings remain immutable.
 
 The generic Base Advance continuation supports multiple successive approved ADC generations and PR HEADs while preserving every prior Evidence comment and its original bytes. It distinguishes the ADC generation that created immutable evidence from the exact direct-predecessor ADC that authorizes a continuation; it does not rewrite or reinterpret historical proof. Effective base, PR, branch, commit lineage, path allowlist, and current binding are verified from live records for each continuation. Self-host recovery uses the same generic routes and cannot let a missing or broken gate approve its own repair. No Issue-specific exception or continuation writer is added.
+
+<a id="req-urr-001"></a>
+## 20 REQ-URR-001 Review reconfirmation
+
+Reject owner plans that cannot pass publication preflight. After new feedback, keep the previous approval stale until a separately authorized, append-only reconfirmation binds the unchanged subject, preceding approval and complete current feedback. Reject replay, changed identity, unresolved threads, change requests, edited or deleted feedback and HEAD or ADC drift. Final Delivery must recheck the latest approval and full feedback.
+
+For an in-scope rework decision, retain the prior approval and its unchanged feedback, and bind the complete current feedback including the new owner request. Reject missing or edited historical evidence and later unapproved changes.
+
+Each reconfirmation must use feedback, plan and approval scope digests unused by any prior approval in the session. Compare the saved snapshot bound by the preceding approval with current events by identity and complete content. New events may share the approval timestamp. Missing or inconsistent saved evidence blocks reconfirmation.
+
+Current change requests and unresolved threads from verified repository participants prevent approval during planning, reconfirmation and final evaluation. Apply REQ-WF-008 to verify the owner or a human with write, maintain or admin permission. Exclude verified nonparticipants from decision-like comments and approval authority. Fail closed when permission cannot be verified. Owner approval remains restricted to the owner. Native GitHub merge restrictions remain a separate gate. External-reviewer mode retains formal evidence from the explicitly authenticated reviewer while excluding unrelated verified nonparticipants from feedback and thread decisions.
+
+Exclude verified nonparticipants from reserved User Review carrier histories before parsing. Apply this boundary to approval, rework and recovery readers and publishers. Malformed eligible records and owner identity mismatches remain blocking.
