@@ -1871,4 +1871,4 @@ class ReviewHistoryReplayTests(unittest.TestCase):
             repository_owner_user_id=OWNER_ID, authenticated_verifier_user_id=READ_ONLY_VERIFIER_ID,
             allowed_human_user_ids=(OWNER_ID,),
         )
-        self.assertEqual(outsider_result.status, "BLOCKED")
+        self.assertEqual(outsider_result.status, "APPROVED")

@@ -109,6 +109,20 @@ class UserReviewCliRegressionTests(unittest.TestCase):
             with self.assertRaises(GitHubError):
                 _review_payload_from_github(Permissions(), USER_SUBJECT, observed_at="2026-01-01T00:00:00Z", verify_participants=True)
 
+    def test_nonparticipant_decision_comment_cannot_block_review(self):
+        event = FeedbackEvent("pr-comment", "12", 2, "reader", "User", "2026-01-01T00:00:00Z",
+                              "2026-01-01T00:00:00Z", "changes_requested", HEAD, "a" * 64,
+                              "https://example.com/12")
+        github = SimpleNamespace(issue_comments=lambda _: [], pull_conversation_comments=lambda _: [],
+                                 pull_reviews=lambda _: [], pull_diff_comments=lambda _: [],
+                                 pull_review_threads=lambda _: [],
+                                 collaborator_permission=lambda _: {"permission": "read",
+                                     "user": {"id": 2, "login": "reader", "type": "User"}})
+        with patch("p_ases.cli._review_repository_owner_id", return_value=1),                 patch("p_ases.cli.normalize_github_feedback", return_value=(event,)):
+            snapshot = _review_payload_from_github(github, USER_SUBJECT,
+                observed_at="2026-01-01T00:00:00Z", verify_participants=True)
+        self.assertEqual(snapshot.events, ())
+
     def test_external_review_keeps_read_only_reviewer_approval(self):
         event = FeedbackEvent("pr-review", "12", 2, "reader", "User", "2026-01-01T00:00:00Z",
                               "2026-01-01T00:00:00Z", "approved", HEAD, "a" * 64,

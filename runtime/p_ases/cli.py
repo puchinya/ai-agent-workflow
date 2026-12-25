@@ -2717,11 +2717,10 @@ def _review_payload_from_github(github: GitHub, subject: UserReviewSubject,
                            or str(row["databaseId"]) not in by_id for row in comments)):
                 raise GitHubError("GitHub review thread author evidence is incomplete")
             unresolved.append(thread["id"])
-    # Keep blocking reviews even when the author cannot provide an approval.
+    # Decision-like comments from verified nonparticipants have no review authority.
     authoritative = tuple(event for event in ordered
                           if (event.channel, event.event_id) in historical_keys
-                          or (event.actor_type == "User" and
-                              (event.actor_id in participants or event.kind in {"changes_requested", "blocked"})))
+                          or (event.actor_type == "User" and event.actor_id in participants))
     return FeedbackSnapshot(subject, authoritative, tuple(sorted(unresolved)), observed_at).validate()
 
 
