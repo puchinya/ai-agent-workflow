@@ -1647,3 +1647,5 @@ For initial PR creation after base advance, test exact live refs, frozen-base an
 #### 5.1.1 ORA-INT-001 Historical Evidence remains immutable
 
 Each valid continuation appends only its exact current proof and Binding/Checkpoint edge. Historical evidence bytes and their original ADC provenance are identical before and after. Wrong, stale, issue-routed, or non-descendant subjects block without writes; no Issue-number-specific continuation route exists.
+
+For an active execution epoch without a legacy Binding, verify Phase Decision and scope-record digests against the authenticated epoch. Reject changed identity, ADC, branch, or digest, and reject an invalid epoch even if a legacy Binding is present.

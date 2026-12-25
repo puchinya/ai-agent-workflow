@@ -689,6 +689,8 @@ For a first PR whose base advanced before PR creation, work.py verifies the froz
 
 Each authorized continuation is one append-only edge from the latest verified PR Binding and direct-predecessor ADC to the next effective base and exact current PR HEAD. Historical Evidence remains pinned to the ADC that created it; a later ADC is only the continuation authority and cannot rewrite the evidence's original digest or predecessor. The resolver verifies every edge's exact repository/Issue/PR, ADC comment/body, operation marker, base ancestry, branch, first-parent path set, current ref, and resulting Binding/Checkpoint before accepting the new effective base. Multiple successor ADCs and HEADs form a validated generic chain, with no Issue-number branch. Self-host repairs are reviewed against the stable predecessor contract and tests; the runtime path being repaired cannot authorize its own change.
 
+For an authenticated execution epoch, Phase Decisions and implementation-scope records bind the immutable epoch digest instead of a missing legacy ExecutionBinding. The current ADC, Issue, branch, and workspace are verified by the epoch reader. Scope records retain the same append-only chain and commit ancestry checks. A present but invalid epoch must fail closed without falling back to a legacy binding.
+
 <a id="des-urr-001"></a>
 ## 14 DES-URR-001 Review reconfirmation
 

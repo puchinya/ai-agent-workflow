@@ -22,6 +22,85 @@ ADC_SHA = "a" * 64
 GENERATION = (6889965335, "b" * 64)
 
 
+class EpochScopeEvidenceTests(unittest.TestCase):
+    def epoch(self):
+        value = SimpleNamespace(
+            schema="PASES_ISSUE_EXECUTION_EPOCH_V3", repository=REPOSITORY,
+            issue_number=128, adc_comment_id=6902977193, adc_sha256=ADC_SHA,
+            branch_ref="pases/work", base_sha40="a" * 40, sha256="e" * 64,
+        )
+        value.validate = lambda: value
+        return value
+
+    def test_phase_identity_uses_verified_epoch_and_rejects_digest_drift(self):
+        verified = SimpleNamespace(pointer=SimpleNamespace(comment_id=6902977193),
+                                   contract=SimpleNamespace(sha256=ADC_SHA))
+        epoch = self.epoch()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            epoch_file = root / ".p_ases/state/128/execution-epoch.json"
+            epoch_file.parent.mkdir(parents=True)
+            epoch_file.touch()
+            with patch("p_ases.current_epoch.read_current_epoch", return_value=epoch) as read, \
+                    patch.object(module, "read_binding", side_effect=AssertionError("legacy read")):
+                self.assertIs(module._phase_execution_identity(
+                    SimpleNamespace(repo=REPOSITORY), root, 128, verified, "pases/work", "e" * 64), epoch)
+                read.assert_called_once()
+                with self.assertRaisesRegex(module.PhaseEvidenceError, "exact current execution identity"):
+                    module._phase_execution_identity(
+                        SimpleNamespace(repo=REPOSITORY), root, 128, verified, "pases/work", "f" * 64)
+
+    def test_invalid_epoch_never_falls_back_to_legacy_binding(self):
+        from p_ases.current_epoch import CurrentEpochError
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            attachment = root / ".p_ases/state/128/execution-epoch-attachment.json"
+            attachment.parent.mkdir(parents=True)
+            attachment.touch()
+            with patch("p_ases.current_epoch.read_current_epoch", side_effect=CurrentEpochError("invalid")), \
+                    patch.object(module, "read_binding", side_effect=AssertionError("legacy read")):
+                with self.assertRaisesRegex(module.PhaseEvidenceError, "invalid"):
+                    module._phase_execution_identity(SimpleNamespace(repo=REPOSITORY), root, 128,
+                                                     SimpleNamespace(), "pases/work")
+
+    def test_historical_legacy_receipt_remains_verifiable_after_epoch_adoption(self):
+        legacy = SimpleNamespace(repository=REPOSITORY, issue_number=128, adc_comment_id=6902977193,
+                                 adc_sha256=ADC_SHA, branch_ref="pases/work")
+        verified = SimpleNamespace(pointer=SimpleNamespace(comment_id=6902977193),
+                                   contract=SimpleNamespace(sha256=ADC_SHA))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state = root / ".p_ases/state/128"
+            state.mkdir(parents=True)
+            (state / "execution-epoch.json").touch()
+            (state / "execution-binding.json").touch()
+            with patch.object(module, "read_binding_history", return_value=[legacy]), \
+                    patch.object(module, "binding_digest", return_value="e" * 64), \
+                    patch.object(module, "execution_identity_digest", return_value="e" * 64), \
+                    patch("p_ases.current_epoch.read_current_epoch", side_effect=AssertionError("current epoch read")):
+                self.assertIs(module._phase_execution_identity(
+                    SimpleNamespace(repo=REPOSITORY), root, 128, verified, "pases/work", "e" * 64), legacy)
+
+    def test_scope_history_rejects_unverified_epoch(self):
+        from p_ases import implementation_scope as scope
+
+        epoch = self.epoch()
+        other = self.epoch()
+        other.sha256 = "f" * 64
+        verified = SimpleNamespace(pointer=SimpleNamespace(comment_id=6902977193),
+                                   contract=SimpleNamespace(repository=REPOSITORY, issue_number=128,
+                                                            sha256=ADC_SHA))
+        github = SimpleNamespace(repo=REPOSITORY, repository_metadata=lambda: {"id": 1},
+                                 issue=lambda _number: {"id": 2})
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(scope, "_parse_implementation_boundaries", return_value=[True]), \
+                patch.object(scope, "_read_record_comments", return_value=[]), \
+                patch("p_ases.current_epoch.read_current_epoch", return_value=other):
+            with self.assertRaisesRegex(scope.ScopeRecordError, "does not match"):
+                scope.verify_scope_record_history(github, Path(directory), verified, epoch)
+
+
 def decision() -> module.PhaseDecision:
     return module.PhaseDecision({
         "schema": module.SENTINEL_V2,

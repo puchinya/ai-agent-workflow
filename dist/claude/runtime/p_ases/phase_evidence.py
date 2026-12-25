@@ -24,7 +24,10 @@ from .consumer_activation import ConsumerActivationError, read_consumer_activati
 from .immutable_object_reads import scoped_reads
 from .operation_metrics import current_metrics
 from .github import GitHub, GitHubError
-from .execution import ExecutionError, binding_digest, read_binding, read_binding_history
+from .execution import (
+    ExecutionError, ExecutionIdentity, binding_digest, execution_identity_digest,
+    read_binding, read_binding_history,
+)
 from .git import GitError, current_branch, head_sha40, is_ancestor
 from .path_safety import path_has_symlink
 from .phases import IssueKind, Phase, parse_phase_labels
@@ -1017,25 +1020,60 @@ def _has_implementation_boundaries(verified: VerifiedADC) -> bool:
         raise PhaseEvidenceError(f"approved ADC implementation boundaries are invalid: {exc}") from exc
 
 
-def _binding_and_scope_history(github: GitHub, root: Path, issue_number: int,
-                               verified: VerifiedADC, branch_ref: str):
-    from .execution import binding_digest, read_binding, read_binding_history
-    from .implementation_scope import ScopeRecordError, verify_scope_record_history
+def _phase_execution_identity(github: GitHub, root: Path, issue_number: int,
+                              verified: VerifiedADC, branch_ref: str,
+                              expected_digest: str | None = None) -> ExecutionIdentity:
+    from .current_epoch import CurrentEpochError, epoch_paths, read_current_epoch
 
-    binding_file = execution_binding_path(Path(root).resolve(), issue_number)
+    epoch_file, attachment = epoch_paths(Path(root).resolve(), issue_number)
     try:
-        binding = read_binding(binding_file)
-        bindings = read_binding_history(binding_file)
-        if (not bindings or bindings[-1] != binding
-                or binding.repository.casefold() != github.repo.casefold()
+        binding_file = execution_binding_path(Path(root).resolve(), issue_number)
+        epoch_present = any(path.exists() or path.is_symlink() for path in (epoch_file, attachment))
+        # Historical V3 receipts may predate the epoch. Verify their exact
+        # immutable legacy generation without using it as current authority.
+        historical_bindings = (read_binding_history(binding_file)
+                               if expected_digest is not None and binding_file.exists() else ())
+        historical_matches = [row for row in historical_bindings if binding_digest(row) == expected_digest]
+        if historical_matches:
+            if len(historical_matches) != 1:
+                raise PhaseEvidenceError("historical Phase Decision has duplicate ExecutionBindings")
+            binding = historical_matches[0]
+        elif epoch_present:
+            binding = read_current_epoch(github, root, issue_number, verified)
+        else:
+            bindings = read_binding_history(binding_file)
+            if expected_digest is None:
+                binding = read_binding(binding_file)
+                matches = [row for row in bindings if binding_digest(row) == binding_digest(binding)]
+                if not bindings or bindings[-1] != binding or len(matches) != 1:
+                    raise PhaseEvidenceError("Phase Decision V3 requires one current ExecutionBinding")
+            else:
+                matches = [row for row in bindings if binding_digest(row) == expected_digest]
+                if len(matches) != 1:
+                    raise PhaseEvidenceError("historical Phase Decision does not bind one ExecutionBinding")
+                binding = matches[0]
+            if not bindings:
+                raise PhaseEvidenceError("Phase Decision V3 requires one current ExecutionBinding")
+        if (binding.repository.casefold() != github.repo.casefold()
                 or binding.issue_number != issue_number
                 or binding.adc_comment_id != verified.pointer.comment_id
                 or binding.adc_sha256 != verified.contract.sha256
                 or binding.branch_ref != branch_ref
-                or len([row for row in bindings if binding_digest(row) == binding_digest(binding)]) != 1):
-            raise PhaseEvidenceError("Phase Decision V3 requires the exact current ExecutionBinding")
+                or expected_digest is not None and execution_identity_digest(binding) != expected_digest):
+            raise PhaseEvidenceError("Phase Decision V3 requires the exact current execution identity")
+        return binding
+    except (CurrentEpochError, ExecutionError, GitError, GitHubError, OSError) as exc:
+        raise PhaseEvidenceError(f"current execution identity is invalid: {exc}") from exc
+
+
+def _binding_and_scope_history(github: GitHub, root: Path, issue_number: int,
+                               verified: VerifiedADC, branch_ref: str):
+    from .implementation_scope import ScopeRecordError, verify_scope_record_history
+
+    try:
+        binding = _phase_execution_identity(github, root, issue_number, verified, branch_ref)
         scope_history = verify_scope_record_history(github, root, verified, binding, allow_pending=False)
-        return binding_digest(binding), scope_history
+        return execution_identity_digest(binding), scope_history
     except (ExecutionError, GitError, GitHubError, ScopeRecordError, OSError) as exc:
         raise PhaseEvidenceError(f"current Binding/scope-record history is invalid: {exc}") from exc
 
@@ -1217,19 +1255,8 @@ def verify_historical_phase_decision(github: GitHub, root: Path, issue_number: i
     scope_history = None
     if schema == SENTINEL_V3:
         try:
-            binding_file = execution_binding_path(Path(root).resolve(), issue_number)
-            bindings = read_binding_history(binding_file)
-            matches = [binding for binding in bindings
-                       if binding_digest(binding) == payload["binding_sha256"]]
-            if len(matches) != 1:
-                raise PhaseEvidenceError("historical Phase Decision does not bind one immutable ExecutionBinding")
-            binding = matches[0]
-            if (binding.repository.casefold() != github.repo.casefold()
-                    or binding.issue_number != issue_number
-                    or binding.adc_comment_id != verified_adc.pointer.comment_id
-                    or binding.adc_sha256 != verified_adc.contract.sha256
-                    or binding.branch_ref != branch_ref):
-                raise PhaseEvidenceError("historical Phase Decision Binding identity differs from its ADC/branch")
+            binding = _phase_execution_identity(github, root, issue_number, verified_adc, branch_ref,
+                                                payload["binding_sha256"])
             from .implementation_scope import ScopeRecordError, verify_scope_record_history
             scope_history = verify_scope_record_history(github, root, verified_adc, binding,
                                                         allow_pending=False)
