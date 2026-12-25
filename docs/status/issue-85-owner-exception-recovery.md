@@ -1,5 +1,9 @@
 # Issue #85 Owner Exception and Recovery 状況
 
+- Ruleset スキップ対応の後継 ADC は [#8067577595](https://github.com/puchinya/ai-agent-workflow/issues/85#issuecomment-8067577595) で承認済み。SHA-256 は `57498527726151ca8e9aad0fad75386ccddd1a1465840ca0b553e00ffc01488f`。Phase 証跡を再発行し、既存 epoch を保持した。
+- Ruleset の読取または書込が HTTP 403 で拒否された場合にスキップを提示する。書込拒否時は計画不変の readback を要する。明示選択後の V3 記録は Ruleset を検証済みとしない。独立レビューと trusted checks は引き続き必要。
+- ローカル全 unit discovery は PASS（1,077 tests、1 skipped）。Activation focused tests は PASS（35 tests）。文書、traceability、3 host 配布物の検証は PASS。隔離 consumer の live V3 Activation と Codex/Claude Code の live E2E は UNVERIFIED。
+
 - 状態: execution。PR #90 の main 取り込み後、独立レビュー指摘を修正。
 - Issue: https://github.com/puchinya/ai-agent-workflow/issues/85
 - PR: https://github.com/puchinya/ai-agent-workflow/pull/90

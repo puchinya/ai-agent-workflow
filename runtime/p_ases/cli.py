@@ -46,10 +46,11 @@ from .owner_authorization import (
 )
 from .owner_authorization import capture_direct_chat_confirmation
 from .consumer_activation import (
-    ConsumerActivationError, activation_checkpoint_path, activation_setup_requires_admin,
+    ConsumerActivationError, activation_checkpoint_path, activation_setup_requires_admin, activation_skip_requires_admin,
     activation_pr_requires_admin, activation_setting_inventory, read_activation_checkpoint,
     read_consumer_activation_history, verify_setup_pr_ready_to_merge, write_activation_checkpoint,
-    setup_consumer_activation, verify_and_record_activation,
+    setup_consumer_activation, verify_and_record_activation, observe_ruleset_write_denials,
+    record_ruleset_write_denial,
 )
 from .ruleset_management import (
     RulesetManagementError, apply_ruleset_plan, build_ruleset_plan, preflight as ruleset_preflight,
@@ -4481,9 +4482,10 @@ def _merge_readback(github: GitHub, plan: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(merge_message, str) or closing_issue_references(merge_message):
             raise OwnerAuthorizationError("merged PR commit message contains an auto-close reference or is unreadable")
     elif plan["target_issue_number"] == 57:
-        from .consumer_activation import SETUP_MARKER_V2, _decode
+        from .consumer_activation import SETUP_MARKER_V2, SETUP_MARKER_V3, _decode
         try:
-            payload = _decode(body, SETUP_MARKER_V2, "Activation Setup PR", allow_trailer=True)
+            marker = SETUP_MARKER_V3 if isinstance(body, str) and body.startswith(SETUP_MARKER_V3) else SETUP_MARKER_V2
+            payload = _decode(body, marker, "Activation Setup PR", allow_trailer=True)
         except ConsumerActivationError as exc:
             raise OwnerAuthorizationError("merged PR is not the exact Activation Setup PR") from exc
         if payload.get("activation_issue_number") != 57:
@@ -4658,7 +4660,8 @@ def _perform_authorized_merge(args: argparse.Namespace, root: Path, github: GitH
                                          if plan["target_issue_number"] == 63 else "MERGED_READBACK"), **merged,
                 "merge_request_repeated": False, "recovered_from_intent": True}
 
-    if legacy_target and plan["target_issue_number"] == 57:
+    if (legacy_target and plan["target_issue_number"] == 57
+            and activation_pr_requires_admin(github, plan["pr_number"])):
         try:
             with temporary_admin_client(github.repo) as policy_github:
                 gates = _owner_merge_gate(args, root, github, plan, policy_github=policy_github)
@@ -7057,6 +7060,8 @@ def _parser() -> argparse.ArgumentParser:
     gate_policy.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
     activation_setup = delivery_commands.add_parser(
         "consumer-activation-setup", help="create the consumer Activation Issue and setup PR")
+    activation_setup.add_argument("--skip-ruleset", action="store_true",
+                                  help="resume after the user explicitly chose to skip an unavailable Ruleset")
     activation_setup.add_argument("--repo", help="repository owner/name; defaults to origin")
     activation_setup.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
     activation_verify = delivery_commands.add_parser(
@@ -7485,9 +7490,18 @@ def _main(argv: list[str] | None = None) -> int:
                 return _delivery_gate_policy(args, repository, root, github)
             if args.verb == "consumer-activation-setup":
                 try:
-                    if activation_setup_requires_admin(root):
-                        with temporary_admin_client(repository) as admin:
-                            result = setup_consumer_activation(root, github, policy_github=admin)
+                    if args.skip_ruleset:
+                        if activation_skip_requires_admin(root, github):
+                            with temporary_admin_client(repository) as admin:
+                                result = setup_consumer_activation(root, github, skip_ruleset=True, policy_github=admin)
+                        else:
+                            result = setup_consumer_activation(root, github, skip_ruleset=True)
+                    elif activation_setup_requires_admin(root):
+                        try:
+                            with temporary_admin_client(repository) as admin:
+                                result = setup_consumer_activation(root, github, policy_github=admin)
+                        except AdminAuthError:
+                            result = setup_consumer_activation(root, github, probe_ruleset=True)
                     else:
                         result = setup_consumer_activation(root, github)
                     _json(result)
@@ -7526,7 +7540,8 @@ def _main(argv: list[str] | None = None) -> int:
                            "required_setting_inventory": activation_setting_inventory(
                                record.review_mode or "external_reviewer",
                                required_checks_verified=bool(record.required_check_runs),
-                               policy_verified=record.schema_version == 2)})
+                               policy_verified=record.schema_version == 2,
+                               ruleset_skipped=record.schema_version == 3)})
                     return 0
                 except ConsumerActivationError as exc:
                     return _blocked_result((str(exc),))
@@ -7646,10 +7661,20 @@ def _main(argv: list[str] | None = None) -> int:
                                    "output": str(args.output), "operation": plan["diff"]["operation"],
                                    "activation_stage": (checkpoint.stage if checkpoint is not None else None)})
                             return 0
-                        result = apply_ruleset_plan(
-                            root, admin, args.plan, args.approval_comment_id,
-                            expected_plan_sha256=authorized_plan_sha,
-                        )
+                        observer = (observe_ruleset_write_denials(admin) if plan.get("activation_binding")
+                                    else contextlib.nullcontext([]))
+                        with observer as denials:
+                            try:
+                                result = apply_ruleset_plan(
+                                    root, admin, args.plan, args.approval_comment_id,
+                                    expected_plan_sha256=authorized_plan_sha,
+                                )
+                            except RulesetManagementError:
+                                offer = record_ruleset_write_denial(root, admin, plan, denials)
+                                if offer is None:
+                                    raise
+                                _json(offer)
+                                return 2
                         if plan.get("activation_binding") is not None:
                             activation = setup_consumer_activation(root, github, policy_github=admin)
                             _json({"status": activation.get("status"), "ruleset": result,
@@ -7657,7 +7682,7 @@ def _main(argv: list[str] | None = None) -> int:
                             return 0 if activation.get("status") == "ACTIVE" else 2
                         _json(result)
                         return 0
-                except (AdminAuthError, RulesetManagementError, ProfileError, GitHubError, CLIError,
+                except (AdminAuthError, RulesetManagementError, ConsumerActivationError, ProfileError, GitHubError, CLIError,
                         OwnerDecisionError) as exc:
                     return _blocked_result((str(exc),))
             if args.verb == "consumer-activation-preflight":

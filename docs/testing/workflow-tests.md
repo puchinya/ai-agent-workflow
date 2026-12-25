@@ -210,3 +210,5 @@ Requirement: [REQ-E2E-001](../specs/workflow-spec.md#req-e2e-001). Design: [DES-
 #### 3.1.1 ORA-E2E-001 Two pairs and host provenance
 
 Two distinct Issue/PR subjects and all requested lifecycle outcomes are present in the isolated repository evidence. Activation is counted only after its exact Owner authorization and independent readback. Codex and Claude evidence is separate and each normal path ends at PENDING User Review, not approval. Any unavailable host or separately authorized scenario is UNVERIFIED; it is never inferred as PASS.
+
+Exercise Ruleset access failure with no skip, an explicit skip, a changed checkpoint, and an unrelated blocker. Check HTTP 403 write rejection with both unchanged and changed plan readback. Verify that V3 records the skip without a Ruleset ID or policy digest, rejects unmerged PRs and untrusted or failed checks, and retains V1/V2 history. Use `tests/test_consumer_activation.py` for the executable boundary cases.

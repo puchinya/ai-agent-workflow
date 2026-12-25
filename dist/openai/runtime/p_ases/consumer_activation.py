@@ -7,6 +7,7 @@ import json
 import os
 import re
 import tempfile
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -42,6 +43,12 @@ RECORD_MARKER = "<!-- PASES_CONSUMER_ACTIVATION_V1\n"
 SETUP_MARKER_V2 = "<!-- PASES_CONSUMER_ACTIVATION_SETUP_V2\n"
 APPROVAL_MARKER_V2 = "<!-- PASES_CONSUMER_ACTIVATION_APPROVAL_V2\n"
 RECORD_MARKER_V2 = "<!-- PASES_CONSUMER_ACTIVATION_V2\n"
+SETUP_MARKER_V3 = "<!-- PASES_CONSUMER_ACTIVATION_SETUP_V3\n"
+APPROVAL_MARKER_V3 = "<!-- PASES_CONSUMER_ACTIVATION_APPROVAL_V3\n"
+RECORD_MARKER_V3 = "<!-- PASES_CONSUMER_ACTIVATION_V3\n"
+RULESET_SKIP_REASON = "POLICY_ACCESS_UNAVAILABLE"
+RULESET_WRITE_DENIED = "POLICY_WRITE_DENIED"
+RULESET_SKIP_REASONS = frozenset({RULESET_SKIP_REASON, RULESET_WRITE_DENIED})
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 SHA40 = re.compile(r"^[0-9a-f]{40}$")
 ACTIVATION_CHECKPOINT_SCHEMA = "PASES_CONSUMER_ACTIVATION_CHECKPOINT_V1"
@@ -586,7 +593,42 @@ def _setup_payload_v2(issue_number: int, adc: VerifiedADC, predecessor_record_id
 
 
 def _setup_marker(expected: dict[str, Any]) -> str:
-    return SETUP_MARKER_V2 if expected.get("schema") == "PASES_CONSUMER_ACTIVATION_SETUP_V2" else SETUP_MARKER
+    return {"PASES_CONSUMER_ACTIVATION_SETUP_V2": SETUP_MARKER_V2,
+            "PASES_CONSUMER_ACTIVATION_SETUP_V3": SETUP_MARKER_V3}.get(expected.get("schema"), SETUP_MARKER)
+
+
+def _setup_marker_from_body(body: Any) -> str:
+    if isinstance(body, str):
+        for marker in (SETUP_MARKER_V3, SETUP_MARKER_V2, SETUP_MARKER):
+            if body.startswith(marker):
+                return marker
+    raise ConsumerActivationError("Activation setup PR marker is missing")
+
+
+def _version_marker(version: int, markers: tuple[str, str, str]) -> str:
+    if version not in (1, 2, 3):
+        raise ConsumerActivationError("Activation version is unknown")
+    return markers[version - 1]
+
+
+def _validate_skipped_setup_fields(expected: dict[str, Any]) -> None:
+    fields = {"schema", "activation_issue_number", "activation_profile_sha256", "adc_comment_id",
+              "adc_sha256", "adc_state", "predecessor_record_id", "review_mode", "required_checks",
+              "setup_branch", "ruleset_skip_reason"}
+    if (set(expected) != fields or expected.get("schema") != "PASES_CONSUMER_ACTIVATION_SETUP_V3"
+            or expected.get("review_mode") != "solo_owner"
+            or not isinstance(expected.get("ruleset_skip_reason"), str)
+            or expected["ruleset_skip_reason"] not in RULESET_SKIP_REASONS
+            or not isinstance(expected.get("adc_sha256"), str) or not SHA256.fullmatch(expected["adc_sha256"])
+            or not isinstance(expected.get("activation_profile_sha256"), str)
+            or not SHA256.fullmatch(expected["activation_profile_sha256"])
+            or expected.get("adc_state") not in {"draft", "approved"}
+            or (expected.get("predecessor_record_id") is not None
+                and (type(expected["predecessor_record_id"]) is not int or expected["predecessor_record_id"] < 1))
+            or expected.get("setup_branch") != _setup_branch(
+                _positive(expected.get("activation_issue_number"), "Activation Issue number"),
+                expected.get("adc_sha256"), expected.get("predecessor_record_id"), version=3)):
+        raise ConsumerActivationError("Activation V3 Ruleset skip setup is invalid")
 
 
 def _setup_branch(issue_number: int, adc_sha256: str, predecessor_record_id: int | None,
@@ -627,7 +669,8 @@ def _check_setup_pr(github: GitHub, pr: dict[str, Any], expected: dict[str, Any]
     if (pr.get("state") != "open" or pr.get("merged") is True or pr.get("draft") is not False
             or payload != expected or not isinstance(base, dict) or base.get("ref") != default_branch
             or not isinstance(head, dict) or head.get("ref") != (
-                expected.get("setup_branch") if expected.get("schema") == "PASES_CONSUMER_ACTIVATION_SETUP_V2"
+                expected.get("setup_branch") if expected.get("schema") in {
+                    "PASES_CONSUMER_ACTIVATION_SETUP_V2", "PASES_CONSUMER_ACTIVATION_SETUP_V3"}
                 else _setup_branch(expected["activation_issue_number"], expected["adc_sha256"],
                                    expected["predecessor_record_id"], version=1))
             or not _repositories_match(base_repo, head_repo, github.repo, expected_id=repository_id)):
@@ -641,17 +684,20 @@ def _check_setup_pr(github: GitHub, pr: dict[str, Any], expected: dict[str, Any]
 def verify_setup_pr_ready_to_merge(github: GitHub, pr_number: int, *,
                                    policy_github: GitHub | None = None) -> dict[str, Any]:
     """Require fresh Activation V2 policy, checks and independent review before merge."""
-    try:
-        require_local_activation_execution()
-        if policy_github is None:
-            raise LocalExecutionError(
-                "ADMIN_DEVICE_AUTH_REQUIRED: Setup PR merge requires isolated-gh-device"
-            )
-        require_isolated_device_admin_client(policy_github)
-    except LocalExecutionError as exc:
-        raise ConsumerActivationError(str(exc)) from exc
-    if policy_github.repo.casefold() != github.repo.casefold():
-        raise ConsumerActivationError("Activation policy reader targets a different repository")
+    body = github.pull_request(pr_number).get("body")
+    marker = SETUP_MARKER_V3 if isinstance(body, str) and body.startswith(SETUP_MARKER_V3) else SETUP_MARKER_V2
+    if marker != SETUP_MARKER_V3:
+        try:
+            require_local_activation_execution()
+            if policy_github is None:
+                raise LocalExecutionError(
+                    "ADMIN_DEVICE_AUTH_REQUIRED: Setup PR merge requires isolated-gh-device"
+                )
+            require_isolated_device_admin_client(policy_github)
+        except LocalExecutionError as exc:
+            raise ConsumerActivationError(str(exc)) from exc
+        if policy_github.repo.casefold() != github.repo.casefold():
+            raise ConsumerActivationError("Activation policy reader targets a different repository")
 
     def snapshot() -> dict[str, Any]:
         metadata = github.repository_metadata()
@@ -667,9 +713,14 @@ def verify_setup_pr_ready_to_merge(github: GitHub, pr_number: int, *,
         if (pr.get("state") != "open" or pr.get("merged") is True or pr.get("draft") is not False
                 or pr.get("mergeable") is not True):
             raise ConsumerActivationError("Activation Setup PR is not open, mergeable and non-draft")
-        expected = _decode(pr.get("body"), SETUP_MARKER_V2, "Activation Setup PR", allow_trailer=True)
-        if expected.get("activation_issue_number") != 57 or expected.get("schema") != "PASES_CONSUMER_ACTIVATION_SETUP_V2":
+        expected = _decode(pr.get("body"), marker, "Activation Setup PR", allow_trailer=True)
+        version = 3 if marker == SETUP_MARKER_V3 else 2
+        if (expected.get("activation_issue_number") != 57
+                or expected.get("schema") != f"PASES_CONSUMER_ACTIVATION_SETUP_V{version}"
+                or marker not in (SETUP_MARKER_V2, SETUP_MARKER_V3)):
             raise ConsumerActivationError("PR is not the configured Activation V2 Setup PR for Issue #57")
+        if version == 3:
+            _validate_skipped_setup_fields(expected)
         _check_setup_pr(github, pr, expected, default_branch, 1401910271)
         base, head = pr.get("base"), pr.get("head")
         base_sha = base.get("sha") if isinstance(base, dict) else None
@@ -708,16 +759,23 @@ def verify_setup_pr_ready_to_merge(github: GitHub, pr_number: int, *,
                 or profile.get("final_delivery") != {"review_mode": "solo_owner"}
                 or tuple(sorted(required_checks)) != expected_checks):
             raise ConsumerActivationError("Activation Setup PR profile bytes or Required Checks changed")
-        try:
-            policy = read_verified_managed_policy(
-                policy_github, default_branch, required_checks, "solo_owner", 57,
-            )
-        except RulesetManagementError as exc:
-            raise ConsumerActivationError(f"Activation effective policy is not VERIFIED: {exc}") from exc
-        if (policy.get("ruleset_id") != expected.get("ruleset_id")
-                or policy.get("applied_record_id") != expected.get("ruleset_applied_record_id")
-                or policy.get("effective_policy_sha256") != expected.get("branch_policy_sha256")):
-            raise ConsumerActivationError("Activation Setup PR policy binding is stale")
+        policy = None
+        if version == 3:
+            if (not isinstance(expected.get("ruleset_skip_reason"), str)
+                    or expected["ruleset_skip_reason"] not in RULESET_SKIP_REASONS
+                    or any(key in expected for key in ("ruleset_id", "ruleset_applied_record_id", "branch_policy_sha256"))):
+                raise ConsumerActivationError("Activation Setup PR Ruleset skip evidence is invalid")
+        else:
+            try:
+                policy = read_verified_managed_policy(
+                    policy_github, default_branch, required_checks, "solo_owner", 57,
+                )
+            except RulesetManagementError as exc:
+                raise ConsumerActivationError(f"Activation effective policy is not VERIFIED: {exc}") from exc
+            if (policy.get("ruleset_id") != expected.get("ruleset_id")
+                    or policy.get("applied_record_id") != expected.get("ruleset_applied_record_id")
+                    or policy.get("effective_policy_sha256") != expected.get("branch_policy_sha256")):
+                raise ConsumerActivationError("Activation Setup PR policy binding is stale")
 
         runs = github.check_runs_for_ref(head_sha)
         check_evidence: list[tuple[Any, ...]] = []
@@ -761,8 +819,9 @@ def verify_setup_pr_ready_to_merge(github: GitHub, pr_number: int, *,
             "setup_payload_sha256": hashlib.sha256(_canonical(expected)).hexdigest(),
             "activation_adc_sha256": current_adc.pointer.sha256,
             "activation_predecessor_record_id": predecessor,
-            "policy_sha256": policy["effective_policy_sha256"], "ruleset_id": policy["ruleset_id"],
-            "applied_record_id": policy["applied_record_id"],
+            "policy_sha256": policy["effective_policy_sha256"] if policy else None,
+            "ruleset_id": policy["ruleset_id"] if policy else None,
+            "applied_record_id": policy["applied_record_id"] if policy else None,
             "check_evidence": check_evidence,
             "reviewer_ids": sorted({row["user"]["id"] for row in independent}),
             "resolved_thread_count": len(threads),
@@ -862,6 +921,38 @@ def _required_check_evidence(
     return tuple(evidence)
 
 
+def _verify_skipped_setup_review(github: GitHub, pr_number: int, pr: dict[str, Any],
+                                 head_sha: str, merged_at: str) -> None:
+    """Require an independent approval on the exact head before an unprotected merge."""
+    author = pr.get("user")
+    author_id = author.get("id") if isinstance(author, dict) else None
+    if type(author_id) is not int or author_id < 1:
+        raise ConsumerActivationError("Ruleset skip setup PR author is unavailable")
+    merge_time = _timestamp(merged_at, "setup PR merge time")
+    latest: dict[int, tuple[datetime, int, str]] = {}
+    for review in github.pull_reviews(pr_number):
+        user = review.get("user")
+        if (not isinstance(user, dict) or user.get("type") != "User"
+                or type(user.get("id")) is not int or user["id"] < 1 or user["id"] == author_id
+                or review.get("state") not in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}):
+            continue
+        submitted = _timestamp(review.get("submitted_at"), "setup PR review submission")
+        if submitted > merge_time:
+            continue
+        review_id = _positive(review.get("id"), "setup PR review ID")
+        state = review["state"]
+        if state == "APPROVED" and review.get("commit_id") != head_sha:
+            state = "STALE"
+        candidate = (submitted, review_id, state)
+        if user["id"] not in latest or candidate[:2] > latest[user["id"]][:2]:
+            latest[user["id"]] = candidate
+    if (not any(row[2] == "APPROVED" for row in latest.values())
+            or any(row[2] == "CHANGES_REQUESTED" for row in latest.values())):
+        raise ConsumerActivationError("Ruleset skip setup PR lacks independent approval on its exact HEAD at merge")
+    if any(thread.get("isResolved") is not True for thread in github.pull_review_threads(pr_number)):
+        raise ConsumerActivationError("Ruleset skip setup PR has unresolved review threads")
+
+
 def _validate_merged_setup(github: GitHub, pr_number: int, expected: dict[str, Any], *,
                            require_current_adc: bool, require_current_admin: bool,
                            require_current_policy: bool = True,
@@ -880,6 +971,9 @@ def _validate_merged_setup(github: GitHub, pr_number: int, expected: dict[str, A
         merger = pr.get("merged_by")
         merge_sha, merged_at = pr.get("merge_commit_sha"), pr.get("merged_at")
         is_v2 = expected.get("schema") == "PASES_CONSUMER_ACTIVATION_SETUP_V2"
+        is_skipped = expected.get("schema") == "PASES_CONSUMER_ACTIVATION_SETUP_V3"
+        if is_skipped:
+            _validate_skipped_setup_fields(expected)
         if (pr.get("state") != "closed" or pr.get("merged") is not True or pr.get("draft") is not False
                 or _decode(pr.get("body"), _setup_marker(expected), "setup PR", allow_trailer=True) != expected
                 or not isinstance(default_branch, str) or not isinstance(base, dict)
@@ -887,7 +981,7 @@ def _validate_merged_setup(github: GitHub, pr_number: int, expected: dict[str, A
                 or type(repository_id) is not int or repository_id < 1
                 or not _repositories_match(base_repo, head_repo, github.repo, expected_id=repository_id)
                 or not isinstance(head.get("sha"), str) or not SHA40.fullmatch(head["sha"])
-                or (is_v2 and (not isinstance(expected.get("setup_branch"), str)
+                or ((is_v2 or is_skipped) and (not isinstance(expected.get("setup_branch"), str)
                                or head.get("ref") != expected.get("setup_branch")))
                 or not isinstance(merge_sha, str) or not SHA40.fullmatch(merge_sha)
                 or not isinstance(merged_at, str)):
@@ -910,7 +1004,7 @@ def _validate_merged_setup(github: GitHub, pr_number: int, expected: dict[str, A
             raise ConsumerActivationError("setup PR must change exactly .agent/project.json")
         raw_profile = github.regular_content_at_ref(".agent/project.json", merge_sha)
         profile_value, checks = _validate_profile_bytes(raw_profile, expected["activation_issue_number"])
-        if is_v2:
+        if is_v2 or is_skipped:
             if (hashlib.sha256(raw_profile).hexdigest() != expected["activation_profile_sha256"]
                     or profile_value.get("final_delivery") != {"review_mode": expected.get("review_mode")}
                     or expected.get("review_mode") != "solo_owner"):
@@ -920,16 +1014,23 @@ def _validate_merged_setup(github: GitHub, pr_number: int, expected: dict[str, A
                                     if isinstance(row, dict))
             if tuple(sorted(checks)) != tuple(sorted(expected_checks)) or not checks:
                 raise ConsumerActivationError("setup PR V2 Required Checks differ from its exact profile")
-            _positive(expected.get("ruleset_id"), "Activation V2 Ruleset ID")
-            _positive(expected.get("ruleset_applied_record_id"), "Activation V2 applied-policy record ID")
-            if not isinstance(expected.get("branch_policy_sha256"), str) or not SHA256.fullmatch(
-                    expected["branch_policy_sha256"]):
-                raise ConsumerActivationError("Activation V2 effective-policy digest is invalid")
+            if is_v2:
+                _positive(expected.get("ruleset_id"), "Activation V2 Ruleset ID")
+                _positive(expected.get("ruleset_applied_record_id"), "Activation V2 applied-policy record ID")
+                if not isinstance(expected.get("branch_policy_sha256"), str) or not SHA256.fullmatch(
+                        expected["branch_policy_sha256"]):
+                    raise ConsumerActivationError("Activation V2 effective-policy digest is invalid")
+            elif (not isinstance(expected.get("ruleset_skip_reason"), str)
+                  or expected["ruleset_skip_reason"] not in RULESET_SKIP_REASONS
+                  or any(key in expected for key in ("ruleset_id", "ruleset_applied_record_id", "branch_policy_sha256"))):
+                raise ConsumerActivationError("Activation V3 Ruleset skip evidence is invalid")
         elif hashlib.sha256(_canonical(activation_profile(expected["activation_issue_number"]))).hexdigest() != expected["activation_profile_sha256"]:
             raise ConsumerActivationError("setup PR Activation profile digest is invalid")
         check_evidence = _required_check_evidence(
             github, head["sha"], checks, expected_check_runs, merged_at,
         )
+        if is_skipped:
+            _verify_skipped_setup_review(github, pr_number, pr, head["sha"], merged_at)
         if is_v2 and require_current_policy:
             if policy_github is None:
                 raise ConsumerActivationError("V2 Admin reader is missing for current policy verification")
@@ -1067,6 +1168,7 @@ class ConsumerActivationRecord:
     branch_policy_sha256: str | None = None
     ruleset_applied_record_id: int | None = None
     setup_branch: str | None = None
+    ruleset_skip_reason: str | None = None
 
     def validate(self) -> "ConsumerActivationRecord":
         if not isinstance(self.repository, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", self.repository):
@@ -1097,7 +1199,8 @@ class ConsumerActivationRecord:
             _positive(self.predecessor_record_id, "predecessor Activation record")
         if self.schema_version == 1:
             if any(value is not None for value in (self.review_mode, self.ruleset_id, self.branch_policy_sha256,
-                                                   self.ruleset_applied_record_id, self.setup_branch)):
+                                                   self.ruleset_applied_record_id, self.setup_branch,
+                                                   self.ruleset_skip_reason)):
                 raise ConsumerActivationError("V1 Activation record cannot contain V2 policy fields")
         elif self.schema_version == 2:
             if (self.review_mode != "solo_owner" or type(self.ruleset_id) is not int or self.ruleset_id < 1
@@ -1106,8 +1209,17 @@ class ConsumerActivationRecord:
                     or type(self.ruleset_applied_record_id) is not int
                     or self.ruleset_applied_record_id < 1
                     or not isinstance(self.setup_branch, str)
-                    or not self.setup_branch.startswith("pases/consumer-activation-")):
+                    or not self.setup_branch.startswith("pases/consumer-activation-")
+                    or self.ruleset_skip_reason is not None):
                 raise ConsumerActivationError("V2 Activation policy evidence is incomplete")
+        elif self.schema_version == 3:
+            if (self.review_mode != "solo_owner" or not isinstance(self.ruleset_skip_reason, str)
+                    or self.ruleset_skip_reason not in RULESET_SKIP_REASONS
+                    or any(value is not None for value in (self.ruleset_id, self.branch_policy_sha256,
+                                                           self.ruleset_applied_record_id))
+                    or not isinstance(self.setup_branch, str)
+                    or not self.setup_branch.startswith("pases/consumer-activation-")):
+                raise ConsumerActivationError("V3 Activation skip evidence is incomplete")
         else:
             raise ConsumerActivationError("Activation record version is unknown")
         if (not isinstance(self.required_check_runs, tuple) or not self.required_check_runs
@@ -1125,7 +1237,7 @@ class ConsumerActivationRecord:
     @property
     def activated_at(self) -> str:
         self.validate()
-        if self.schema_version == 2:
+        if self.schema_version in (2, 3):
             if self.record_created_at is None:
                 raise ConsumerActivationError("V2 Activation record creation time is missing")
             return self.record_created_at
@@ -1158,6 +1270,9 @@ class ConsumerActivationRecord:
                 "ruleset_applied_record_id": self.ruleset_applied_record_id,
                 "setup_branch": self.setup_branch,
             })
+        elif self.schema_version == 3:
+            value.update({"review_mode": self.review_mode, "setup_branch": self.setup_branch,
+                          "ruleset_skip_reason": self.ruleset_skip_reason})
         return value
 
     @classmethod
@@ -1169,11 +1284,10 @@ class ConsumerActivationRecord:
                     "setup_pr_number", "schema"}
         if not isinstance(value, dict):
             raise ConsumerActivationError("Activation record has unknown schema or fields")
-        version = 1 if value.get("schema") == "PASES_CONSUMER_ACTIVATION_V1" else (
-            2 if value.get("schema") == "PASES_CONSUMER_ACTIVATION_V2" else None)
+        version = {f"PASES_CONSUMER_ACTIVATION_V{n}": n for n in (1, 2, 3)}.get(value.get("schema"))
         expected = common if version == 1 else common | {
             "branch_policy_sha256", "review_mode", "ruleset_id", "ruleset_applied_record_id", "setup_branch",
-        } if version == 2 else set()
+        } if version == 2 else common | {"review_mode", "setup_branch", "ruleset_skip_reason"} if version == 3 else set()
         if not expected or set(value) != expected:
             raise ConsumerActivationError("Activation record has unknown schema or fields")
         if not isinstance(value["required_check_runs"], list):
@@ -1196,6 +1310,7 @@ class ConsumerActivationRecord:
             branch_policy_sha256=value.get("branch_policy_sha256"),
             ruleset_applied_record_id=value.get("ruleset_applied_record_id"),
             setup_branch=value.get("setup_branch"),
+            ruleset_skip_reason=value.get("ruleset_skip_reason"),
         ).validate()
 
     @property
@@ -1204,7 +1319,9 @@ class ConsumerActivationRecord:
 
 
 def _approval_payload(record_fields: dict[str, Any], *, predecessor: int | None) -> dict[str, Any]:
-    version = 2 if record_fields.get("schema") == "PASES_CONSUMER_ACTIVATION_V2" else 1
+    version = {f"PASES_CONSUMER_ACTIVATION_V{n}": n for n in (1, 2, 3)}.get(record_fields.get("schema"))
+    if version is None:
+        raise ConsumerActivationError("Activation approval version is unknown")
     value = {
         "activation_issue_number": record_fields["activation_issue_number"],
         "activation_profile_sha256": record_fields["activation_profile_sha256"],
@@ -1229,6 +1346,8 @@ def _approval_payload(record_fields: dict[str, Any], *, predecessor: int | None)
             "ruleset_applied_record_id": record_fields["ruleset_applied_record_id"],
             "setup_branch": record_fields["setup_branch"],
         })
+    elif version == 3:
+        value.update({key: record_fields[key] for key in ("review_mode", "setup_branch", "ruleset_skip_reason")})
     return value
 
 
@@ -1322,12 +1441,14 @@ def _policy_inventory(operation: str, *, verified: bool, blockers: tuple[str, ..
 
 
 def activation_setting_inventory(review_mode: str, *, required_checks_verified: bool,
-                                 policy_verified: bool = False, blocked: bool = False) -> dict[str, str]:
+                                 policy_verified: bool = False, blocked: bool = False,
+                                 ruleset_skipped: bool = False) -> dict[str, str]:
     """Report every Activation setting and distinguish unsupported V1 policy from unmet requirements."""
     checks = "VERIFIED" if required_checks_verified else "BLOCKED"
     profile = "VERIFIED" if required_checks_verified else "BLOCKED"
     if review_mode == "solo_owner":
-        policy = "BLOCKED" if blocked else ("VERIFIED" if policy_verified else "NEEDS_APPLY")
+        policy = "SKIPPED" if ruleset_skipped else ("BLOCKED" if blocked else (
+            "VERIFIED" if policy_verified else "NEEDS_APPLY"))
         return {"activation_profile": profile, "review_mode": "VERIFIED",
                 "repository_ruleset": policy, "effective_default_branch_policy": policy,
                 "required_checks": checks}
@@ -1821,6 +1942,215 @@ def _setup_consumer_activation_v2(
         raise
 
 
+def _offer_ruleset_skip(result: dict[str, Any]) -> dict[str, Any]:
+    """Ask only for an observed policy-access failure, never for an arbitrary blocker."""
+    if (result.get("stage") == "POLICY_PLAN"
+            and (result.get("status") in {"ADMIN_POLICY_UNAVAILABLE", "RULESET_WRITE_DENIED"}
+                 or result.get("status") == "BLOCKED"
+                 and _policy_read_access_blocked(blockers=tuple(result.get("blockers", ()))))):
+        return {**result, "status": "RULESET_SKIP_DECISION_REQUIRED",
+                "question": "Ruleset を設定できません。設定をスキップして Activation を続けますか？",
+                "next_permitted_step": "Ask the user. Only after an explicit skip choice, rerun "
+                                       "consumer-activation-setup --skip-ruleset. Otherwise stop."}
+    return result
+
+
+def _ruleset_access_unavailable(github: GitHub, default_branch: str) -> bool:
+    """A 403 is an access failure, never evidence that a Ruleset is absent."""
+    for read, allow_missing in ((github.repository_rulesets, False),
+                                (lambda: github.effective_branch_rules(default_branch), False),
+                                (lambda: github.branch_protection(default_branch), True)):
+        try:
+            read()
+        except GitHubError as exc:
+            if exc.status_code == 403:
+                return True
+            if allow_missing and exc.status_code == 404:
+                continue
+            raise ConsumerActivationError(f"Ruleset access probe failed: {exc}") from exc
+    return False
+
+
+@contextmanager
+def observe_ruleset_write_denials(github: GitHub):
+    """Observe the actual write response without changing the authenticated client identity."""
+    denials: list[str] = []
+    originals = {}
+    for name in ("create_repository_ruleset", "update_repository_ruleset"):
+        original = getattr(github, name)
+        originals[name] = (name in vars(github), original)
+        def observed(*args, _original=original, _name=name, **kwargs):
+            try:
+                return _original(*args, **kwargs)
+            except GitHubError as exc:
+                if exc.status_code == 403:
+                    denials.append(_name)
+                raise
+        setattr(github, name, observed)
+    try:
+        yield denials
+    finally:
+        for name, (had_attribute, original) in originals.items():
+            if had_attribute:
+                setattr(github, name, original)
+            else:
+                delattr(github, name)
+
+
+def record_ruleset_write_denial(root: Path, github: GitHub, plan: dict[str, Any],
+                                denials: list[str]) -> dict[str, Any] | None:
+    """Offer a skip only after a rejected write and an unchanged exact plan readback."""
+    binding = plan.get("activation_binding")
+    if len(denials) != 1 or not isinstance(binding, dict):
+        return None
+    path = activation_checkpoint_path(root, binding["activation_issue_number"])
+    checkpoint = read_activation_checkpoint(path)
+    if (checkpoint.repository.casefold() != github.repo.casefold()
+            or checkpoint.adc_comment_id != binding.get("adc_comment_id")
+            or checkpoint.adc_sha256 != binding.get("adc_sha256")
+            or checkpoint.predecessor_record_id != binding.get("predecessor_record_id")
+            or checkpoint.default_branch_sha40 != binding.get("base_sha40")
+            or checkpoint.setup_branch != binding.get("setup_branch")
+            or checkpoint.setup_commit_sha40 != binding.get("setup_commit_sha40")
+            or checkpoint.plan_sha256 != plan.get("plan_sha256")):
+        raise ConsumerActivationError("Ruleset denial checkpoint differs from the approved plan")
+    current = build_ruleset_plan(root, github, profile_ref=checkpoint.setup_commit_sha40,
+                                 activation_binding=binding)
+    if current.get("plan_sha256") != plan.get("plan_sha256"):
+        raise ConsumerActivationError("Ruleset changed after the rejected write; skip is not available")
+    blocked = replace(checkpoint, stage="POLICY_PLAN", status="BLOCKED", policy_status="WRITE_DENIED")
+    digest = write_activation_checkpoint(path, blocked, root=root)
+    return {**_offer_ruleset_skip({"status": "RULESET_WRITE_DENIED", "stage": "POLICY_PLAN"}),
+            "repository": github.repo, "issue": checkpoint.activation_issue_number,
+            "checkpoint_path": str(path), "checkpoint_sha256": digest,
+            "reasons": ["GitHub rejected the Ruleset write with HTTP 403; the exact plan remains unchanged."]}
+
+
+def _prepare_unavailable_ruleset(
+    root: Path, github: GitHub, *, default_branch: str, repository_id: int, owner_id: int,
+    issue_number: int, adc: VerifiedADC, history: list[tuple[ConsumerActivationRecord, int]],
+    profile_content: bytes, checks: tuple[tuple[str, int], ...],
+) -> dict[str, Any]:
+    base = head_sha40(root)
+    predecessor = history[-1][1] if history else None
+    branch = _setup_branch(issue_number, adc.pointer.sha256, predecessor, version=2, base_sha40=base)
+    try:
+        commit, _reused = _ensure_setup_branch(root, branch, base, profile_content)
+    finally:
+        if current_branch(root) == branch and worktree_clean(root):
+            switch_branch(root, default_branch)
+    _checkpoint, path, digest = _checkpoint_v2(
+        root, repository=github.repo, repository_id=repository_id, owner_id=owner_id,
+        issue_number=issue_number, adc=adc, predecessor_record_id=predecessor,
+        default_branch=default_branch, default_branch_sha40=base, checks=checks,
+        stage="POLICY_PLAN", status="ADMIN_AUTH_REQUIRED", setup_branch=branch,
+        setup_commit_sha40=commit, profile_sha256=hashlib.sha256(profile_content).hexdigest(),
+        policy_status="UNAVAILABLE",
+    )
+    return _offer_ruleset_skip({
+        "status": "ADMIN_POLICY_UNAVAILABLE", "stage": "POLICY_PLAN", "repository": github.repo,
+        "issue": issue_number, "checkpoint_path": str(path), "checkpoint_sha256": digest,
+        "reasons": ["GitHub returned HTTP 403 for Ruleset policy access with the available credential."],
+        "required_setting_inventory": _policy_inventory("blocked", verified=False),
+    })
+
+
+def _setup_skipped_ruleset(
+    root: Path, github: GitHub, *, default_branch: str, repository_id: int, owner_id: int,
+    issue_number: int, adc: VerifiedADC, history: list[tuple[ConsumerActivationRecord, int]],
+    profile_content: bytes, checks: tuple[tuple[str, int], ...], policy_github: GitHub | None = None,
+) -> dict[str, Any]:
+    """Resume an explicitly selected skip after re-observing the same access failure."""
+    if history:
+        latest, record_id = history[-1]
+        current_profile = (root / ".agent" / "project.json").read_bytes()
+        if (latest.schema_version == 3 and adc.pointer.state == "approved"
+                and latest.adc_comment_id == adc.pointer.comment_id and latest.adc_sha256 == adc.pointer.sha256
+                and latest.activation_profile_sha256 == hashlib.sha256(current_profile).hexdigest()
+                and tuple(sorted((item.name, item.app_id) for item in latest.required_check_runs)) == checks):
+            return {"status": "ACTIVE", "repository": github.repo, "issue": issue_number,
+                    "activation_comment_id": record_id, "activated_at": latest.activated_at,
+                    "ruleset_status": "SKIPPED", "reused": True}
+    path = activation_checkpoint_path(root, issue_number)
+    if path_has_symlink(path, root=root) or not path.is_file():
+        raise ConsumerActivationError("Ruleset skip requires the current policy failure checkpoint")
+    checkpoint = read_activation_checkpoint(path)
+    base = head_sha40(root)
+    predecessor = history[-1][1] if history else None
+    profile_sha = hashlib.sha256(profile_content).hexdigest()
+    if (checkpoint.repository.casefold() != github.repo.casefold()
+            or checkpoint.repository_id != repository_id or checkpoint.owner_id != owner_id
+            or checkpoint.activation_issue_number != issue_number
+            or checkpoint.adc_comment_id != adc.pointer.comment_id or checkpoint.adc_sha256 != adc.pointer.sha256
+            or checkpoint.predecessor_record_id != predecessor or checkpoint.default_branch != default_branch
+            or checkpoint.default_branch_sha40 != base or checkpoint.profile_sha256 != profile_sha
+            or checkpoint.required_checks != checks or checkpoint.stage != "POLICY_PLAN"
+            or checkpoint.status not in {"ADMIN_AUTH_REQUIRED", "BLOCKED"}
+            or not checkpoint.setup_branch or not checkpoint.setup_commit_sha40
+            or github.branch(checkpoint.setup_branch).get("commit", {}).get("sha") != checkpoint.setup_commit_sha40):
+        raise ConsumerActivationError("Ruleset skip checkpoint no longer matches the current Activation subject")
+    binding = _activation_binding(issue_number, adc, predecessor, base,
+                                  checkpoint.setup_branch, checkpoint.setup_commit_sha40)
+    skip_reason = RULESET_SKIP_REASON
+    if checkpoint.policy_status == "WRITE_DENIED":
+        if policy_github is None:
+            raise ConsumerActivationError("ADMIN_DEVICE_AUTH_REQUIRED: recheck the rejected Ruleset plan")
+        current = build_ruleset_plan(root, policy_github, profile_ref=checkpoint.setup_commit_sha40,
+                                     activation_binding=binding)
+        if not checkpoint.plan_sha256 or current.get("plan_sha256") != checkpoint.plan_sha256:
+            raise ConsumerActivationError("Ruleset changed after the rejected write; skip is not available")
+        skip_reason = RULESET_WRITE_DENIED
+    else:
+        if not _ruleset_access_unavailable(github, default_branch):
+            raise ConsumerActivationError("Ruleset access failure is no longer confirmed; resume normal setup")
+    branch = _setup_branch(issue_number, adc.pointer.sha256, predecessor, version=3)
+    expected = {
+        "schema": "PASES_CONSUMER_ACTIVATION_SETUP_V3",
+        "activation_issue_number": issue_number, "activation_profile_sha256": profile_sha,
+        "adc_comment_id": adc.pointer.comment_id, "adc_sha256": adc.pointer.sha256,
+        "adc_state": adc.pointer.state, "predecessor_record_id": predecessor,
+        "review_mode": "solo_owner", "ruleset_skip_reason": skip_reason,
+        "required_checks": [{"context": name, "integration_id": app_id} for name, app_id in checks],
+        "setup_branch": branch,
+    }
+    candidates = github.pull_requests_for_refs(base_ref=default_branch, head_ref=branch)
+    if len(candidates) > 1:
+        raise ConsumerActivationError("multiple setup PRs match the Ruleset skip subject")
+    if candidates and candidates[0].get("merged") is True:
+        record, record_id = verify_and_record_activation(github, candidates[0]["number"], root=root)
+        return {"status": "ACTIVE", "repository": github.repo, "issue": issue_number,
+                "activation_comment_id": record_id, "activated_at": record.activated_at,
+                "ruleset_status": "SKIPPED", "reused": True}
+    if candidates:
+        if candidates[0].get("state") != "open":
+            raise ConsumerActivationError("closed Ruleset skip setup PR cannot be reused")
+        pr = _check_setup_pr(github, candidates[0], expected, default_branch, repository_id)
+        reused = True
+    else:
+        try:
+            commit, reused = _ensure_setup_branch(root, branch, base, profile_content)
+            body = _body(SETUP_MARKER_V3, expected) + "\n\nRuleset configuration was explicitly skipped after policy access failed."
+            try:
+                created = github.create_pull_request(title="P-ASES: prepare consumer Activation",
+                                                     body=body, head_ref=branch, base_ref=default_branch)
+                pr = github.pull_request(created["number"])
+            except GitHubError:
+                recovered = github.pull_requests_for_refs(base_ref=default_branch, head_ref=branch)
+                if len(recovered) != 1:
+                    raise ConsumerActivationError("Ruleset skip setup PR creation is ambiguous")
+                pr = recovered[0]
+            pr = _check_setup_pr(github, pr, expected, default_branch, repository_id)
+            if pr.get("head", {}).get("sha") != commit:
+                raise ConsumerActivationError("Ruleset skip setup PR HEAD changed")
+        finally:
+            if current_branch(root) == branch and worktree_clean(root):
+                switch_branch(root, default_branch)
+    return {"status": "SETUP_PENDING", "stage": "SETUP_PR_REVIEW_AND_MERGE", "repository": github.repo,
+            "issue": issue_number, "pr": pr["number"], "pr_url": pr.get("html_url"),
+            "setup_branch": branch, "ruleset_status": "SKIPPED", "reused": reused,
+            "next_permitted_step": "Independent review, User Review, Final Delivery and exact-HEAD PR_MERGE approval."}
+
+
 def activation_setup_requires_admin(root: Path) -> bool:
     """Return whether the configured setup flow is the scoped V2 solo-owner path."""
     root = Path(root)
@@ -1835,6 +2165,18 @@ def activation_setup_requires_admin(root: Path) -> bool:
         raise ConsumerActivationError(f"existing project.json is invalid: {exc}") from exc
 
 
+def activation_skip_requires_admin(root: Path, github: GitHub) -> bool:
+    """A rejected write requires the same isolated reader to recheck the approved plan."""
+    profile = load_profile(root)
+    issue = _resolve_issue(github, profile.activation_issue_number)
+    if issue is None:
+        return False
+    path = activation_checkpoint_path(root, _positive(issue.get("number"), "Activation Issue number"))
+    if path_has_symlink(path, root=Path(root).resolve()):
+        raise ConsumerActivationError("Activation checkpoint traverses a symbolic link")
+    return path.is_file() and read_activation_checkpoint(path).policy_status == "WRITE_DENIED"
+
+
 def activation_pr_requires_admin(github: GitHub, pr_number: int) -> bool:
     """Read the setup PR marker to select ordinary V1 or isolated-Admin V2 verification."""
     try:
@@ -1842,16 +2184,19 @@ def activation_pr_requires_admin(github: GitHub, pr_number: int) -> bool:
     except GitHubError as exc:
         raise ConsumerActivationError(f"Activation setup PR readback failed: {exc}") from exc
     body = pr.get("body") if isinstance(pr, dict) else None
-    marker = (SETUP_MARKER_V2 if isinstance(body, str) and body.startswith(SETUP_MARKER_V2)
-              else SETUP_MARKER)
+    if not isinstance(body, str) or not body.startswith((SETUP_MARKER, SETUP_MARKER_V2, SETUP_MARKER_V3)):
+        # Unknown subjects retain the stricter path; the actual verifier rejects them.
+        return True
+    marker = _setup_marker_from_body(body)
     setup = _decode(body, marker, "setup PR", allow_trailer=True)
-    version = 2 if marker == SETUP_MARKER_V2 else 1
+    version = (SETUP_MARKER, SETUP_MARKER_V2, SETUP_MARKER_V3).index(marker) + 1
     if setup.get("schema") != f"PASES_CONSUMER_ACTIVATION_SETUP_V{version}":
         raise ConsumerActivationError("Activation setup PR schema marker and payload differ")
     return version == 2
 
 
-def setup_consumer_activation(root: Path, github: GitHub, *, policy_github: GitHub | None = None) -> dict[str, Any]:
+def setup_consumer_activation(root: Path, github: GitHub, *, policy_github: GitHub | None = None,
+                              skip_ruleset: bool = False, probe_ruleset: bool = False) -> dict[str, Any]:
     """Prepare a marked Activation Issue, proposed ADC, project.json setup PR; never activate pre-merge."""
     root = Path(root)
     if root.is_symlink() or not root.is_dir():
@@ -1878,7 +2223,11 @@ def setup_consumer_activation(root: Path, github: GitHub, *, policy_github: GitH
         except ProfileError as exc:
             raise ConsumerActivationError(f"existing project.json is invalid: {exc}") from exc
     version = 2 if review_mode == "solo_owner" else 1
-    if version == 2:
+    if probe_ruleset and (skip_ruleset or version != 2):
+        raise ConsumerActivationError("Ruleset access probe requires solo_owner setup")
+    if skip_ruleset and version != 2:
+        raise ConsumerActivationError("Ruleset skip is only available for solo_owner Activation")
+    if version == 2 and not skip_ruleset and not probe_ruleset:
         try:
             require_local_activation_execution()
             if policy_github is None:
@@ -1908,6 +2257,9 @@ def setup_consumer_activation(root: Path, github: GitHub, *, policy_github: GitH
                     repository_id != 1401910271 or owner_id != 3744776
                     or str(owner.get("login", "")).casefold() != "puchinya"):
                 raise ConsumerActivationError("fresh repository identity differs from the configured #63 owner")
+        if probe_ruleset and not _ruleset_access_unavailable(github, default_branch):
+            return {"status": "ADMIN_AUTH_REQUIRED", "stage": "POLICY_PLAN", "repository": github.repo,
+                    "reasons": ["Ruleset access is available; isolated Admin authentication is required to continue."]}
         user = github.authenticated_user()
         _identity(user, "authenticated user")
         issue = _resolve_issue(github, configured)
@@ -1942,12 +2294,24 @@ def setup_consumer_activation(root: Path, github: GitHub, *, policy_github: GitH
                         "reasons": ["Use trusted committed Required Check names and App IDs; do not guess them."]}
             if owner_id is None:
                 raise ConsumerActivationError("solo_owner repository owner stable ID is unavailable")
-            return _setup_consumer_activation_v2(
+            if probe_ruleset:
+                return _prepare_unavailable_ruleset(
+                    root, github, default_branch=default_branch, repository_id=repository_id,
+                    owner_id=owner_id, issue_number=issue_number, adc=adc, history=history,
+                    profile_content=content, checks=checks,
+                )
+            if skip_ruleset:
+                return _setup_skipped_ruleset(
+                    root, github, default_branch=default_branch, repository_id=repository_id,
+                    owner_id=owner_id, issue_number=issue_number, adc=adc, history=history,
+                    profile_content=content, checks=checks, policy_github=policy_github,
+                )
+            return _offer_ruleset_skip(_setup_consumer_activation_v2(
                 root, github, default_branch=default_branch, repository_id=repository_id,
                 owner_id=owner_id, issue_number=issue_number, adc=adc, history=history,
                 profile_value=value, profile_content=content,
                 configured_issue=configured, required_checks=checks, policy_github=policy_github,
-            )
+            ))
         if profile_path.is_file():
             try:
                 configured_profile = load_profile(root)
@@ -2056,7 +2420,7 @@ def setup_consumer_activation(root: Path, github: GitHub, *, policy_github: GitH
 
 def _record_checkpoint_active(root: Path | None, github: GitHub, record: ConsumerActivationRecord,
                              pr_number: int) -> None:
-    if root is None or record.schema_version != 2:
+    if root is None or record.schema_version not in (2, 3):
         return
     path = activation_checkpoint_path(root, record.activation_issue_number)
     if not path.exists():
@@ -2066,9 +2430,14 @@ def _record_checkpoint_active(root: Path | None, github: GitHub, record: Consume
             or checkpoint.activation_issue_number != record.activation_issue_number
             or checkpoint.setup_pr_number not in {None, pr_number}
             or checkpoint.adc_sha256 != record.proposed_adc_sha256
-            or checkpoint.plan_sha256 is None):
+            or (record.schema_version == 2 and checkpoint.plan_sha256 is None)):
         raise ConsumerActivationError("Activation checkpoint does not match the verified setup PR record")
-    active = replace(checkpoint, stage="ACTIVATION_RECORD", status="ACTIVE")
+    if record.schema_version == 3:
+        active = replace(checkpoint, stage="ACTIVATION_RECORD", status="ACTIVE", policy_status="SKIPPED",
+                         setup_branch=record.setup_branch, setup_pr_number=pr_number, plan_sha256=None,
+                         ruleset_id=None, applied_record_id=None, effective_policy_sha256=None)
+    else:
+        active = replace(checkpoint, stage="ACTIVATION_RECORD", status="ACTIVE")
     write_activation_checkpoint(path, active, root=root)
 
 
@@ -2078,10 +2447,9 @@ def verify_and_record_activation(github: GitHub, pr_number: int, *, root: Path |
     """Verify an admin-merged setup PR, approve its exact ADC generation, and append history."""
     try:
         pr = github.pull_request(pr_number)
-        setup_marker = (SETUP_MARKER_V2 if isinstance(pr.get("body"), str)
-                        and pr["body"].startswith(SETUP_MARKER_V2) else SETUP_MARKER)
+        setup_marker = _setup_marker_from_body(pr.get("body"))
         setup = _decode(pr.get("body"), setup_marker, "setup PR", allow_trailer=True)
-        schema_version = 2 if setup_marker == SETUP_MARKER_V2 else 1
+        schema_version = (SETUP_MARKER, SETUP_MARKER_V2, SETUP_MARKER_V3).index(setup_marker) + 1
         if setup.get("schema") != f"PASES_CONSUMER_ACTIVATION_SETUP_V{schema_version}":
             raise ConsumerActivationError("Activation setup PR schema marker and payload differ")
         if schema_version == 2:
@@ -2163,18 +2531,20 @@ def verify_and_record_activation(github: GitHub, pr_number: int, *, root: Path |
                 "ruleset_applied_record_id": setup["ruleset_applied_record_id"],
                 "setup_branch": setup["setup_branch"],
             })
+        elif schema_version == 3:
+            fields.update({key: setup[key] for key in ("review_mode", "setup_branch", "ruleset_skip_reason")})
         approval_payload = _approval_payload(fields, predecessor=predecessor)
         comments = github.issue_comments(issue_number)
         approved_ids = {record.approval_comment_id for record, _ in history}
         orphans = [row for row in comments if isinstance(row, dict) and isinstance(row.get("body"), str)
-                   and row["body"].startswith((APPROVAL_MARKER, APPROVAL_MARKER_V2))
+                   and row["body"].startswith((APPROVAL_MARKER, APPROVAL_MARKER_V2, APPROVAL_MARKER_V3))
                    and row.get("id") not in approved_ids]
         if len(orphans) > 1:
             raise ConsumerActivationError("multiple unpaired Activation approvals exist")
         if orphans:
             approval_id = _positive(orphans[0].get("id"), "pending Activation approval Comment ID")
-            orphan_marker = (APPROVAL_MARKER_V2 if orphans[0]["body"].startswith(APPROVAL_MARKER_V2)
-                             else APPROVAL_MARKER)
+            orphan_marker = next(marker for marker in (APPROVAL_MARKER, APPROVAL_MARKER_V2, APPROVAL_MARKER_V3)
+                                 if orphans[0]["body"].startswith(marker))
             readback = _read_comment(github, issue_number, approval_id, orphan_marker,
                                      "Activation approval", unique_marker=False)
             if (_decode(readback.get("body"), orphan_marker, "Activation approval") != approval_payload
@@ -2182,7 +2552,7 @@ def verify_and_record_activation(github: GitHub, pr_number: int, *, root: Path |
                     != (merger_id, merger_login.casefold(), "User")):
                 raise ConsumerActivationError("pending Activation approval does not match this exact merged PR")
         else:
-            approval_marker = APPROVAL_MARKER_V2 if schema_version == 2 else APPROVAL_MARKER
+            approval_marker = _version_marker(schema_version, (APPROVAL_MARKER, APPROVAL_MARKER_V2, APPROVAL_MARKER_V3))
             approval_id, _ = _publish_comment(github, issue_number, approval_marker, approval_payload,
                                               "Activation approval", allow_history=True)
         record = ConsumerActivationRecord(
@@ -2197,14 +2567,15 @@ def verify_and_record_activation(github: GitHub, pr_number: int, *, root: Path |
             approval_comment_id=approval_id, predecessor_record_id=predecessor,
             required_check_runs=check_evidence,
             schema_version=schema_version,
-            review_mode=setup.get("review_mode") if schema_version == 2 else None,
+            review_mode=setup.get("review_mode") if schema_version in (2, 3) else None,
             ruleset_id=setup.get("ruleset_id") if schema_version == 2 else None,
             branch_policy_sha256=setup.get("branch_policy_sha256") if schema_version == 2 else None,
             ruleset_applied_record_id=(setup.get("ruleset_applied_record_id")
                                        if schema_version == 2 else None),
-            setup_branch=setup.get("setup_branch") if schema_version == 2 else None,
+            setup_branch=setup.get("setup_branch") if schema_version in (2, 3) else None,
+            ruleset_skip_reason=setup.get("ruleset_skip_reason") if schema_version == 3 else None,
         ).validate()
-        record_marker = RECORD_MARKER_V2 if schema_version == 2 else RECORD_MARKER
+        record_marker = _version_marker(schema_version, (RECORD_MARKER, RECORD_MARKER_V2, RECORD_MARKER_V3))
         if schema_version == 2:
             # The earlier read is part of merged-PR validation. Take a second
             # complete read immediately before publishing the effective record.
@@ -2256,7 +2627,7 @@ def read_consumer_activation_history(
             if through_record_id is None:
                 return rows
             target_records = [row for row in rows if isinstance(row.get("body"), str)
-                              and row["body"].startswith((RECORD_MARKER, RECORD_MARKER_V2))
+                              and row["body"].startswith((RECORD_MARKER, RECORD_MARKER_V2, RECORD_MARKER_V3))
                               and row.get("id") == through_record_id]
             target_positions = [index for index, row in enumerate(rows) if row.get("id") == through_record_id]
             if len(target_records) != 1 or len(target_positions) != 1:
@@ -2265,9 +2636,9 @@ def read_consumer_activation_history(
 
         prefix_comments = comments_through_selected_record(comments)
         all_records = [row for row in prefix_comments if isinstance(row.get("body"), str)
-                       and row["body"].startswith((RECORD_MARKER, RECORD_MARKER_V2))]
+                       and row["body"].startswith((RECORD_MARKER, RECORD_MARKER_V2, RECORD_MARKER_V3))]
         all_approvals = [row for row in prefix_comments if isinstance(row.get("body"), str)
-                         and row["body"].startswith((APPROVAL_MARKER, APPROVAL_MARKER_V2))]
+                         and row["body"].startswith((APPROVAL_MARKER, APPROVAL_MARKER_V2, APPROVAL_MARKER_V3))]
         if (any(type(row.get("id")) is not int or row["id"] < 1
                 or through_record_id is not None and row["id"] > through_record_id
                 for row in all_records + all_approvals)):
@@ -2289,6 +2660,9 @@ def read_consumer_activation_history(
             raise ConsumerActivationError("Activation history has missing or duplicate approval/record IDs")
         def marker_for(row: dict[str, Any], v1: str, v2: str) -> str:
             body = row.get("body")
+            v3 = RECORD_MARKER_V3 if v1 == RECORD_MARKER else APPROVAL_MARKER_V3
+            if isinstance(body, str) and body.startswith(v3):
+                return v3
             if isinstance(body, str) and body.startswith(v2):
                 return v2
             if isinstance(body, str) and body.startswith(v1):
@@ -2313,6 +2687,9 @@ def read_consumer_activation_history(
             record_marker = marker_for(listed_record, RECORD_MARKER, RECORD_MARKER_V2)
             record = ConsumerActivationRecord.from_payload(
                 _decode(listed_record.get("body"), record_marker, "Activation record"))
+            if record_marker != _version_marker(record.schema_version, (RECORD_MARKER, RECORD_MARKER_V2,
+                                                                       RECORD_MARKER_V3)):
+                raise ConsumerActivationError("Activation record marker and schema differ")
             if (record.activation_issue_number != issue_number or record.repository.casefold() != repository.casefold()
                     or record.predecessor_record_id != predecessor or record.setup_pr_number in used_prs
                     or (record.schema_version == 1
@@ -2330,11 +2707,13 @@ def read_consumer_activation_history(
             predecessor_merge = merge_time
             approval_row = next((row for row in approvals if row.get("id") == record.approval_comment_id
                                  and row["body"].startswith(
-                                     APPROVAL_MARKER_V2 if record.schema_version == 2 else APPROVAL_MARKER)), None)
+                                     _version_marker(record.schema_version, (APPROVAL_MARKER, APPROVAL_MARKER_V2,
+                                                                            APPROVAL_MARKER_V3)))), None)
             if approval_row is None or record.approval_comment_id in used_approvals:
                 raise ConsumerActivationError("Activation record has a missing or reused approval comment")
             used_approvals.add(record.approval_comment_id)
-            approval_marker = APPROVAL_MARKER_V2 if record.schema_version == 2 else APPROVAL_MARKER
+            approval_marker = _version_marker(record.schema_version, (APPROVAL_MARKER, APPROVAL_MARKER_V2,
+                                                                      APPROVAL_MARKER_V3))
             approval = _read_comment(github, issue_number, record.approval_comment_id,
                                      approval_marker, "Activation approval", unique_marker=False)
             expected_approval = _approval_payload(record.payload(), predecessor=record.predecessor_record_id)
@@ -2366,6 +2745,13 @@ def read_consumer_activation_history(
                     "ruleset_id": record.ruleset_id,
                     "ruleset_applied_record_id": record.ruleset_applied_record_id,
                     "setup_branch": record.setup_branch,
+                })
+            elif record.schema_version == 3:
+                expected_setup.update({
+                    "required_checks": [{"context": item.name, "integration_id": item.app_id}
+                                         for item in record.required_check_runs],
+                    "review_mode": record.review_mode, "setup_branch": record.setup_branch,
+                    "ruleset_skip_reason": record.ruleset_skip_reason,
                 })
             pr, _issue, proposed, _pinned_checks = _validate_merged_setup(
                 github, record.setup_pr_number, expected_setup,
@@ -2407,7 +2793,8 @@ def read_consumer_activation_history(
                                      "Activation approval", unique_marker=False)
             payload = _decode(readback.get("body"), orphan_marker, "Activation approval")
             if (payload.get("schema") not in {"PASES_CONSUMER_ACTIVATION_APPROVAL_V1",
-                                               "PASES_CONSUMER_ACTIVATION_APPROVAL_V2"}
+                                               "PASES_CONSUMER_ACTIVATION_APPROVAL_V2",
+                                               "PASES_CONSUMER_ACTIVATION_APPROVAL_V3"}
                     or payload.get("activation_issue_number") != issue_number
                     or payload.get("repository") != repository
                     or payload.get("predecessor_record_id") != predecessor
@@ -2419,9 +2806,9 @@ def read_consumer_activation_history(
             raise ConsumerActivationError("Activation Issue final comment list is malformed")
         final_prefix_comments = comments_through_selected_record(final_comments)
         final_records = [row for row in final_prefix_comments if isinstance(row.get("body"), str)
-                             and row["body"].startswith((RECORD_MARKER, RECORD_MARKER_V2))]
+                             and row["body"].startswith((RECORD_MARKER, RECORD_MARKER_V2, RECORD_MARKER_V3))]
         final_approvals = [row for row in final_prefix_comments if isinstance(row.get("body"), str)
-                               and row["body"].startswith((APPROVAL_MARKER, APPROVAL_MARKER_V2))]
+                               and row["body"].startswith((APPROVAL_MARKER, APPROVAL_MARKER_V2, APPROVAL_MARKER_V3))]
         final_markers = {
             "records": marker_snapshot(final_records, RECORD_MARKER, RECORD_MARKER_V2, "Activation record"),
             "approvals": marker_snapshot(final_approvals, APPROVAL_MARKER, APPROVAL_MARKER_V2, "Activation approval"),

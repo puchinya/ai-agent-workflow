@@ -1547,6 +1547,8 @@ Acceptance uses an isolated consumer or test repository and at least two distinc
 
 The evidence records the consumer repository ID, Issue/PR numbers, exact ADC/plan/decision IDs and digests, branch/HEAD/base, Activation V2 evidence, readback results, host and runtime versions, and remaining gates. A host or separately authorized Activation scenario that cannot run is `UNVERIFIED`, never inferred as passed.
 
+When Ruleset policy access is unavailable or a Ruleset write is rejected with HTTP 403, Consumer Activation asks whether to skip configuration. A rejected write requires a fresh readback showing the exact plan is unchanged. An explicit skip permits a separate setup and Activation record without claiming a verified Ruleset. Without that choice, or when the current subject or observed failure changes, setup stops. Trusted checks, human merge authorization and review remain required.
+
 <a id="issue-85-documentation-acceptance"></a>
 ### 12.2 Issue #85 documentation acceptance
 

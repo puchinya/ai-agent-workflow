@@ -316,6 +316,228 @@ def watch_activation_writes(github: FakeGitHub):
 
 
 class ConsumerActivationTests(unittest.TestCase):
+    def test_ruleset_skip_requires_current_failure_and_records_no_policy_claim(self):
+        github = FakeGitHub()
+        profile = _default_profile(REPO)
+        profile["branch"]["required_checks"] = [{"name": "ci", "trusted_app_id": APP_ID}]
+        profile["final_delivery"] = {"review_mode": "solo_owner"}
+        profile["activation"] = {"issue_number": ISSUE}
+        blocked = {"blockers": ["CURRENT_BRANCH_POLICY_READBACK_INCOMPLETE"],
+                   "diff": {"operation": "blocked"}, "plan_sha256": "d" * 64}
+        setup_bytes = {}
+        with tempfile.TemporaryDirectory() as tmp, allow_v2_admin_access(), \
+                patch("p_ases.consumer_activation.worktree_clean", return_value=True), \
+                patch("p_ases.consumer_activation.discover_repository", return_value=REPO), \
+                patch("p_ases.consumer_activation.current_branch", return_value="main"), \
+                patch("p_ases.consumer_activation.head_sha40", return_value=MAIN_SHA), \
+                patch("p_ases.consumer_activation._ensure_setup_branch",
+                      side_effect=lambda _root, _ref, _base, content:
+                      (setup_bytes.setdefault("profile", content) and (HEAD_SHA, False))), \
+                patch("p_ases.consumer_activation.switch_branch"), \
+                patch("p_ases.consumer_activation.build_ruleset_plan", return_value=blocked) as plan, \
+                patch("p_ases.consumer_activation._ruleset_access_unavailable", return_value=True) as access, \
+                patch("p_ases.consumer_activation.read_verified_managed_policy",
+                      side_effect=AssertionError("skip must not claim verified policy")):
+            root = Path(tmp)
+            path = root / ".agent" / "project.json"
+            path.parent.mkdir()
+            path.write_text(json.dumps(profile, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+            first = setup_consumer_activation(root, github, policy_github=github)
+            self.assertEqual(first["status"], "RULESET_SKIP_DECISION_REQUIRED")
+            self.assertEqual(github.prs, {})
+            access.return_value = False
+            with self.assertRaisesRegex(ConsumerActivationError, "no longer confirmed"):
+                setup_consumer_activation(root, github, skip_ruleset=True)
+            self.assertEqual(github.prs, {})
+            access.return_value = True
+            result = setup_consumer_activation(root, github, skip_ruleset=True)
+            self.assertEqual(result["status"], "SETUP_PENDING")
+            self.assertEqual(result["ruleset_status"], "SKIPPED")
+            self.assertTrue(github.pr["body"].startswith(consumer_activation.SETUP_MARKER_V3))
+            with self.assertRaisesRegex(ConsumerActivationError, "merged setup PR"):
+                verify_and_record_activation(github, PR)
+            github.pr.update({"state": "closed", "merged": True, "merged_at": MERGED_AT,
+                              "merged_by": copy.deepcopy(USER), "merge_commit_sha": MERGE_SHA,
+                              "user": {"id": 43, "type": "User", "login": "author"}})
+            github.profile_by_commit[MERGE_SHA] = setup_bytes["profile"]
+            review = {"id": 5, "user": copy.deepcopy(USER), "state": "APPROVED", "commit_id": HEAD_SHA,
+                      "submitted_at": "2026-10-14T11:59:30Z"}
+            github.pull_reviews = lambda _number: []
+            github.pull_review_threads = lambda _number: []
+            with self.assertRaisesRegex(ConsumerActivationError, "independent approval"):
+                verify_and_record_activation(github, PR)
+            github.pull_reviews = lambda _number: [review]
+            github.checks[0]["conclusion"] = "failure"
+            with self.assertRaisesRegex(ConsumerActivationError, "did not pass"):
+                verify_and_record_activation(github, PR)
+            github.checks[0]["conclusion"] = "success"
+            github.pull_reviews = lambda _number: [review, {**review, "id": 6,
+                "state": "CHANGES_REQUESTED", "submitted_at": "2026-10-14T11:59:40Z"}]
+            with self.assertRaisesRegex(ConsumerActivationError, "independent approval"):
+                verify_and_record_activation(github, PR)
+            github.pull_reviews = lambda _number: [review]
+            record, record_id = verify_and_record_activation(github, PR, root=root)
+            self.assertEqual(record.schema_version, 3)
+            self.assertEqual(record.ruleset_skip_reason, consumer_activation.RULESET_SKIP_REASON)
+            self.assertIsNone(record.ruleset_id)
+            self.assertEqual(record.activated_at, github.comment_time)
+            self.assertEqual(read_activation_checkpoint(activation_checkpoint_path(root, ISSUE)).policy_status,
+                             "SKIPPED")
+            self.assertEqual(read_consumer_activation_record(github, REPO, ISSUE), (record, record_id))
+            self.assertTrue(any(row["body"].startswith(consumer_activation.RECORD_MARKER_V3)
+                                for row in github.comments))
+            damaged = record.payload()
+            damaged["ruleset_id"] = 123
+            with self.assertRaises(ConsumerActivationError):
+                ConsumerActivationRecord.from_payload(damaged)
+            path.write_bytes(setup_bytes["profile"])
+            reused = setup_consumer_activation(root, github, skip_ruleset=True)
+            self.assertEqual(reused["status"], "ACTIVE")
+            self.assertTrue(reused["reused"])
+
+    def test_ruleset_skip_rejects_missing_checkpoint_and_unrelated_blockers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(ConsumerActivationError, "checkpoint"):
+                consumer_activation._setup_skipped_ruleset(
+                    Path(tmp), FakeGitHub(), default_branch="main", repository_id=9001,
+                    owner_id=USER["id"], issue_number=ISSUE, adc=None, history=[],
+                    profile_content=b"{}", checks=(("ci", APP_ID),),
+                )
+        blocked = {"status": "BLOCKED", "stage": "POLICY_PLAN", "blockers": ["IDENTITY_MISMATCH"]}
+        self.assertEqual(consumer_activation._offer_ruleset_skip(blocked), blocked)
+        self.assertEqual(consumer_activation._offer_ruleset_skip(
+            {"status": "PENDING_APPROVAL", "stage": "AWAIT_OWNER_POLICY_DECISION"})["status"], "PENDING_APPROVAL")
+
+    def test_ruleset_access_probe_only_offers_skip_for_http_403(self):
+        github = FakeGitHub()
+        github.repository_rulesets = lambda: []
+        github.effective_branch_rules = lambda _branch: []
+        github.branch_protection = lambda _branch: {}
+        self.assertFalse(consumer_activation._ruleset_access_unavailable(github, "main"))
+        def denied():
+            raise GitHubError("policy unavailable", status_code=403)
+        github.repository_rulesets = denied
+        self.assertTrue(consumer_activation._ruleset_access_unavailable(github, "main"))
+        def failed():
+            raise GitHubError("server failure", status_code=500)
+        github.repository_rulesets = failed
+        with self.assertRaisesRegex(ConsumerActivationError, "probe failed"):
+            consumer_activation._ruleset_access_unavailable(github, "main")
+
+    def test_ruleset_write_denial_requires_exact_unchanged_plan(self):
+        github = FakeGitHub()
+        def denied(*_args):
+            raise GitHubError("write denied", status_code=403)
+        github.create_repository_ruleset = denied
+        github.update_repository_ruleset = lambda *_args: {}
+        with consumer_activation.observe_ruleset_write_denials(github) as denials:
+            with self.assertRaises(GitHubError):
+                github.create_repository_ruleset({})
+            github.update_repository_ruleset(1, {})
+        self.assertEqual(denials, ["create_repository_ruleset"])
+        self.assertIs(github.create_repository_ruleset, denied)
+        binding = {"activation_issue_number": ISSUE, "adc_comment_id": 10, "adc_sha256": "a" * 64,
+                   "predecessor_record_id": None, "base_sha40": MAIN_SHA,
+                   "setup_branch": "pases/consumer-activation-71-test", "setup_commit_sha40": HEAD_SHA}
+        plan = {"activation_binding": binding, "plan_sha256": "d" * 64}
+        checkpoint = consumer_activation.ActivationCheckpoint(
+            repository=REPO, repository_id=9001, owner_id=USER["id"], activation_issue_number=ISSUE,
+            adc_comment_id=10, adc_sha256="a" * 64, predecessor_record_id=None, default_branch="main",
+            default_branch_sha40=MAIN_SHA, review_mode="solo_owner", required_checks=(("ci", APP_ID),),
+            stage="AWAIT_OWNER_POLICY_DECISION", status="PENDING_APPROVAL",
+            setup_branch=binding["setup_branch"], setup_commit_sha40=HEAD_SHA, plan_sha256="d" * 64,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = activation_checkpoint_path(root, ISSUE)
+            consumer_activation.write_activation_checkpoint(path, checkpoint, root=root)
+            with patch("p_ases.consumer_activation.build_ruleset_plan", return_value={"plan_sha256": "e" * 64}):
+                with self.assertRaisesRegex(ConsumerActivationError, "changed"):
+                    consumer_activation.record_ruleset_write_denial(root, github, plan, denials)
+            with patch("p_ases.consumer_activation.build_ruleset_plan", return_value=plan):
+                offer = consumer_activation.record_ruleset_write_denial(root, github, plan, denials)
+            self.assertEqual(offer["status"], "RULESET_SKIP_DECISION_REQUIRED")
+            self.assertEqual(read_activation_checkpoint(path).policy_status, "WRITE_DENIED")
+            self.assertIsNone(consumer_activation.record_ruleset_write_denial(root, github, plan, []))
+
+    def test_skipped_setup_merge_gate_still_requires_checks_and_review(self):
+        repository = "puchinya/ai-agent-workflow"
+        branch = consumer_activation._setup_branch(57, "a" * 64, None, version=3)
+        expected = {"schema": "PASES_CONSUMER_ACTIVATION_SETUP_V3", "activation_issue_number": 57,
+                    "activation_profile_sha256": hashlib.sha256(b"profile").hexdigest(),
+                    "adc_comment_id": 10, "adc_sha256": "a" * 64, "adc_state": "approved",
+                    "predecessor_record_id": None, "review_mode": "solo_owner", "setup_branch": branch,
+                    "ruleset_skip_reason": consumer_activation.RULESET_SKIP_REASON,
+                    "required_checks": [{"context": "ci", "integration_id": APP_ID}]}
+        github = FakeGitHub()
+        github.repo = repository
+        github.repository_metadata = lambda: {"id": 1401910271, "full_name": repository, "default_branch": "main",
+                                               "owner": {"id": 3744776, "type": "User"}}
+        github.pull_request = lambda _n: {"number": PR, "state": "open", "draft": False, "mergeable": True,
+            "body": consumer_activation._body(consumer_activation.SETUP_MARKER_V3, expected),
+            "base": {"ref": "main", "sha": MAIN_SHA}, "head": {"ref": branch, "sha": HEAD_SHA},
+            "user": {"id": 43, "type": "User"}}
+        github.issue = lambda _n: {"number": 57, "state": "open", "body": ISSUE_MARKER,
+                                    "repository_url": f"https://api.github.com/repos/{repository}"}
+        github.regular_content_at_ref = lambda *_args: b"profile"
+        github.pull_review_decision = lambda _n: {"state": "OPEN", "headRefOid": HEAD_SHA,
+                                                  "reviewDecision": "APPROVED"}
+        github.pull_reviews = lambda _n: [{"id": 8, "state": "APPROVED", "commit_id": HEAD_SHA,
+                                           "user": {"id": 42, "type": "User"}}]
+        github.pull_review_threads = lambda _n: []
+        from types import SimpleNamespace
+        adc = SimpleNamespace(pointer=SimpleNamespace(comment_id=10, sha256="a" * 64, state="approved"))
+        with patch("p_ases.consumer_activation._check_setup_pr"), \
+                patch("p_ases.consumer_activation.read_consumer_activation_history", return_value=[]), \
+                patch("p_ases.consumer_activation.verify_adc", return_value=adc), \
+                patch("p_ases.consumer_activation._validate_profile_bytes",
+                      return_value=({"final_delivery": {"review_mode": "solo_owner"}}, (("ci", APP_ID),))), \
+                patch("p_ases.consumer_activation.read_verified_managed_policy",
+                      side_effect=AssertionError("skipped policy must not be read")):
+            result = consumer_activation.verify_setup_pr_ready_to_merge(github, PR)
+            self.assertIsNone(result["ruleset_id"])
+            github.pull_reviews = lambda _n: []
+            with self.assertRaisesRegex(ConsumerActivationError, "independent human approval"):
+                consumer_activation.verify_setup_pr_ready_to_merge(github, PR)
+            github.checks[0]["conclusion"] = "failure"
+            with self.assertRaisesRegex(ConsumerActivationError, "not currently successful"):
+                consumer_activation.verify_setup_pr_ready_to_merge(github, PR)
+
+    def test_unavailable_admin_can_prepare_skip_only_after_live_policy_denial(self):
+        github = FakeGitHub()
+        profile = _default_profile(REPO)
+        profile["branch"]["required_checks"] = [{"name": "ci", "trusted_app_id": APP_ID}]
+        profile["final_delivery"] = {"review_mode": "solo_owner"}
+        profile["activation"] = {"issue_number": ISSUE}
+        def denied():
+            raise GitHubError("policy unavailable", status_code=403)
+        github.repository_rulesets = denied
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch("p_ases.consumer_activation.worktree_clean", return_value=True), \
+                patch("p_ases.consumer_activation.discover_repository", return_value=REPO), \
+                patch("p_ases.consumer_activation.current_branch", return_value="main"), \
+                patch("p_ases.consumer_activation.head_sha40", return_value=MAIN_SHA), \
+                patch("p_ases.consumer_activation._ensure_setup_branch", return_value=(HEAD_SHA, False)), \
+                patch("p_ases.consumer_activation.build_ruleset_plan",
+                      side_effect=AssertionError("no admin policy plan")), \
+                patch("p_ases.consumer_activation.require_local_activation_execution",
+                      side_effect=AssertionError("skip must not require Admin device")):
+            root = Path(tmp)
+            path = root / ".agent" / "project.json"
+            path.parent.mkdir()
+            path.write_text(json.dumps(profile, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+            result = setup_consumer_activation(root, github, probe_ruleset=True)
+            self.assertEqual(result["status"], "RULESET_SKIP_DECISION_REQUIRED")
+            self.assertEqual(github.prs, {})
+            github.repository_rulesets = lambda: []
+            github.effective_branch_rules = lambda _branch: []
+            github.branch_protection = lambda _branch: {}
+            with self.assertRaisesRegex(ConsumerActivationError, "no longer confirmed"):
+                setup_consumer_activation(root, github, skip_ruleset=True)
+            github.repository_rulesets = denied
+            result = setup_consumer_activation(root, github, skip_ruleset=True)
+            self.assertEqual(result["status"], "SETUP_PENDING")
+
     def test_v2_setup_requires_local_device_admin_before_github_writes(self):
         github = FakeGitHub()
         profile = _default_profile(REPO)
@@ -502,10 +724,10 @@ class ConsumerActivationTests(unittest.TestCase):
             profile_path.write_text(json.dumps(profile, sort_keys=True, indent=2) + "\n", encoding="utf-8")
             result = setup_consumer_activation(Path(tmp), github, policy_github=github)
             checkpoint = read_activation_checkpoint(activation_checkpoint_path(Path(tmp), ISSUE))
-        self.assertEqual(result["status"], "ADMIN_POLICY_UNAVAILABLE")
+        self.assertEqual(result["status"], "RULESET_SKIP_DECISION_REQUIRED")
         self.assertEqual(result["stage"], "POLICY_PLAN")
         self.assertEqual(checkpoint.status, "ADMIN_AUTH_REQUIRED")
-        self.assertIn("consumer-activation-admin-plan", result["next_permitted_step"])
+        self.assertIn("--skip-ruleset", result["next_permitted_step"])
         self.assertEqual(github.prs, {})
         write_plan.assert_not_called()
 
@@ -1273,7 +1495,7 @@ class ConsumerActivationTests(unittest.TestCase):
         }
         pr = {
             "number": PR, "state": "open", "merged": False, "draft": False, "mergeable": True,
-            "body": "setup", "base": {"ref": "main", "sha": base_sha},
+            "body": consumer_activation.SETUP_MARKER_V2 + "setup", "base": {"ref": "main", "sha": base_sha},
             "head": {"ref": expected["setup_branch"], "sha": head_sha},
             "user": {"id": USER["id"]},
         }
