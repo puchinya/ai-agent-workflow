@@ -7,11 +7,17 @@ a chat-host signature or an independent approval relay.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import wraps
+from inspect import signature
+
 import hashlib
 import json
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Iterable
 
 from .github import GitHubError
@@ -56,6 +62,131 @@ OWNER_DECISION_MARKER_PREFIX = "<!-- PASES_OWNER_DECISION_"
 
 class OwnerDecisionError(ValueError):
     """Invalid, ambiguous or unauthenticated delegated owner evidence."""
+
+
+@dataclass(frozen=True)
+class OwnerRepositoryIdentity:
+    repository: str
+    repository_id: int
+    owner_id: int
+
+
+_PRODUCTION_IDENTITY = OwnerRepositoryIdentity("puchinya/ai-agent-workflow", REPOSITORY_ID, OWNER_ID)
+_OWNER_IDENTITY: ContextVar[OwnerRepositoryIdentity | None] = ContextVar("pases_owner_identity", default=None)
+
+
+def owner_identity() -> OwnerRepositoryIdentity:
+    return _OWNER_IDENTITY.get() or _PRODUCTION_IDENTITY
+
+
+def is_production_owner_repository() -> bool:
+    return owner_identity().repository.casefold() == _PRODUCTION_IDENTITY.repository.casefold()
+
+
+def _exception_identity_operation(operation: Any, details: Any) -> bool:
+    return (operation in {"OWNER_RECOVERY", "OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE"}
+            or operation == "PR_MERGE" and isinstance(details, dict)
+            and details.get("schema") == "PASES_OWNER_EXCEPTION_MERGE_SCOPE_V1"
+            or operation == "ISSUE_CLOSE" and isinstance(details, dict)
+            and details.get("schema") == "PASES_OWNER_EXCEPTION_CLOSE_SCOPE_V1")
+
+
+@contextmanager
+def _owner_identity_scope(identity: OwnerRepositoryIdentity):
+    existing = _OWNER_IDENTITY.get()
+    if existing is not None and existing != identity:
+        raise OwnerDecisionError("owner repository identity changed within the operation")
+    token = _OWNER_IDENTITY.set(identity)
+    try:
+        yield
+    finally:
+        _OWNER_IDENTITY.reset(token)
+
+
+def _identity_from_plan(plan: Any) -> OwnerRepositoryIdentity:
+    if (not isinstance(plan, dict) or not _exception_identity_operation(plan.get("operation"), plan.get("details"))
+            or not isinstance(plan.get("repository"), str) or REPOSITORY.fullmatch(plan["repository"]) is None
+            or not _positive(plan.get("repository_id")) or not _positive(plan.get("owner_id"))):
+        raise OwnerDecisionError("exception plan repository identity is malformed")
+    return OwnerRepositoryIdentity(plan["repository"], plan["repository_id"], plan["owner_id"])
+
+
+def validate_with_plan_owner(function):
+    """Use plan identity for structural validation only. Writers verify it against GitHub."""
+    @wraps(function)
+    def wrapped(plan, *args, **kwargs):
+        if (isinstance(plan, dict) and _exception_identity_operation(plan.get("operation"), plan.get("details"))
+                and plan.get("repository") != _PRODUCTION_IDENTITY.repository):
+            with _owner_identity_scope(_identity_from_plan(plan)):
+                return function(plan, *args, **kwargs)
+        return function(plan, *args, **kwargs)
+    return wrapped
+
+
+def verified_exception_owner(function):
+    """Bind consumer exceptions to live repository ownership and a verified Gate Selection."""
+    parameters = signature(function)
+
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        bound = parameters.bind_partial(*args, **kwargs).arguments
+        github = bound.get("github")
+        if github is None:
+            return function(*args, **kwargs)
+        plan = bound.get("plan")
+        if github.repo.casefold() == _PRODUCTION_IDENTITY.repository.casefold():
+            if isinstance(plan, dict) and plan.get("repository", "").casefold() != github.repo.casefold():
+                raise OwnerDecisionError("owner plan repository differs from the live repository")
+            return function(*args, **kwargs)
+        if plan is None and "plan_path" in bound:
+            path = Path(bound["plan_path"])
+            if path.is_symlink() or not path.is_file():
+                raise OwnerDecisionError("owner authorization plan must be a regular file")
+            try:
+                plan = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_pairs)
+            except (OSError, ValueError) as exc:
+                raise OwnerDecisionError("owner authorization plan is invalid") from exc
+        if plan is not None:
+            if not _exception_identity_operation(plan.get("operation"), plan.get("details")):
+                raise OwnerDecisionError("consumer owner authorization is limited to recovery and exceptions")
+            issue_number = plan.get("target_issue_number")
+        else:
+            operation = bound.get("operation")
+            named = function.__name__
+            if operation is not None and not _exception_identity_operation(operation, bound.get("details")):
+                if named == "create_authorization_plan":
+                    # Other operations retain their existing pinned identity checks.
+                    return function(*args, **kwargs)
+                raise OwnerDecisionError("consumer owner authorization is limited to recovery and exceptions")
+            if operation is None and named not in {"exception_merge_details", "exception_close_details",
+                                                   "apply_recovery", "plan_recovery", "build_recovery_details"}:
+                raise OwnerDecisionError("consumer owner authorization has no supported operation")
+            issue_number = bound.get("issue_number")
+        if not _positive(issue_number):
+            raise OwnerDecisionError("consumer owner authorization requires an exact Issue")
+        existing = _OWNER_IDENTITY.get()
+        if existing is not None:
+            if existing.repository.casefold() != github.repo.casefold():
+                raise OwnerDecisionError("consumer owner repository changed")
+            if plan is not None and _identity_from_plan(plan) != existing:
+                raise OwnerDecisionError("consumer owner plan identity differs from the verified repository")
+            return function(*args, **kwargs)
+        metadata = github.repository_metadata()
+        owner = metadata.get("owner") if isinstance(metadata, dict) else None
+        if (not isinstance(metadata, dict) or not isinstance(owner, dict)
+                or not isinstance(metadata.get("full_name"), str)
+                or metadata["full_name"].casefold() != github.repo.casefold()
+                or owner.get("type") != "User" or not _positive(metadata.get("id"))
+                or not _positive(owner.get("id"))):
+            raise OwnerDecisionError("consumer repository or owner identity is invalid")
+        identity = OwnerRepositoryIdentity(github.repo, metadata["id"], owner["id"])
+        if plan is not None and _identity_from_plan(plan) != identity:
+            raise OwnerDecisionError("consumer owner plan identity differs from the verified repository")
+        from .phase_evidence import _check_activation
+        _check_activation(github, issue_number)
+        with _owner_identity_scope(identity):
+            return function(*args, **kwargs)
+    return wrapped
 
 
 @dataclass(frozen=True)
@@ -164,7 +295,8 @@ def parse_owner_decision(body: str) -> OwnerDecision:
                                 or SHA256.fullmatch(approval_scope_sha256) is None):
         raise OwnerDecisionError("owner approval scope digest is invalid")
     if schema == SCHEMA_V4:
-        if data["issue_number"] in {57, 63}:
+        if (data["repository"].casefold() == _PRODUCTION_IDENTITY.repository.casefold()
+                and data["issue_number"] in {57, 63}):
             raise OwnerDecisionError("ordinary Issue V4 cannot reinterpret #57 or #63 history")
         if data["operation"] in {"ADC_APPROVE", "ADC_SUPERSEDE"} and operation_plan_sha256 != data["subject_sha256"]:
             raise OwnerDecisionError("ADC operation-plan digest differs from its exact ADC subject")
@@ -295,13 +427,15 @@ def read_verified_owner_decision(
                          and issue.get("state") == "open")
         closed_pr_merge_recovery = (
             allow_closed_pr_merge_recovery and operation == "PR_MERGE"
-            and issue_number not in {57, 63} and expected_pr_number is not None
+            and (repository.casefold() != _PRODUCTION_IDENTITY.repository.casefold()
+                 or issue_number not in {57, 63}) and expected_pr_number is not None
             and expected_pr_head_sha40 is not None and isinstance(issue, dict)
             and issue.get("number") == issue_number and issue.get("state") == "closed"
         )
         closed_issue_close_recovery = (
             allow_closed_issue_close_recovery and operation == "ISSUE_CLOSE"
-            and issue_number not in {57, 63} and expected_pr_number is not None
+            and (repository.casefold() != _PRODUCTION_IDENTITY.repository.casefold()
+                 or issue_number not in {57, 63}) and expected_pr_number is not None
             and expected_pr_head_sha40 is not None and isinstance(issue, dict)
             and issue.get("number") == issue_number and issue.get("state") == "closed"
             and isinstance(issue.get("closed_at"), str)

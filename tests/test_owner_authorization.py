@@ -243,6 +243,33 @@ class FakeMergeGitHub:
 
 
 class OwnerAuthorizationTests(unittest.TestCase):
+    def test_consumer_exception_merge_uses_exact_message_for_legacy_number(self):
+        github = Mock()
+        github.repo = "example/consumer"
+        head, base = "a" * 40, "b" * 40
+        details = {"schema": "PASES_OWNER_EXCEPTION_MERGE_SCOPE_V1", "pr_base_ref": "main",
+                   "pr_base_sha40": base, "merge_commit_title": "Exact title",
+                   "merge_commit_message": "Exact message"}
+        plan = {"repository": github.repo, "target_issue_number": 57, "pr_number": 72,
+                "pr_head_sha40": head, "source_head_sha40": head, "plan_sha256": "c" * 64,
+                "details": details}
+        github.pull_request.return_value = {"state": "open", "merged": False, "head": {"sha": head},
+                                            "base": {"ref": "main", "sha": base}}
+        decision = {"status": "AUTHORIZED", "operation": "PR_MERGE",
+                    "evidence_type": "PASES_OWNER_DECISION_V4", "evidence_channel": "operator_reported_cli_v1",
+                    "chat_signature": False, "owner_decision_comment_id": 99}
+        with tempfile.TemporaryDirectory() as directory, \
+                patch("p_ases.cli._owner_merge_gate", return_value={}), \
+                patch("p_ases.cli.temporary_admin_client", side_effect=AssertionError("setup route")), \
+                patch("p_ases.owner_recovery.exception_merge_details", return_value=details), \
+                patch("p_ases.cli._create_merge_attempt"), \
+                patch("p_ases.cli._merge_readback", return_value={"merged": True}):
+            result = _perform_authorized_merge(SimpleNamespace(), Path(directory), github, plan, decision)
+        self.assertEqual(result["status"], "MERGED_AWAITING_ISSUE_CLOSE")
+        github.merge_pull_request.assert_called_once_with(
+            72, head, commit_title="Exact title", commit_message="Exact message",
+        )
+
     def test_exception_decision_uses_exact_v4_chat_scope(self):
         plan = {
             "operation": "OWNER_EXCEPTION_CONTINUE", "repository": REPOSITORY,
@@ -357,6 +384,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
             original_v5 = object()
             details = {"original_plan_sha256": original_plan["plan_sha256"]}
             plan = {
+                "repository": REPOSITORY,
                 "operation": "USER_REVIEW_REWORK_RECOVERY", "issue_number": 81,
                 "target_issue_number": 81, "pr_number": 82,
                 "pr_head_sha40": "c" * 40, "source_head_sha40": "d" * 40,
@@ -674,7 +702,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
         )
         with patch("p_ases.owner_authorization.read_authorization_plan", return_value=plan), \
                 patch("p_ases.owner_authorization.read_verified_owner_decision", return_value=verified) as read:
-            result = resume_authorization(SimpleNamespace(), Path("legacy-plan.json"))
+            result = resume_authorization(SimpleNamespace(repo=REPOSITORY), Path("legacy-plan.json"))
         self.assertEqual(result["status"], "AUTHORIZED")
         self.assertEqual(result["evidence_type"], "PASES_OWNER_DECISION_V3")
         self.assertEqual(result["evidence_channel"], "chat_confirmed_gh_v1")
@@ -1658,6 +1686,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
                 github, pr_number=64, pr_head_sha40="d" * 40,
             )
             plan = {"plan_sha256": "a" * 64, "source_head_sha40": PLAN_HEAD,
+                    "repository": REPOSITORY,
                     "target_issue_number": 63, "pr_number": 64, "pr_head_sha40": "d" * 40,
                     "details": details}
             decision = {"status": "AUTHORIZED", "operation": "PR_MERGE",
@@ -1833,6 +1862,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
         )
         admin = SimpleNamespace(repo=REPOSITORY)
         plan = {"plan_sha256": "f" * 64, "source_head_sha40": PLAN_HEAD,
+                "repository": REPOSITORY,
                 "target_issue_number": 57, "pr_number": 72, "pr_head_sha40": head,
                 "details": {"target_issue_number": 57}}
         decision = {"status": "AUTHORIZED", "operation": "PR_MERGE",
@@ -1855,6 +1885,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
     def test_setup_pr_policy_failures_block_before_merge_api_call(self):
         head = "c" * 40
         plan = {"plan_sha256": "e" * 64, "source_head_sha40": PLAN_HEAD,
+                "repository": REPOSITORY,
                 "target_issue_number": 57, "pr_number": 72, "pr_head_sha40": head,
                 "details": {"target_issue_number": 57}}
         decision = {"status": "AUTHORIZED", "operation": "PR_MERGE",

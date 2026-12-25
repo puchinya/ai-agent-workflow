@@ -3819,7 +3819,8 @@ def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
                        if target_issue == 63 else {"target_issue_number": target_issue})
         subject_value = {"repository": repository, "target_issue_number": target_issue,
                          "pr_number": pr_number, "pr_head_sha40": pr_head}
-        if target_issue != 57:
+        if (target_issue != 57 or repository.casefold() != "puchinya/ai-agent-workflow"
+                or getattr(args, "exception_completion_id", None) is not None):
             subject_value["details"] = details
         subject_sha256 = hashlib.sha256(_canonical(subject_value)).hexdigest()
     elif operation == "ISSUE_CLOSE":
@@ -3853,7 +3854,9 @@ def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
                       adc_issue if operation in {"ADC_APPROVE", "ADC_SUPERSEDE", "ADC_POINTER_REPAIR"} else
                       target_issue if operation in {"RULESET_PLAN_APPLY", "PR_MERGE", "ISSUE_CLOSE",
                                                     "USER_REVIEW_REWORK", "USER_REVIEW_REWORK_RECOVERY"}
-                      and target_issue not in {None, 57, 63} else 63),
+                      and target_issue is not None
+                      and (repository.casefold() != "puchinya/ai-agent-workflow" or target_issue not in {57, 63})
+                      else 63),
         target_issue_number=target_issue,
         pr_number=pr_number, pr_head_sha40=pr_head, details=details,
     )
@@ -4030,7 +4033,8 @@ def _owner_authorization_commit_command(args: argparse.Namespace, repository: st
                           "USER_REVIEW", "USER_REVIEW_REWORK",
                           "USER_REVIEW_REWORK_RECOVERY", "PR_MERGE", "OWNER_RECOVERY",
                           "OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE", "ISSUE_CLOSE"}
-            or plan["target_issue_number"] in {None, 57, 63}
+            or plan["target_issue_number"] is None
+            or (repository.casefold() == "puchinya/ai-agent-workflow" and plan["target_issue_number"] in {57, 63})
             or plan["issue_number"] != plan["target_issue_number"]):
         raise OwnerAuthorizationError(
             "standard-host authorization is limited to ordinary Issue ADC, User Review/rework, and PR merge plans"
@@ -4615,13 +4619,14 @@ def _perform_authorized_merge(args: argparse.Namespace, root: Path, github: GitH
                               plan: dict[str, Any], decision: dict[str, Any]) -> dict[str, Any]:
     """Revalidate target gates and make at most one exact-HEAD merge request."""
     exception_merge = plan["details"].get("schema") == "PASES_OWNER_EXCEPTION_MERGE_SCOPE_V1"
+    legacy_target = (plan["repository"].casefold() == "puchinya/ai-agent-workflow"
+                     and plan["target_issue_number"] in {57, 63} and not exception_merge)
     if (decision.get("status") != "AUTHORIZED" or decision.get("operation") != "PR_MERGE"
             or (decision.get("evidence_type"), decision.get("evidence_channel")) not in {
                 ("PASES_OWNER_DECISION_V3", "chat_confirmed_gh_v1"),
                 ("PASES_OWNER_DECISION_V4", "operator_reported_cli_v1"),
             }
-            or (decision.get("evidence_type") == "PASES_OWNER_DECISION_V4"
-                and plan.get("target_issue_number") in {57, 63})
+            or (decision.get("evidence_type") == "PASES_OWNER_DECISION_V4" and legacy_target)
             or (exception_merge and decision.get("evidence_type") != "PASES_OWNER_DECISION_V4")
             or decision.get("chat_signature") is not False
             or type(decision.get("owner_decision_comment_id")) is not int
@@ -4653,7 +4658,7 @@ def _perform_authorized_merge(args: argparse.Namespace, root: Path, github: GitH
                                          if plan["target_issue_number"] == 63 else "MERGED_READBACK"), **merged,
                 "merge_request_repeated": False, "recovered_from_intent": True}
 
-    if plan["target_issue_number"] == 57:
+    if legacy_target and plan["target_issue_number"] == 57:
         try:
             with temporary_admin_client(github.repo) as policy_github:
                 gates = _owner_merge_gate(args, root, github, plan, policy_github=policy_github)
@@ -4663,12 +4668,12 @@ def _perform_authorized_merge(args: argparse.Namespace, root: Path, github: GitH
             ) from exc
     else:
         gates = _owner_merge_gate(args, root, github, plan)
-    if plan["target_issue_number"] not in {57, 63} and not exception_merge:
+    if not legacy_target and not exception_merge:
         if (gates["final_delivery_sha256"] != plan["details"]["final_delivery_sha256"]
                 or hashlib.sha256(_canonical(gates["subject"])).hexdigest()
                    != plan["details"]["final_delivery_subject_sha256"]):
             raise OwnerAuthorizationError("Final Delivery changed after explicit merge-plan approval")
-    if plan["target_issue_number"] != 57:
+    if not legacy_target or plan["target_issue_number"] != 57:
         target = plan["target_issue_number"]
         if exception_merge:
             from .owner_recovery import exception_merge_details
@@ -4692,7 +4697,7 @@ def _perform_authorized_merge(args: argparse.Namespace, root: Path, github: GitH
     base = current.get("base") if isinstance(current, dict) else None
     if (current.get("state") != "open" or current.get("merged") is True
             or not isinstance(head, dict) or head.get("sha") != plan["pr_head_sha40"]
-            or (plan["target_issue_number"] not in {57, 63}
+            or (not legacy_target
                 and (not isinstance(base, dict)
                      or base.get("ref") != plan["details"]["pr_base_ref"]
                      or base.get("sha") != plan["details"]["pr_base_sha40"]))):
@@ -4707,7 +4712,7 @@ def _perform_authorized_merge(args: argparse.Namespace, root: Path, github: GitH
     _create_merge_attempt(path, intent, root=root)
     response_error: GitHubError | None = None
     try:
-        if plan["target_issue_number"] == 63:
+        if exception_merge or (legacy_target and plan["target_issue_number"] == 63):
             github.merge_pull_request(
                 plan["pr_number"], plan["pr_head_sha40"],
                 commit_title=plan["details"]["merge_commit_title"],

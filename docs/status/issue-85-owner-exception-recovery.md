@@ -13,8 +13,8 @@
 - 隔離 consumer 2 組、Activation V2、Codex と Claude Code の live E2E は UNVERIFIED。別途認証された consumer identity と操作ごとの Owner 認可が必要。
 - レビュー対応では旧 ADC の epoch 証跡を後継チェーンで照合し、例外継続の各コミットを許可パスと照合する。必須チェックは App ID も照合し、例外 plan の作成に gate 失敗を要求しない。生の観測結果と免除対象を区別する。
 - 実 Issue の履歴確認で、epoch 以前の V3 Phase 証跡には検証可能な旧 Binding がないことを確認した。承認済み epoch が履歴を UNVERIFIED と明示した場合に限り、旧証跡を履歴に残し、現 epoch の検証済みチェーンから再発行する。
-- consumer 向け Owner 認可経路には本番 repository/Owner ID の固定が残る。隔離 consumer の認可済み identity と実行経路は未検証であり、REQ-E2E-001 は完了扱いにしない。
-- レビュー修正後の全 unit discovery は 1,065 tests PASS（1 skipped）。文書検証・format check、3 host の配布物検証、spec/design/test-oracle traceability と親パッケージ acceptance は PASS。
+- consumer の recovery/exception 認可は GitHub の repository/Owner ID と検証済み Gate Selection に結び付ける。本番限定の Issue 番号制約は consumer に適用しない。rename の両端を検査する。隔離 consumer の実行経路は UNVERIFIED であり、REQ-E2E-001 は完了扱いにしない。
+- レビュー修正後の全 unit discovery は 1,071 tests PASS（1 skipped）。文書検証・format check、3 host の配布物検証、spec/design/test-oracle traceability と親パッケージ acceptance は PASS。
 
 <!-- contents:start -->
 **Contents**

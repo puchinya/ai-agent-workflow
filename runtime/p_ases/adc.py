@@ -612,18 +612,19 @@ def _check_issue(issue: Any, repository: str, issue_number: int) -> dict[str, An
     return issue
 
 
-def is_ordinary_issue_target(issue: Any, issue_number: int) -> bool:
+def is_ordinary_issue_target(issue: Any, issue_number: int, *, repository: str | None = None) -> bool:
     """Return whether an Issue satisfies the canonical ordinary-target predicate.
 
     The ordinary Owner V4 path excludes special and bootstrap Issues and requires
     exactly one supported kind label. Keep this shared with ADC repair so the
     repair reader cannot accept a broader target set than Owner authorization.
     """
-    if type(issue_number) is not int or issue_number < 1 or issue_number in {57, 63}:
+    if type(issue_number) is not int or issue_number < 1:
         return False
     # phase_evidence imports adc; resolve the bootstrap set only after module load.
-    from .phase_evidence import BOOTSTRAP_ISSUES
-    if issue_number in BOOTSTRAP_ISSUES or not isinstance(issue, dict):
+    from .phase_evidence import BOOTSTRAP_ISSUES, BOOTSTRAP_REPOSITORY
+    production = repository is None or repository.casefold() == BOOTSTRAP_REPOSITORY.casefold()
+    if (production and issue_number in ({57, 63} | BOOTSTRAP_ISSUES)) or not isinstance(issue, dict):
         return False
     labels = issue.get("labels")
     if not isinstance(labels, list):
@@ -2042,7 +2043,7 @@ def inspect_adc_supersede_repair(
     pointer record remains a hard failure.
     """
     issue_before = _check_issue(github.issue(issue_number), github.repo, issue_number)
-    if issue_before.get("state") != "open" or not is_ordinary_issue_target(issue_before, issue_number):
+    if issue_before.get("state") != "open" or not is_ordinary_issue_target(issue_before, issue_number, repository=github.repo):
         raise ADCError("ADC repair requires an open ordinary single or child Issue")
     comments = github.issue_comments(issue_number)
     _ordered_comment_snapshot(comments)
@@ -2193,7 +2194,7 @@ def inspect_adc_pointer_repair(
     remains a hard failure. No remote state is changed.
     """
     issue_before = _check_issue(github.issue(issue_number), github.repo, issue_number)
-    if issue_before.get("state") != "open" or not is_ordinary_issue_target(issue_before, issue_number):
+    if issue_before.get("state") != "open" or not is_ordinary_issue_target(issue_before, issue_number, repository=github.repo):
         raise ADCError("ADC pointer repair requires an open ordinary single or child Issue")
     try:
         comments_before = github.issue_comments(issue_number)

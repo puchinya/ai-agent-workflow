@@ -17,7 +17,7 @@ from typing import Any, Mapping
 
 from .adc import VerifiedADC, verify_adc
 from .git import (
-    GitError, changed_paths_between, commit_parents_sha40, current_branch, head_sha40, is_ancestor, run_git,
+    GitError, commit_parents_sha40, current_branch, head_sha40, is_ancestor, run_git,
 )
 from .github import GitHub, GitHubError
 from .path_safety import path_has_symlink
@@ -27,6 +27,22 @@ from .owner_consent import OWNER_ID, SCHEMA_V4, parse_owner_decision
 
 class CurrentEpochError(ValueError):
     pass
+
+
+def _exception_commit_paths(root: Path, base: str, head: str) -> set[str]:
+    """Read both sides of renames as separate changes without Git rename detection."""
+    output = run_git(root, "diff", "--no-renames", "--name-status", "-z", base, head, "--")
+    if not output:
+        return set()
+    fields = output.split("\0")
+    if fields[-1] != "" or len(fields) % 2 != 1:
+        raise CurrentEpochError("Owner Exception changed-path output is malformed")
+    paths = set()
+    for status, path in zip(fields[0:-1:2], fields[1:-1:2]):
+        if status not in {"A", "D", "M", "T"} or not path or any(c in path for c in "\r\n\ufffd"):
+            raise CurrentEpochError("Owner Exception changed-path identity is invalid")
+        paths.add(path)
+    return paths
 
 
 def _verify_exception_paths(root: Path, start: str, allowed: list[str]) -> None:
@@ -43,7 +59,7 @@ def _verify_exception_paths(root: Path, start: str, allowed: list[str]) -> None:
         for commit in run_git(root, "rev-list", "--first-parent", "--reverse", f"{start}..{end}").splitlines():
             if commit_parents_sha40(root, commit) != (previous,):
                 raise CurrentEpochError("Owner Exception cannot authorize a merge or discontinuous history")
-            outside = set(changed_paths_between(root, previous, commit)) - set(allowed)
+            outside = _exception_commit_paths(root, previous, commit) - set(allowed)
             if outside:
                 raise CurrentEpochError("Owner Exception changes exceed authorized paths: " + ", ".join(sorted(outside)))
             previous = commit

@@ -76,7 +76,7 @@ def make_plan(root: Path, *, target_phase: str = "requirements", facts: dict | N
     facts = snapshot() if facts is None else facts
     with patch("p_ases.owner_recovery._snapshot", return_value=facts):
         details, subject, scope = build_recovery_details(
-            SimpleNamespace(), root, issue_number=ISSUE, pr_number=PR,
+            SimpleNamespace(repo=REPOSITORY), root, issue_number=ISSUE, pr_number=PR,
             target_phase=target_phase, allowed_paths=["runtime/p_ases/owner_recovery.py"],
             blockers=["latest review identified a recovery prerequisite"],
             expires_at="2099-01-01T00:00:00Z",
@@ -102,7 +102,7 @@ def make_exception_plan(root: Path, *, operation: str = "OWNER_EXCEPTION_CONTINU
     with patch("p_ases.owner_recovery._snapshot", return_value=facts), \
             patch("p_ases.owner_recovery._exception_gate_observations", return_value=gate_observations):
         details, subject, _scope = build_exception_details(
-            SimpleNamespace(), root, operation=operation, issue_number=ISSUE, pr_number=PR,
+            SimpleNamespace(repo=REPOSITORY), root, operation=operation, issue_number=ISSUE, pr_number=PR,
             gates=["verification"], reason="the authorized re-entry is needed",
             residual_risks=["verification remains missing"],
             allowed_paths=["runtime/p_ases/owner_recovery.py"],
@@ -303,6 +303,28 @@ def install_live_epoch(root: Path, github: LiveEpochGitHub) -> SimpleNamespace:
 
 
 class OwnerRecoveryTests(unittest.TestCase):
+    def test_consumer_exception_plan_preserves_its_own_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            plan = make_exception_plan(Path(directory))
+        plan = dict(plan, repository="example/consumer", repository_id=123, owner_id=456,
+                    issue_number=57, target_issue_number=57)
+        details = dict(plan["details"])
+        details["facts"] = dict(details["facts"], repository=plan["repository"], repository_id=123,
+                                owner_id=456, issue_number=57)
+        details.pop("scope_sha256")
+        details["scope_sha256"] = _sha(_payload(details))
+        plan["details"] = details
+        plan["subject_sha256"] = _sha(_payload({
+            "schema": "PASES_OWNER_EXCEPTION_SUBJECT_V1", "repository": plan["repository"],
+            "issue_number": 57, "pr_number": PR, "pr_head_sha40": HEAD,
+            "operation": plan["operation"], "scope_sha256": details["scope_sha256"],
+        }))
+        plan.pop("approval_scope_sha256")
+        plan["approval_scope_sha256"] = _approval_scope_sha256(plan)
+        plan.pop("plan_sha256")
+        plan["plan_sha256"] = hashlib.sha256(_canonical(plan)).hexdigest()
+        self.assertEqual(_validate_plan(plan)["owner_id"], 456)
+
     def test_diagnostic_keeps_independent_probes_when_adc_and_gate_evidence_are_missing(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -529,7 +551,7 @@ class OwnerRecoveryTests(unittest.TestCase):
                     patch("p_ases.owner_recovery._exception_gate_observations",
                           return_value={"verification": {"status": "verified", "provenance": "test"}}):
                 details, _, _ = build_exception_details(
-                    SimpleNamespace(), root, operation="OWNER_EXCEPTION_CONTINUE",
+                    SimpleNamespace(repo=REPOSITORY), root, operation="OWNER_EXCEPTION_CONTINUE",
                     issue_number=ISSUE, pr_number=PR, gates=["verification"],
                     reason="plan", residual_risks=["risk"], allowed_paths=[],
                     expires_at="2099-01-01T00:00:00Z", target_phase="verification",
@@ -541,7 +563,7 @@ class OwnerRecoveryTests(unittest.TestCase):
                           return_value={"verification": {"status": "missing", "provenance": "test"}}):
                 with self.assertRaisesRegex(OwnerRecoveryError, "current or a later"):
                     build_exception_details(
-                        SimpleNamespace(), root, operation="OWNER_EXCEPTION_CONTINUE",
+                        SimpleNamespace(repo=REPOSITORY), root, operation="OWNER_EXCEPTION_CONTINUE",
                         issue_number=ISSUE, pr_number=PR, gates=["verification"],
                         reason="skip", residual_risks=["risk"], allowed_paths=[],
                         expires_at="2099-01-01T00:00:00Z", target_phase="requirements",
@@ -551,7 +573,7 @@ class OwnerRecoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, \
                 patch("p_ases.owner_recovery._snapshot", return_value=snapshot()):
             details, _, _ = build_exception_details(
-                SimpleNamespace(), Path(directory), operation="OWNER_EXCEPTION_CONTINUE",
+                SimpleNamespace(repo=REPOSITORY), Path(directory), operation="OWNER_EXCEPTION_CONTINUE",
                 issue_number=ISSUE, pr_number=PR, gates=[], reason="plan",
                 residual_risks=["risk"], allowed_paths=[], expires_at="2099-01-01T00:00:00Z",
                 target_phase="verification",
@@ -567,7 +589,7 @@ class OwnerRecoveryTests(unittest.TestCase):
                 patch("p_ases.current_epoch.is_ancestor", return_value=True), \
                 patch("p_ases.current_epoch.run_git", return_value=f"{first}\n{end}"), \
                 patch("p_ases.current_epoch.commit_parents_sha40", side_effect=[(start,), (first,)]), \
-                patch("p_ases.current_epoch.changed_paths_between", side_effect=[("outside.py",), ()]):
+                patch("p_ases.current_epoch._exception_commit_paths", side_effect=[{"outside.py"}, set()]):
             with self.assertRaisesRegex(CurrentEpochError, "outside.py"):
                 _verify_exception_paths(Path("."), start, ["allowed.py"])
         with patch("p_ases.current_epoch.head_sha40", return_value=end), \
@@ -586,6 +608,27 @@ class OwnerRecoveryTests(unittest.TestCase):
         with patch("p_ases.current_epoch._verify_exception_paths") as verify:
             _verify_latest_exception_paths(Path("."), records)
             verify.assert_called_once_with(Path("."), HEAD, ["allowed.py"])
+
+    def test_exception_scope_checks_both_sides_of_a_rename(self):
+        from p_ases.current_epoch import CurrentEpochError, _exception_commit_paths, _verify_exception_paths
+        from p_ases.git import head_sha40, run_git
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run_git(root, "init")
+            run_git(root, "config", "user.name", "Test")
+            run_git(root, "config", "user.email", "test@example.invalid")
+            (root / "outside.py").write_text("unchanged content\n", encoding="utf-8")
+            run_git(root, "add", "outside.py")
+            run_git(root, "commit", "-m", "initial")
+            start = head_sha40(root)
+            (root / "outside.py").rename(root / "allowed.py")
+            run_git(root, "add", "-A")
+            run_git(root, "commit", "-m", "rename")
+            end = head_sha40(root)
+            self.assertEqual(_exception_commit_paths(root, start, end), {"outside.py", "allowed.py"})
+            with self.assertRaisesRegex(CurrentEpochError, "outside.py"):
+                _verify_exception_paths(root, start, ["allowed.py"])
 
     def test_exception_completion_records_disposition_without_phase_transition(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -613,7 +656,7 @@ class OwnerRecoveryTests(unittest.TestCase):
                           return_value={"verification": {"status": "missing", "provenance": "test"}}):
                 with self.assertRaisesRegex(OwnerRecoveryError, "select merge/no_merge"):
                     build_exception_details(
-                        SimpleNamespace(), Path(directory), operation="OWNER_EXCEPTION_COMPLETE",
+                        SimpleNamespace(repo=REPOSITORY), Path(directory), operation="OWNER_EXCEPTION_COMPLETE",
                         issue_number=ISSUE, pr_number=PR, gates=["verification"],
                         reason="complete without an ambiguous merge choice", residual_risks=["risk"],
                         allowed_paths=[], expires_at="2099-01-01T00:00:00Z", target_phase=None,
@@ -680,6 +723,13 @@ class OwnerRecoveryTests(unittest.TestCase):
         self.assertEqual(details["unmet_gates"], {"verification": intent["gates"]["verification"]})
         self.assertEqual(details["residual_risks"], intent["residual_risks"])
         self.assertFalse(details["closing_issue_numbers"])
+        plan = {"schema": PLAN_SCHEMA, "repository": REPOSITORY, "repository_id": REPOSITORY_ID,
+                "owner_id": OWNER_ID, "issue_number": ISSUE, "target_issue_number": ISSUE,
+                "operation": "PR_MERGE", "subject_sha256": "1" * 64,
+                "pr_number": PR, "pr_head_sha40": HEAD, "source_head_sha40": HEAD, "details": details}
+        plan["approval_scope_sha256"] = _approval_scope_sha256(plan)
+        plan["plan_sha256"] = hashlib.sha256(_canonical(plan)).hexdigest()
+        self.assertEqual(_validate_plan(plan)["details"]["unmet_gates"], details["unmet_gates"])
 
         intent["pr_disposition"] = "no_merge"
         no_merge_body = _record_body(EXCEPTION_INTENT_SCHEMA, intent)
@@ -817,8 +867,8 @@ class OwnerRecoveryTests(unittest.TestCase):
                         patch.object(github, "branch", return_value={"commit": {"sha": advanced_head}}), \
                         patch("p_ases.current_epoch.run_git", return_value=advanced_head), \
                         patch("p_ases.current_epoch.commit_parents_sha40", return_value=(HEAD,)), \
-                        patch("p_ases.current_epoch.changed_paths_between",
-                              return_value=("runtime/p_ases/owner_recovery.py",)), \
+                        patch("p_ases.current_epoch._exception_commit_paths",
+                              return_value={"runtime/p_ases/owner_recovery.py"}), \
                         patch("p_ases.work._read_pr_binding_history", return_value=[(root, binding)]):
                     advanced = read_current_epoch(github, root, ISSUE)
                     self.assertEqual(advanced.applied_comment_id, result["applied_comment_id"])
@@ -1026,13 +1076,13 @@ class OwnerRecoveryTests(unittest.TestCase):
         root = Path(".")
         with patch("p_ases.owner_recovery._snapshot", return_value=facts):
             details, subject, scope = build_recovery_details(
-                SimpleNamespace(), root, issue_number=ISSUE, pr_number=PR,
+                SimpleNamespace(repo=REPOSITORY), root, issue_number=ISSUE, pr_number=PR,
                 target_phase="requirements", allowed_paths=["runtime/p_ases/owner_recovery.py"],
                 blockers=["a verified recovery blocker"], expires_at="2099-01-01T00:00:00Z",
                 now=datetime(2026, 12, 4, tzinfo=timezone.utc),
             )
             details["scope_sha256"] = scope
-            checked = validate_recovery_details(SimpleNamespace(), root, details)
+            checked = validate_recovery_details(SimpleNamespace(repo=REPOSITORY), root, details)
         self.assertEqual(checked["scope_sha256"], scope)
         self.assertEqual(details["quality_status"], "NOT_RUN")
         self.assertEqual(subject, hashlib.sha256(json.dumps({
@@ -1052,13 +1102,13 @@ class OwnerRecoveryTests(unittest.TestCase):
             with patch("p_ases.owner_recovery._snapshot", return_value=snapshot()):
                 with self.assertRaises(OwnerRecoveryError):
                     build_recovery_details(
-                        SimpleNamespace(), Path(temporary), issue_number=ISSUE, pr_number=PR,
+                        SimpleNamespace(repo=REPOSITORY), Path(temporary), issue_number=ISSUE, pr_number=PR,
                         target_phase="closed", allowed_paths=[], blockers=["blocked"],
                         expires_at="2099-01-01T00:00:00Z",
                     )
                 with self.assertRaises(OwnerRecoveryError):
                     build_recovery_details(
-                        SimpleNamespace(), Path(temporary), issue_number=ISSUE, pr_number=PR,
+                        SimpleNamespace(repo=REPOSITORY), Path(temporary), issue_number=ISSUE, pr_number=PR,
                         target_phase="requirements",
                         allowed_paths=["z.py", "a.py"], blockers=["blocked"],
                         expires_at="2099-01-01T00:00:00Z",
@@ -1066,13 +1116,13 @@ class OwnerRecoveryTests(unittest.TestCase):
                 for invalid_path in ("C:/outside.py", "C:outside.py"):
                     with self.subTest(invalid_path=invalid_path), self.assertRaises(OwnerRecoveryError):
                         build_recovery_details(
-                            SimpleNamespace(), Path(temporary), issue_number=ISSUE, pr_number=PR,
+                            SimpleNamespace(repo=REPOSITORY), Path(temporary), issue_number=ISSUE, pr_number=PR,
                             target_phase="requirements", allowed_paths=[invalid_path],
                             blockers=["blocked"], expires_at="2099-01-01T00:00:00Z",
                         )
                 with self.assertRaises(OwnerRecoveryError):
                     build_recovery_details(
-                        SimpleNamespace(), Path(temporary), issue_number=ISSUE, pr_number=PR,
+                        SimpleNamespace(repo=REPOSITORY), Path(temporary), issue_number=ISSUE, pr_number=PR,
                         target_phase="requirements", allowed_paths=[],
                         blockers=["blocked"], expires_at="2099-01-01T00:00:00Z",
                         max_uses=True,

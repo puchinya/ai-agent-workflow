@@ -5,6 +5,7 @@ import hashlib
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
@@ -15,6 +16,7 @@ from p_ases.owner_consent import (  # noqa: E402
     read_verified_owner_decision,
     verify_owner_decision_history,
     verify_owner_decision_history_tail,
+    owner_identity, verified_exception_owner, validate_with_plan_owner,
 )
 
 
@@ -85,6 +87,68 @@ def operator_reported_decision_body(**overrides: object) -> str:
 
 
 class OwnerDecisionRecordTests(unittest.TestCase):
+    def test_consumer_exception_identity_requires_live_owner_and_gate_selection(self):
+        class Consumer:
+            repo = "example/consumer"
+
+            def repository_metadata(self):
+                return {"id": 123, "full_name": self.repo, "owner": {"id": 456, "type": "User"}}
+
+        @verified_exception_owner
+        def inspect_owner(github, *, operation, issue_number):
+            from p_ases.owner_authorization import _check_identity
+            with patch.object(github, "issue", return_value={
+                "number": issue_number, "state": "open", "pull_request": None,
+                "repository_url": f"https://api.github.com/repos/{github.repo}",
+                "labels": [{"name": "kind:single"}],
+            }, create=True):
+                _check_identity(github, issue_number, issue_number, None, None)
+            return owner_identity()
+
+        consumer = Consumer()
+        with patch("p_ases.phase_evidence._check_activation") as activation:
+            identity = inspect_owner(consumer, operation="OWNER_EXCEPTION_CONTINUE", issue_number=57)
+            self.assertEqual((identity.repository, identity.repository_id, identity.owner_id),
+                             (consumer.repo, 123, 456))
+            activation.assert_called_once_with(consumer, 57)
+        self.assertEqual(owner_identity().repository, REPOSITORY)
+        with patch("p_ases.phase_evidence._check_activation", side_effect=ValueError("no gate")):
+            with self.assertRaisesRegex(ValueError, "no gate"):
+                inspect_owner(consumer, operation="OWNER_EXCEPTION_CONTINUE", issue_number=63)
+        with self.assertRaisesRegex(OwnerDecisionError, "limited"):
+            inspect_owner(consumer, operation="PR_MERGE", issue_number=57)
+
+    def test_consumer_plan_identity_cannot_override_live_owner(self):
+        class Consumer:
+            repo = "example/consumer"
+
+            def repository_metadata(self):
+                return {"id": 123, "full_name": self.repo, "owner": {"id": 456, "type": "User"}}
+
+        @verified_exception_owner
+        def inspect_plan(github, plan):
+            return owner_identity()
+
+        plan = {"repository": "example/consumer", "repository_id": 123, "owner_id": 999,
+                "operation": "OWNER_EXCEPTION_CONTINUE", "target_issue_number": 63}
+        with self.assertRaisesRegex(OwnerDecisionError, "differs"):
+            inspect_plan(Consumer(), plan)
+        with patch("p_ases.phase_evidence._check_activation"):
+            plan["owner_id"] = 456
+            self.assertEqual(inspect_plan(Consumer(), plan).owner_id, 456)
+
+    def test_consumer_v4_decision_can_use_production_reserved_numbers(self):
+        from p_ases.adc import is_ordinary_issue_target
+
+        for number in (26, 57, 63):
+            body = operator_reported_decision_body(repository="example/consumer", issue_number=number)
+            self.assertEqual(parse_owner_decision(body).issue_number, number)
+            issue = {"labels": [{"name": "kind:single"}]}
+            self.assertTrue(is_ordinary_issue_target(issue, number, repository="example/consumer"))
+            self.assertFalse(is_ordinary_issue_target(issue, number, repository=REPOSITORY))
+        with self.assertRaises(OwnerDecisionError):
+            parse_owner_decision(operator_reported_decision_body(issue_number=57))
+
     def test_canonical_record_binds_exact_operation_and_subject(self):
         body = decision_body()
         record = parse_owner_decision(body)

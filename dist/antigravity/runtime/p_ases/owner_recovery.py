@@ -24,7 +24,7 @@ from .github import GitHubError
 from .issue_association import IssueAssociationError, parse_issue_association
 from .owner_consent import (
     OWNER_ID, REPOSITORY_ID, SCHEMA_V4, OwnerDecisionError,
-    read_verified_owner_decision,
+    is_production_owner_repository, owner_identity, read_verified_owner_decision, verified_exception_owner,
 )
 from .path_safety import path_has_symlink
 from .phases import Phase, PhaseError, parse_attention_labels, parse_phase_labels
@@ -176,10 +176,10 @@ def _snapshot(github: Any, root: Path, issue_number: int, pr_number: int | None,
         pr = github.pull_request(pr_number) if pr_number is not None else None
         repository = github.repo
         if (metadata.get("full_name", "").casefold() != repository.casefold()
-                or metadata.get("id") != REPOSITORY_ID
+                or metadata.get("id") != owner_identity().repository_id
                 or not isinstance(metadata.get("owner"), dict)
                 or metadata["owner"].get("type") != "User"
-                or metadata["owner"].get("id") != OWNER_ID):
+                or metadata["owner"].get("id") != owner_identity().owner_id):
             raise OwnerRecoveryError("repository identity differs from the configured owner")
         issue_id = _issue_id(issue, issue_number, repository)
         labels = _labels(issue)
@@ -240,7 +240,7 @@ def _snapshot(github: Any, root: Path, issue_number: int, pr_number: int | None,
             epoch_facts = {"status": "UNAVAILABLE", "reason": str(exc)}
         return {
             "repository": repository, "repository_id": metadata["id"],
-            "owner_id": OWNER_ID, "issue_number": issue_number, "issue_id": issue_id,
+            "owner_id": owner_identity().owner_id, "issue_number": issue_number, "issue_id": issue_id,
             "issue_state": issue["state"], "issue_labels": list(labels),
             "phase": phase, "pr": pr_data, "branch_ref": branch,
             "local_head_sha40": head, "remote_head_sha40": remote_head,
@@ -254,6 +254,7 @@ def _snapshot(github: Any, root: Path, issue_number: int, pr_number: int | None,
         raise OwnerRecoveryError(f"recovery plan live identity is incomplete: {exc}") from exc
 
 
+@verified_exception_owner
 def build_recovery_details(
     github: Any, root: Path, *, issue_number: int, pr_number: int,
     target_phase: str, allowed_paths: list[str] | tuple[str, ...],
@@ -333,8 +334,8 @@ def validate_recovery_plan(plan: Any) -> dict[str, Any]:
             or facts.get("issue_id", 0) < 1
             or facts.get("issue_state") != "open"
             or facts.get("phase") not in {phase.value for phase in Phase}
-            or facts.get("repository_id") != REPOSITORY_ID
-            or facts.get("owner_id") != OWNER_ID
+            or facts.get("repository_id") != owner_identity().repository_id
+            or facts.get("owner_id") != owner_identity().owner_id
             or not isinstance(facts.get("pr"), dict)):
         raise OwnerRecoveryError("Recovery plan stable target identity is incomplete")
     pr = facts["pr"]
@@ -570,6 +571,7 @@ def _exception_gate_observations(github: Any, root: Path, *, issue_number: int,
     return observations
 
 
+@verified_exception_owner
 def build_exception_details(
     github: Any, root: Path, *, operation: str, issue_number: int, pr_number: int | None,
     gates: list[str], reason: str, residual_risks: list[str],
@@ -688,8 +690,8 @@ def validate_exception_plan(plan: Any) -> dict[str, Any]:
     if (details.get("operation") != plan.get("operation") or not isinstance(facts, dict)
             or facts.get("repository") != plan.get("repository")
             or facts.get("issue_number") != plan.get("target_issue_number")
-            or facts.get("issue_state") != "open" or facts.get("repository_id") != REPOSITORY_ID
-            or facts.get("owner_id") != OWNER_ID or type(facts.get("issue_id")) is not int
+            or facts.get("issue_state") != "open" or facts.get("repository_id") != owner_identity().repository_id
+            or facts.get("owner_id") != owner_identity().owner_id or type(facts.get("issue_id")) is not int
             or facts["issue_id"] < 1):
         raise OwnerRecoveryError("owner exception Issue identity is incomplete")
     epoch = facts.get("epoch")
@@ -824,6 +826,7 @@ def validate_exception_details(github: Any, root: Path, details: Any, *, operati
     return details
 
 
+@verified_exception_owner
 def plan_exception(
     github: Any, root: Path, *, operation: str, issue_number: int, pr_number: int | None,
     gates: list[str], reason: str, residual_risks: list[str], allowed_paths: list[str],
@@ -1074,7 +1077,7 @@ def _read_operation_records(github: Any, issue_number: int, epoch: Any,
                     or direct.get("updated_at") != row["updated_at"]
                     or direct.get("created_at") != direct.get("updated_at")
                     or not isinstance(direct.get("user"), dict)
-                    or direct["user"].get("id") != OWNER_ID
+                    or direct["user"].get("id") != owner_identity().owner_id
                     or direct["user"].get("type") != "User"):
                 raise OwnerRecoveryError("Recovery record direct/list/direct readback differs")
             fingerprints.append(_sha(_payload({"id": row["id"], "body": row["body"],
@@ -1179,10 +1182,10 @@ def _apply_recovery_unlocked(github: Any, root: Path, plan: dict[str, Any], *,
         raise OwnerRecoveryError("Recovery re-entry requires the exact clean reviewed HEAD")
     try:
         decision = read_verified_owner_decision(
-            github, issue_number=checked["target_issue_number"], owner_id=OWNER_ID,
+            github, issue_number=checked["target_issue_number"], owner_id=owner_identity().owner_id,
             operation="OWNER_RECOVERY", subject_sha256=checked["subject_sha256"],
             expected_pr_number=checked["pr_number"], expected_pr_head_sha40=checked["pr_head_sha40"],
-            expected_plan_sha256=checked["plan_sha256"], repository_id=REPOSITORY_ID,
+            expected_plan_sha256=checked["plan_sha256"], repository_id=owner_identity().repository_id,
             expected_approval_scope_sha256=checked["approval_scope_sha256"],
             expected_schema=SCHEMA_V4,
         )
@@ -1424,6 +1427,7 @@ def _apply_recovery_unlocked(github: Any, root: Path, plan: dict[str, Any], *,
             "owner_decision_comment_id": decision.comment_id}
 
 
+@verified_exception_owner
 def apply_recovery(github: Any, root: Path, plan: dict[str, Any], *,
                    approval_comment_id: int) -> dict[str, Any]:
     """Apply one Recovery under an OS lock so concurrent callers cannot duplicate writes."""
@@ -1440,10 +1444,10 @@ def apply_recovery(github: Any, root: Path, plan: dict[str, Any], *,
         raise OwnerRecoveryError("Owner Recovery authorization has expired")
     try:
         decision = read_verified_owner_decision(
-            github, issue_number=checked["target_issue_number"], owner_id=OWNER_ID,
+            github, issue_number=checked["target_issue_number"], owner_id=owner_identity().owner_id,
             operation="OWNER_RECOVERY", subject_sha256=checked["subject_sha256"],
             expected_pr_number=checked["pr_number"], expected_pr_head_sha40=checked["pr_head_sha40"],
-            expected_plan_sha256=checked["plan_sha256"], repository_id=REPOSITORY_ID,
+            expected_plan_sha256=checked["plan_sha256"], repository_id=owner_identity().repository_id,
             expected_approval_scope_sha256=checked["approval_scope_sha256"],
             expected_schema=SCHEMA_V4,
         )
@@ -1529,7 +1533,7 @@ def _read_exception_records(github: Any, issue_number: int,
                     or direct.get("updated_at") != row.get("updated_at")
                     or direct.get("created_at") != direct.get("updated_at")
                     or not isinstance(direct.get("user"), dict)
-                    or direct["user"].get("id") != OWNER_ID
+                    or direct["user"].get("id") != owner_identity().owner_id
                     or direct["user"].get("type") != "User"):
                 raise OwnerRecoveryError("owner exception record direct/list/direct readback differs")
             event_field = "applied_at" if schema == EXCEPTION_APPLIED_SCHEMA else "created_at"
@@ -1544,6 +1548,7 @@ def _read_exception_records(github: Any, issue_number: int,
         raise OwnerRecoveryError(f"owner exception history readback failed: {exc}") from exc
 
 
+@verified_exception_owner
 def exception_merge_details(github: Any, *, issue_number: int, pr_number: int,
                             pr_head_sha40: str, completion_comment_id: int | None = None,
                             allow_merged: bool = False) -> dict[str, Any]:
@@ -1619,7 +1624,7 @@ def exception_merge_details(github: Any, *, issue_number: int, pr_number: int,
         raise OwnerRecoveryError("exception completion Intent/Applied pair does not match exact bytes")
     try:
         from .current_epoch import _verify_exception_owner_decision
-        _verify_exception_owner_decision(github, issue_number, intent, OWNER_ID)
+        _verify_exception_owner_decision(github, issue_number, intent, owner_identity().owner_id)
     except CurrentEpochError as exc:
         raise OwnerRecoveryError("exception completion Owner Decision is not independently verified") from exc
 
@@ -1637,7 +1642,7 @@ def exception_merge_details(github: Any, *, issue_number: int, pr_number: int,
         if allow_merged:
             merger = pr.get("merged_by") if isinstance(pr, dict) else None
             merge_sha = pr.get("merge_commit_sha") if isinstance(pr, dict) else None
-            if (not isinstance(merger, dict) or merger.get("id") != OWNER_ID
+            if (not isinstance(merger, dict) or merger.get("id") != owner_identity().owner_id
                     or merger.get("type") != "User" or not isinstance(merge_sha, str)
                     or SHA40.fullmatch(merge_sha) is None):
                 raise OwnerRecoveryError("exception merge readback does not identify the exact owner and merge commit")
@@ -1675,6 +1680,7 @@ def exception_merge_details(github: Any, *, issue_number: int, pr_number: int,
     }
 
 
+@verified_exception_owner
 def exception_close_details(github: Any, *, issue_number: int, pr_number: int,
                             pr_head_sha40: str) -> tuple[dict[str, Any], str]:
     """Build a close plan only after exact exception merge and decision readback."""
@@ -1692,10 +1698,10 @@ def exception_close_details(github: Any, *, issue_number: int, pr_number: int,
     }))
     try:
         merge_decision = read_verified_owner_decision(
-            github, issue_number=issue_number, owner_id=OWNER_ID,
+            github, issue_number=issue_number, owner_id=owner_identity().owner_id,
             operation="PR_MERGE", subject_sha256=merge_subject,
             expected_pr_number=pr_number, expected_pr_head_sha40=pr_head_sha40,
-            repository_id=REPOSITORY_ID, expected_schema=SCHEMA_V4,
+            repository_id=owner_identity().repository_id, expected_schema=SCHEMA_V4,
         )
     except OwnerDecisionError as exc:
         raise OwnerRecoveryError("exception close requires the exact V4 PR_MERGE decision readback") from exc
@@ -1812,10 +1818,10 @@ def _apply_exception_unlocked(github: Any, root: Path, plan: dict[str, Any], *,
     operation_id = _exception_operation_id(checked)
     try:
         decision = read_verified_owner_decision(
-            github, issue_number=checked["target_issue_number"], owner_id=OWNER_ID,
+            github, issue_number=checked["target_issue_number"], owner_id=owner_identity().owner_id,
             operation=checked["operation"], subject_sha256=checked["subject_sha256"],
             expected_pr_number=checked["pr_number"], expected_pr_head_sha40=checked["pr_head_sha40"],
-            expected_plan_sha256=checked["plan_sha256"], repository_id=REPOSITORY_ID,
+            expected_plan_sha256=checked["plan_sha256"], repository_id=owner_identity().repository_id,
             expected_approval_scope_sha256=checked["approval_scope_sha256"],
             expected_schema=SCHEMA_V4,
         )
@@ -2014,6 +2020,7 @@ def _apply_exception_unlocked(github: Any, root: Path, plan: dict[str, Any], *,
             "phase": final["phase"], "gates": details["gates"]}
 
 
+@verified_exception_owner
 def apply_exception(github: Any, root: Path, plan: dict[str, Any], *,
                     approval_comment_id: int) -> dict[str, Any]:
     """Apply one exact owner exception under a cross-process operation lock."""
@@ -2032,6 +2039,7 @@ def apply_exception(github: Any, root: Path, plan: dict[str, Any], *,
         )
 
 
+@verified_exception_owner
 def plan_recovery(github: Any, root: Path, *, issue_number: int, pr_number: int,
                   target_phase: str, allowed_paths: list[str], blockers: list[str],
                   expires_at: str, output: Path) -> dict[str, Any]:
@@ -2153,10 +2161,15 @@ def diagnose_recovery(github: Any, root: Path, *, issue_number: int,
         issue = github.issue(issue_number)
         owner = metadata.get("owner") if isinstance(metadata, dict) else None
         full_name = metadata.get("full_name") if isinstance(metadata, dict) else None
+        production = (isinstance(repository, str)
+                      and repository.casefold() == owner_identity().repository.casefold())
         if (not isinstance(metadata, dict) or not isinstance(full_name, str)
                 or full_name.casefold() != str(repository).casefold()
-                or metadata.get("id") != REPOSITORY_ID
-                or not isinstance(owner, dict) or owner.get("type") != "User" or owner.get("id") != OWNER_ID
+                or type(metadata.get("id")) is not int or metadata["id"] < 1
+                or not isinstance(owner, dict) or owner.get("type") != "User"
+                or type(owner.get("id")) is not int or owner["id"] < 1
+                or production and (metadata["id"] != owner_identity().repository_id
+                                   or owner["id"] != owner_identity().owner_id)
                 or not isinstance(issue, dict) or issue.get("number") != issue_number
                 or issue.get("pull_request") is not None
                 or issue.get("repository_url") != f"https://api.github.com/repos/{repository}"
