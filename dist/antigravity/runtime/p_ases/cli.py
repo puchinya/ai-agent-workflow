@@ -3525,7 +3525,8 @@ def _user_review_owner_context(args: argparse.Namespace, repository: str,
         raise OwnerAuthorizationError("current complete GitHub feedback differs from the User Review snapshot")
     from .user_review import validate_review_approval_feedback
     participants = _review_participant_ids(github, snapshot, owner_id, events=snapshot.events)
-    validate_review_approval_feedback(snapshot, participants, session_started_at=session.started_at)
+    validate_review_approval_feedback(snapshot, participants, session_started_at=session.started_at,
+                                      pr_author_user_id=pr_author_id)
     prior = None
     if issue_number not in {57, 63}:
         prior = _read_user_review_relay_approval(

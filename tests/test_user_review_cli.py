@@ -166,7 +166,12 @@ class UserReviewCliRegressionTests(unittest.TestCase):
                               "2026-01-01T00:02:00Z", "questions", None, "a" * 64,
                               "https://example.com/12", edited=True).validate()
         args = SimpleNamespace(session=Path("session"), readiness=Path("readiness"), feedback_snapshot=Path("feedback"))
-        for changed in (event, replace(event, edited=False, deleted=True, deleted_at="2026-01-01T00:02:00Z")):
+        self_approval = replace(event, channel="pr-review", kind="approved", head_sha40=HEAD,
+                                updated_at=event.created_at, edited=False)
+        cases = ((event, "deleted or edited"),
+                 (replace(event, edited=False, deleted=True, deleted_at="2026-01-01T00:02:00Z"), "deleted or edited"),
+                 (self_approval, "formal self-approval"))
+        for changed, reason in cases:
             snapshot = FeedbackSnapshot(USER_SUBJECT, (changed,), (), "2026-01-01T00:03:00Z").validate()
             with patch("p_ases.cli.read_review_session", return_value=session), \
                     patch("p_ases.cli.read_readiness", return_value=READINESS), \
@@ -175,7 +180,7 @@ class UserReviewCliRegressionTests(unittest.TestCase):
                     patch("p_ases.cli._solo_owner_identity", return_value=(42, 42, 99)), \
                     patch("p_ases.cli._review_payload_from_github", return_value=snapshot), \
                     patch("p_ases.cli._review_participant_ids", return_value={42}):
-                with self.assertRaisesRegex(UserReviewError, "deleted or edited"):
+                with self.assertRaisesRegex(UserReviewError, reason):
                     _user_review_owner_context(args, "octo/repo", ROOT, ReadOnlyGitHub("octo/repo"), issue_number=31)
 
     class FakeGitHub:

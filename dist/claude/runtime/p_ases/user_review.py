@@ -455,7 +455,8 @@ class UserReviewResult:
 
 
 def validate_review_approval_feedback(snapshot: FeedbackSnapshot, participant_ids: Iterable[int], *,
-                                      session_started_at: str | None = None) -> None:
+                                      session_started_at: str | None = None,
+                                      pr_author_user_id: int | None = None) -> None:
     """Reject current change requests from verified repository participants."""
     snapshot.validate()
     participants = frozenset(participant_ids)
@@ -466,6 +467,10 @@ def validate_review_approval_feedback(snapshot: FeedbackSnapshot, participant_id
         if any(row.deleted or (row.edited and _time(row.updated_at) >= started)
                for row in snapshot.events):
             raise UserReviewError("GitHub feedback was deleted or edited during this review session")
+    if pr_author_user_id is not None and any(
+            row.channel == "pr-review" and row.kind == "approved" and row.actor_id == pr_author_user_id
+            for row in snapshot.events):
+        raise UserReviewError("formal self-approval is not accepted as solo_owner User Review evidence")
     for row in snapshot.events:
         if (row.deleted or row.actor_type != "User" or row.actor_id not in participants
                 or row.kind not in {"changes_requested", "blocked"}
@@ -580,13 +585,10 @@ def _evaluate_typed_relay_review(
     if snapshot.unresolved_thread_ids:
         reasons.append("unresolved GitHub review threads remain")
     try:
-        validate_review_approval_feedback(snapshot, participant_ids, session_started_at=session.started_at)
+        validate_review_approval_feedback(snapshot, participant_ids, session_started_at=session.started_at,
+                                          pr_author_user_id=pr_author_user_id)
     except UserReviewError as exc:
         reasons.append(str(exc))
-    for row in rows:
-        if (row.channel == "pr-review" and row.kind == "approved"
-                and row.actor_id == pr_author_user_id):
-            reasons.append("formal self-approval is not accepted as solo_owner User Review evidence")
     if isinstance(approval, UserReviewRelayApproval):
         if (approval.review_session_sha256 != session.sha256
                 or approval.owner_id != repository_owner_user_id):
