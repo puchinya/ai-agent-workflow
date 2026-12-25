@@ -454,12 +454,18 @@ class UserReviewResult:
                    value.get("selected_change_request_evidence")).validate()
 
 
-def validate_review_approval_feedback(snapshot: FeedbackSnapshot, participant_ids: Iterable[int]) -> None:
+def validate_review_approval_feedback(snapshot: FeedbackSnapshot, participant_ids: Iterable[int], *,
+                                      session_started_at: str | None = None) -> None:
     """Reject current change requests from verified repository participants."""
     snapshot.validate()
     participants = frozenset(participant_ids)
     subject = snapshot.subject
     head = subject.verification_subject.pr_head_sha40
+    if session_started_at is not None:
+        started = _time(session_started_at)
+        if any(row.deleted or (row.edited and _time(row.updated_at) >= started)
+               for row in snapshot.events):
+            raise UserReviewError("GitHub feedback was deleted or edited during this review session")
     for row in snapshot.events:
         if (row.deleted or row.actor_type != "User" or row.actor_id not in participants
                 or row.kind not in {"changes_requested", "blocked"}
@@ -571,13 +577,10 @@ def _evaluate_typed_relay_review(
     if snapshot.unresolved_thread_ids:
         reasons.append("unresolved GitHub review threads remain")
     try:
-        validate_review_approval_feedback(snapshot, participant_ids)
+        validate_review_approval_feedback(snapshot, participant_ids, session_started_at=session.started_at)
     except UserReviewError as exc:
         reasons.append(str(exc))
-    review_started = _time(session.started_at)
     for row in rows:
-        if row.deleted or (row.edited and _time(row.updated_at) >= review_started):
-            reasons.append("GitHub feedback was deleted or edited during this review session")
         if (row.channel == "pr-review" and row.kind == "approved"
                 and row.actor_id == pr_author_user_id):
             reasons.append("formal self-approval is not accepted as solo_owner User Review evidence")

@@ -160,6 +160,24 @@ class UserReviewCliRegressionTests(unittest.TestCase):
         self.assertTrue(merge_feedback_history(previous, collect((changed,), previous)).events[0].edited)
         self.assertTrue(merge_feedback_history(previous, collect((), previous)).events[0].deleted)
 
+    def test_initial_owner_plan_rejects_feedback_changed_during_session(self):
+        session = UserReviewSession(USER_SUBJECT, "2026-01-01T00:01:00Z").validate()
+        event = FeedbackEvent("pr-comment", "12", 42, "writer", "User", "2026-01-01T00:00:00Z",
+                              "2026-01-01T00:02:00Z", "questions", None, "a" * 64,
+                              "https://example.com/12", edited=True).validate()
+        args = SimpleNamespace(session=Path("session"), readiness=Path("readiness"), feedback_snapshot=Path("feedback"))
+        for changed in (event, replace(event, edited=False, deleted=True, deleted_at="2026-01-01T00:02:00Z")):
+            snapshot = FeedbackSnapshot(USER_SUBJECT, (changed,), (), "2026-01-01T00:03:00Z").validate()
+            with patch("p_ases.cli.read_review_session", return_value=session), \
+                    patch("p_ases.cli.read_readiness", return_value=READINESS), \
+                    patch("p_ases.cli.read_feedback_snapshot", return_value=snapshot), \
+                    patch("p_ases.cli._require_current_user_review_authority"), \
+                    patch("p_ases.cli._solo_owner_identity", return_value=(42, 42, 99)), \
+                    patch("p_ases.cli._review_payload_from_github", return_value=snapshot), \
+                    patch("p_ases.cli._review_participant_ids", return_value={42}):
+                with self.assertRaisesRegex(UserReviewError, "deleted or edited"):
+                    _user_review_owner_context(args, "octo/repo", ROOT, ReadOnlyGitHub("octo/repo"), issue_number=31)
+
     class FakeGitHub:
         def __init__(self, phase="verification", attention=None, kind_labels=None,
                      repository="octo/repo", issue_number=31, pr_number=37):
@@ -528,7 +546,7 @@ class UserReviewCliRegressionTests(unittest.TestCase):
             subject = SimpleNamespace(
                 verification_subject=verification_subject, readiness_sha256="b" * 64,
             )
-            session = SimpleNamespace(subject=subject, sha256="c" * 64)
+            session = SimpleNamespace(subject=subject, sha256="c" * 64, started_at="2026-01-01T00:00:00Z")
             readiness = SimpleNamespace(status="PASS", subject=verification_subject, sha256="b" * 64)
             snapshot = SimpleNamespace(subject=subject, unresolved_thread_ids=(), events=())
             current = SimpleNamespace(events=(), unresolved_thread_ids=())
