@@ -878,6 +878,6 @@ Exercise ordinary rework after an approved review with new owner feedback. Prese
 
 Exercise an ordinary auto-close merge with its canonical plan and no deferred-close commit metadata. Verify one exact-HEAD merge request and read-only recovery on a repeated invocation. Preserve explicit commit metadata for the deferred-close path.
 
-Include current change requests and unresolved threads from a verified collaborator and a nonparticipant. Confirm that planning, reconfirmation and final evaluation reject the collaborator's request and retain the nonparticipant's feedback without blocking approval. Exercise permission lookup failure, mismatched identity, missing thread authors and permission caching.
+Include current change requests and unresolved threads from a verified collaborator and a nonparticipant. Confirm that planning, reconfirmation and final evaluation reject current blocking feedback. Verify external-reviewer approval from a read-only reviewer. Exercise permission lookup failure, mismatched identity, missing thread authors and permission caching.
 
 Exercise valid and malformed reserved carriers from nonparticipants through readback and publication. Reject eligible non-owner carriers and unknown permission before writing, and preserve the owner predecessor chain.

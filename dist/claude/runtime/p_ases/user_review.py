@@ -457,9 +457,8 @@ class UserReviewResult:
 def validate_review_approval_feedback(snapshot: FeedbackSnapshot, participant_ids: Iterable[int], *,
                                       session_started_at: str | None = None,
                                       pr_author_user_id: int | None = None) -> None:
-    """Reject current change requests from verified repository participants."""
+    """Reject current change requests while preserving formal review supersession."""
     snapshot.validate()
-    participants = frozenset(participant_ids)
     subject = snapshot.subject
     head = subject.verification_subject.pr_head_sha40
     if session_started_at is not None:
@@ -472,7 +471,7 @@ def validate_review_approval_feedback(snapshot: FeedbackSnapshot, participant_id
             for row in snapshot.events):
         raise UserReviewError("formal self-approval is not accepted as solo_owner User Review evidence")
     for row in snapshot.events:
-        if (row.deleted or row.actor_type != "User" or row.actor_id not in participants
+        if (row.deleted or row.actor_type != "User"
                 or row.kind not in {"changes_requested", "blocked"}
                 or not (row.head_sha40 == head or row.subject_sha256 == subject.sha256
                         or (row.channel == "pr-review" and row.head_sha40 is None))):
