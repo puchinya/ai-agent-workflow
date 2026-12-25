@@ -595,6 +595,10 @@ At any supported active lifecycle Phase, the runtime can present independently e
 <a id="req-oex-002-exact-exception-continuation"></a>
 ### 19.2 REQ-OEX-002 Exact exception continuation
 
+Planning may observe a passing gate or no gates. A passing observation grants no waiver. After an authorized continuation, each descendant commit must remain within the exact allowed paths. A merge or an unlisted path requires new authorization. Required GitHub checks must match the configured App identity when one is specified.
+
+When an explicitly authorized execution epoch marks prior Binding provenance `UNVERIFIED`, pre-epoch Phase receipts remain historical records. Reissue uses a verified complete chain from the active epoch and never treats those historical receipts as authority.
+
 Quality evidence is evaluated for the current Issue, PR, ADC, HEAD and frozen Verification Plan. A current PASS cannot be waived. Valid FAIL, BLOCKED and CONCERNS results remain unmet and their record and subject digests are included in the plan. Historical results and invalid evidence are reported separately.
 
 Applying an exception-continuation plan requires one authenticated repository Owner decision through the existing versioned exact-plan Owner Decision path. The decision binds the canonical plan digest, approval-scope digest, live subject, operation, target Phase, gates being waived, and allowed paths; it expires or is consumed after one use. Missing, indirect, wrong-actor, wrong-operation, reused, expired, changed, or drifted authorization fails before mutation. A successful operation emits a typed exception record and resumes the ordinary workflow at the plan's exact re-entry point. Each waived gate remains `WAIVED` or `FAILED` in exception evidence and never becomes `PASS`; subsequent ordinary gates evaluate normally against the then-current subject. Historical ADCs, Bindings, Phase receipts, gate selections, reviews, and Owner decisions remain unchanged.

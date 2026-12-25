@@ -1076,7 +1076,7 @@ def _validate_plan(value: Any) -> dict[str, Any]:
                     or any(not _positive(details.get(key)) for key in (
                         "exception_intent_comment_id", "exception_applied_comment_id",
                         "exception_owner_decision_comment_id"))
-                    or not isinstance(details.get("unmet_gates"), dict) or not details["unmet_gates"]
+                    or not isinstance(details.get("unmet_gates"), dict)
                     or not isinstance(details.get("residual_risks"), list) or not details["residual_risks"]
                     or not isinstance(details.get("follow_up"), str) or not details["follow_up"].strip()
                     or any(not isinstance(details.get(field), str) or SHA256.fullmatch(details[field]) is None

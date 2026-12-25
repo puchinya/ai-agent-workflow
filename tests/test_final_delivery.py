@@ -6,13 +6,16 @@ import sys
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
 
 from p_ases.checkpoint import InitialPRBaseProof, PRBinding
 from p_ases.current_base import CurrentBaseAdvanceEvidence
-from p_ases.delivery import FinalDeliveryResult, ReadinessResult, evaluate_final_delivery
+from p_ases.delivery import (
+    FinalDeliveryResult, ReadinessError, ReadinessResult, evaluate_final_delivery, exception_merge_policy,
+)
 from p_ases.evidence_store import VerificationSubject
 from p_ases.user_review import UserReviewResult, UserReviewSubject
 from p_ases.verification import VerificationResult
@@ -65,6 +68,27 @@ def evaluate(**overrides):
 
 
 class FinalDeliveryTests(unittest.TestCase):
+    def test_exception_merge_requires_the_configured_github_app(self):
+        pr = {"number": 37, "state": "open", "merged": False, "draft": False,
+              "mergeable": True, "mergeable_state": "clean", "head": {"sha": HEAD},
+              "base": {"ref": "main", "sha": "b" * 40}}
+        check = {"id": 1, "name": "ci", "app": {"id": 99}, "head_sha": HEAD,
+                 "status": "completed", "conclusion": "success"}
+        plan = {"target_issue_number": 31, "pr_number": 37, "pr_head_sha40": HEAD,
+                "details": {"pr_base_ref": "main", "pr_base_sha40": "b" * 40}}
+        for protection, rules in (
+            ({"required_status_checks": {"contexts": ["ci"], "checks": [{"context": "ci", "app_id": 7}]}}, []),
+            (None, [{"type": "required_status_checks", "parameters": {
+                "required_status_checks": [{"context": "ci", "integration_id": 7}]}}]),
+        ):
+            github = SimpleNamespace(pull_request=lambda _n: pr, branch_protection=lambda _b: protection,
+                                     effective_branch_rules=lambda _b: rules, check_runs_for_ref=lambda _h: [check])
+            with self.assertRaisesRegex(ReadinessError, "required branch checks"):
+                exception_merge_policy(github, plan)
+            check["app"]["id"] = 7
+            self.assertEqual(exception_merge_policy(github, plan)["status"], "GITHUB_MERGE_POLICY_PASS")
+            check["app"]["id"] = 99
+
     def test_all_independent_gates_yield_only_merge_authorization_readiness(self):
         result = evaluate()
         self.assertEqual(result.status, "READY_FOR_EXPLICIT_MERGE_AUTHORIZATION")

@@ -16,7 +16,9 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from .adc import VerifiedADC, verify_adc
-from .git import GitError, current_branch, head_sha40, is_ancestor
+from .git import (
+    GitError, changed_paths_between, commit_parents_sha40, current_branch, head_sha40, is_ancestor, run_git,
+)
 from .github import GitHub, GitHubError
 from .path_safety import path_has_symlink
 from .phases import Phase, PhaseError, parse_phase_labels
@@ -25,6 +27,43 @@ from .owner_consent import OWNER_ID, SCHEMA_V4, parse_owner_decision
 
 class CurrentEpochError(ValueError):
     pass
+
+
+def _verify_exception_paths(root: Path, start: str, allowed: list[str]) -> None:
+    """Check each descendant commit against the exact owner-authorized paths."""
+    try:
+        end = head_sha40(root)
+        if not isinstance(start, str) or not SHA40.fullmatch(start) or not SHA40.fullmatch(end):
+            raise CurrentEpochError("Owner Exception HEAD identity is invalid")
+        if start == end:
+            return
+        if not is_ancestor(root, start, end):
+            raise CurrentEpochError("Owner Exception starting HEAD is not an ancestor")
+        previous = start
+        for commit in run_git(root, "rev-list", "--first-parent", "--reverse", f"{start}..{end}").splitlines():
+            if commit_parents_sha40(root, commit) != (previous,):
+                raise CurrentEpochError("Owner Exception cannot authorize a merge or discontinuous history")
+            outside = set(changed_paths_between(root, previous, commit)) - set(allowed)
+            if outside:
+                raise CurrentEpochError("Owner Exception changes exceed authorized paths: " + ", ".join(sorted(outside)))
+            previous = commit
+        if previous != end:
+            raise CurrentEpochError("Owner Exception commit history is incomplete")
+    except (GitError, TypeError, ValueError) as exc:
+        if isinstance(exc, CurrentEpochError):
+            raise
+        raise CurrentEpochError(f"Owner Exception path scope cannot be verified: {exc}") from exc
+
+
+def _verify_latest_exception_paths(root: Path, applied_records: list) -> None:
+    # Ordinary recovery may advance the active record without granting new paths.
+    for _comment_id, data, _digest in reversed(applied_records):
+        if data.get("exception_status") == "EXCEPTION_CONTINUED":
+            start = data.get("pr_head_sha40")
+            if start is None:
+                start = data["pre_pr_subject"]["head_sha40"]
+            _verify_exception_paths(root, start, data["allowed_paths"])
+            return
 
 
 SHA40 = re.compile(r"[0-9a-f]{40}\Z")
@@ -999,12 +1038,12 @@ def read_current_epoch(github: GitHub, root: Path, issue_number: int,
                     if not isinstance(data.get(field), str) or not data[field]:
                         raise CurrentEpochError("Owner Exception PR refs are incomplete")
                 gates = data.get("gates")
-                if (not isinstance(gates, dict) or not gates
+                if (not isinstance(gates, dict)
                         or any(not isinstance(name, str) or not isinstance(value, dict)
                                or value.get("status") not in {"missing", "invalid", "conflicting",
-                                                               "unavailable", "untrusted", "unmet"}
+                                                               "unavailable", "untrusted", "unmet", "verified"}
                                for name, value in gates.items())):
-                    raise CurrentEpochError("Owner Exception gate observations are malformed or claim PASS")
+                    raise CurrentEpochError("Owner Exception gate observations are malformed")
                 if (not isinstance(data.get("reason"), str) or not data["reason"].strip()
                         or not isinstance(data.get("residual_risks"), list)
                         or not data["residual_risks"]
@@ -1208,6 +1247,7 @@ def read_current_epoch(github: GitHub, root: Path, issue_number: int,
                 active_id, active_sha = applied_id, applied_sha
     if pending_exception is not None and pending_exception[0] <= active_id:
         raise CurrentEpochError("pending Owner Exception Intent does not follow the active root")
+    _verify_latest_exception_paths(root, exception_applied)
     if pinned_rework_ids is not None:
         v3_ids = {identifier for identifier, _data, _sha_value in rework_intents + rework_applied}
         if v3_ids != pinned_v3_ids:

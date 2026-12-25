@@ -521,20 +521,21 @@ class OwnerRecoveryTests(unittest.TestCase):
         self.assertEqual(details["facts"]["local_head_sha40"], plan["pr_head_sha40"])
         self.assertEqual(details["facts"]["adc"]["status"], "approved")
 
-    def test_exception_plan_rejects_a_passing_gate_and_backward_phase(self):
+    def test_exception_plan_accepts_passing_gate_but_rejects_backward_phase(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             facts = snapshot()
             with patch("p_ases.owner_recovery._snapshot", return_value=facts), \
                     patch("p_ases.owner_recovery._exception_gate_observations",
                           return_value={"verification": {"status": "verified", "provenance": "test"}}):
-                with self.assertRaisesRegex(OwnerRecoveryError, "observed unmet or untrusted"):
-                    build_exception_details(
-                        SimpleNamespace(), root, operation="OWNER_EXCEPTION_CONTINUE",
-                        issue_number=ISSUE, pr_number=PR, gates=["verification"],
-                        reason="skip", residual_risks=["risk"], allowed_paths=[],
-                        expires_at="2099-01-01T00:00:00Z", target_phase="verification",
-                    )
+                details, _, _ = build_exception_details(
+                    SimpleNamespace(), root, operation="OWNER_EXCEPTION_CONTINUE",
+                    issue_number=ISSUE, pr_number=PR, gates=["verification"],
+                    reason="plan", residual_risks=["risk"], allowed_paths=[],
+                    expires_at="2099-01-01T00:00:00Z", target_phase="verification",
+                )
+                self.assertEqual(details["gates"]["verification"]["status"], "verified")
+                self.assertEqual(details["quality_status"], "NOT_RUN")
             with patch("p_ases.owner_recovery._snapshot", return_value=facts), \
                     patch("p_ases.owner_recovery._exception_gate_observations",
                           return_value={"verification": {"status": "missing", "provenance": "test"}}):
@@ -545,6 +546,46 @@ class OwnerRecoveryTests(unittest.TestCase):
                         reason="skip", residual_risks=["risk"], allowed_paths=[],
                         expires_at="2099-01-01T00:00:00Z", target_phase="requirements",
                     )
+
+    def test_exception_plan_can_observe_no_gates(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch("p_ases.owner_recovery._snapshot", return_value=snapshot()):
+            details, _, _ = build_exception_details(
+                SimpleNamespace(), Path(directory), operation="OWNER_EXCEPTION_CONTINUE",
+                issue_number=ISSUE, pr_number=PR, gates=[], reason="plan",
+                residual_risks=["risk"], allowed_paths=[], expires_at="2099-01-01T00:00:00Z",
+                target_phase="verification",
+            )
+            self.assertEqual(details["gates"], {})
+            self.assertEqual(details["quality_status"], "NOT_RUN")
+
+    def test_exception_path_scope_checks_each_commit_including_reverted_paths(self):
+        from p_ases.current_epoch import CurrentEpochError, _verify_exception_paths
+
+        start, first, end = "a" * 40, "b" * 40, "c" * 40
+        with patch("p_ases.current_epoch.head_sha40", return_value=end), \
+                patch("p_ases.current_epoch.is_ancestor", return_value=True), \
+                patch("p_ases.current_epoch.run_git", return_value=f"{first}\n{end}"), \
+                patch("p_ases.current_epoch.commit_parents_sha40", side_effect=[(start,), (first,)]), \
+                patch("p_ases.current_epoch.changed_paths_between", side_effect=[("outside.py",), ()]):
+            with self.assertRaisesRegex(CurrentEpochError, "outside.py"):
+                _verify_exception_paths(Path("."), start, ["allowed.py"])
+        with patch("p_ases.current_epoch.head_sha40", return_value=end), \
+                patch("p_ases.current_epoch.is_ancestor", return_value=True), \
+                patch("p_ases.current_epoch.run_git", return_value=first), \
+                patch("p_ases.current_epoch.commit_parents_sha40", return_value=(start, "d" * 40)):
+            with self.assertRaisesRegex(CurrentEpochError, "merge"):
+                _verify_exception_paths(Path("."), start, ["allowed.py"])
+
+    def test_later_completion_does_not_remove_continuation_path_scope(self):
+        from p_ases.current_epoch import _verify_latest_exception_paths
+
+        records = [(10, {"exception_status": "EXCEPTION_CONTINUED", "pr_head_sha40": HEAD,
+                         "allowed_paths": ["allowed.py"]}, "a"),
+                   (20, {"exception_status": "EXCEPTION_COMPLETED"}, "b")]
+        with patch("p_ases.current_epoch._verify_exception_paths") as verify:
+            _verify_latest_exception_paths(Path("."), records)
+            verify.assert_called_once_with(Path("."), HEAD, ["allowed.py"])
 
     def test_exception_completion_records_disposition_without_phase_transition(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -596,7 +637,8 @@ class OwnerRecoveryTests(unittest.TestCase):
             "active_epoch_sha256": EPOCH_SHA, "adc_comment_id": 702,
             "adc_sha256": ADC_SHA, "from_phase": "execution", "to_phase": None,
             "labels_before": LABELS_BEFORE, "labels_after": LABELS_BEFORE,
-            "gates": {"verification": {"status": "missing", "provenance": "independent test"}},
+            "gates": {"verification": {"status": "missing", "provenance": "independent test"},
+                      "acceptance": {"status": "verified", "provenance": "independent test"}},
             "reason": "complete with a recorded exception",
             "residual_risks": ["verification remains missing"],
             "allowed_paths": ["runtime/p_ases/owner_recovery.py"],
@@ -635,7 +677,7 @@ class OwnerRecoveryTests(unittest.TestCase):
             )
         self.assertEqual(details["schema"], "PASES_OWNER_EXCEPTION_MERGE_SCOPE_V1")
         self.assertEqual(details["exception_applied_comment_id"], applied_comment["id"])
-        self.assertEqual(details["unmet_gates"], intent["gates"])
+        self.assertEqual(details["unmet_gates"], {"verification": intent["gates"]["verification"]})
         self.assertEqual(details["residual_risks"], intent["residual_risks"])
         self.assertFalse(details["closing_issue_numbers"])
 
@@ -773,6 +815,10 @@ class OwnerRecoveryTests(unittest.TestCase):
                                           base_sha40="e"*40, pr_head_sha40=HEAD)
                 with patch("p_ases.current_epoch.head_sha40", return_value=advanced_head), \
                         patch.object(github, "branch", return_value={"commit": {"sha": advanced_head}}), \
+                        patch("p_ases.current_epoch.run_git", return_value=advanced_head), \
+                        patch("p_ases.current_epoch.commit_parents_sha40", return_value=(HEAD,)), \
+                        patch("p_ases.current_epoch.changed_paths_between",
+                              return_value=("runtime/p_ases/owner_recovery.py",)), \
                         patch("p_ases.work._read_pr_binding_history", return_value=[(root, binding)]):
                     advanced = read_current_epoch(github, root, ISSUE)
                     self.assertEqual(advanced.applied_comment_id, result["applied_comment_id"])

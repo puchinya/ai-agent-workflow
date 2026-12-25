@@ -1,15 +1,20 @@
 # Issue #85 Owner Exception and Recovery 状況
 
-- 状態: execution。初回 PR の advanced-base 経路を修正し、検証中。
+- 状態: execution。PR #90 の main 取り込み後、独立レビュー指摘を修正。
 - Issue: https://github.com/puchinya/ai-agent-workflow/issues/85
-- 承認済みADC comment: 7848852581
-- ADC SHA-256: 127668d94eddae57f5f6520a1024d8c561158ad08465bfcf22a927772a78be0d
-- Predecessor ADC: comment 7639717434、SHA-256 a1f47877adcdfd462db942bd5dea879564b5b523d915bb27d6102debb1c07dbc
-- ADC_SUPERSEDE decision: comment 7848837153、plan SHA-256 6a6c3dcf22fb6fe8fea470f151f1d4bc56721d10ecd7381a2f8594c06d7eebbc
-- Binding SHA-256: a951e894d5285381d99f5fcd07627b94fe101d55f366d6a4ceca1fce8f99314c
+- PR: https://github.com/puchinya/ai-agent-workflow/pull/90
+- 承認済みADC comment: 8063734678
+- ADC SHA-256: 8c4128f411ba8ad57e1cd8532b277bd7ef9d8b101490bc017d04abf64ae6ded9
+- ADC_SUPERSEDE decision: comment 8063724010
+- Execution epoch: d211d154e3f8784cbe3fa733625cc9c8ed26ba4b16276848ae5c60527fc4427c。旧 Binding の履歴は UNVERIFIED。
 - 作業branch: feature/issue-85-owner-exception-recovery
-- frozen base: main@7dd50071907600a6c62f941bed2ef8ddbca83736
-- PR ensure 時の remote main: 5391c7eb9a25e24db574a4e0e6c4d5cae14d87e2
+- frozen base: main@48315d6da8d6273681b80248043ee45b04d7f570
+- 独立レビュー対象 HEAD: 228b515d5787986dd863e2325aeb56b11785346c。全体テスト 1,059 件中 1 件スキップ、GitHub checks 5 件成功。レビュー後の変更は新 HEAD で再検証する。
+- 隔離 consumer 2 組、Activation V2、Codex と Claude Code の live E2E は UNVERIFIED。別途認証された consumer identity と操作ごとの Owner 認可が必要。
+- レビュー対応では旧 ADC の epoch 証跡を後継チェーンで照合し、例外継続の各コミットを許可パスと照合する。必須チェックは App ID も照合し、例外 plan の作成に gate 失敗を要求しない。生の観測結果と免除対象を区別する。
+- 実 Issue の履歴確認で、epoch 以前の V3 Phase 証跡には検証可能な旧 Binding がないことを確認した。承認済み epoch が履歴を UNVERIFIED と明示した場合に限り、旧証跡を履歴に残し、現 epoch の検証済みチェーンから再発行する。
+- consumer 向け Owner 認可経路には本番 repository/Owner ID の固定が残る。隔離 consumer の認可済み identity と実行経路は未検証であり、REQ-E2E-001 は完了扱いにしない。
+- レビュー修正後の全 unit discovery は 1,065 tests PASS（1 skipped）。文書検証・format check、3 host の配布物検証、spec/design/test-oracle traceability と親パッケージ acceptance は PASS。
 
 <!-- contents:start -->
 **Contents**
@@ -47,7 +52,7 @@
 
 ## 3 Verification evidence
 
-The following entries record earlier verification snapshots. See the review remediation section for the current results.
+The following entries record earlier verification snapshots. Current evidence is bound to the exact PR HEAD. Earlier results remain historical.
 
 - `test_adc_intake.py`: PASS（77 tests）
 - `test_owner_authorization.py`: PASS（58 tests）

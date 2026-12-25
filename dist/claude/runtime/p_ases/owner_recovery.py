@@ -438,6 +438,7 @@ EXCEPTION_GATE_NAMES = frozenset({
 EXCEPTION_GATE_STATUSES = frozenset({
     "missing", "invalid", "conflicting", "unavailable", "untrusted", "unmet",
 })
+EXCEPTION_OBSERVATION_STATUSES = EXCEPTION_GATE_STATUSES | {"verified"}
 
 
 def _quality_gate_observation(root: Path, repository: str, issue_number: int, pr_number: int,
@@ -508,10 +509,12 @@ def _exception_gate_observations(github: Any, root: Path, *, issue_number: int,
                                  pre_pr_base_ref: str | None = None,
                                  pending_operation_id: str | None = None) -> dict[str, dict[str, Any]]:
     """Read requested gate states independently; an exception cannot waive a PASS."""
-    if not gate_names or gate_names != sorted(set(gate_names)):
-        raise OwnerRecoveryError("exception gates must be a non-empty sorted unique list")
+    if gate_names != sorted(set(gate_names)):
+        raise OwnerRecoveryError("exception gates must be a sorted unique list")
     if any(name not in EXCEPTION_GATE_NAMES for name in gate_names):
         raise OwnerRecoveryError("exception plan names an unsupported gate")
+    if not gate_names:
+        return {}
     diagnostic = diagnose_recovery(
         github, root, issue_number=issue_number, pr_number=pr_number,
         allow_pending_exception_operation_id=pending_operation_id,
@@ -561,8 +564,8 @@ def _exception_gate_observations(github: Any, root: Path, *, issue_number: int,
                     observation = _quality_gate_observation(
                         Path(root), github.repo, issue_number, pr_number, diagnostic["components"], component,
                     )
-        if observation["status"] not in EXCEPTION_GATE_STATUSES:
-            raise OwnerRecoveryError(f"gate {name} is not observed as an unmet or untrusted gate")
+        if observation["status"] not in EXCEPTION_OBSERVATION_STATUSES:
+            raise OwnerRecoveryError(f"gate {name} has an unknown observation status")
         observations[name] = observation
     return observations
 
@@ -624,9 +627,9 @@ def build_exception_details(
         github, Path(root), issue_number=issue_number, pr_number=pr_number,
         target_phase=target_phase, gate_names=gates, pre_pr_base_ref=pre_pr_base_ref,
     )
-    if any(not isinstance(value, dict) or value.get("status") not in EXCEPTION_GATE_STATUSES
+    if any(not isinstance(value, dict) or value.get("status") not in EXCEPTION_OBSERVATION_STATUSES
            for value in observations.values()):
-        raise OwnerRecoveryError("exception plan may waive only an observed unmet or untrusted gate")
+        raise OwnerRecoveryError("exception plan contains an invalid gate observation")
     facts = {
         "repository": snapshot["repository"], "repository_id": snapshot["repository_id"],
         "owner_id": snapshot["owner_id"], "issue_number": issue_number,
@@ -714,12 +717,12 @@ def validate_exception_plan(plan: Any) -> dict[str, Any]:
           or facts.get("remote_head_sha40") != plan.get("pr_head_sha40")
           or "pre_pr" in facts):
         raise OwnerRecoveryError("owner exception PR, branch, or HEAD identity is incomplete")
-    if (not isinstance(details.get("gates"), dict) or not details["gates"]
+    if (not isinstance(details.get("gates"), dict)
             or set(details["gates"]) - EXCEPTION_GATE_NAMES
-            or any(not isinstance(value, dict) or value.get("status") not in EXCEPTION_GATE_STATUSES
+            or any(not isinstance(value, dict) or value.get("status") not in EXCEPTION_OBSERVATION_STATUSES
                    or not isinstance(value.get("provenance"), (str, dict))
                    for value in details["gates"].values())):
-        raise OwnerRecoveryError("owner exception gates are malformed or include a passing gate")
+        raise OwnerRecoveryError("owner exception gate observations are malformed")
     if (not isinstance(details.get("reason"), str) or not details["reason"].strip()
             or not isinstance(details.get("residual_risks"), list) or not details["residual_risks"]
             or details["residual_risks"] != sorted(set(details["residual_risks"]))
@@ -1664,7 +1667,8 @@ def exception_merge_details(github: Any, *, issue_number: int, pr_number: int,
         "exception_plan_sha256": applied["plan_sha256"],
         "exception_scope_sha256": applied["scope_sha256"],
         "exception_owner_decision_comment_id": applied["owner_decision_comment_id"],
-        "unmet_gates": applied["gates"],
+        "unmet_gates": {name: observation for name, observation in applied["gates"].items()
+                        if observation["status"] in EXCEPTION_GATE_STATUSES},
         "residual_risks": applied["residual_risks"],
         "follow_up": applied["follow_up"],
         "pr_disposition": applied["pr_disposition"],

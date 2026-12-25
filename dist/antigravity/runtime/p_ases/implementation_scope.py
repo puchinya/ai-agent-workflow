@@ -10,7 +10,7 @@ import subprocess
 import sys
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -488,6 +488,31 @@ class ScopeRecordHistory:
     pending_plan: tuple[int, dict[str, Any]] | None = None
 
 
+def verified_epoch_for_adc(github: GitHub, root: Path, issue_number: int,
+                           verified_adc: VerifiedADC) -> ExecutionIdentity:
+    """Project a verified live epoch onto an authenticated successor-chain generation."""
+    from .adc import verify_adc_forward_generations
+    from .current_epoch import CurrentEpochError, read_current_epoch
+
+    try:
+        current = read_current_epoch(github, root, issue_number)
+        pointer = verified_adc.pointer
+        if (pointer.comment_id == current.adc_comment_id and pointer.sha256 == current.adc_sha256):
+            return current
+        origin_id = current.origin["adc_comment_id"]
+        if pointer.comment_id < origin_id or pointer.comment_id >= current.adc_comment_id:
+            raise ScopeRecordError("historical ADC does not belong to the current execution epoch")
+        verify_adc_forward_generations(
+            github, issue_number, prior_comment_id=pointer.comment_id, prior_sha256=pointer.sha256,
+            current_comment_id=current.adc_comment_id, current_sha256=current.adc_sha256,
+        )
+        if pointer.comment_id == origin_id and pointer.sha256 != current.origin["adc_sha256"]:
+            raise ScopeRecordError("historical ADC differs from the epoch origin")
+        return replace(current, adc_comment_id=pointer.comment_id, adc_sha256=pointer.sha256).validate()
+    except (CurrentEpochError, ADCError, GitHubError, OSError) as exc:
+        raise ScopeRecordError(f"scope-record execution epoch is invalid: {exc}") from exc
+
+
 def _record_history(github: GitHub, root: Path, verified_adc: VerifiedADC,
                     binding: ExecutionIdentity, *, allow_pending: bool) -> ScopeRecordHistory:
     contract = verified_adc.contract
@@ -507,11 +532,7 @@ def _record_history(github: GitHub, root: Path, verified_adc: VerifiedADC,
             raise ScopeRecordError("stable repository and Issue identities are unavailable")
         binding_hash = execution_identity_digest(binding)
         if is_execution_epoch(binding):
-            from .current_epoch import CurrentEpochError, read_current_epoch
-            try:
-                current = read_current_epoch(github, root, contract.issue_number, verified_adc)
-            except CurrentEpochError as exc:
-                raise ScopeRecordError(f"scope-record execution epoch is invalid: {exc}") from exc
+            current = verified_epoch_for_adc(github, root, contract.issue_number, verified_adc)
             if (current != binding or binding.repository.casefold() != contract.repository.casefold()
                     or binding.issue_number != contract.issue_number
                     or binding.adc_comment_id != verified_adc.pointer.comment_id

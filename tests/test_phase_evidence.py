@@ -23,6 +23,25 @@ GENERATION = (6889965335, "b" * 64)
 
 
 class EpochScopeEvidenceTests(unittest.TestCase):
+    def test_pre_epoch_receipts_are_archived_without_becoming_authority(self):
+        epoch = SimpleNamespace(historical_binding_provenance="UNVERIFIED",
+                                origin={"intent_comment_id": 30, "adc_comment_id": 20})
+        payload = {"repository": REPOSITORY, "issue_number": 128, "issue_kind": "single",
+                   "branch_ref": "pases/work", "adc_comment_id": 10, "commit_sha40": HEAD}
+        old = (15, SimpleNamespace(payload=payload), "body", 1)
+        later = (35, SimpleNamespace(payload=payload), "body", 1)
+        kwargs = dict(repository=REPOSITORY, issue_number=128, kind=IssueKind.SINGLE,
+                      branch_ref="pases/work", current_sha40=HEAD)
+        with patch.object(module, "is_ancestor", return_value=True):
+            eligible, archived = module._partition_epoch_receipts(Path("."), (old, later), epoch, **kwargs)
+        self.assertEqual(eligible, (later,))
+        self.assertEqual(archived, [15])
+        with patch.object(module, "is_ancestor", return_value=False):
+            with self.assertRaisesRegex(module.PhaseEvidenceError, "not an ancestor"):
+                module._partition_epoch_receipts(Path("."), (old,), epoch, **kwargs)
+        epoch.historical_binding_provenance = "VERIFIED"
+        self.assertEqual(module._partition_epoch_receipts(Path("."), (old,), epoch, **kwargs), ((old,), []))
+
     def epoch(self):
         value = SimpleNamespace(
             schema="PASES_ISSUE_EXECUTION_EPOCH_V3", repository=REPOSITORY,
@@ -41,7 +60,7 @@ class EpochScopeEvidenceTests(unittest.TestCase):
             epoch_file = root / ".p_ases/state/128/execution-epoch.json"
             epoch_file.parent.mkdir(parents=True)
             epoch_file.touch()
-            with patch("p_ases.current_epoch.read_current_epoch", return_value=epoch) as read, \
+            with patch("p_ases.implementation_scope.verified_epoch_for_adc", return_value=epoch) as read, \
                     patch.object(module, "read_binding", side_effect=AssertionError("legacy read")):
                 self.assertIs(module._phase_execution_identity(
                     SimpleNamespace(repo=REPOSITORY), root, 128, verified, "pases/work", "e" * 64), epoch)
@@ -96,9 +115,30 @@ class EpochScopeEvidenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(scope, "_parse_implementation_boundaries", return_value=[True]), \
                 patch.object(scope, "_read_record_comments", return_value=[]), \
-                patch("p_ases.current_epoch.read_current_epoch", return_value=other):
+                patch.object(scope, "verified_epoch_for_adc", return_value=other):
             with self.assertRaisesRegex(scope.ScopeRecordError, "does not match"):
                 scope.verify_scope_record_history(github, Path(directory), verified, epoch)
+
+    def test_historical_epoch_requires_verified_forward_adc_chain(self):
+        from p_ases.current_epoch import ActiveExecutionEpoch
+        from p_ases.implementation_scope import ScopeRecordError, verified_epoch_for_adc
+
+        origin = {"schema": "PASES_ISSUE_EXECUTION_EPOCH_V3", "repository": REPOSITORY,
+                  "issue_number": 128, "issue_id": 12, "base_ref": "main", "base_sha40": HEAD,
+                  "branch_ref": "pases/work", "epoch_id": "a" * 64, "sha256": "b" * 64,
+                  "adc_comment_id": 10, "adc_sha256": "c" * 64,
+                  "historical_binding_provenance": "UNVERIFIED"}
+        current = ActiveExecutionEpoch(origin, 30, "d" * 64, 40, "e" * 64).validate()
+        historical = SimpleNamespace(pointer=SimpleNamespace(comment_id=20, sha256="f" * 64))
+        with patch("p_ases.current_epoch.read_current_epoch", return_value=current), \
+                patch("p_ases.adc.verify_adc_forward_generations") as verify:
+            projected = verified_epoch_for_adc(SimpleNamespace(repo=REPOSITORY), Path("."), 128, historical)
+            self.assertEqual(projected.sha256, current.sha256)
+            self.assertEqual(projected.adc_comment_id, 20)
+            verify.assert_called_once()
+            historical.pointer.comment_id = 9
+            with self.assertRaisesRegex(ScopeRecordError, "does not belong"):
+                verified_epoch_for_adc(SimpleNamespace(repo=REPOSITORY), Path("."), 128, historical)
 
 
 def decision() -> module.PhaseDecision:

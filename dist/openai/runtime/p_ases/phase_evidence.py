@@ -1039,7 +1039,11 @@ def _phase_execution_identity(github: GitHub, root: Path, issue_number: int,
                 raise PhaseEvidenceError("historical Phase Decision has duplicate ExecutionBindings")
             binding = historical_matches[0]
         elif epoch_present:
-            binding = read_current_epoch(github, root, issue_number, verified)
+            if expected_digest is None:
+                binding = read_current_epoch(github, root, issue_number, verified)
+            else:
+                from .implementation_scope import verified_epoch_for_adc
+                binding = verified_epoch_for_adc(github, root, issue_number, verified)
         else:
             bindings = read_binding_history(binding_file)
             if expected_digest is None:
@@ -2051,6 +2055,34 @@ def _group_phase_decisions(decisions: tuple[tuple[int, PhaseDecision, str, int],
     return result
 
 
+def _partition_epoch_receipts(root: Path, decisions: tuple, epoch: Any, *, repository: str,
+                              issue_number: int, kind: IssueKind, branch_ref: str,
+                              current_sha40: str) -> tuple[tuple, list[int]]:
+    """Retain unverified pre-epoch receipts as history, never as reissue authority."""
+    if epoch is None or epoch.historical_binding_provenance != "UNVERIFIED":
+        return decisions, []
+    origin = epoch.origin
+    eligible, archived = [], []
+    for row in decisions:
+        comment_id, decision, _body, _actor = row
+        payload = decision.payload
+        if (comment_id < origin["intent_comment_id"]
+                and payload["adc_comment_id"] < origin["adc_comment_id"]):
+            if (payload.get("repository", "").casefold() != repository.casefold()
+                    or payload.get("issue_number") != issue_number
+                    or payload.get("issue_kind") != kind.value or payload.get("branch_ref") != branch_ref):
+                raise PhaseEvidenceError("pre-epoch Phase receipt identity differs from the current Issue")
+            try:
+                if not is_ancestor(root, payload["commit_sha40"], current_sha40):
+                    raise PhaseEvidenceError("pre-epoch Phase receipt commit is not an ancestor")
+            except GitError as exc:
+                raise PhaseEvidenceError(f"pre-epoch Phase receipt ancestry cannot be verified: {exc}") from exc
+            archived.append(comment_id)
+        else:
+            eligible.append(row)
+    return tuple(eligible), archived
+
+
 def _verify_receipt_chain(github: GitHub, root: Path, issue_number: int,
                           verified_adc: VerifiedADC, kind: IssueKind, branch_ref: str,
                           current_sha40: str, generation: tuple[int, str] | None,
@@ -2204,11 +2236,23 @@ def reissue_phase_receipts(github: GitHub, root: Path, issue_number: int) -> dic
             for edge in {edge for chain in chains for edge in chain}
         } if boundary_adc else {}
         history = _phase_history(github, issue_number)
-        groups = _group_phase_decisions(history.decisions, generations)
+        # Validate all ADC references, including archived receipts, before partitioning.
+        _group_phase_decisions(history.decisions, generations)
+        epoch = None
+        if boundary_adc:
+            from .current_epoch import epoch_paths, read_current_epoch
+            epoch_file, attachment = epoch_paths(Path(root).resolve(), issue_number)
+            if any(path.exists() or path.is_symlink() for path in (epoch_file, attachment)):
+                epoch = read_current_epoch(github, root, issue_number, current_adc)
+        eligible, archived_ids = _partition_epoch_receipts(
+            root, history.decisions, epoch, repository=github.repo, issue_number=issue_number,
+            kind=kind, branch_ref=branch_ref, current_sha40=current_sha,
+        )
+        groups = _group_phase_decisions(eligible, generations)
 
         if (metrics := current_metrics()) is not None:
             metrics.stage("phase_historical_decision_verification", len(history.decisions))
-        for _comment_id, decision, _body, _actor_id in history.decisions:
+        for _comment_id, decision, _body, _actor_id in eligible:
             generation_adc = next(
                 row for row in generations
                 if row.pointer.comment_id == decision.payload["adc_comment_id"]
@@ -2248,6 +2292,7 @@ def reissue_phase_receipts(github: GitHub, root: Path, issue_number: int) -> dic
                 "adc_sha256": current_adc.contract.sha256,
                 "phase_generation": active_subject,
                 "verified_comment_ids": [row[0] for row in ordered],
+                "unverified_historical_comment_ids": archived_ids,
                 "appended_comment_ids": [], "writes_performed": 0,
             }
 
@@ -2267,12 +2312,14 @@ def reissue_phase_receipts(github: GitHub, root: Path, issue_number: int) -> dic
         selected_old: list[tuple[int, PhaseDecision]] = []
         older = [row for row in generations
                  if row.pointer.comment_id < current_adc.pointer.comment_id
-                 and row.pointer.state == "approved"]
+                 and row.pointer.state == "approved"] + [current_adc]
         for predecessor_adc in reversed(older):
             candidate_groups = [
                 (key[2], value) for key, value in groups.items()
                 if key[0] == predecessor_adc.pointer.comment_id
                 and key[1] == predecessor_adc.contract.sha256
+                and (predecessor_adc.pointer != current_adc.pointer
+                     or (key[2] == active_subject and key[3] == binding_sha256))
             ]
             if not candidate_groups:
                 continue
@@ -2288,6 +2335,9 @@ def reissue_phase_receipts(github: GitHub, root: Path, issue_number: int) -> dic
                     root, grouped_old_receipts, current_options,
                 )
                 if selected_old_chain is None:
+                    if predecessor_adc.pointer == current_adc.pointer:
+                        # A partial current chain can still resume from its predecessor.
+                        continue
                     raise PhaseEvidenceError(
                         "an intermediate predecessor ADC generation contains an incomplete or conflicting Phase chain"
                     )
@@ -2375,6 +2425,7 @@ def reissue_phase_receipts(github: GitHub, root: Path, issue_number: int) -> dic
             "predecessor_adc_sha256": selected_adc.contract.sha256,
             "predecessor_phase_generation": selected_generation,
             "verified_comment_ids": [row[0] for row in ordered],
+            "unverified_historical_comment_ids": archived_ids,
             "appended_comment_ids": appended,
             "writes_performed": len(appended),
         }

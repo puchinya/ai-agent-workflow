@@ -7297,8 +7297,8 @@ def _parser() -> argparse.ArgumentParser:
     recovery_plan_exception.add_argument("--pre-pr-base", help="base ref for continuation before a PR exists")
     recovery_plan_exception.add_argument("--target-phase", choices=tuple(
         phase.value for phase in Phase if phase is not Phase.CLOSED))
-    recovery_plan_exception.add_argument("--gate", action="append", required=True,
-                                         help="one observed unmet gate to waive; repeat for each gate")
+    recovery_plan_exception.add_argument("--gate", action="append", default=[],
+                                         help="one gate to observe; repeat for each gate")
     recovery_plan_exception.add_argument("--reason", required=True,
                                          help="why this exact exception is requested")
     recovery_plan_exception.add_argument("--residual-risk", action="append", required=True,

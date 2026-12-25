@@ -811,13 +811,30 @@ def exception_merge_policy(github: Any, plan: dict[str, Any]) -> dict[str, Any]:
         if exc.status_code != 404:
             raise ReadinessError("classic branch protection could not be read") from exc
         protection = None
-    required: set[str] = set()
+    required: set[tuple[str, int | None]] = set()
+
+    def add_required(context: Any, app_id: Any) -> None:
+        if (not isinstance(context, str) or not context
+                or app_id is not None and (type(app_id) is not int or app_id < -1 or app_id == 0)):
+            raise ReadinessError("required status-check identity is invalid")
+        required.add((context, None if app_id in (None, -1) else app_id))
+
     classic = protection.get("required_status_checks") if isinstance(protection, dict) else None
+    classic_checks = classic.get("checks") if isinstance(classic, dict) else None
+    if classic_checks is not None:
+        if not isinstance(classic_checks, list):
+            raise ReadinessError("classic branch-protection checks are malformed")
+        for value in classic_checks:
+            if not isinstance(value, dict):
+                raise ReadinessError("classic branch-protection check identity is invalid")
+            add_required(value.get("context"), value.get("app_id"))
     contexts = classic.get("contexts") if isinstance(classic, dict) else None
     if contexts is not None:
         if not isinstance(contexts, list) or any(not isinstance(name, str) or not name for name in contexts):
             raise ReadinessError("classic branch-protection required checks are malformed")
-        required.update(contexts)
+        for name in contexts:
+            if not any(context == name for context, _app_id in required):
+                add_required(name, None)
     for rule in rules:
         if rule.get("type") != "required_status_checks":
             continue
@@ -826,21 +843,25 @@ def exception_merge_policy(github: Any, plan: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(values, list):
             raise ReadinessError("effective required-status-check rule is incomplete")
         for value in values:
-            context = value.get("context") if isinstance(value, dict) else None
-            if not isinstance(context, str) or not context:
+            if not isinstance(value, dict):
                 raise ReadinessError("effective required-status-check identity is invalid")
-            required.add(context)
-    completed: set[str] = set()
+            add_required(value.get("context"), value.get("integration_id"))
+    completed: set[tuple[str, int]] = set()
     check_rows: list[dict[str, Any]] = []
     for row in checks:
         if (row.get("status") != "completed"
                 or row.get("conclusion") not in {"success", "neutral", "skipped"}):
             raise ReadinessError("an exact-HEAD Check Run is pending or unsuccessful")
-        completed.add(row["name"])
+        app = row.get("app")
+        if (not isinstance(row.get("name"), str) or not isinstance(app, dict)
+                or type(app.get("id")) is not int or app["id"] < 1 or row.get("head_sha") != head_sha):
+            raise ReadinessError("an exact-HEAD Check Run identity is invalid")
+        completed.add((row["name"], app["id"]))
         check_rows.append({"id": row["id"], "name": row["name"], "app": row["app"],
                            "status": row["status"], "conclusion": row["conclusion"],
                            "head_sha": row["head_sha"]})
-    if not required.issubset(completed):
+    if any(not any(name == actual and (app_id is None or app_id == actual_app)
+                   for actual, actual_app in completed) for name, app_id in required):
         raise ReadinessError("one or more required branch checks lack successful exact-HEAD Check Runs")
     return {
         "status": "GITHUB_MERGE_POLICY_PASS",
@@ -851,7 +872,8 @@ def exception_merge_policy(github: Any, plan: dict[str, Any]) -> dict[str, Any]:
         "check_runs_sha256": hashlib.sha256(
             _canonical(sorted(check_rows, key=lambda row: row["id"]))
         ).hexdigest(),
-        "required_check_names": sorted(required),
+        "required_check_names": sorted({name for name, _app_id in required}),
+        "required_check_identities": [list(pair) for pair in sorted((name, app_id or 0) for name, app_id in required)],
         "mergeable_state": pr["mergeable_state"],
         "merge_authorized": False,
         "issue": target,
