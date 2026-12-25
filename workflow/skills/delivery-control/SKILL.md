@@ -90,6 +90,8 @@ python -m p_ases delivery consumer-activation-setup --repo OWNER/REPO --root ACT
 
 The command resolves the repository and Activation identity, validates the committed profile and Required Checks, and returns the persisted stage, setting inventory, checkpoint, and next step. Do not ask the user for an Issue number or for manual GitHub edits. `PENDING_APPROVAL`, `ADMIN_AUTH_REQUIRED`, `BLOCKED`, and `SETUP_PENDING` are resumable states, never Activation success.
 
+When setup returns `RULESET_SKIP_DECISION_REQUIRED`, show the observed blocker and ask whether to skip Ruleset configuration and continue Activation. Only after an explicit user choice to skip, rerun the same setup command with `--skip-ruleset`. A refusal or missing answer stops setup. The command rechecks the failure and subject before preparing the V3 setup PR. Report Ruleset as skipped and retain the ordinary checks, review and separate exact-HEAD merge authorization.
+
 Ruleset planning, ownership proof, and effective-policy verification belong only to Consumer Activation. For Issue #63, begin Ruleset work only after PR #64 is merged and Issue #63 is confirmed OPEN. If Activation needs a write, preview the exact Activation plan and ask for a separate chat approval showing the repository, Issue #57 target, operation `RULESET_PLAN_APPLY`, exact plan SHA, and diff. Only a direct user-role approval in this same chat can create the V3 owner record and existing exact two-line Issue #57 approval. The record is operator-reported chat approval plus authenticated GitHub actor evidence; it is not a signed chat event. Vague continuation, assistant text, an older approval, CLI flag, or JSON/file consent is invalid. If user-role provenance is unavailable, stop without a GitHub write. The existing single writer, isolated Admin flow, and effective-policy readback remain inside Activation.
 
 ```sh
@@ -170,3 +172,11 @@ python -m p_ases issue phase-reissue ISSUE --root ROOT --repo OWNER/REPO
 Receipt recovery must preserve the current Issue Phase. It verifies the newest complete predecessor chain, then appends receipts bound to the exact current ADC, Binding, source HEAD, and per-edge relevant scope-record digest. Old source-subject receipts remain unchanged. If only one REQ/artifact-role mapping changes, refresh only the intersecting receipt edge; an exact retry for a current subject is read-only.
 
 The command must verify a complete earlier-generation chain through the live Phase, then append missing current-generation receipts in order. It does not edit old comments or change labels. Use it before the next normal Phase transition; never move labels backwards to recreate receipts.
+
+## Exception completion
+
+Keep exception disposition, merge, and Issue close as separate operations. A no-merge completion records its exact PR disposition and risks; it does not merge, close the Issue, or report delivery/quality PASS.
+
+For merge completion, present the exact exception record and current PR subject, then obtain a separate current-subject PR_MERGE decision. Re-run mergeability, required checks, branch protection, permissions, Issue association, branch, HEAD, and base checks. Use the normal GitHub merge endpoint without force or Admin override. On a denied or ambiguous result, reconcile by reads and do not retry.
+
+Close an Issue only under a separate ISSUE_CLOSE plan and direct Owner Decision after a fresh readback proves that the same authorized PR merged at the authorized HEAD. Revalidate the Issue/PR/HEAD/base, write one close intent, close once, and verify the complete closed state. Any drift, denial, or ambiguous write blocks the next operation. Exception completion never creates a normal quality PASS or User Review approval.

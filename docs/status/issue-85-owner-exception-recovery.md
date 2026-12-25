@@ -1,0 +1,142 @@
+# Issue #85 Owner Exception and Recovery 状況
+
+- 後継 ADC [#8070681404](https://github.com/puchinya/ai-agent-workflow/issues/85#issuecomment-8070681404) は隔離 Ruleset-skip V3 Setup の明示的 solo_owner review 選択を認可した。通常の独立レビュー要件は維持する。
+- 隔離 [PR #2](https://github.com/puchinya/pases-issue85-consumer-e2e/pull/2) の必須チェックは PASS。Owner 判断を含む exact PR_MERGE 計画の承認と Activation readback は別途必要。live E2E と現 HEAD の最終ゲートは未完了。
+- ローカル全ユニットは 1,078 件中 1 skipped で PASS。文書検証、format、3 ホスト配布物の生成・検証も PASS。
+
+- Ruleset スキップ対応の後継 ADC は [#8067577595](https://github.com/puchinya/ai-agent-workflow/issues/85#issuecomment-8067577595) で承認済み。SHA-256 は `57498527726151ca8e9aad0fad75386ccddd1a1465840ca0b553e00ffc01488f`。Phase 証跡を再発行し、既存 epoch を保持した。
+- Ruleset の読取または書込が HTTP 403 で拒否された場合にスキップを提示する。書込拒否時は計画不変の readback を要する。明示選択後の V3 記録は Ruleset を検証済みとしない。独立レビューと trusted checks は引き続き必要。
+- ローカル全 unit discovery は PASS（1,077 tests、1 skipped）。Activation focused tests は PASS（35 tests）。文書、traceability、3 host 配布物の検証は PASS。隔離 consumer の live V3 Activation と Codex/Claude Code の live E2E は UNVERIFIED。
+
+- 状態: execution。PR #90 の main 取り込み後、独立レビュー指摘を修正。
+- Issue: https://github.com/puchinya/ai-agent-workflow/issues/85
+- PR: https://github.com/puchinya/ai-agent-workflow/pull/90
+- 承認済みADC comment: 8063734678
+- ADC SHA-256: 8c4128f411ba8ad57e1cd8532b277bd7ef9d8b101490bc017d04abf64ae6ded9
+- ADC_SUPERSEDE decision: comment 8063724010
+- Execution epoch: d211d154e3f8784cbe3fa733625cc9c8ed26ba4b16276848ae5c60527fc4427c。旧 Binding の履歴は UNVERIFIED。
+- 作業branch: feature/issue-85-owner-exception-recovery
+- frozen base: main@48315d6da8d6273681b80248043ee45b04d7f570
+- 独立レビュー対象 HEAD: 228b515d5787986dd863e2325aeb56b11785346c。全体テスト 1,059 件中 1 件スキップ、GitHub checks 5 件成功。レビュー後の変更は新 HEAD で再検証する。
+- 隔離 consumer 2 組、Activation V2、Codex と Claude Code の live E2E は UNVERIFIED。別途認証された consumer identity と操作ごとの Owner 認可が必要。
+- レビュー対応では旧 ADC の epoch 証跡を後継チェーンで照合し、例外継続の各コミットを許可パスと照合する。必須チェックは App ID も照合し、例外 plan の作成に gate 失敗を要求しない。生の観測結果と免除対象を区別する。
+- 実 Issue の履歴確認で、epoch 以前の V3 Phase 証跡には検証可能な旧 Binding がないことを確認した。承認済み epoch が履歴を UNVERIFIED と明示した場合に限り、旧証跡を履歴に残し、現 epoch の検証済みチェーンから再発行する。
+- consumer の recovery/exception 認可は GitHub の repository/Owner ID と検証済み Gate Selection に結び付ける。本番限定の Issue 番号制約は consumer に適用しない。rename の両端を検査する。隔離 consumer の実行経路は UNVERIFIED であり、REQ-E2E-001 は完了扱いにしない。
+- レビュー修正後の全 unit discovery は 1,071 tests PASS（1 skipped）。文書検証・format check、3 host の配布物検証、spec/design/test-oracle traceability と親パッケージ acceptance は PASS。
+
+<!-- contents:start -->
+**Contents**
+- [1 Phase receipts](#1-phase-receipts)
+- [2 設計状態](#2-設計状態)
+- [3 Verification evidence](#3-verification-evidence)
+  - [3.1 Review remediation for PR #90](#31-review-remediation-for-pr-90)
+- [4 別途認可が必要なシナリオ](#4-別途認可が必要なシナリオ)
+  - [4.1 Consumer verification plan](#41-consumer-verification-plan)
+  - [4.2 Scope audit blocker and separate design proposal](#42-scope-audit-blocker-and-separate-design-proposal)
+  - [4.3 Review remediation for the epoch paths](#43-review-remediation-for-the-epoch-paths)
+  - [4.4 2026-12-25 隔離 consumer の実測結果](#44-2026-12-25-隔離-consumer-の実測結果)
+<!-- contents:end -->
+
+<!-- heading-map:start -->
+**Stable heading map**
+<!-- heading-map:end -->
+
+
+## 1 Phase receipts
+
+| 遷移 | receipt | commit |
+|---|---:|---|
+| requirements → specification | 7594372813 | ae83412f3f6c28ddad93719eede2351bc9a16dd5 |
+| specification → design | 7594762330 | e8fe0e4744debd71e430def94a29fe56c21114ca |
+
+#86 の汎用 phase-reissue により #7848360108 / #7848392504 を再発行した。design→ready の証跡 #7848447506 を使用し、Issue は ready を経て execution に遷移した。後継 ADC の receipt #7849135064 / #7849183232 / #7849224518 を再発行した。従来の Phase receipt は保持する。
+
+## 2 設計状態
+
+仕様では例外継続・例外完了・通常Recovery・通常Retryを別操作として定義し、診断の読取専用性、破損pointerの認可済みappend-only修復、mergeとcloseの分離、通常品質PASSとの分離を定めた。設計では既存Owner Decision V4、Intent/Applied journal、ADC pointer reader、effective-base chainを担当境界として指定した。
+
+独立Oracle、traceability、work-execution/delivery-control Skill、テストソース対応はcanonical文書に存在する。`recovery diagnose ISSUE [--pr PR]`は通常validatorが失敗してもIssue、ADC、ExecutionBinding、PRBinding、PR、active epoch、Verification、Acceptance、Independent Review、Readinessを個別に報告する。診断は`quality_status=NOT_RUN`、`mutation=NONE`を返す。例外継続・完了は既存V4決定、型付きIntent/Applied、ローカル排他ロック、明示的な品質状態を使う。merge policy判定とIssue close writerは`delivery.py`が所有する。
+
+`ADC_POINTER_REPAIR`は完全なIssue comment観測、最後の検証済みapproved anchor、候補SHA/bytes、別個のV4決定を束ねる。候補前に修復Intentを追記し、各append前に観測を再検証する。ローカルattempt journalとprocess lockを使い、readbackで一意に証明できるcheckpoint後の部分処理だけを再開する。既存コメントは編集・削除しない。
+
+## 3 Verification evidence
+
+The following entries record earlier verification snapshots. Current evidence is bound to the exact PR HEAD. Earlier results remain historical.
+
+- `test_adc_intake.py`: PASS（77 tests）
+- `test_owner_authorization.py`: PASS（58 tests）
+- `test_owner_recovery.py`: PASS（27 tests）
+- `test_owner_consent.py`: PASS（10 tests）
+- `test_p_ases_cli.py`: PASS（63 tests）
+- `test_final_delivery.py`: PASS（10 tests）
+- `test_main_integration.py`: PASS（28 tests）
+- `test_current_base_advance.py`: PASS（4 tests）
+- 全unit discovery: PASS（957 tests、sandbox外。配布物破損/復元テストの一時書込みに必要）
+- 実Issue #85の`recovery diagnose 85`: PASS（read-only、Issue/ADC/Binding verified、PRBinding/PR/active epoch/全gate evidence missing、mutation NONE）
+- `python -m p_ases docs validate --root .`: PASS（status更新後の最終確認）
+- `python -m p_ases docs format --check --root .`: PASS（CLEAN）
+- `python tools/build_dist.py`: PASS（3 host、299 generated files）
+- `python tools/build_dist.py --check`: PASS（生成path/content一致）
+- `python tools/validate_dist.py`: PASS（OpenAI、Claude Code、Antigravityを個別検証）
+- `python -m compileall -q runtime tools tests`: PASS（Python 3.13、pycacheは`/private/tmp/issue-85-pycache`）
+- `git diff --check`: PASS（status最終編集後に再確認予定）
+- P-ASES design→ready evidence（現行ADC）: BLOCKED（`required predecessor phase receipt is missing for this approved ADC generation`）
+- 現行ADC `adc verify`: PASS（comment 7639717434、approved）
+- 2026-12-18 再開時に実装を 898a482 に保存。全 unit discovery は 957 tests PASS。設計モジュール対応を df16582 / 33e5acd に記録し、生成配布物を再生成した。
+- 旧 legacy ADC の scope audit は日本語パス記述を解釈できず BLOCKED。後継 ADC は明示的なパスマップと分類を追加し、Owner Decision 後に公開・VERIFIED。
+- 個別に許可された DES-DOC-001 の実装モジュール対応行のみを更新した。現行 ADC の candidate preflight と current-worktree scope audit は PASS。
+- docs validate、docs format --check、compileall、build_dist --check、validate_dist、git diff --check は PASS。
+- 修正前の PR ensure は `Activation base advance requires one exact existing target PR` で BLOCKED。修正後は初回観測を V7 PRBinding に保存し、frozen base からの祖先関係と live refs を検証する。
+- Scope plan #7849459093 / Applied #7849613154。実装 commit 29ce9a5。初回 PR の base 観測は merge 済みの証明として扱わず、さらに base が進んだ場合は別の証跡を要求して停止する。ExecutionBinding と履歴は保持する。
+- 全 unit discovery: PASS（961 tests）。初回 PR、応答喪失、HEAD/ADC 後継、再度の base 変更、分岐拒否、Final Delivery 証跡の回帰を追加した。
+- PR required checks / Self-Audit / Independent Review / Readiness / User Review: NOT RUN（PR未作成、Phase receipt blocker）
+- Consumer E2E / Codex / Claude Code: NOT RUN
+- Activation V2 setup/update: NOT RUN
+- PR: 未作成
+
+<a id="review-remediation-for-pr-90"></a>
+### 3.1 Review remediation for PR #90
+
+- Review [#7850508802](https://github.com/puchinya/ai-agent-workflow/pull/90#issuecomment-7850508802) and [#7860432233](https://github.com/puchinya/ai-agent-workflow/pull/90#issuecomment-7860432233) requested current quality verdicts, resumable exception writes, historical ref validation and a pre-PR subject.
+- Current quality observations include validated subject and record digests and recheck frozen plan sources. A current PASS blocks an exception request.
+- A proven label update resumes at Applied. Completed retries verify the active epoch root. Historical PR ref changes require ancestry and verified binding history.
+- Pre-PR continuation binds the published branch and base and checks complete PR history. It uses the V4 Owner Decision path.
+- Live consumer E2E, Activation V2 and Codex/Claude Code runs remain UNVERIFIED. Repository and Owner IDs are pinned to the production repository; no dedicated consumer with an independently authorized identity was found in the owner's repository inventory. A separate consumer identity and its authorization design are required before those operations.
+- The approved-scope audit still reports main-only paths introduced by the merge of main. The PR diff does not modify those paths. Current-head quality and delivery receipts remain pending while this audit is blocked.
+- Full unit discovery: PASS (1,034 tests, 1 skipped). The generated package tree matches 314 expected files.
+
+## 4 別途認可が必要なシナリオ
+
+consumer/test repositoryでのActivation V2 setup/updateと、外部PR作成・merge・closeは、各操作のexact planに対するOwner Decisionとreadbackが揃ってから行う。本番repositoryのActivation、Ruleset/Admin変更、Issue #71/PR #75の変更、Issue #85のmerge/closeはこの記録では許可されていない。
+
+<a id="consumer-verification-plan"></a>
+### 4.1 Consumer verification plan
+
+1. Identify an isolated consumer repository and its actual repository and owner IDs. If none exists, propose a dedicated repository for separate owner authorization. Review a consumer identity profile that preserves production identity checks.
+2. Prepare exact Activation V2 setup and update plans for that identity. Obtain separate owner decisions and readbacks before applying them.
+3. Prepare two consumer Issues and PRs. Exercise normal and exception continuation with Codex and Claude Code, recording subject hashes, host outputs, and gate results. Obtain separate decisions for any exception merge and Issue close.
+4. Record the resulting evidence and report any unverified gates. No consumer repository or external operation has been authorized by this plan.
+
+### 4.2 Scope audit blocker and separate design proposal
+
+Review [#7860832712](https://github.com/puchinya/ai-agent-workflow/pull/90#issuecomment-7860832712) identified the audit's frozen-start tree comparison as a cross-cutting defect. The approved scope does not authorize changes to `runtime/p_ases/adc_preflight.py`. Keep the audit BLOCKED until a separate Issue and approved scope cover the correction.
+
+The proposed change is to validate each authorized main-integration edge using its immutable PRBinding, integration proof, Git parents and approved ADC. Account for inherited paths only on those verified edges; continue auditing issue changes before and after each edge, including changes to the same path. Preserve the original frozen start and reject unapproved merges, missing proofs and changes to read-only paths. The separate scope should cover the audit module, its regression tests and specification and design evidence. After approval, run tests for inherited main paths, issue edits on those same paths, unapproved merges and read-only changes, then rerun #85's unmodified scope audit on its current HEAD.
+
+### 4.3 Review remediation for the epoch paths
+
+The PRBinding history successor now reuses the validated epoch and checks its identity before main-integration validation. The real Git history fixture checks this without permitting another epoch read. An absent or invalid epoch blocks exception planning before any writes; V1 migration requires separate authorization. The pre-PR test exercises normal epoch PR ensure and frozen-binding validation after an authorized exception. No V1 Binding is converted.
+
+Full unit discovery: PASS (1,034 tests, 1 skipped). Documentation and distribution validation: PASS. The scope audit and live consumer verification remain separate completion gates.
+
+隔離 consumer [Issue #1](https://github.com/puchinya/pases-issue85-consumer-e2e/issues/1) と [PR #2](https://github.com/puchinya/pases-issue85-consumer-e2e/pull/2) を、明示スキップの承認後に準備した。Ruleset 書き込みと PR マージは未実施。V3 設定 PR の検証を consumer の実 ID に対応させ、既存の PR_MERGE 認可経路で正確な HEAD と base を確認する。独立した人間の承認と実 Activation は未検証。
+
+<a id="2026-12-25-隔離-consumer-の実測結果"></a>
+### 4.4 2026-12-25 隔離 consumer の実測結果
+
+- [Activation Issue #1](https://github.com/puchinya/pases-issue85-consumer-e2e/issues/1) と [Setup PR #2](https://github.com/puchinya/pases-issue85-consumer-e2e/pull/2) は Ruleset スキップの明示選択後に検証した。PR #2 は Owner Decision [#8072528870](https://github.com/puchinya/pases-issue85-consumer-e2e/issues/1#issuecomment-8072528870) により HEAD `60ec5973150bcb48592a13c5ae2d903f49923645` を一度だけ merge し、merge commit `170740eb98e1484ac00cece2a9654f09ef99d683` を確認した。Activation [#8072560967](https://github.com/puchinya/pases-issue85-consumer-e2e/issues/1#issuecomment-8072560967) は ACTIVATED、Ruleset は SKIPPED、required checks は VERIFIED。Issue #1 は OPEN。
+- [Issue #3](https://github.com/puchinya/pases-issue85-consumer-e2e/issues/3) / [PR #5](https://github.com/puchinya/pases-issue85-consumer-e2e/pull/5) の HEAD は `76d1fa224d948af9387d936c9b824d73f216161b`。ADC [#8072865310](https://github.com/puchinya/pases-issue85-consumer-e2e/issues/3#issuecomment-8072865310) を承認済み。CI 5 件、focused tests 68 件、Verification、Acceptance、Self Audit、Independent Review、Readiness は PASS。
+- [Issue #4](https://github.com/puchinya/pases-issue85-consumer-e2e/issues/4) / [PR #6](https://github.com/puchinya/pases-issue85-consumer-e2e/pull/6) の HEAD は `2f72d4ed6f5df096ff6cd8666d1a6fed828180a1`。ADC [#8072888403](https://github.com/puchinya/pases-issue85-consumer-e2e/issues/4#issuecomment-8072888403) を承認済み。CI 5 件、focused tests 68 件、Verification、Acceptance、Self Audit、Independent Review、Readiness は PASS。
+- 両 Independent Review は新規 native child が実施し、host の spawn/session と reviewer ID が取得できないため provenance confidence は LIMITED。両 User Review の開始は BLOCKED。Activation Setup の `solo_owner` 設定が通常 Issue に残り、専用 verifier の repository 制限に一致しない。通常 review 設定への変更案は `.agent/project.json` が現 ADC preflight の許可パス外で BLOCKED。両 PR とも未 merge、Issue は verification のまま。PENDING User Review、通常 Delivery、例外継続・完了の全 live シナリオは UNVERIFIED。
+- Claude Code の追加確認は依頼に従い実施していない。Claude Code の通常 workflow は NOT RUN。Codex 環境からの CLI 実行と独立レビューは上記の範囲で確認した。
+- PR #90 の実装 HEAD `8de0701487f2c0cb3eb491d36dd93fa2ee6de3b3` で全 unit discovery は 1,081 件中 1 件 skipped、残り PASS。CI 5 件 PASS。現行 ADC の current-worktree scope audit は PASS、outside paths は空。状況報告の追加後は新 HEAD の CI と品質証跡を再確認する。

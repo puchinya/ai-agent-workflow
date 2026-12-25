@@ -45,7 +45,15 @@
   - [18.3 REQ-PERF-003 Live-state and object-validation guarantees](#183-req-perf-003-live-state-and-object-validation-guarantees)
   - [18.4 REQ-PERF-004 Operation diagnostics and progress](#184-req-perf-004-operation-diagnostics-and-progress)
   - [18.5 REQ-PERF-005 Measured performance and evidence parity](#185-req-perf-005-measured-performance-and-evidence-parity)
-- [19 REQ-URR-001 Review reconfirmation](#19-req-urr-001-review-reconfirmation)
+- [19 Issue #85 Owner Exception and Recovery](#19-issue-85-owner-exception-and-recovery)
+  - [19.1 REQ-OEX-001 Separate action plans](#191-req-oex-001-separate-action-plans)
+  - [19.2 REQ-OEX-002 Exact exception continuation](#192-req-oex-002-exact-exception-continuation)
+  - [19.3 REQ-OEX-003 Separated exception completion](#193-req-oex-003-separated-exception-completion)
+  - [19.4 REQ-REC-001 Independent read-only diagnostics](#194-req-rec-001-independent-read-only-diagnostics)
+  - [19.5 REQ-ADC-001 Authorized append-only pointer repair](#195-req-adc-001-authorized-append-only-pointer-repair)
+  - [19.6 REQ-JRN-001 Write-once recovery journals](#196-req-jrn-001-write-once-recovery-journals)
+  - [19.7 REQ-INT-001 Successive Base Advance continuation](#197-req-int-001-successive-base-advance-continuation)
+- [20 REQ-URR-001 Review reconfirmation](#20-req-urr-001-review-reconfirmation)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -72,7 +80,14 @@
 - [REQ-PERF-003](#req-perf-003) — 18.3 REQ-PERF-003 Live-state and object-validation guarantees
 - [REQ-PERF-004](#req-perf-004) — 18.4 REQ-PERF-004 Operation diagnostics and progress
 - [REQ-PERF-005](#req-perf-005) — 18.5 REQ-PERF-005 Measured performance and evidence parity
-- [REQ-URR-001](#req-urr-001) — 19 REQ-URR-001 Review reconfirmation
+- [REQ-OEX-001](#req-oex-001) — 19.1 REQ-OEX-001 Separate action plans
+- [REQ-OEX-002](#req-oex-002) — 19.2 REQ-OEX-002 Exact exception continuation
+- [REQ-OEX-003](#req-oex-003) — 19.3 REQ-OEX-003 Separated exception completion
+- [REQ-REC-001](#req-rec-001) — 19.4 REQ-REC-001 Independent read-only diagnostics
+- [REQ-ADC-001](#req-adc-001) — 19.5 REQ-ADC-001 Authorized append-only pointer repair
+- [REQ-JRN-001](#req-jrn-001) — 19.6 REQ-JRN-001 Write-once recovery journals
+- [REQ-INT-001](#req-int-001) — 19.7 REQ-INT-001 Successive Base Advance continuation
+- [REQ-URR-001](#req-urr-001) — 20 REQ-URR-001 Review reconfirmation
 <!-- heading-map:end -->
 
 
@@ -561,8 +576,71 @@ An in-scope command can report wall-clock duration, GitHub GET count by endpoint
 
 The implementation records before-and-after measurements from the same fixed #86-scale history fixture and environment, including immutable-object fetch count, total GitHub GET count, and wall-clock duration. An immutable-object fetch reduction of at least 80 percent is the target; the measured result and category breakdown are reported, with an explanation when the target is missed. No timing or reduction is claimed before measurement. On complete normal fixtures, gate verdicts, subjects, and evidence digests remain equal. Negative conditions retain their rejection outcomes and write counts. Measurements use fixed fixtures; any live repository reads are read-only and do not alter Issue #86 or #85 history.
 
+<a id="issue-85-owner-exception-and-recovery"></a>
+## 19 Issue #85 Owner Exception and Recovery
+
+This section adds bounded exception operations and independent recovery diagnostics to the generic P-ASES runtime. It does not change ordinary Retry, `recovery plan/apply`, Verification, Acceptance, Independent Review, Readiness, User Review, Final Delivery, or the existing PR merge gate. All routes select their live repository, Issue, PR, branch, HEAD, base, ADC generation, and evidence from validated records; they do not route by fixed Issue number or branch name.
+
+<a id="req-oex-001"></a>
+<a id="req-oex-001-separate-action-plans"></a>
+### 19.1 REQ-OEX-001 Separate action plans
+
+Continuation may be planned before a PR exists when the exact Issue, published branch, HEAD and base can be independently verified. The runtime checks the complete PR history for that branch. The Owner Decision binds the plan containing these refs. Completion and merge still require an existing PR.
+
+Exception plans require a verified active execution epoch. A V1 ExecutionBinding or missing or invalid epoch cannot consume an exception through ordinary re-entry; planning blocks before any write. Restore the epoch or obtain separate authorization for a supported rebaseline or migration. A V1 Binding is never converted implicitly.
+
+At any supported active lifecycle Phase, the runtime can present independently executable, read-only plans for ordinary Retry, ordinary Recovery, exception continuation, exception completion with merge, and exception completion without merge. Each plan identifies the exact repository/Issue/PR/branch/HEAD/base and ADC generation, requested action and target Phase where applicable, affected gates and their observed results, reason, residual risks, allowed paths, expiry or one-use limit, and prohibited operations. Planning does not require Verification, Acceptance, Review, Readiness, or other quality gates to pass. A plan is a proposal and creates no authority or remote mutation. The existing ordinary Recovery plan retains its Phase-reentry meaning.
+
+<a id="req-oex-002"></a>
+<a id="req-oex-002-exact-exception-continuation"></a>
+### 19.2 REQ-OEX-002 Exact exception continuation
+
+Planning may observe a passing gate or no gates. A passing observation grants no waiver. After an authorized continuation, each descendant commit must remain within the exact allowed paths. A merge or an unlisted path requires new authorization. Required GitHub checks must match the configured App identity when one is specified.
+
+When an explicitly authorized execution epoch marks prior Binding provenance `UNVERIFIED`, pre-epoch Phase receipts remain historical records. Reissue uses a verified complete chain from the active epoch and never treats those historical receipts as authority.
+
+Consumer recovery and exception authorization resolves the repository and user owner IDs from GitHub and requires the Issue's verified Gate Selection before using them. The exact plan and decision bind those IDs. Production-only historical Issue restrictions apply only to the production repository. Exception path checks include both sides of a rename.
+
+Quality evidence is evaluated for the current Issue, PR, ADC, HEAD and frozen Verification Plan. A current PASS cannot be waived. Valid FAIL, BLOCKED and CONCERNS results remain unmet and their record and subject digests are included in the plan. Historical results and invalid evidence are reported separately.
+
+Applying an exception-continuation plan requires one authenticated repository Owner decision through the existing versioned exact-plan Owner Decision path. The decision binds the canonical plan digest, approval-scope digest, live subject, operation, target Phase, gates being waived, and allowed paths; it expires or is consumed after one use. Missing, indirect, wrong-actor, wrong-operation, reused, expired, changed, or drifted authorization fails before mutation. A successful operation emits a typed exception record and resumes the ordinary workflow at the plan's exact re-entry point. Each waived gate remains `WAIVED` or `FAILED` in exception evidence and never becomes `PASS`; subsequent ordinary gates evaluate normally against the then-current subject. Historical ADCs, Bindings, Phase receipts, gate selections, reviews, and Owner decisions remain unchanged.
+
+<a id="req-oex-003"></a>
+<a id="req-oex-003-separated-exception-completion"></a>
+### 19.3 REQ-OEX-003 Separated exception completion
+
+Exception completion without merge records the exact PR disposition and residual risks, and does not report `DELIVERED`, User Review approval, or a normal quality PASS. Any PR close or Issue close is a separate operation with its own exact current-subject authorization.
+
+Exception completion with merge requires a separate exact `PR_MERGE` Owner Decision bound to the repository, Issue, PR, branch, HEAD, base, unmet gates, risks, and follow-up record. It uses the existing GitHub merge endpoint and preserves repository permissions, branch protection, required checks, and mergeability requirements; no force merge or Admin override is permitted. Issue close requires a further distinct explicit authorization and a fresh readback proving that the authorized PR merge succeeded for the same subject. A rejected write, ambiguous result, or subject drift blocks every later write; ambiguous merges are reconciled by reads and are never retried. The ordinary PR_MERGE plan and its full Final Delivery requirements remain unchanged.
+
+<a id="req-rec-001"></a>
+<a id="req-rec-001-independent-read-only-diagnostics"></a>
+### 19.4 REQ-REC-001 Independent read-only diagnostics
+
+A bounded recovery diagnostic remains available when ADC, Binding, active epoch, Verification, Acceptance, Independent Review, or Readiness evidence is missing, malformed, conflicting, or inaccessible. It probes independently readable sources and reports each item as verified, missing, invalid, conflicting, unavailable, or untrusted, with provenance and the smallest safe next Owner action when determinable. A failed normal validator cannot suppress the diagnostic. Diagnosis does not write Issues, PRs, refs, policy, files, labels, or evidence, and does not infer approval, repair authority, or a quality result.
+
+<a id="req-adc-001"></a>
+<a id="req-adc-001-authorized-append-only-pointer-repair"></a>
+### 19.5 REQ-ADC-001 Authorized append-only pointer repair
+
+Preserve the existing `ADC_SUPERSEDE` repair for a valid approved pointer whose named ADC comment is missing or changed. Add a distinct exact-plan repair for a damaged or untrusted pointer journal only when the runtime can establish a stable same-repository Issue identity, complete direct/list/direct observations of the relevant pointer history, and a last independently verifiable approved anchor. The repair plan binds those observations, the exact proposed successor ADC bytes and digest, the replacement pointer, and the exact append-only repair record. A separate authenticated Owner Decision authorizes this operation only. The writer rechecks the complete observation before each append, records durable intent, and verifies exact readback. Unknown identity, missing anchor, incomplete or competing history, unstable observations, candidate/scope drift, missing authorization, or ambiguous publication stops without claiming recovered approval. Existing comments and pointer history are never edited or deleted, and historical approval is never reconstructed.
+
+<a id="req-jrn-001"></a>
+<a id="req-jrn-001-write-once-recovery-journals"></a>
+### 19.6 REQ-JRN-001 Write-once recovery journals
+
+Every new remote write uses an operation-specific canonical plan, persistent append-only Intent/Applied evidence, a per-operation process lock, durable local attempt state, and direct/list/direct readback. An exact completed retry is a read-only `NOOP`. Only a uniquely proven partial operation may resume its next missing step. A possibly successful ambiguous write is reconciled by reads and never resent. Restart, concurrent process, exhausted retry budget, changed scope/subject/HEAD/base/ADC, and conflicting or duplicate records fail closed before dependent writes. Merge, close, pointer repair, and exception receipt writes cannot be duplicated.
+
+<a id="req-int-001"></a>
+<a id="req-int-001-successive-base-advance-continuation"></a>
+### 19.7 REQ-INT-001 Successive Base Advance continuation
+
+When the base advances before the first PR, the runtime may create and bind the PR only after verifying the frozen base is an ancestor of both the live base and the exact branch HEAD. The initial observed base and originating execution binding are recorded in a distinct PRBinding schema. This observation does not assert that the newer base is merged into the branch. A later base change requires separately verified continuation evidence. Historical bindings remain immutable.
+
+The generic Base Advance continuation supports multiple successive approved ADC generations and PR HEADs while preserving every prior Evidence comment and its original bytes. It distinguishes the ADC generation that created immutable evidence from the exact direct-predecessor ADC that authorizes a continuation; it does not rewrite or reinterpret historical proof. Effective base, PR, branch, commit lineage, path allowlist, and current binding are verified from live records for each continuation. Self-host recovery uses the same generic routes and cannot let a missing or broken gate approve its own repair. No Issue-specific exception or continuation writer is added.
+
 <a id="req-urr-001"></a>
-## 19 REQ-URR-001 Review reconfirmation
+## 20 REQ-URR-001 Review reconfirmation
 
 Reject owner plans that cannot pass publication preflight. After new feedback, keep the previous approval stale until a separately authorized, append-only reconfirmation binds the unchanged subject, preceding approval and complete current feedback. Reject replay, changed identity, unresolved threads, change requests, edited or deleted feedback and HEAD or ADC drift. Final Delivery must recheck the latest approval and full feedback.
 
@@ -573,3 +651,5 @@ Each reconfirmation must use feedback, plan and approval scope digests unused by
 Current change requests and unresolved threads from verified repository participants prevent approval during planning, reconfirmation and final evaluation. Apply REQ-WF-008 to verify the owner or a human with write, maintain or admin permission. Exclude verified nonparticipants from decision-like comments and approval authority. Fail closed when permission cannot be verified. Owner approval remains restricted to the owner. Native GitHub merge restrictions remain a separate gate. External-reviewer mode retains formal evidence from the explicitly authenticated reviewer while excluding unrelated verified nonparticipants from feedback and thread decisions.
 
 Exclude verified nonparticipants from reserved User Review carrier histories before parsing. Apply this boundary to approval, rework and recovery readers and publishers. Malformed eligible records and owner identity mismatches remain blocking.
+
+For V3 skipped Ruleset setup, bind the existing separate PR_MERGE decision to the exact repository owner, Activation Issue, setup PR HEAD, base and PR content. The setup PR must leave the Activation Issue open. Verify trusted checks and an independent approval on the exact HEAD before merge. This path supports the verified consumer repository identity without changing the pinned V2 history.

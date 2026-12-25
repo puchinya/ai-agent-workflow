@@ -19,6 +19,9 @@ sys.path.insert(0, str(ROOT / "runtime"))
 from p_ases.adc import publish_adc
 from p_ases.cli import (
     CLI_ADVANCE_TARGETS, CLIError, OwnerAuthorizationError, _activation_v2_proof,
+    _audit_independent, _delivery_final, _exception_merge_gate, _owner_merge_gate, _parser, _work_command, main,
+    _apply_authorized_exception_issue_close, _read_user_review_relay_approval,
+    _verify_adc_control_comment_readback,
     _advance_issue_with_adc_session, _audit_independent, _delivery_final, _delivery_readiness,
     _owner_merge_gate, _parser, _work_command, main,
     _read_user_review_relay_approval, _verify_adc_control_comment_readback,
@@ -727,6 +730,96 @@ class PasesCLITests(unittest.TestCase):
             with self.subTest(invalid=invalid):
                 with self.assertRaisesRegex(OwnerAuthorizationError, "Final Delivery gates"):
                     check(invalid)
+
+    def test_exception_merge_gate_requires_exact_clean_github_protection_and_checks(self):
+        details = {"schema": "PASES_OWNER_EXCEPTION_MERGE_SCOPE_V1", "pr_base_ref": "main",
+                   "pr_base_sha40": "9" * 40}
+        plan = {"target_issue_number": 71, "pr_number": 75, "pr_head_sha40": "a" * 40,
+                "details": details}
+
+        class GitHub:
+            def __init__(self, conclusion="success", mergeable_state="clean"):
+                self.conclusion = conclusion
+                self.mergeable_state = mergeable_state
+
+            def pull_request(self, number):
+                return {"number": number, "state": "open", "merged": False, "draft": False,
+                        "mergeable": True, "mergeable_state": self.mergeable_state,
+                        "head": {"sha": "a" * 40},
+                        "base": {"ref": "main", "sha": "9" * 40}}
+
+            def effective_branch_rules(self, branch):
+                return [{"type": "required_status_checks", "ruleset_id": 41,
+                         "ruleset_source_type": "Repository",
+                         "ruleset_source": "puchinya/ai-agent-workflow",
+                         "parameters": {"required_status_checks": [{"context": "CI"}]}}]
+
+            def branch_protection(self, branch):
+                return {"required_status_checks": {"contexts": ["CI"]}}
+
+            def check_runs_for_ref(self, sha):
+                return [{"id": 1, "name": "CI", "app": {"id": 2}, "head_sha": sha,
+                         "status": "completed", "conclusion": self.conclusion}]
+
+        passing = _exception_merge_gate(GitHub(), plan)
+        self.assertEqual(passing["status"], "GITHUB_MERGE_POLICY_PASS")
+        self.assertEqual(passing["required_check_names"], ["CI"])
+        self.assertFalse(passing["merge_authorized"])
+        with self.assertRaisesRegex(OwnerAuthorizationError, "pending or unsuccessful"):
+            _exception_merge_gate(GitHub("failure"), plan)
+        with self.assertRaisesRegex(OwnerAuthorizationError, "clean exact-HEAD"):
+            _exception_merge_gate(GitHub(mergeable_state="blocked"), plan)
+
+    def test_exception_issue_close_uses_one_intent_and_exact_closed_readback(self):
+        issue = {"number": 71, "repository_url": "https://api.github.com/repos/puchinya/ai-agent-workflow",
+                 "pull_request": None, "state": "open", "closed_at": None}
+        plan = {
+            "operation": "ISSUE_CLOSE", "repository": "puchinya/ai-agent-workflow",
+            "owner_id": 3744776, "repository_id": 1401910271,
+            "issue_number": 71, "target_issue_number": 71, "pr_number": 75,
+            "pr_head_sha40": "a" * 40, "source_head_sha40": "b" * 40,
+            "subject_sha256": "c" * 64, "approval_scope_sha256": "d" * 64,
+            "plan_sha256": "e" * 64,
+            "details": {"merge_commit_sha40": "f" * 40,
+                        "merge_subject_sha256": "1" * 64,
+                        "exception_scope_sha256": "2" * 64},
+        }
+
+        class GitHub:
+            repo = "puchinya/ai-agent-workflow"
+
+            def __init__(self):
+                self.close_writes = 0
+
+            def issue(self, number):
+                return dict(issue)
+
+            def issues_all(self):
+                return [dict(issue)]
+
+            def close_issue(self, number):
+                self.close_writes += 1
+                issue.update(state="closed", closed_at="2026-12-12T03:00:00Z")
+
+        github = GitHub()
+        args = SimpleNamespace(root=None)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch("p_ases.owner_authorization._validate_plan", return_value=plan), \
+                    patch("p_ases.delivery.worktree_clean", return_value=True), \
+                    patch("p_ases.delivery.head_sha40", return_value=plan["source_head_sha40"]), \
+                    patch("p_ases.owner_recovery.exception_close_details",
+                          return_value=(plan["details"], plan["subject_sha256"])), \
+                    patch("p_ases.owner_consent.read_verified_owner_decision",
+                          return_value=SimpleNamespace(comment_id=800)), \
+                    patch("p_ases.owner_recovery._operation_lock"):
+                first = _apply_authorized_exception_issue_close(args, "puchinya/ai-agent-workflow",
+                                                                 root, github, plan, 800)
+                second = _apply_authorized_exception_issue_close(args, "puchinya/ai-agent-workflow",
+                                                                  root, github, plan, 800)
+        self.assertEqual(first["status"], "ISSUE_CLOSED")
+        self.assertEqual(second["status"], "NOOP")
+        self.assertEqual(github.close_writes, 1)
 
     def test_solo_owner_final_delivery_does_not_call_ruleset_or_branch_policy_apis(self):
         repository = "puchinya/ai-agent-workflow"

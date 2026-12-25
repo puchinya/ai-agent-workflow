@@ -22,6 +22,125 @@ ADC_SHA = "a" * 64
 GENERATION = (6889965335, "b" * 64)
 
 
+class EpochScopeEvidenceTests(unittest.TestCase):
+    def test_pre_epoch_receipts_are_archived_without_becoming_authority(self):
+        epoch = SimpleNamespace(historical_binding_provenance="UNVERIFIED",
+                                origin={"intent_comment_id": 30, "adc_comment_id": 20})
+        payload = {"repository": REPOSITORY, "issue_number": 128, "issue_kind": "single",
+                   "branch_ref": "pases/work", "adc_comment_id": 10, "commit_sha40": HEAD}
+        old = (15, SimpleNamespace(payload=payload), "body", 1)
+        later = (35, SimpleNamespace(payload=payload), "body", 1)
+        kwargs = dict(repository=REPOSITORY, issue_number=128, kind=IssueKind.SINGLE,
+                      branch_ref="pases/work", current_sha40=HEAD)
+        with patch.object(module, "is_ancestor", return_value=True):
+            eligible, archived = module._partition_epoch_receipts(Path("."), (old, later), epoch, **kwargs)
+        self.assertEqual(eligible, (later,))
+        self.assertEqual(archived, [15])
+        with patch.object(module, "is_ancestor", return_value=False):
+            with self.assertRaisesRegex(module.PhaseEvidenceError, "not an ancestor"):
+                module._partition_epoch_receipts(Path("."), (old,), epoch, **kwargs)
+        epoch.historical_binding_provenance = "VERIFIED"
+        self.assertEqual(module._partition_epoch_receipts(Path("."), (old,), epoch, **kwargs), ((old,), []))
+
+    def epoch(self):
+        value = SimpleNamespace(
+            schema="PASES_ISSUE_EXECUTION_EPOCH_V3", repository=REPOSITORY,
+            issue_number=128, adc_comment_id=6902977193, adc_sha256=ADC_SHA,
+            branch_ref="pases/work", base_sha40="a" * 40, sha256="e" * 64,
+        )
+        value.validate = lambda: value
+        return value
+
+    def test_phase_identity_uses_verified_epoch_and_rejects_digest_drift(self):
+        verified = SimpleNamespace(pointer=SimpleNamespace(comment_id=6902977193),
+                                   contract=SimpleNamespace(sha256=ADC_SHA))
+        epoch = self.epoch()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            epoch_file = root / ".p_ases/state/128/execution-epoch.json"
+            epoch_file.parent.mkdir(parents=True)
+            epoch_file.touch()
+            with patch("p_ases.implementation_scope.verified_epoch_for_adc", return_value=epoch) as read, \
+                    patch.object(module, "read_binding", side_effect=AssertionError("legacy read")):
+                self.assertIs(module._phase_execution_identity(
+                    SimpleNamespace(repo=REPOSITORY), root, 128, verified, "pases/work", "e" * 64), epoch)
+                read.assert_called_once()
+                with self.assertRaisesRegex(module.PhaseEvidenceError, "exact current execution identity"):
+                    module._phase_execution_identity(
+                        SimpleNamespace(repo=REPOSITORY), root, 128, verified, "pases/work", "f" * 64)
+
+    def test_invalid_epoch_never_falls_back_to_legacy_binding(self):
+        from p_ases.current_epoch import CurrentEpochError
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            attachment = root / ".p_ases/state/128/execution-epoch-attachment.json"
+            attachment.parent.mkdir(parents=True)
+            attachment.touch()
+            with patch("p_ases.current_epoch.read_current_epoch", side_effect=CurrentEpochError("invalid")), \
+                    patch.object(module, "read_binding", side_effect=AssertionError("legacy read")):
+                with self.assertRaisesRegex(module.PhaseEvidenceError, "invalid"):
+                    module._phase_execution_identity(SimpleNamespace(repo=REPOSITORY), root, 128,
+                                                     SimpleNamespace(), "pases/work")
+
+    def test_historical_legacy_receipt_remains_verifiable_after_epoch_adoption(self):
+        legacy = SimpleNamespace(repository=REPOSITORY, issue_number=128, adc_comment_id=6902977193,
+                                 adc_sha256=ADC_SHA, branch_ref="pases/work")
+        verified = SimpleNamespace(pointer=SimpleNamespace(comment_id=6902977193),
+                                   contract=SimpleNamespace(sha256=ADC_SHA))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state = root / ".p_ases/state/128"
+            state.mkdir(parents=True)
+            (state / "execution-epoch.json").touch()
+            (state / "execution-binding.json").touch()
+            with patch.object(module, "read_binding_history", return_value=[legacy]), \
+                    patch.object(module, "binding_digest", return_value="e" * 64), \
+                    patch.object(module, "execution_identity_digest", return_value="e" * 64), \
+                    patch("p_ases.current_epoch.read_current_epoch", side_effect=AssertionError("current epoch read")):
+                self.assertIs(module._phase_execution_identity(
+                    SimpleNamespace(repo=REPOSITORY), root, 128, verified, "pases/work", "e" * 64), legacy)
+
+    def test_scope_history_rejects_unverified_epoch(self):
+        from p_ases import implementation_scope as scope
+
+        epoch = self.epoch()
+        other = self.epoch()
+        other.sha256 = "f" * 64
+        verified = SimpleNamespace(pointer=SimpleNamespace(comment_id=6902977193),
+                                   contract=SimpleNamespace(repository=REPOSITORY, issue_number=128,
+                                                            sha256=ADC_SHA))
+        github = SimpleNamespace(repo=REPOSITORY, repository_metadata=lambda: {"id": 1},
+                                 issue=lambda _number: {"id": 2})
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(scope, "_parse_implementation_boundaries", return_value=[True]), \
+                patch.object(scope, "_read_record_comments", return_value=[]), \
+                patch.object(scope, "verified_epoch_for_adc", return_value=other):
+            with self.assertRaisesRegex(scope.ScopeRecordError, "does not match"):
+                scope.verify_scope_record_history(github, Path(directory), verified, epoch)
+
+    def test_historical_epoch_requires_verified_forward_adc_chain(self):
+        from p_ases.current_epoch import ActiveExecutionEpoch
+        from p_ases.implementation_scope import ScopeRecordError, verified_epoch_for_adc
+
+        origin = {"schema": "PASES_ISSUE_EXECUTION_EPOCH_V3", "repository": REPOSITORY,
+                  "issue_number": 128, "issue_id": 12, "base_ref": "main", "base_sha40": HEAD,
+                  "branch_ref": "pases/work", "epoch_id": "a" * 64, "sha256": "b" * 64,
+                  "adc_comment_id": 10, "adc_sha256": "c" * 64,
+                  "historical_binding_provenance": "UNVERIFIED"}
+        current = ActiveExecutionEpoch(origin, 30, "d" * 64, 40, "e" * 64).validate()
+        historical = SimpleNamespace(pointer=SimpleNamespace(comment_id=20, sha256="f" * 64))
+        with patch("p_ases.current_epoch.read_current_epoch", return_value=current), \
+                patch("p_ases.adc.verify_adc_forward_generations") as verify:
+            projected = verified_epoch_for_adc(SimpleNamespace(repo=REPOSITORY), Path("."), 128, historical)
+            self.assertEqual(projected.sha256, current.sha256)
+            self.assertEqual(projected.adc_comment_id, 20)
+            verify.assert_called_once()
+            historical.pointer.comment_id = 9
+            with self.assertRaisesRegex(ScopeRecordError, "does not belong"):
+                verified_epoch_for_adc(SimpleNamespace(repo=REPOSITORY), Path("."), 128, historical)
+
+
 def decision() -> module.PhaseDecision:
     return module.PhaseDecision({
         "schema": module.SENTINEL_V2,
@@ -216,6 +335,15 @@ class GenericPhaseEvidenceTests(unittest.TestCase):
             module._artifact_impacts(SimpleNamespace(contract=SimpleNamespace(
                 section=lambda _name: impact + "- Specification: docs/specs/workflow-spec.md\n",
             )))
+
+    def test_artifact_paths_exclude_sentence_periods(self):
+        impact = ("- Specification: create docs/specs/example.md.\n"
+                  "- Design: create docs/design/example.md.\n"
+                  "- Testing: create docs/testing/example.md and update docs/testing/traceability.md.\n")
+        roles, _ = module._artifact_impacts(SimpleNamespace(contract=SimpleNamespace(section=lambda _: impact)))
+        self.assertEqual(roles["specification"], ("docs/specs/example.md",))
+        self.assertEqual(roles["design"], ("docs/design/example.md",))
+        self.assertEqual(roles["test-oracle"], ("docs/testing/example.md", "docs/testing/traceability.md"))
 
 
 class ImmutableObjectReadTests(unittest.TestCase):

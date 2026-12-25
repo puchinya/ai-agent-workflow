@@ -10,7 +10,7 @@ import subprocess
 import sys
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -27,7 +27,8 @@ from .adc_preflight import (
     _path_base, _path_class, _safe_repo_path, boundary_allows,
 )
 from .execution import (
-    ExecutionBinding, ExecutionError, binding_digest, read_binding, read_binding_history,
+    ExecutionBinding, ExecutionError, ExecutionIdentity, execution_identity_digest, is_execution_epoch,
+    read_binding, read_binding_history,
 )
 from .immutable_object_reads import scoped_reads
 from .operation_metrics import current_metrics
@@ -241,28 +242,38 @@ def _read_record_comments(github: GitHub, issue_number: int) -> list[tuple[int, 
 
 
 def _current_subject(github: GitHub, root: Path, issue_number: int,
-                     verified_adc: VerifiedADC | None = None) -> tuple[dict[str, Any], ExecutionBinding, Any]:
+                     verified_adc: VerifiedADC | None = None) -> tuple[dict[str, Any], ExecutionIdentity, Any]:
     from .phase_evidence import PhaseEvidenceError, verify_ordinary_issue_context
+    from .current_epoch import CurrentEpochError, epoch_paths, read_current_epoch
 
     try:
         context = verify_ordinary_issue_context(github, root, issue_number, require_binding=True)
         if verified_adc is not None and context.verified_adc.pointer != verified_adc.pointer:
             raise ScopeRecordError("current ADC changed during scope-record operation")
         metadata = github.repository_metadata()
-        binding_file = execution_binding_path(root.resolve(), issue_number)
-        binding = read_binding(binding_file)
-        history = read_binding_history(binding_file)
+        epoch_file, attachment = epoch_paths(root.resolve(), issue_number)
+        if any(path.exists() or path.is_symlink() for path in (epoch_file, attachment)):
+            binding = read_current_epoch(github, root, issue_number, context.verified_adc)
+            generation = 1
+        else:
+            binding_file = execution_binding_path(root.resolve(), issue_number)
+            binding = read_binding(binding_file)
+            history = read_binding_history(binding_file)
+            if not history or history[-1] != binding:
+                raise ScopeRecordError("current ExecutionBinding history is inconsistent")
+            generation = len(history)
         issue = context.issue
         repository_id, issue_id = metadata.get("id"), issue.get("id")
         full_name = metadata.get("full_name") if isinstance(metadata, dict) else None
         if (not isinstance(full_name, str) or type(repository_id) is not int or repository_id < 1
                 or full_name.casefold() != github.repo.casefold()
-                or type(issue_id) is not int or issue_id < 1 or not history
-                or history[-1] != binding or binding.repository.casefold() != github.repo.casefold()
+                or type(issue_id) is not int or issue_id < 1
+                or binding.repository.casefold() != github.repo.casefold()
                 or binding.issue_number != issue_number or binding.adc_comment_id != context.verified_adc.pointer.comment_id
                 or binding.adc_sha256 != context.verified_adc.contract.sha256
                 or binding.branch_ref != context.branch_ref
-                or Path(binding.work_directory).resolve() != root.resolve()
+                or (isinstance(binding, ExecutionBinding)
+                    and Path(binding.work_directory).resolve() != root.resolve())
                 or context.commit_sha40 != head_sha40(root)):
             raise ScopeRecordError("current ADC, Binding, branch, or source HEAD is inconsistent")
         if not worktree_clean(root):
@@ -274,12 +285,12 @@ def _current_subject(github: GitHub, root: Path, issue_number: int,
             "issue_id": issue_id,
             "adc_comment_id": context.verified_adc.pointer.comment_id,
             "adc_sha256": context.verified_adc.contract.sha256,
-            "binding_generation": len(history),
-            "binding_sha256": binding_digest(binding),
+            "binding_generation": generation,
+            "binding_sha256": execution_identity_digest(binding),
             "branch_ref": context.branch_ref,
         }
         return subject, binding, context
-    except (PhaseEvidenceError, ADCError, ExecutionError, GitError, GitHubError) as exc:
+    except (PhaseEvidenceError, CurrentEpochError, ADCError, ExecutionError, GitError, GitHubError) as exc:
         if isinstance(exc, ScopeRecordError):
             raise
         raise ScopeRecordError(f"scope-record subject verification failed: {exc}") from exc
@@ -477,8 +488,33 @@ class ScopeRecordHistory:
     pending_plan: tuple[int, dict[str, Any]] | None = None
 
 
+def verified_epoch_for_adc(github: GitHub, root: Path, issue_number: int,
+                           verified_adc: VerifiedADC) -> ExecutionIdentity:
+    """Project a verified live epoch onto an authenticated successor-chain generation."""
+    from .adc import verify_adc_forward_generations
+    from .current_epoch import CurrentEpochError, read_current_epoch
+
+    try:
+        current = read_current_epoch(github, root, issue_number)
+        pointer = verified_adc.pointer
+        if (pointer.comment_id == current.adc_comment_id and pointer.sha256 == current.adc_sha256):
+            return current
+        origin_id = current.origin["adc_comment_id"]
+        if pointer.comment_id < origin_id or pointer.comment_id >= current.adc_comment_id:
+            raise ScopeRecordError("historical ADC does not belong to the current execution epoch")
+        verify_adc_forward_generations(
+            github, issue_number, prior_comment_id=pointer.comment_id, prior_sha256=pointer.sha256,
+            current_comment_id=current.adc_comment_id, current_sha256=current.adc_sha256,
+        )
+        if pointer.comment_id == origin_id and pointer.sha256 != current.origin["adc_sha256"]:
+            raise ScopeRecordError("historical ADC differs from the epoch origin")
+        return replace(current, adc_comment_id=pointer.comment_id, adc_sha256=pointer.sha256).validate()
+    except (CurrentEpochError, ADCError, GitHubError, OSError) as exc:
+        raise ScopeRecordError(f"scope-record execution epoch is invalid: {exc}") from exc
+
+
 def _record_history(github: GitHub, root: Path, verified_adc: VerifiedADC,
-                    binding: ExecutionBinding, *, allow_pending: bool) -> ScopeRecordHistory:
+                    binding: ExecutionIdentity, *, allow_pending: bool) -> ScopeRecordHistory:
     contract = verified_adc.contract
     try:
         boundaries = _parse_implementation_boundaries(contract, required=False)
@@ -494,13 +530,26 @@ def _record_history(github: GitHub, root: Path, verified_adc: VerifiedADC,
         issue_id = live_issue.get("id") if isinstance(live_issue, dict) else None
         if type(repository_id) is not int or repository_id < 1 or type(issue_id) is not int or issue_id < 1:
             raise ScopeRecordError("stable repository and Issue identities are unavailable")
-        binding_hash = binding_digest(binding)
-        binding_history = read_binding_history(execution_binding_path(root.resolve(), contract.issue_number))
-        matching_binding_generations = [index for index, row in enumerate(binding_history, start=1)
-                                        if binding_digest(row) == binding_hash]
-        if len(matching_binding_generations) != 1:
-            raise ScopeRecordError("scope-record Binding is not one unique immutable history generation")
-        binding_generation = matching_binding_generations[0]
+        binding_hash = execution_identity_digest(binding)
+        if is_execution_epoch(binding):
+            current = verified_epoch_for_adc(github, root, contract.issue_number, verified_adc)
+            if (current != binding or binding.repository.casefold() != contract.repository.casefold()
+                    or binding.issue_number != contract.issue_number
+                    or binding.adc_comment_id != verified_adc.pointer.comment_id
+                    or binding.adc_sha256 != contract.sha256):
+                raise ScopeRecordError("scope-record execution epoch does not match the current subject")
+            binding_generation = 1
+            initial_head = binding.base_sha40
+        else:
+            if not isinstance(binding, ExecutionBinding):
+                raise ScopeRecordError("scope-record execution identity is unsupported")
+            binding_history = read_binding_history(execution_binding_path(root.resolve(), contract.issue_number))
+            matching_binding_generations = [index for index, row in enumerate(binding_history, start=1)
+                                            if execution_identity_digest(row) == binding_hash]
+            if len(matching_binding_generations) != 1:
+                raise ScopeRecordError("scope-record Binding is not one unique immutable history generation")
+            binding_generation = matching_binding_generations[0]
+            initial_head = binding.initial_head_sha
         subject = (contract.repository.casefold(), verified_adc.pointer.comment_id,
                    contract.sha256, binding_hash)
         relevant: list[tuple[int, str, dict[str, Any], str]] = []
@@ -514,7 +563,6 @@ def _record_history(github: GitHub, root: Path, verified_adc: VerifiedADC,
             return ScopeRecordHistory(EMPTY_CHAIN_SHA256, (), (), (), (), (), ())
 
         current_head = head_sha40(root)
-        initial_head = binding.initial_head_sha
         if (not SHA40.fullmatch(current_head) or not SHA40.fullmatch(initial_head)
                 or not is_ancestor(root, initial_head, current_head)):
             raise ScopeRecordError("current audit HEAD does not descend from the immutable Binding start")
@@ -673,9 +721,9 @@ def verify_generated_distribution(root: Path) -> None:
 
 @scoped_reads
 def verify_scope_record_history(github: GitHub, root: Path, verified_adc: VerifiedADC,
-                                binding: ExecutionBinding, *, allow_pending: bool = False) -> ScopeRecordHistory:
-    if not isinstance(binding, ExecutionBinding):
-        raise ScopeRecordError("scope-record history requires the current ExecutionBinding")
+                                binding: ExecutionIdentity, *, allow_pending: bool = False) -> ScopeRecordHistory:
+    if not isinstance(binding, ExecutionBinding) and not is_execution_epoch(binding):
+        raise ScopeRecordError("scope-record history requires a verified execution identity")
     return _record_history(github, Path(root).resolve(), verified_adc, binding,
                            allow_pending=allow_pending)
 
@@ -707,7 +755,7 @@ def scope_entries_for_commit(root: Path, history: ScopeRecordHistory, commit_sha
 
 
 def _current_history(github: GitHub, root: Path, issue_number: int,
-                     *, allow_pending: bool) -> tuple[dict[str, Any], ExecutionBinding, ScopeRecordHistory, Any]:
+                     *, allow_pending: bool) -> tuple[dict[str, Any], ExecutionIdentity, ScopeRecordHistory, Any]:
     subject, binding, context = _current_subject(github, root, issue_number)
     history = _record_history(github, root, context.verified_adc, binding, allow_pending=allow_pending)
     return subject, binding, history, context
@@ -831,7 +879,7 @@ def prepare_scope_record(github: GitHub, root: Path, issue_number: int,
                 github, root, issue_number, allow_pending=True,
             )
             _compare_subject(context, after)
-            if binding_digest(after_binding) != subject["binding_sha256"]:
+            if execution_identity_digest(after_binding) != subject["binding_sha256"]:
                 raise ScopeRecordError("Binding changed after scope-record plan append")
             if verified.pending_plan is None or verified.pending_plan[0] != comment_id:
                 raise ScopeRecordError("scope-record plan append did not become the unique pending record")
@@ -918,7 +966,7 @@ def finalize_scope_record(github: GitHub, root: Path, issue_number: int,
                 github, root, issue_number, allow_pending=False,
             )
             _compare_subject(context, after)
-            if (binding_digest(after_binding) != subject["binding_sha256"]
+            if (execution_identity_digest(after_binding) != subject["binding_sha256"]
                     or verified.applied_comment_ids[-1:] != (comment_id,)
                     or verified.chain_sha256 != next_chain):
                 raise ScopeRecordError("applied scope-record append failed full-chain verification")

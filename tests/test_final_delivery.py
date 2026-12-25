@@ -4,13 +4,18 @@ import hashlib
 import json
 import sys
 import unittest
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
 
+from p_ases.checkpoint import InitialPRBaseProof, PRBinding
 from p_ases.current_base import CurrentBaseAdvanceEvidence
-from p_ases.delivery import FinalDeliveryResult, ReadinessResult, evaluate_final_delivery
+from p_ases.delivery import (
+    FinalDeliveryResult, ReadinessError, ReadinessResult, evaluate_final_delivery, exception_merge_policy,
+)
 from p_ases.evidence_store import VerificationSubject
 from p_ases.user_review import UserReviewResult, UserReviewSubject
 from p_ases.verification import VerificationResult
@@ -63,6 +68,27 @@ def evaluate(**overrides):
 
 
 class FinalDeliveryTests(unittest.TestCase):
+    def test_exception_merge_requires_the_configured_github_app(self):
+        pr = {"number": 37, "state": "open", "merged": False, "draft": False,
+              "mergeable": True, "mergeable_state": "clean", "head": {"sha": HEAD},
+              "base": {"ref": "main", "sha": "b" * 40}}
+        check = {"id": 1, "name": "ci", "app": {"id": 99}, "head_sha": HEAD,
+                 "status": "completed", "conclusion": "success"}
+        plan = {"target_issue_number": 31, "pr_number": 37, "pr_head_sha40": HEAD,
+                "details": {"pr_base_ref": "main", "pr_base_sha40": "b" * 40}}
+        for protection, rules in (
+            ({"required_status_checks": {"contexts": ["ci"], "checks": [{"context": "ci", "app_id": 7}]}}, []),
+            (None, [{"type": "required_status_checks", "parameters": {
+                "required_status_checks": [{"context": "ci", "integration_id": 7}]}}]),
+        ):
+            github = SimpleNamespace(pull_request=lambda _n: pr, branch_protection=lambda _b: protection,
+                                     effective_branch_rules=lambda _b: rules, check_runs_for_ref=lambda _h: [check])
+            with self.assertRaisesRegex(ReadinessError, "required branch checks"):
+                exception_merge_policy(github, plan)
+            check["app"]["id"] = 7
+            self.assertEqual(exception_merge_policy(github, plan)["status"], "GITHUB_MERGE_POLICY_PASS")
+            check["app"]["id"] = 99
+
     def test_all_independent_gates_yield_only_merge_authorization_readiness(self):
         result = evaluate()
         self.assertEqual(result.status, "READY_FOR_EXPLICIT_MERGE_AUTHORIZATION")
@@ -112,6 +138,23 @@ class FinalDeliveryTests(unittest.TestCase):
             "CHANGES_REQUESTED", USER_SUBJECT, "f" * 64,
             ("authorized human requested in-scope changes",), "execution").validate()
         self.assertEqual(evaluate(user_review=request).status, "BLOCKED")
+
+    def test_initial_pr_base_proof_is_bound_to_subject_and_verification(self):
+        frozen, current = "4" * 40, "5" * 40
+        proof = InitialPRBaseProof("7" * 64, HEAD, current).validate()
+        binding = PRBinding(SUBJECT.repository, SUBJECT.issue_number, SUBJECT.adc_comment_id,
+                            SUBJECT.adc_sha256, frozen, "pases/work", SUBJECT.pr_number,
+                            HEAD, current_base_sha40=current, initial_base_proof=proof).validate()
+        inputs = dict(current_pr_base_sha40=current, frozen_base_sha40=frozen,
+                      initial_pr_binding=binding)
+        self.assertEqual(evaluate(**inputs).status, "BLOCKED")
+        verification = replace(VERIFICATION, evidence_sha256s=tuple(sorted(("3" * 64, proof.sha256))))
+        result = evaluate(**inputs, verification=verification)
+        self.assertEqual(result.status, "READY_FOR_EXPLICIT_MERGE_AUTHORIZATION")
+        self.assertEqual(result.as_dict()["schema"], "PASES_FINAL_DELIVERY_V5")
+        self.assertEqual(result.initial_base_proof_sha256, proof.sha256)
+        self.assertEqual(evaluate(**{**inputs, "initial_pr_binding": replace(binding, pr_number=999)},
+                                  verification=verification).status, "BLOCKED")
 
     def test_final_delivery_requires_and_binds_verified_activation_base_advance(self):
         frozen, current = "4" * 40, "5" * 40

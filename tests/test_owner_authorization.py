@@ -31,7 +31,7 @@ from p_ases import owner_authorization as owner_module
 from p_ases.owner_consent import SCHEMA_V4, parse_owner_decision
 from p_ases.admin_auth import AdminAuthError
 from p_ases.github import GitHubError
-from p_ases.adc import ADCError
+from p_ases.adc import ADCPointer, ADCError
 from p_ases.cli import (
     _create_merge_attempt, _merge_readback, _perform_authorized_merge,
     _owner_authorization_plan_command, _owner_authorization_resume_command,
@@ -243,6 +243,72 @@ class FakeMergeGitHub:
 
 
 class OwnerAuthorizationTests(unittest.TestCase):
+    def test_adc_approve_resume_only_publishes_before_any_transaction(self):
+        plan = {"operation": "ADC_APPROVE", "target_issue_number": 82}
+        decision = {"status": "AUTHORIZED", "evidence_type": "PASES_OWNER_DECISION_V4",
+                    "evidence_channel": "operator_reported_cli_v1"}
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "adc.md"
+            source.write_bytes(b"exact candidate")
+            args = SimpleNamespace(plan=root / "plan.json", subject_file=source)
+            github = FakeGitHub()
+            for comments, expected_status in (([], 0), ([{"body": "<!-- PASES_ADC_PUBLISH_V1"}], 2)):
+                with self.subTest(comments=comments), \
+                        patch("p_ases.cli.read_authorization_plan", return_value=plan), \
+                        patch("p_ases.cli.resume_authorization", return_value=decision), \
+                        patch("p_ases.cli.verify_adc", side_effect=ADCError("Issue has no Agent Development Contract pointer")), \
+                        patch.object(github, "issue_comments", return_value=comments), \
+                        patch("p_ases.cli._publish_owner_approved_ordinary_adc", return_value={"status": "PUBLISHED"}) as publish, \
+                        patch("p_ases.cli._json"):
+                    self.assertEqual(_owner_authorization_resume_command(args, REPOSITORY, root, github), expected_status)
+                    self.assertEqual(publish.call_count, int(expected_status == 0))
+
+    def test_consumer_exception_merge_uses_exact_message_for_legacy_number(self):
+        github = Mock()
+        github.repo = "example/consumer"
+        head, base = "a" * 40, "b" * 40
+        details = {"schema": "PASES_OWNER_EXCEPTION_MERGE_SCOPE_V1", "pr_base_ref": "main",
+                   "pr_base_sha40": base, "merge_commit_title": "Exact title",
+                   "merge_commit_message": "Exact message"}
+        plan = {"repository": github.repo, "target_issue_number": 57, "pr_number": 72,
+                "pr_head_sha40": head, "source_head_sha40": head, "plan_sha256": "c" * 64,
+                "details": details}
+        github.pull_request.return_value = {"state": "open", "merged": False, "head": {"sha": head},
+                                            "base": {"ref": "main", "sha": base}}
+        decision = {"status": "AUTHORIZED", "operation": "PR_MERGE",
+                    "evidence_type": "PASES_OWNER_DECISION_V4", "evidence_channel": "operator_reported_cli_v1",
+                    "chat_signature": False, "owner_decision_comment_id": 99}
+        with tempfile.TemporaryDirectory() as directory, \
+                patch("p_ases.cli._owner_merge_gate", return_value={}), \
+                patch("p_ases.cli.temporary_admin_client", side_effect=AssertionError("setup route")), \
+                patch("p_ases.owner_recovery.exception_merge_details", return_value=details), \
+                patch("p_ases.cli._create_merge_attempt"), \
+                patch("p_ases.cli._merge_readback", return_value={"merged": True}):
+            result = _perform_authorized_merge(SimpleNamespace(), Path(directory), github, plan, decision)
+        self.assertEqual(result["status"], "MERGED_AWAITING_ISSUE_CLOSE")
+        github.merge_pull_request.assert_called_once_with(
+            72, head, commit_title="Exact title", commit_message="Exact message",
+        )
+
+    def test_exception_decision_uses_exact_v4_chat_scope(self):
+        plan = {
+            "operation": "OWNER_EXCEPTION_CONTINUE", "repository": REPOSITORY,
+            "issue_number": 71, "target_issue_number": 71,
+            "subject_sha256": "a" * 64, "plan_sha256": "b" * 64,
+            "approval_scope_sha256": "c" * 64,
+            "pr_number": 75, "pr_head_sha40": PLAN_HEAD,
+        }
+        body = _decision_body_v4(
+            plan, 700, evidence_channel="operator_reported_chat_v1",
+        )
+        decision = parse_owner_decision(body)
+        self.assertEqual(decision.operation, "OWNER_EXCEPTION_CONTINUE")
+        self.assertEqual(decision.schema, SCHEMA_V4)
+        self.assertEqual(decision.evidence_channel, "operator_reported_chat_v1")
+        self.assertEqual(decision.pr_number, 75)
+        self.assertEqual(decision.predecessor_comment_id, 700)
+
     def test_bootstrap_path_allowlist_contains_only_canonical_and_generated_mirrors(self):
         self.assertIn("runtime/p_ases/cli.py", BOOTSTRAP_REWORK_PATHS)
         self.assertIn("dist/openai/runtime/p_ases/cli.py", BOOTSTRAP_REWORK_PATHS)
@@ -339,6 +405,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
             original_v5 = object()
             details = {"original_plan_sha256": original_plan["plan_sha256"]}
             plan = {
+                "repository": REPOSITORY,
                 "operation": "USER_REVIEW_REWORK_RECOVERY", "issue_number": 81,
                 "target_issue_number": 81, "pr_number": 82,
                 "pr_head_sha40": "c" * 40, "source_head_sha40": "d" * 40,
@@ -385,6 +452,58 @@ class OwnerAuthorizationTests(unittest.TestCase):
         write_authorization_plan(path, plan)
         self.assertEqual(read_authorization_plan(path), plan)
         return path
+
+    def test_adc_pointer_repair_plan_and_v4_decision_bind_anchor_and_damage(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            github = FakeGitHub()
+            anchor = ADCPointer(410, "9" * 64, 1234, "approved")
+            observation = {
+                "schema": "PASES_ADC_POINTER_REPAIR_OBSERVATION_V1",
+                "anchor_comment_id": anchor.comment_id,
+                "anchor_sha256": anchor.sha256,
+                "anchor_byte_length": anchor.byte_length,
+                "anchor_state": anchor.state,
+                "anchor_record_comment_id": 420,
+                "anchor_record_sha256": "8" * 64,
+                "damaged_records": [{"comment_id": 430, "body_sha256": "7" * 64}],
+                "journal_observation_sha256": "6" * 64,
+                "observed_comment_count": 12,
+                "observed_last_comment_id": 430,
+            }
+            details = {
+                "predecessor_comment_id": anchor.comment_id,
+                "predecessor_sha256": anchor.sha256,
+                "predecessor_byte_length": anchor.byte_length,
+                "predecessor_state": anchor.state,
+                "pointer_repair": observation,
+            }
+            with patch("p_ases.owner_authorization.worktree_clean", return_value=True), \
+                    patch("p_ases.owner_authorization.head_sha40", return_value=PLAN_HEAD), \
+                    patch("p_ases.adc.inspect_adc_pointer_repair", return_value=(anchor, observation)):
+                plan = create_authorization_plan(
+                    github, root, operation="ADC_POINTER_REPAIR", subject_sha256=SUBJECT_SHA,
+                    issue_number=71, target_issue_number=71, details=details,
+                )
+            decision_body = _decision_body_v4(plan, None, evidence_channel="operator_reported_cli_v1")
+            decision = parse_owner_decision(decision_body)
+            self.assertEqual(decision.operation, "ADC_POINTER_REPAIR")
+            self.assertEqual(decision.operation_plan_sha256, SUBJECT_SHA)
+            self.assertEqual(decision.plan_sha256, plan["plan_sha256"])
+            self.assertEqual(decision.approval_scope_sha256, plan["approval_scope_sha256"])
+
+            changed = dict(plan)
+            changed["details"] = {**details, "pointer_repair": {
+                **observation, "damaged_records": [
+                    {"comment_id": 430, "body_sha256": "7" * 64},
+                    {"comment_id": 430, "body_sha256": "5" * 64},
+                ],
+            }}
+            changed.pop("plan_sha256")
+            changed["approval_scope_sha256"] = _approval_scope_sha256(changed)
+            changed["plan_sha256"] = hashlib.sha256(_canonical(changed)).hexdigest()
+            with self.assertRaisesRegex(OwnerAuthorizationError, "duplicated or unordered"):
+                _validate_plan(changed)
 
     def test_adc_plan_preview_rejects_draft_candidate_before_plan_creation(self):
         args = SimpleNamespace(
@@ -604,7 +723,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
         )
         with patch("p_ases.owner_authorization.read_authorization_plan", return_value=plan), \
                 patch("p_ases.owner_authorization.read_verified_owner_decision", return_value=verified) as read:
-            result = resume_authorization(SimpleNamespace(), Path("legacy-plan.json"))
+            result = resume_authorization(SimpleNamespace(repo=REPOSITORY), Path("legacy-plan.json"))
         self.assertEqual(result["status"], "AUTHORIZED")
         self.assertEqual(result["evidence_type"], "PASES_OWNER_DECISION_V3")
         self.assertEqual(result["evidence_channel"], "chat_confirmed_gh_v1")
@@ -1307,6 +1426,12 @@ class OwnerAuthorizationTests(unittest.TestCase):
             self.assertEqual(publish.call_args.kwargs["repair_predecessor"], repair)
 
     def test_ordinary_adc_approve_uses_v4_and_existing_pointer_writer(self):
+        class ConsumerGitHub(FakeGitHub):
+            repo = "example/consumer"
+
+            def repository_metadata(self):
+                return {"id": 123, "full_name": self.repo, "owner": {"id": 456, "type": "User"}}
+
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary) / "candidate.md"
             source.write_bytes(b"exact approved ordinary ADC bytes\n")
@@ -1323,6 +1448,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
             )
             plan = {
                 "operation": "ADC_APPROVE", "issue_number": 82, "target_issue_number": 82,
+                "repository": "example/consumer", "repository_id": 123, "owner_id": 456,
                 "subject_sha256": subject_sha256, "plan_sha256": "a" * 64,
                 "approval_scope_sha256": "d" * 64, "details": {"publish_state": "approved"},
             }
@@ -1337,7 +1463,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
                         "Issue has no Agent Development Contract pointer"), published]), \
                     patch("p_ases.cli.publish_adc", return_value=pointer) as publish:
                 result = _publish_owner_approved_ordinary_adc(
-                    args, REPOSITORY, FakeGitHub(), plan, decision, subject_bytes=source.read_bytes(),
+                    args, "example/consumer", ConsumerGitHub(), plan, decision, subject_bytes=source.read_bytes(),
                 )
             self.assertEqual(result["status"], "PUBLISHED")
             self.assertEqual(result["operation"], "ADC_APPROVE")
@@ -1376,6 +1502,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
             }
             plan = {
                 "operation": "ADC_SUPERSEDE", "issue_number": 82, "target_issue_number": 82,
+                "repository": REPOSITORY, "repository_id": REPOSITORY_ID, "owner_id": OWNER_ID,
                 "subject_sha256": subject_sha256, "plan_sha256": "a" * 64,
                 "approval_scope_sha256": "d" * 64, "details": predecessor,
             }
@@ -1545,6 +1672,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
             )
             plan = {
                 "operation": "ADC_SUPERSEDE", "issue_number": 128, "target_issue_number": 128,
+                "repository": REPOSITORY, "repository_id": REPOSITORY_ID, "owner_id": OWNER_ID,
                 "subject_sha256": subject_sha256, "plan_sha256": "a" * 64,
                 "approval_scope_sha256": "d" * 64, "details": predecessor,
             }
@@ -1588,6 +1716,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
                 github, pr_number=64, pr_head_sha40="d" * 40,
             )
             plan = {"plan_sha256": "a" * 64, "source_head_sha40": PLAN_HEAD,
+                    "repository": REPOSITORY,
                     "target_issue_number": 63, "pr_number": 64, "pr_head_sha40": "d" * 40,
                     "details": details}
             decision = {"status": "AUTHORIZED", "operation": "PR_MERGE",
@@ -1763,6 +1892,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
         )
         admin = SimpleNamespace(repo=REPOSITORY)
         plan = {"plan_sha256": "f" * 64, "source_head_sha40": PLAN_HEAD,
+                "repository": REPOSITORY,
                 "target_issue_number": 57, "pr_number": 72, "pr_head_sha40": head,
                 "details": {"target_issue_number": 57}}
         decision = {"status": "AUTHORIZED", "operation": "PR_MERGE",
@@ -1785,6 +1915,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
     def test_setup_pr_policy_failures_block_before_merge_api_call(self):
         head = "c" * 40
         plan = {"plan_sha256": "e" * 64, "source_head_sha40": PLAN_HEAD,
+                "repository": REPOSITORY,
                 "target_issue_number": 57, "pr_number": 72, "pr_head_sha40": head,
                 "details": {"target_issue_number": 57}}
         decision = {"status": "AUTHORIZED", "operation": "PR_MERGE",
@@ -2100,6 +2231,7 @@ class ReviewPlanPreflightTests(unittest.TestCase):
                                ruleset_plan=None, pr=90, head="d" * 40, output=Path("plan.json"))
         with patch("p_ases.cli._owner_merge_gate", return_value={
                 "final_delivery_sha256": "1" * 64, "subject": {"issue": 82}}) as gate, \
+                patch.object(FakeGitHub, "pull_request", return_value={"body": "Closes #82"}), \
                 patch("p_ases.cli.ordinary_merge_details", return_value={}), \
                 patch("p_ases.cli.create_authorization_plan", return_value={
                     "issue_number": 82, "plan_sha256": "2" * 64}), \

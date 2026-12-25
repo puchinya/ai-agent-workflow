@@ -85,6 +85,9 @@
   - [13.4 Issue #81 recovery sequence](#134-issue-81-recovery-sequence)
 - [14 Issue #86 — successor ADC Phase receipt lifecycle](#14-issue-86-successor-adc-phase-receipt-lifecycle)
   - [14.1 Successor receipt sequence](#141-successor-receipt-sequence)
+- [15 Issue #85 portable exception and consumer acceptance](#15-issue-85-portable-exception-and-consumer-acceptance)
+  - [15.1 DES-E2E-001 Isolated consumer scenario](#151-des-e2e-001-isolated-consumer-scenario)
+  - [15.2 DES-E2E-002 Host instruction parity](#152-des-e2e-002-host-instruction-parity)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -154,6 +157,8 @@
 - [DES-F79-007](#des-f79-007) — 12.8 12.7 DES-F79-007 Stable document and package boundary
 - [DES-OAC-001](#des-oac-001) — 13.1 DES-OAC-001 Host-mediated explicit authorization
 - [DES-OAC-005](#des-oac-005) — 13.2 DES-OAC-005 User Review rework orchestration
+- [DES-E2E-001](#des-e2e-001) — 15.1 DES-E2E-001 Isolated consumer scenario
+- [DES-E2E-002](#des-e2e-002) — 15.2 DES-E2E-002 Host instruction parity
 <!-- heading-map:end -->
 
 
@@ -762,3 +767,26 @@ Runtime design: [DES-F01-132](runtime-design.md#des-f01-132)
 An ADC successor changes the subject of Phase receipts but does not undo a Phase the Issue has already reached. The runtime first verifies that the current ADC is approved and that the frozen Binding has appended that generation without changing its original base, branch, worktree, or initial HEAD. It then searches the verified pointer history backwards for the newest earlier generation with a complete valid receipt chain through the live Phase. Any intermediate generation with no chain is skipped; malformed, duplicated, edited, deleted, or conflicting history stops the operation.
 
 The prior chain proves historical progress only. The runtime derives all completed edges for the current generation, binds each to its exact ADC comment/SHA, current Phase generation when present, and exact committed source SHA, then appends missing receipts in order. It leaves Phase labels and all previous comment bytes untouched. An exact retry is read-only; after a verified partial append, retry writes only the missing suffix. Normal issue advance still owns every label transition and requires the new current-generation receipt for its next edge.
+
+<a id="issue-85-portable-exception-and-consumer-acceptance"></a>
+## 15 Issue #85 portable exception and consumer acceptance
+
+<a id="des-e2e-001"></a>
+<a id="des-e2e-001-isolated-consumer-scenario"></a>
+### 15.1 DES-E2E-001 Isolated consumer scenario
+
+- Implementation modules for REQ-E2E-001: `runtime/p_ases/cli.py`; `runtime/p_ases/delivery.py`; `runtime/p_ases/owner_recovery.py`.
+
+The Ruleset-skip V3 setup may use an explicit solo-owner review selection bound to the exact PR_MERGE plan. The CLI records the risk in the plan and uses the existing owner decision. Consumer Activation verifies that decision and the exact merge parents on readback. The normal independent-review route remains the default. The acceptance fixture is an isolated consumer/test repository with at least two ordinary Issue/PR pairs. The scenario runner records each pair's repository ID, Issue and PR identities, approved ADC bytes, base/branch/HEAD, plan/decision digests, and remote readbacks in a canonical status artifact. It exercises ordinary Recovery, valid-pointer ADC comment repair, damaged-pointer rejection and separately authorized append-only repair, exception continuation, both completion outcomes, and ordinary Delivery. Destructive operations use disposable test data; each Activation V2 setup/update and each exception merge/close is separately authorized for the exact plan and subject.
+
+For a confirmed Ruleset policy-access failure, setup returns a question and persists the existing subject-bound checkpoint. A rejected Ruleset write is observed at the authenticated client boundary and requires an unchanged exact plan on readback. The host resumes with `--skip-ruleset` only after the user selects skip. Setup rechecks the checkpoint and live access failure or the unchanged plan before creating a V3 setup PR. The merged PR, trusted checks, independent review and authenticated merger authorize a V3 record with a skip reason and no managed-policy identifiers. V3 takes effect at record creation time. V1 and V2 history retain their original representations and validation.
+
+Codex and Claude Code run the same normal Issue path from the canonical Skills. Each host reaches a fresh current-head Verification, Acceptance, Independent Review, Readiness, and exact PENDING User Review snapshot. Host provenance is recorded per run; one host's result cannot stand in for the other. The run never writes production Activation/Ruleset policy, revisits Issue #71, attaches evidence to a closed historical Issue, or changes ordinary quality gates.
+
+<a id="des-e2e-002"></a>
+<a id="des-e2e-002-host-instruction-parity"></a>
+### 15.2 DES-E2E-002 Host instruction parity
+
+- Implementation modules for REQ-E2E-001: `runtime/p_ases/cli.py`; `runtime/p_ases/delivery.py`; `runtime/p_ases/owner_recovery.py`.
+
+work-execution presents ordinary Retry, ordinary Recovery, exception continuation, and both completion plans with the exact gates, risk, paths, limit, and subject. It waits for the exact Owner response before calling the existing authorization flow; vague language and a previously approved plan do not authorize a changed subject. delivery-control keeps merge and Issue close as separate plan/decision/readback sequences and returns to normal gates after continuation. A no-merge completion records disposition and cannot report delivery. Each host package carries its own adapter text and canonical Skills, generated by python tools/build_dist.py; package validation checks that none of the host copies silently broadens authority.

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .adc import ADCError, verify_adc
 from .checkpoint import (
-    CheckpointError, PRBinding, WorkCheckpoint, checkpoint_path, read_checkpoint,
+    CheckpointError, InitialPRBaseProof, PRBinding, WorkCheckpoint, checkpoint_path, read_checkpoint,
     read_pr_binding, validate_ref, write_checkpoint, write_pr_binding,
 )
 from .current_base import (
@@ -18,7 +18,7 @@ from .current_base import (
 )
 from .context import WorkContext
 from .execution import (ExecutionBinding, ExecutionError, ExecutionEpochIdentity,
-                        binding_digest, is_execution_epoch, read_binding, write_binding)
+                        binding_digest, is_execution_epoch, read_binding, read_binding_history, write_binding)
 from .git import (
     GitError, branch_exists, create_branch, current_branch, fetch_remote_branch_exact,
     head_sha40, is_ancestor, remote_branch_sha, switch_branch, worktree_clean,
@@ -114,6 +114,43 @@ def _readback_pull(github: GitHub, pull: dict[str, object], *, repository: str,
     return row
 
 
+def verify_initial_pr_base(root: Path, binding: PRBinding,
+                           pull: dict | None = None) -> InitialPRBaseProof:
+    """Verify an initial base observation without treating it as an integration proof."""
+    proof = binding.initial_base_proof
+    if proof is None or binding.current_base_sha40 != proof.current_base_sha40:
+        raise WorkError("initial PR base proof is missing or inconsistent")
+    try:
+        proof.validate()
+        history = read_binding_history(execution_binding_path(root, binding.issue_number))
+        origins = [item for item in history if binding_digest(item) == proof.execution_binding_sha256]
+        if len(origins) != 1:
+            raise WorkError("initial PR base proof has no unique originating ExecutionBinding")
+        origin = origins[0]
+        if (origin.repository != binding.repository or origin.issue_number != binding.issue_number
+                or origin.branch_ref != binding.branch_ref or origin.base_sha != binding.base_sha40
+                or Path(origin.work_directory).resolve() != Path(root).resolve()
+                or not is_ancestor(root, origin.base_sha, proof.current_base_sha40)
+                or not is_ancestor(root, origin.base_sha, proof.initial_head_sha40)
+                or not is_ancestor(root, proof.initial_head_sha40, binding.pr_head_sha40)):
+            raise WorkError("initial PR base proof does not match the frozen binding or Git ancestry")
+        if pull is not None:
+            base, head = pull.get("base"), pull.get("head")
+            if (not isinstance(base, dict) or not isinstance(head, dict)
+                    or pull.get("number") != binding.pr_number
+                    or base.get("ref") != origin.base_ref or base.get("sha") != proof.current_base_sha40
+                    or head.get("ref") != binding.branch_ref or head.get("sha") != binding.pr_head_sha40
+                    or any(not isinstance(side.get("repo"), dict)
+                           or str(side["repo"].get("full_name", "")).casefold() != binding.repository.casefold()
+                           for side in (base, head))
+                    or remote_branch_sha(root, origin.base_ref) != proof.current_base_sha40
+                    or remote_branch_sha(root, binding.branch_ref) != binding.pr_head_sha40):
+                raise WorkError("initial PR base proof differs from the live PR or remote refs")
+    except (CheckpointError, ExecutionError, GitError) as exc:
+        raise WorkError(f"initial PR base proof cannot be verified: {exc}") from exc
+    return proof
+
+
 def ensure_pull_request(repository_root: Path, github: GitHub, *, repository: str,
                         issue_number: int, binding: ExecutionBinding,
                         branch_ref: str, base_ref: str, title: str, body: str) -> PREnsureResult:
@@ -141,7 +178,21 @@ def ensure_pull_request(repository_root: Path, github: GitHub, *, repository: st
         raise WorkError("remote branch HEAD differs from the exact local worktree HEAD")
     binding_history = read_pr_binding_history(root, issue_number, github=github)
     current_base_evidence: CurrentBaseAdvanceEvidence | None = None
-    if remote_base != binding.base_sha:
+    initial_proof: InitialPRBaseProof | None = None
+    if remote_base != binding.base_sha and (not binding_history or binding_history[-1][1].initial_base_proof is not None):
+        try:
+            fetch_remote_branch_exact(root, base_ref, remote_base)
+            if not is_ancestor(root, binding.base_sha, remote_base):
+                raise WorkError("advanced base does not descend from the frozen base")
+            if binding_history:
+                initial_proof = binding_history[-1][1].initial_base_proof
+                if initial_proof.current_base_sha40 != remote_base:
+                    raise WorkError("initial PR base changed again; separate continuation evidence is required")
+            else:
+                initial_proof = InitialPRBaseProof(binding_digest(binding), local_head, remote_base).validate()
+        except (GitError, CheckpointError) as exc:
+            raise WorkError(f"initial advanced PR base cannot be verified: {exc}") from exc
+    elif remote_base != binding.base_sha:
         try:
             fetch_remote_branch_exact(root, base_ref, remote_base)
             candidates_for_transition = github.pull_requests_for_refs(base_ref=base_ref, head_ref=branch_ref)
@@ -190,8 +241,10 @@ def ensure_pull_request(repository_root: Path, github: GitHub, *, repository: st
         current_identity = PRBinding(
             repository, issue_number, binding.adc_comment_id, binding.adc_sha256,
             binding.base_sha, branch_ref, stored_binding.pr_number, local_head,
-            None if current_base_evidence is None else current_base_evidence.current_base_sha40,
+            initial_proof.current_base_sha40 if initial_proof is not None else
+            (None if current_base_evidence is None else current_base_evidence.current_base_sha40),
             None if current_base_evidence is None else current_base_evidence.sha256,
+            initial_base_proof=initial_proof,
         )
         if not _same_pr_execution_identity(stored_binding, current_identity):
             raise WorkError("current ExecutionBinding changes the immutable PR execution identity")
@@ -253,8 +306,12 @@ def ensure_pull_request(repository_root: Path, github: GitHub, *, repository: st
         raise WorkError("PR readback has no valid number")
     pr_binding = PRBinding(repository, issue_number, binding.adc_comment_id, binding.adc_sha256,
                            binding.base_sha, branch_ref, pr_number, local_head,
-                           None if current_base_evidence is None else current_base_evidence.current_base_sha40,
-                           None if current_base_evidence is None else current_base_evidence.sha256).validate()
+                           initial_proof.current_base_sha40 if initial_proof is not None else
+                           (None if current_base_evidence is None else current_base_evidence.current_base_sha40),
+                           None if current_base_evidence is None else current_base_evidence.sha256,
+                           initial_base_proof=initial_proof).validate()
+    if initial_proof is not None:
+        verify_initial_pr_base(root, pr_binding, pull)
     if stored_binding is not None and stored_binding != pr_binding:
         if not _same_pr_execution_identity(stored_binding, pr_binding):
             raise WorkError("existing immutable PRBinding history conflicts with the current PR identity")
@@ -269,6 +326,8 @@ def ensure_pull_request(repository_root: Path, github: GitHub, *, repository: st
     checkpoint_artifacts = [("execution-binding", binding_digest(binding)), ("pr-binding", pr_binding.sha256)]
     if current_base_evidence is not None:
         checkpoint_artifacts.append(("current-base-advance", current_base_evidence.sha256))
+    if initial_proof is not None:
+        checkpoint_artifacts.append(("initial-pr-base", initial_proof.sha256))
     checkpoint_file, checkpoint = _save_checkpoint(
         root, issue_number, binding, local_head, True, "pr", tuple(sorted(checkpoint_artifacts)),
     )
@@ -475,12 +534,18 @@ def _verify_pr_binding_successor(github: GitHub, issue_number: int,
                                  old: PRBinding, new: PRBinding, *,
                                  current_base_evidence: CurrentBaseAdvanceEvidence | None = None,
                                  allow_historical_adc_target: bool = False,
-                                 repository_root: Path | None = None) -> None:
+                                 repository_root: Path | None = None,
+                                 execution_epoch: ExecutionEpochIdentity | None = None) -> None:
     if not _same_pr_execution_identity(old, new):
         raise WorkError("PRBinding successor changes its frozen PR execution identity")
     if (old.adoption_id is not None or new.adoption_id is not None) and old.adoption_id != new.adoption_id:
         raise WorkError("PRBinding successor changes its immutable adopted-epoch identity")
-    if new.main_integration_sha256 is not None:
+    if old.initial_base_proof is not None or new.initial_base_proof is not None:
+        if (old.initial_base_proof is None or old.initial_base_proof != new.initial_base_proof
+                or old.current_base_sha40 != new.current_base_sha40):
+            raise WorkError("PRBinding successor changes its initial base proof")
+        verify_initial_pr_base(Path(repository_root or Path.cwd()).resolve(), new)
+    elif new.main_integration_sha256 is not None:
         if current_base_evidence is not None or old.current_base_advance_sha256 is not None:
             raise WorkError("main-integration proof cannot reuse Activation current-base evidence")
         if new.current_base_sha40 is None:
@@ -502,7 +567,10 @@ def _verify_pr_binding_successor(github: GitHub, issue_number: int,
         from .main_integration import MainIntegrationError, validate_main_integration_history
         root = Path(repository_root or Path.cwd()).resolve()
         try:
-            epoch = read_current_epoch(github, root, issue_number)
+            epoch = execution_epoch or read_current_epoch(github, root, issue_number)
+            if (not is_execution_epoch(epoch) or epoch.repository.casefold() != new.repository.casefold()
+                    or epoch.issue_number != issue_number or epoch.sha256 != new.execution_epoch_sha256):
+                raise WorkError("PRBinding main-integration execution epoch differs from its successor")
             proof = validate_main_integration_history(
                 root, github, repository=new.repository, issue_number=issue_number,
                 execution_epoch=epoch, pr_binding=new,
@@ -555,7 +623,8 @@ def _verify_pr_binding_successor(github: GitHub, issue_number: int,
         raise WorkError("PRBinding successor does not match the current approved ADC")
 
 def _read_pr_binding_history(work_directory: Path, issue_number: int, *,
-                             github: GitHub | None, resolve_latest: bool) -> list[tuple[Path, PRBinding]]:
+                             github: GitHub | None, resolve_latest: bool,
+                             execution_epoch: ExecutionEpochIdentity | None = None) -> list[tuple[Path, PRBinding]]:
     directory = execution_binding_path(work_directory, issue_number).parent
     _reject_symlink_path(directory, "PRBinding history directory")
     if not directory.exists():
@@ -582,6 +651,18 @@ def _read_pr_binding_history(work_directory: Path, issue_number: int, *,
         raise WorkError("PRBinding versions must be contiguous and monotonic")
     rows = [(legacy, read_pr_binding(legacy))] if legacy.exists() else []
     rows.extend((numbered[version], read_pr_binding(numbered[version])) for version in sorted(numbered))
+    if rows and rows[0][1].initial_base_proof is not None:
+        first = rows[0][1]
+        origin_history = read_binding_history(execution_binding_path(Path(work_directory), issue_number))
+        origins = [item for item in origin_history
+                   if binding_digest(item) == first.initial_base_proof.execution_binding_sha256]
+        if (len(origins) != 1 or first.adc_comment_id != origins[0].adc_comment_id
+                or first.adc_sha256 != origins[0].adc_sha256
+                or first.pr_head_sha40 != first.initial_base_proof.initial_head_sha40):
+            raise WorkError("initial PR base proof does not bind the first PR and execution identities")
+        verify_initial_pr_base(Path(work_directory), first)
+    elif any(item.initial_base_proof is not None for _path, item in rows):
+        raise WorkError("initial PR base proof cannot be introduced by a successor")
     activation_rows = [(path, item) for path, item in rows if item.current_base_advance_sha256 is not None]
     current_base_evidence = None
     if activation_rows:
@@ -602,7 +683,7 @@ def _read_pr_binding_history(work_directory: Path, issue_number: int, *,
         from .main_integration import MainIntegrationError, resolve_main_integration, validate_main_integration_history
         root = Path(work_directory).resolve()
         try:
-            epoch = read_current_epoch(github, root, issue_number)
+            epoch = execution_epoch or read_current_epoch(github, root, issue_number)
             seen_proofs: set[str] = set()
             for _path, item in main_rows:
                 if item.main_integration_sha256 not in seen_proofs:
@@ -653,6 +734,7 @@ def _read_pr_binding_history(work_directory: Path, issue_number: int, *,
             current_base_evidence=current_base_evidence,
             allow_historical_adc_target=True,
             repository_root=Path(work_directory).resolve(),
+            execution_epoch=epoch if main_rows else execution_epoch,
         )
     return rows
 

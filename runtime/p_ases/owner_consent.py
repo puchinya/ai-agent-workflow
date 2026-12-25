@@ -7,11 +7,17 @@ a chat-host signature or an independent approval relay.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import wraps
+from inspect import signature
+
 import hashlib
 import json
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Iterable
 
 from .github import GitHubError
@@ -22,7 +28,15 @@ SCHEMA_V3 = "PASES_OWNER_DECISION_V3"
 SCHEMA_V4 = "PASES_OWNER_DECISION_V4"
 SCHEMAS = frozenset({SCHEMA, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4})
 OPERATIONS = frozenset({"ADC_SUPERSEDE", "RULESET_PLAN_APPLY", "PR_MERGE", "EXECUTION_ADOPTION"})
-OPERATIONS_V4 = OPERATIONS | {"ADC_APPROVE", "OWNER_RECOVERY"}
+EXCEPTION_OPERATIONS = frozenset({"OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE"})
+PR_BOUND_OPERATIONS = frozenset({
+    "PR_MERGE", "EXECUTION_ADOPTION", "OWNER_RECOVERY", *EXCEPTION_OPERATIONS,
+    "ISSUE_CLOSE",
+})
+OPERATIONS_V4 = OPERATIONS | {
+    "ADC_APPROVE", "OWNER_RECOVERY", *EXCEPTION_OPERATIONS,
+    "ISSUE_CLOSE", "ADC_POINTER_REPAIR",
+}
 FIELDS = frozenset({
     "schema", "repository", "issue_number", "operation", "subject_sha256",
     "pr_number", "pr_head_sha40", "owner_id", "evidence_channel",
@@ -48,6 +62,155 @@ OWNER_DECISION_MARKER_PREFIX = "<!-- PASES_OWNER_DECISION_"
 
 class OwnerDecisionError(ValueError):
     """Invalid, ambiguous or unauthenticated delegated owner evidence."""
+
+
+@dataclass(frozen=True)
+class OwnerRepositoryIdentity:
+    repository: str
+    repository_id: int
+    owner_id: int
+
+
+_PRODUCTION_IDENTITY = OwnerRepositoryIdentity("puchinya/ai-agent-workflow", REPOSITORY_ID, OWNER_ID)
+_OWNER_IDENTITY: ContextVar[OwnerRepositoryIdentity | None] = ContextVar("pases_owner_identity", default=None)
+
+
+def owner_identity() -> OwnerRepositoryIdentity:
+    return _OWNER_IDENTITY.get() or _PRODUCTION_IDENTITY
+
+
+def is_production_owner_repository() -> bool:
+    return owner_identity().repository.casefold() == _PRODUCTION_IDENTITY.repository.casefold()
+
+
+def _exception_identity_operation(operation: Any, details: Any) -> bool:
+    return (operation in {"OWNER_RECOVERY", "OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE"}
+            or operation == "PR_MERGE" and isinstance(details, dict)
+            and details.get("schema") in {"PASES_OWNER_EXCEPTION_MERGE_SCOPE_V1",
+                                          "PASES_CONSUMER_ACTIVATION_SKIP_MERGE_SCOPE_V1"}
+            or operation == "ISSUE_CLOSE" and isinstance(details, dict)
+            and details.get("schema") == "PASES_OWNER_EXCEPTION_CLOSE_SCOPE_V1")
+
+
+def _consumer_identity_operation(operation: Any, details: Any) -> bool:
+    """Operations whose consumer identity must be verified against its live gate."""
+    return (_exception_identity_operation(operation, details)
+            or operation in {"ADC_APPROVE", "ADC_SUPERSEDE", "ADC_POINTER_REPAIR", "USER_REVIEW"}
+            or operation == "PR_MERGE" and isinstance(details, dict)
+            and isinstance(details.get("final_delivery_sha256"), str))
+
+
+@contextmanager
+def _owner_identity_scope(identity: OwnerRepositoryIdentity):
+    existing = _OWNER_IDENTITY.get()
+    if existing is not None and existing != identity:
+        raise OwnerDecisionError("owner repository identity changed within the operation")
+    token = _OWNER_IDENTITY.set(identity)
+    try:
+        yield
+    finally:
+        _OWNER_IDENTITY.reset(token)
+
+
+def _identity_from_plan(plan: Any) -> OwnerRepositoryIdentity:
+    if (not isinstance(plan, dict) or not _consumer_identity_operation(plan.get("operation"), plan.get("details"))
+            or not isinstance(plan.get("repository"), str) or REPOSITORY.fullmatch(plan["repository"]) is None
+            or not _positive(plan.get("repository_id")) or not _positive(plan.get("owner_id"))):
+        raise OwnerDecisionError("exception plan repository identity is malformed")
+    return OwnerRepositoryIdentity(plan["repository"], plan["repository_id"], plan["owner_id"])
+
+
+def validate_with_plan_owner(function):
+    """Use plan identity for structural validation only. Writers verify it against GitHub."""
+    @wraps(function)
+    def wrapped(plan, *args, **kwargs):
+        if (isinstance(plan, dict) and _consumer_identity_operation(plan.get("operation"), plan.get("details"))
+                and plan.get("repository") != _PRODUCTION_IDENTITY.repository):
+            with _owner_identity_scope(_identity_from_plan(plan)):
+                return function(plan, *args, **kwargs)
+        return function(plan, *args, **kwargs)
+    return wrapped
+
+
+def verified_exception_owner(function):
+    """Bind consumer exceptions to live repository ownership and a verified Gate Selection."""
+    parameters = signature(function)
+
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        bound = parameters.bind_partial(*args, **kwargs).arguments
+        github = bound.get("github")
+        if github is None:
+            return function(*args, **kwargs)
+        plan = bound.get("plan")
+        if github.repo.casefold() == _PRODUCTION_IDENTITY.repository.casefold():
+            if isinstance(plan, dict) and plan.get("repository", "").casefold() != github.repo.casefold():
+                raise OwnerDecisionError("owner plan repository differs from the live repository")
+            return function(*args, **kwargs)
+        if plan is None and "plan_path" in bound:
+            path = Path(bound["plan_path"])
+            if path.is_symlink() or not path.is_file():
+                raise OwnerDecisionError("owner authorization plan must be a regular file")
+            try:
+                plan = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_pairs)
+            except (OSError, ValueError) as exc:
+                raise OwnerDecisionError("owner authorization plan is invalid") from exc
+        if plan is not None:
+            if not _consumer_identity_operation(plan.get("operation"), plan.get("details")):
+                raise OwnerDecisionError("consumer owner authorization is limited to supported operations")
+            issue_number = plan.get("target_issue_number")
+        else:
+            operation = bound.get("operation")
+            named = function.__name__
+            if operation is not None and not _consumer_identity_operation(operation, bound.get("details")):
+                if named == "create_authorization_plan":
+                    # Other operations retain their existing pinned identity checks.
+                    return function(*args, **kwargs)
+                raise OwnerDecisionError("consumer owner authorization is limited to supported operations")
+            if operation is None and named not in {"exception_merge_details", "exception_close_details",
+                                                   "apply_recovery", "plan_recovery", "build_recovery_details"}:
+                raise OwnerDecisionError("consumer owner authorization has no supported operation")
+            issue_number = bound.get("issue_number")
+        if not _positive(issue_number):
+            raise OwnerDecisionError("consumer owner authorization requires an exact Issue")
+        existing = _OWNER_IDENTITY.get()
+        if existing is not None:
+            if existing.repository.casefold() != github.repo.casefold():
+                raise OwnerDecisionError("consumer owner repository changed")
+            if plan is not None and _identity_from_plan(plan) != existing:
+                raise OwnerDecisionError("consumer owner plan identity differs from the verified repository")
+            return function(*args, **kwargs)
+        metadata = github.repository_metadata()
+        owner = metadata.get("owner") if isinstance(metadata, dict) else None
+        if (not isinstance(metadata, dict) or not isinstance(owner, dict)
+                or not isinstance(metadata.get("full_name"), str)
+                or metadata["full_name"].casefold() != github.repo.casefold()
+                or owner.get("type") != "User" or not _positive(metadata.get("id"))
+                or not _positive(owner.get("id"))):
+            raise OwnerDecisionError("consumer repository or owner identity is invalid")
+        identity = OwnerRepositoryIdentity(github.repo, metadata["id"], owner["id"])
+        if plan is not None and _identity_from_plan(plan) != identity:
+            raise OwnerDecisionError("consumer owner plan identity differs from the verified repository")
+        details = plan.get("details") if isinstance(plan, dict) else bound.get("details")
+        if isinstance(details, dict) and details.get("schema") == "PASES_CONSUMER_ACTIVATION_SKIP_MERGE_SCOPE_V1":
+            from .consumer_activation import skipped_setup_merge_details
+            pr_number = plan.get("pr_number") if isinstance(plan, dict) else bound.get("pr_number")
+            head = plan.get("pr_head_sha40") if isinstance(plan, dict) else bound.get("pr_head_sha40")
+            pr = github.pull_request(pr_number)
+            merged = pr.get("merged") is True
+            current = skipped_setup_merge_details(
+                github, issue_number=issue_number, pr_number=pr_number, pr_head_sha40=head,
+                merged=merged, frozen_base_sha40=details.get("pr_base_sha40") if merged else None,
+                solo_owner_review=details.get("review_authority") == "EXACT_OWNER_PR_MERGE_V1",
+            )
+            if current != details:
+                raise OwnerDecisionError("Activation Setup merge scope differs from the live PR")
+        else:
+            from .phase_evidence import _check_activation
+            _check_activation(github, issue_number)
+        with _owner_identity_scope(identity):
+            return function(*args, **kwargs)
+    return wrapped
 
 
 @dataclass(frozen=True)
@@ -127,7 +290,7 @@ def parse_owner_decision(body: str) -> OwnerDecision:
         raise OwnerDecisionError("unexpected owner decision fields")
     valid_channel = (data.get("evidence_channel") == "operator_reported_cli_v1"
                      or (data.get("evidence_channel") == "operator_reported_chat_v1"
-                         and data.get("operation") == "OWNER_RECOVERY")) if schema == SCHEMA_V4 else (
+                         and data.get("operation") in {"OWNER_RECOVERY", *EXCEPTION_OPERATIONS})) if schema == SCHEMA_V4 else (
                              data.get("evidence_channel") == channel)
     if (json.dumps(data, sort_keys=True, ensure_ascii=True, separators=(",", ":")) != raw
             or data["schema"] != schema
@@ -156,7 +319,8 @@ def parse_owner_decision(body: str) -> OwnerDecision:
                                 or SHA256.fullmatch(approval_scope_sha256) is None):
         raise OwnerDecisionError("owner approval scope digest is invalid")
     if schema == SCHEMA_V4:
-        if data["issue_number"] in {57, 63}:
+        if (data["repository"].casefold() == _PRODUCTION_IDENTITY.repository.casefold()
+                and data["issue_number"] in {57, 63}):
             raise OwnerDecisionError("ordinary Issue V4 cannot reinterpret #57 or #63 history")
         if data["operation"] in {"ADC_APPROVE", "ADC_SUPERSEDE"} and operation_plan_sha256 != data["subject_sha256"]:
             raise OwnerDecisionError("ADC operation-plan digest differs from its exact ADC subject")
@@ -176,8 +340,9 @@ def parse_owner_decision(body: str) -> OwnerDecision:
         raise OwnerDecisionError("ADC operations must not bind a PR")
     if data["operation"] == "RULESET_PLAN_APPLY" and pr is not None:
         raise OwnerDecisionError("Ruleset plan decisions must not bind a PR")
-    if data["operation"] in {"PR_MERGE", "EXECUTION_ADOPTION"} and pr is None:
-        raise OwnerDecisionError("PR merge/adoption decision must bind an exact PR")
+    if data["operation"] in PR_BOUND_OPERATIONS and pr is None and not (
+            schema == SCHEMA_V4 and data["operation"] == "OWNER_EXCEPTION_CONTINUE"):
+        raise OwnerDecisionError("PR-bound owner decision must bind an exact PR")
     if data["operation"] == "EXECUTION_ADOPTION" and pr != 64:
         raise OwnerDecisionError("execution adoption is bound only to PR #64")
     return OwnerDecision(
@@ -233,14 +398,15 @@ def read_verified_owner_decision(
     expected_pr_head_sha40: str | None = None, expected_plan_sha256: str | None = None,
     repository_id: int | None = None, expected_approval_scope_sha256: str | None = None,
     expected_schema: str | None = None, allow_closed_pr_merge_recovery: bool = False,
+    allow_closed_issue_close_recovery: bool = False,
 ) -> VerifiedOwnerDecision:
     """Read one exact owner decision after full issue and direct/list/direct checks.
 
     This is a read-only verifier. Chat-origin handling belongs to the in-process
     host integration and is reported rather than cryptographically attested; a
     GitHub comment alone never creates consent. Closed ordinary Issues are
-    readable only for a caller-proven, exact PR_MERGE attempt whose PR already
-    reads back as merged by the configured owner at the authorized HEAD.
+    readable only for a caller-proven exact merge attempt or ISSUE_CLOSE
+    recovery whose PR reads back as merged by the configured owner at the HEAD.
     """
     repository = getattr(github, "repo", None)
     if (not isinstance(repository, str) or REPOSITORY.fullmatch(repository) is None
@@ -252,8 +418,11 @@ def read_verified_owner_decision(
                 or not isinstance(expected_pr_head_sha40, str)
                 or SHA40.fullmatch(expected_pr_head_sha40) is None))):
         raise OwnerDecisionError("expected PR identity must contain both number and HEAD")
-    if (operation in {"PR_MERGE", "EXECUTION_ADOPTION", "OWNER_RECOVERY"}) != (expected_pr_number is not None):
-        raise OwnerDecisionError("PR merge/adoption/recovery operations require an exact PR number and HEAD")
+    if ((operation in PR_BOUND_OPERATIONS) != (expected_pr_number is not None)
+            and not (operation == "OWNER_EXCEPTION_CONTINUE" and expected_pr_number is None
+                     and expected_schema == SCHEMA_V4 and expected_plan_sha256 is not None
+                     and expected_approval_scope_sha256 is not None)):
+        raise OwnerDecisionError("PR-bound operations require an exact PR number and HEAD")
     if operation == "EXECUTION_ADOPTION" and (issue_number != 63 or expected_pr_number != 64):
         raise OwnerDecisionError("execution adoption is restricted to Issue #63 / PR #64")
     if repository_id is not None and not _positive(repository_id):
@@ -282,14 +451,23 @@ def read_verified_owner_decision(
                          and issue.get("state") == "open")
         closed_pr_merge_recovery = (
             allow_closed_pr_merge_recovery and operation == "PR_MERGE"
-            and issue_number not in {57, 63} and expected_pr_number is not None
+            and (repository.casefold() != _PRODUCTION_IDENTITY.repository.casefold()
+                 or issue_number not in {57, 63}) and expected_pr_number is not None
             and expected_pr_head_sha40 is not None and isinstance(issue, dict)
             and issue.get("number") == issue_number and issue.get("state") == "closed"
         )
-        if (not (issue_is_open or closed_pr_merge_recovery)
+        closed_issue_close_recovery = (
+            allow_closed_issue_close_recovery and operation == "ISSUE_CLOSE"
+            and (repository.casefold() != _PRODUCTION_IDENTITY.repository.casefold()
+                 or issue_number not in {57, 63}) and expected_pr_number is not None
+            and expected_pr_head_sha40 is not None and isinstance(issue, dict)
+            and issue.get("number") == issue_number and issue.get("state") == "closed"
+            and isinstance(issue.get("closed_at"), str)
+        )
+        if (not (issue_is_open or closed_pr_merge_recovery or closed_issue_close_recovery)
                 or issue.get("pull_request") is not None or issue.get("repository_url") != expected_repo_url):
-            raise OwnerDecisionError("owner decision target is not the configured open repository Issue")
-        if closed_pr_merge_recovery:
+            raise OwnerDecisionError("owner decision target is not the configured Issue in its authorized state")
+        if closed_pr_merge_recovery or closed_issue_close_recovery:
             pr = github.pull_request(expected_pr_number)
             head = pr.get("head") if isinstance(pr, dict) else None
             base = pr.get("base") if isinstance(pr, dict) else None
