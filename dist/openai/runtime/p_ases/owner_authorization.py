@@ -646,6 +646,8 @@ def create_authorization_plan(
         raise OwnerAuthorizationError("Issue #63 merge authorization is bound only to existing PR #64")
     if operation == "EXECUTION_ADOPTION" and (target_issue_number != 63 or pr_number != 64):
         raise OwnerAuthorizationError("execution adoption is restricted to Issue #63 / PR #64")
+    if operation == "USER_REVIEW" and target_issue_number is None and issue_number != 63:
+        raise OwnerAuthorizationError("ordinary USER_REVIEW requires its exact target Issue")
     if operation == "USER_REVIEW" and target_issue_number == 57:
         raise OwnerAuthorizationError("User Review cannot target the Activation Issue")
     if operation == "USER_REVIEW_REWORK" and (
@@ -735,7 +737,7 @@ def create_authorization_plan(
         "source_head_sha40": source_head, "details": details,
     }
     payload["approval_scope_sha256"] = _approval_scope_sha256(payload)
-    return {**payload, "plan_sha256": hashlib.sha256(_canonical(payload)).hexdigest()}
+    return _validate_plan({**payload, "plan_sha256": hashlib.sha256(_canonical(payload)).hexdigest()})
 
 
 def bind_adc_candidate_preflight(details: dict[str, Any], report: dict[str, Any]) -> dict[str, Any]:
@@ -1858,6 +1860,7 @@ def authorize_operator_reported_plan(
             adc_sha256=details["adc_sha256"], pr_head_sha40=details["pr_head_sha40"],
             feedback_sha256=details["feedback_sha256"], plan_sha256=checked["plan_sha256"],
             approval_scope_sha256=checked["approval_scope_sha256"],
+            prior_review_comment_id=context.get("prior_review_comment_id"),
         )
         return {
             "status": "AUTHORIZED", "operation": operation,

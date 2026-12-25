@@ -11,6 +11,7 @@ import os
 import re
 import sys
 import tempfile
+from collections.abc import Iterable
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
@@ -196,7 +197,7 @@ from .verification_plan import (
 )
 from .path_safety import path_has_symlink
 from .user_review import (
-    FeedbackSnapshot, ParentFeedbackSnapshot, ParentReviewSubject,
+    FeedbackEvent, FeedbackSnapshot, ParentFeedbackSnapshot, ParentReviewSubject,
     ParentUserReviewSession, UserReviewError, UserReviewResult, UserReviewSession, UserReviewSubject,
     capture_authenticated_chat_event, evaluate_parent_user_review, feedback_digest,
     feedback_snapshot_path, merge_feedback_history, merge_parent_feedback_history,
@@ -221,7 +222,7 @@ from .user_review_relay import (
     UserReviewDecisionHistory, UserReviewRelayApproval, UserReviewRelayChangeRequest,
     UserReviewRelayError, has_user_review_decision_marker,
     has_user_review_rework_recovery_marker,
-    publish_operator_reported_user_review_rework_recovery,
+    publish_operator_reported_user_review_rework_recovery, _read_user_review_history, _history_rows,
     verify_user_review_decision_history, verify_user_review_rework_history,
     verify_user_review_rework_recovery_history,
 )
@@ -2660,13 +2661,19 @@ def _delivery_readiness(args: argparse.Namespace, repository: str, root: Path, g
 
 
 def _review_payload_from_github(github: GitHub, subject: UserReviewSubject,
-                                *, observed_at: str) -> FeedbackSnapshot:
+                                *, observed_at: str, verify_participants: bool = False,
+                                reviewer_ids: Iterable[int] = (),
+                                historical: FeedbackSnapshot | None = None) -> FeedbackSnapshot:
+    if historical is not None and historical.validate().subject != subject:
+        raise UserReviewError("historical feedback belongs to another exact User Review subject")
+    historical_keys = {(event.channel, event.event_id) for event in historical.events
+                       if event.channel != "chat"} if historical is not None else set()
     verification_subject = subject.verification_subject
     issue_comments = github.issue_comments(verification_subject.issue_number)
     # Verified PR_MERGE operation comments are machine authorization records,
     # not new human questions about the reviewed PR. Exclude *only* these
-    # authenticated, direct/list/direct-verified owner carriers. All ordinary
-    # human feedback (including owner-authored prose) remains in the snapshot.
+    # authenticated, direct/list/direct-verified owner carriers. Ordinary
+    # feedback is projected to the verified participants below.
     candidates = [row for row in issue_comments
                   if isinstance(row, dict)
                   and _has_owner_decision_marker(row.get("body"))
@@ -2688,12 +2695,92 @@ def _review_payload_from_github(github: GitHub, subject: UserReviewSubject,
     threads = github.pull_review_threads(verification_subject.pr_number)
     if any(not isinstance(thread, dict) for thread in threads):
         raise GitHubError("GitHub review thread readback is malformed")
-    unresolved = tuple(sorted(thread["id"] for thread in threads
-                              if thread.get("isResolved") is False and thread.get("isOutdated") is False))
     events = normalize_github_feedback(issue_comments=issue_comments, pr_comments=pr_comments,
                                        pr_reviews=pr_reviews, diff_comments=diff_comments)
     ordered = tuple(sorted(events, key=lambda row: (row.channel, row.event_id)))
-    return FeedbackSnapshot(subject, ordered, unresolved, observed_at).validate()
+    snapshot = FeedbackSnapshot(subject, ordered, (), observed_at).validate()
+    if not verify_participants:
+        unresolved = tuple(sorted(thread["id"] for thread in threads
+                                  if thread.get("isResolved") is False and thread.get("isOutdated") is False))
+        return replace(snapshot, unresolved_thread_ids=unresolved).validate()
+    owner_id = _review_repository_owner_id(github) if ordered else None
+    participants = (_review_participant_ids(github, snapshot, owner_id, events=ordered)
+                    if owner_id is not None else frozenset())
+    explicit_reviewers = frozenset(reviewer_ids)
+    if any(type(user_id) is not int or user_id < 1 for user_id in explicit_reviewers):
+        raise GitHubError("explicit reviewer identity is invalid")
+    participants = participants | explicit_reviewers
+    active = [thread for thread in threads if thread.get("isResolved") is False
+              and thread.get("isOutdated") is False]
+    unresolved: list[str] = []
+    if active:
+        by_id = {event.event_id: event for event in ordered if event.channel == "diff-comment"}
+        for thread in active:
+            comments = thread.get("comments")
+            if (not isinstance(thread.get("id"), str) or not isinstance(comments, list) or not comments
+                    or any(not isinstance(row, dict) or type(row.get("databaseId")) is not int
+                           or str(row["databaseId"]) not in by_id for row in comments)):
+                raise GitHubError("GitHub review thread author evidence is incomplete")
+            thread_events = tuple(by_id[str(row["databaseId"])] for row in comments)
+            if any(event.actor_type == "User" and event.actor_id in participants
+                   for event in thread_events):
+                unresolved.append(thread["id"])
+    # Decision-like comments from verified nonparticipants have no review authority.
+    authoritative = tuple(event for event in ordered
+                          if (event.channel, event.event_id) in historical_keys
+                          or (event.actor_type == "User" and event.actor_id in participants))
+    return FeedbackSnapshot(subject, authoritative, tuple(sorted(unresolved)), observed_at).validate()
+
+
+def _review_repository_owner_id(github: GitHub) -> int:
+    """Resolve a human owner; organization owners grant no implicit human authority."""
+    metadata = github.repository_metadata()
+    owner = metadata.get("owner") if isinstance(metadata, dict) else None
+    if (not isinstance(metadata, dict) or not isinstance(metadata.get("full_name"), str)
+            or metadata["full_name"].casefold() != github.repo.casefold()
+            or not isinstance(owner, dict) or type(owner.get("id")) is not int or owner["id"] < 1
+            or owner.get("type") not in {"User", "Organization"}
+            or not isinstance(owner.get("login"), str)
+            or owner["login"].casefold() != github.repo.split("/", 1)[0].casefold()):
+        raise ADCError("repository owner identity is incomplete or mismatched")
+    return owner["id"] if owner["type"] == "User" else 0
+
+
+def _review_participant_ids(github: GitHub, snapshot: FeedbackSnapshot, owner_id: int, *,
+                            events: Iterable[FeedbackEvent] | None = None) -> frozenset[int]:
+    """Verify current repository permission for feedback that could block approval."""
+    from .adc import _comment_carrier_role
+
+    cache: dict[str, tuple[int, str | None]] = {}
+    participants: set[int] = set()
+    for event in (snapshot.events if events is None else events):
+        if events is None and (event.deleted or event.kind not in {"changes_requested", "blocked"}):
+            continue
+        role = _comment_carrier_role(github, {"user": {
+            "id": event.actor_id, "login": event.actor_login, "type": event.actor_type,
+        }}, owner_id, cache)
+        if role is not None and event.actor_id is not None:
+            participants.add(event.actor_id)
+    return frozenset(participants)
+
+
+def _approved_review_snapshot(root: Path, session: UserReviewSession,
+                              feedback_sha256: str | None) -> FeedbackSnapshot:
+    """Find the immutable snapshot whose events the preceding approval bound."""
+    if not isinstance(feedback_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", feedback_sha256):
+        raise OwnerAuthorizationError("preceding approval has no valid feedback digest")
+    folder = review_session_path(root, session.subject).parent
+    if path_has_symlink(folder) or not folder.is_dir():
+        raise OwnerAuthorizationError("saved approved feedback directory is unavailable")
+    for path in sorted(folder.iterdir()):
+        if not re.fullmatch(r"[0-9a-f]{64}\.json", path.name):
+            continue
+        snapshot = read_feedback_snapshot(path)
+        if snapshot.sha256 != path.stem or snapshot.subject != session.subject:
+            raise OwnerAuthorizationError("saved feedback snapshot identity is invalid")
+        if feedback_digest(snapshot.events) == feedback_sha256:
+            return snapshot
+    raise OwnerAuthorizationError("saved feedback for the preceding approval is missing")
 
 
 def _latest_review_snapshot(root: Path, subject: UserReviewSubject) -> FeedbackSnapshot | None:
@@ -2895,12 +2982,14 @@ def _verified_rework_adc_control_ids(
 
 def _user_review_rework_targets(
     snapshot: FeedbackSnapshot, *, owner_id: int, session_started_at: str,
-    control_comment_ids: set[int],
+    control_comment_ids: set[int], approved_snapshot: FeedbackSnapshot | None = None,
 ) -> tuple[str, ...]:
     try:
         session_start = datetime.fromisoformat(session_started_at.replace("Z", "+00:00"))
     except (AttributeError, TypeError, ValueError) as exc:
         raise OwnerAuthorizationError("USER_REVIEW_REWORK session start time is invalid") from exc
+    approved_keys = (None if approved_snapshot is None else
+                     {(event.channel, event.event_id) for event in approved_snapshot.events})
     targets = tuple(sorted({f"{event.channel}:{event.event_id}" for event in snapshot.events
                             if event.actor_id == owner_id and event.actor_type == "User"
                             and event.kind in {"questions", "changes_requested", "blocked"}
@@ -2908,8 +2997,10 @@ def _user_review_rework_targets(
                             and not (event.channel == "issue-comment"
                                      and event.event_id.isdigit()
                                      and int(event.event_id) in control_comment_ids)
-                            and datetime.fromisoformat(event.updated_at.replace("Z", "+00:00"))
-                                > session_start}))
+                            and ((event.channel, event.event_id) not in approved_keys
+                                 if approved_keys is not None else
+                                 datetime.fromisoformat(event.updated_at.replace("Z", "+00:00"))
+                                 > session_start)}))
     if not targets:
         raise OwnerAuthorizationError(
             "USER_REVIEW_REWORK requires owner feedback created or updated after the exact User Review session began"
@@ -2927,9 +3018,10 @@ def _verified_rework_feedback_scope(
     if current.unresolved_thread_ids != snapshot.unresolved_thread_ids:
         raise OwnerAuthorizationError("complete pre-decision feedback changed or contains unapproved new comments")
     control_ids = {str(comment_id) for comment_id in control_comment_ids}
-    current_feedback = tuple(event for event in current.events
-                             if not (event.channel == "issue-comment" and event.event_id in control_ids))
     snapshot_by_key = {(event.channel, event.event_id): event for event in snapshot.events}
+    current_feedback = tuple(event for event in current.events
+                             if not (event.channel == "issue-comment" and event.event_id in control_ids
+                                     and (bootstrap or (event.channel, event.event_id) not in snapshot_by_key)))
     current_by_key = {(event.channel, event.event_id): event for event in current_feedback}
     if any(current_by_key.get(key) != event for key, event in snapshot_by_key.items()):
         raise OwnerAuthorizationError("historical pre-decision feedback differs from the immutable snapshot")
@@ -3054,6 +3146,23 @@ def _verified_rework_feedback_events(
     return tuple(sorted((*baseline_events, event), key=lambda row: (row.channel, row.event_id)))
 
 
+def _verify_rework_prior_approval(
+    snapshot: FeedbackSnapshot, approved_snapshot: FeedbackSnapshot, approval: UserReviewRelayApproval,
+) -> None:
+    """Preserve the previously approved feedback while allowing new rework feedback."""
+    if (snapshot.subject != approved_snapshot.subject or not approval.feedback_sha256
+            or feedback_digest(approved_snapshot.events) != approval.feedback_sha256):
+        raise OwnerAuthorizationError("prior rework approval does not bind the saved feedback")
+    current = {(event.channel, event.event_id): event for event in snapshot.events}
+    if any(current.get((event.channel, event.event_id)) != event or event.deleted
+           for event in approved_snapshot.events):
+        raise OwnerAuthorizationError("prior approved feedback was changed or deleted")
+    carrier = current.get(("issue-comment", str(approval.comment_id)))
+    if (carrier is None or carrier.actor_id != approval.owner_id or carrier.actor_type != "User"
+            or carrier.body_sha256 != approval.body_sha256 or carrier.created_at != approval.created_at
+            or carrier.updated_at != approval.created_at or carrier.edited or carrier.deleted):
+        raise OwnerAuthorizationError("prior rework approval carrier is missing or changed")
+
 def _user_review_rework_context(
     args: argparse.Namespace, repository: str, github: GitHub, root: Path,
     issue_number: int, *, expected_plan: dict[str, Any] | None = None,
@@ -3133,8 +3242,7 @@ def _user_review_rework_context(
     if expected_plan is None or expected_prior_review_id is not None or extra_decision is None:
         prior_review_approval = _read_user_review_relay_approval(
             github, session=session, readiness=readiness, owner_id=owner_id,
-            verifier_id=verifier_id, feedback_sha256=feedback_digest(snapshot.events),
-            through_comment_id=expected_prior_review_id,
+            verifier_id=verifier_id, through_comment_id=expected_prior_review_id,
         )
     if expected_plan is None:
         prior_review_id = None if prior_review_approval is None else prior_review_approval.comment_id
@@ -3144,10 +3252,15 @@ def _user_review_rework_context(
                 or (prior_review_approval is not None
                     and prior_review_approval.comment_id != prior_review_id)):
             raise OwnerAuthorizationError("historical User Review carrier differs from the exact rework plan")
+    approved_snapshot: FeedbackSnapshot | None = None
+    if not bootstrap and prior_review_approval is not None:
+        approved_snapshot = _approved_review_snapshot(root, session, prior_review_approval.feedback_sha256)
+        _verify_rework_prior_approval(snapshot, approved_snapshot, prior_review_approval)
     if bootstrap and prior_review_id is None:
         raise OwnerAuthorizationError("Issue #81 bootstrap requires its exact prior User Review decision carrier")
     observed_at = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
-    current = _review_payload_from_github(github, subject, observed_at=observed_at)
+    current = _review_payload_from_github(github, subject, observed_at=observed_at,
+                                          verify_participants=True, historical=snapshot)
     control_ids: set[int] = set()
     if bootstrap:
         control_ids = _verified_rework_adc_control_ids(
@@ -3171,8 +3284,10 @@ def _user_review_rework_context(
                                        current.unresolved_thread_ids, current.observed_at).validate()
     targets = (list(BOOTSTRAP_REWORK_TARGETS) if bootstrap
                else list(_user_review_rework_targets(
-                   snapshot, owner_id=owner_id, session_started_at=session.started_at,
-                   control_comment_ids=control_ids,
+                   snapshot, owner_id=owner_id,
+                   session_started_at=(prior_review_approval.created_at
+                                       if prior_review_approval is not None else session.started_at),
+                   control_comment_ids=control_ids, approved_snapshot=approved_snapshot,
                )))
     details = {
         "review_session_sha256": session.sha256,
@@ -3313,7 +3428,8 @@ def _user_review_rework_recovery_context(
         raise OwnerAuthorizationError("the exact original V5 comment is missing or has been replaced")
 
     observed_at = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
-    current = _review_payload_from_github(github, subject, observed_at=observed_at)
+    current = _review_payload_from_github(github, subject, observed_at=observed_at,
+                                          verify_participants=True, historical=predecision)
     post_v5_feedback_event = _verified_bootstrap_additional_post_v5_feedback_event(
         github, current, original_v5,
     )
@@ -3432,10 +3548,27 @@ def _user_review_owner_context(args: argparse.Namespace, repository: str,
         verification_subject.pr_head_sha40, root=root,
     )
     observed_at = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-    current = _review_payload_from_github(github, subject, observed_at=observed_at)
+    current = _review_payload_from_github(github, subject, observed_at=observed_at,
+                                          verify_participants=True, historical=snapshot)
+    current = merge_feedback_history(snapshot, current)
     if (current.events != snapshot.events
             or current.unresolved_thread_ids != snapshot.unresolved_thread_ids):
         raise OwnerAuthorizationError("current complete GitHub feedback differs from the User Review snapshot")
+    from .user_review import validate_review_approval_feedback
+    participants = _review_participant_ids(github, snapshot, owner_id, events=snapshot.events)
+    validate_review_approval_feedback(snapshot, participants, session_started_at=session.started_at,
+                                      pr_author_user_id=pr_author_id)
+    prior = None
+    if issue_number not in {57, 63}:
+        prior = _read_user_review_relay_approval(
+            github, session=session, readiness=readiness, owner_id=owner_id, verifier_id=verifier_id,
+        )
+        if prior is not None:
+            from .user_review import validate_review_reconfirmation
+            approved_snapshot = _approved_review_snapshot(root, session, prior.feedback_sha256)
+            validate_review_reconfirmation(
+                snapshot, prior, owner_id, approved_snapshot, participants,
+            )
     details = {
         "review_session_sha256": session.sha256,
         "readiness_sha256": readiness.sha256,
@@ -3463,6 +3596,7 @@ def _user_review_owner_context(args: argparse.Namespace, repository: str,
             "pr_number": verification_subject.pr_number,
             "pr_head_sha40": verification_subject.pr_head_sha40,
             "owner_id": owner_id, "pr_author_id": pr_author_id,
+            "prior_review_comment_id": prior.comment_id if prior is not None else None,
             "verifier_id": verifier_id, "issue_number": issue_number}
 
 
@@ -3601,7 +3735,7 @@ def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
         subject_sha256 = context["subject_sha256"]
         pr_number, pr_head = context["pr_number"], context["pr_head_sha40"]
         details = context["details"]
-        target_issue = None
+        target_issue = None if subject_issue == 63 else subject_issue
     elif operation == "USER_REVIEW_REWORK":
         if (args.subject_file is not None or args.ruleset_plan is not None
                 or args.target_issue is None):
@@ -3628,7 +3762,7 @@ def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
         if target_issue not in {57, 63}:
             gate = _owner_merge_gate(
                 args, root, github,
-                {"target_issue_number": target_issue, "pr_number": pr_number,
+                {"repository": repository, "target_issue_number": target_issue, "pr_number": pr_number,
                  "pr_head_sha40": pr_head},
             )
             gate_sha = gate["final_delivery_sha256"]
@@ -4397,7 +4531,7 @@ def _perform_authorized_merge(args: argparse.Namespace, root: Path, github: GitH
     _create_merge_attempt(path, intent, root=root)
     response_error: GitHubError | None = None
     try:
-        if plan["target_issue_number"] != 57:
+        if plan["target_issue_number"] == 63:
             github.merge_pull_request(
                 plan["pr_number"], plan["pr_head_sha40"],
                 commit_title=plan["details"]["merge_commit_title"],
@@ -4602,7 +4736,9 @@ def _owner_authorization_resume_command(args: argparse.Namespace, repository: st
                "reasons": ["exact owner User Review scope is missing or stale"]})
         return 2
     observed_at = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-    fresh = _review_payload_from_github(read_github, session.subject, observed_at=observed_at)
+    baseline = _approved_review_snapshot(root, session, details["feedback_sha256"])
+    fresh = _review_payload_from_github(read_github, session.subject, observed_at=observed_at,
+                                        verify_participants=True, historical=baseline)
     prior_events = [event for event in fresh.events
                     if not (event.channel == "issue-comment" and event.event_id == str(approval.comment_id))]
     if (fresh.unresolved_thread_ids
@@ -4773,30 +4909,11 @@ def _read_user_review_relay_approval(
         raise UserReviewRelayError("User Review carrier reads lack a verified read-only GitHub route") from exc
     subject = session.subject.verification_subject
 
-    def carrier_ids(rows: list[dict[str, Any]]) -> tuple[int, ...]:
-        selected: list[int] = []
-        for row in rows:
-            body = row.get("body") if isinstance(row, dict) else None
-            if not has_user_review_decision_marker(body):
-                continue
-            comment_id = row.get("id") if isinstance(row, dict) else None
-            if type(comment_id) is not int or comment_id < 1:
-                raise UserReviewRelayError("dedicated review carrier has no valid comment ID")
-            selected.append(comment_id)
-        if len(selected) != len(set(selected)):
-            raise UserReviewRelayError("dedicated review carrier ID is duplicated")
-        return tuple(selected)
-
-    initial = github.issue_comments(subject.issue_number)
-    initial_ids = carrier_ids(initial)
-    direct_before = {comment_id: github.issue_comment(subject.issue_number, comment_id)
-                     for comment_id in initial_ids}
-    listed = github.issue_comments(subject.issue_number)
-    listed_ids = carrier_ids(listed)
-    if listed_ids != initial_ids:
-        raise UserReviewRelayError("complete dedicated review history changed during readback")
-    direct_after = {comment_id: github.issue_comment(subject.issue_number, comment_id)
-                    for comment_id in listed_ids}
+    history = _read_user_review_history(github, subject.issue_number, owner_id)
+    _history_rows(history, subject.repository, subject.issue_number, subject.pr_number, owner_id)
+    listed = history.listed_comments
+    listed_ids = tuple(row["id"] for row in listed if has_user_review_decision_marker(row.get("body")))
+    direct_before, direct_after = history.direct_before, history.direct_after
     if through_comment_id is not None and (
             type(through_comment_id) is not int or through_comment_id not in listed_ids):
         raise UserReviewRelayError("historical User Review carrier prefix is missing or malformed")
@@ -4839,19 +4956,7 @@ def _read_user_review_rework_decision(
         raise UserReviewRelayError("V5 verification requires the dedicated read-only GitHub client")
     github.verify_read_only_scope()
     issue_number = plan["issue_number"]
-    first = github.issue_comments(issue_number)
-    ids = tuple(row.get("id") for row in first
-                if isinstance(row, dict) and has_user_review_decision_marker(row.get("body")))
-    if any(type(comment_id) is not int or comment_id < 1 for comment_id in ids) or ids != tuple(sorted(set(ids))):
-        raise UserReviewRelayError("dedicated V5 history IDs are invalid or nonmonotonic")
-    before = {comment_id: github.issue_comment(issue_number, comment_id) for comment_id in ids}
-    listed = github.issue_comments(issue_number)
-    listed_ids = tuple(row.get("id") for row in listed
-                        if isinstance(row, dict) and has_user_review_decision_marker(row.get("body")))
-    if listed_ids != ids:
-        raise UserReviewRelayError("dedicated V5 history changed during direct/list/direct readback")
-    after = {comment_id: github.issue_comment(issue_number, comment_id) for comment_id in ids}
-    history = UserReviewDecisionHistory(tuple(listed), before, after, True)
+    history = _read_user_review_history(github, issue_number, plan["owner_id"])
     return verify_user_review_rework_history(
         history, repository=plan["repository"], owner_id=plan["owner_id"],
         verifier_id=context["verifier_id"], session=context["session"],
@@ -4867,26 +4972,7 @@ def _read_user_review_rework_recovery_decision(
         raise UserReviewRelayError("recovery verification requires the dedicated read-only GitHub client")
     github.verify_read_only_scope()
     issue_number = plan["issue_number"]
-    def carrier_ids(rows: Any) -> tuple[int, ...]:
-        ids = tuple(
-            row.get("id") for row in rows
-            if isinstance(row, dict) and (
-                has_user_review_decision_marker(row.get("body"))
-                or has_user_review_rework_recovery_marker(row.get("body"))
-            )
-        )
-        if any(type(value) is not int or value < 1 for value in ids) or ids != tuple(sorted(set(ids))):
-            raise UserReviewRelayError("recovery carrier history IDs are invalid or nonmonotonic")
-        return ids
-
-    first = github.issue_comments(issue_number)
-    ids = carrier_ids(first)
-    before = {comment_id: github.issue_comment(issue_number, comment_id) for comment_id in ids}
-    listed = github.issue_comments(issue_number)
-    if carrier_ids(listed) != ids:
-        raise UserReviewRelayError("recovery carrier history changed during direct/list/direct readback")
-    after = {comment_id: github.issue_comment(issue_number, comment_id) for comment_id in ids}
-    history = UserReviewDecisionHistory(tuple(listed), before, after, True)
+    history = _read_user_review_history(github, issue_number, plan["owner_id"])
     record = verify_user_review_rework_recovery_history(
         history, plan=plan, original_plan=context["original_plan"],
         session=context["session"], readiness=context["readiness"],
@@ -5296,10 +5382,14 @@ def _user_review_run(args: argparse.Namespace, repository: str, root: Path, gith
         if session.subject != user_review_subject:
             raise UserReviewError("User Review session belongs to a stale or different exact subject")
         observed_at = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
-        current = _review_payload_from_github(github, user_review_subject, observed_at=observed_at)
         previous = _latest_review_snapshot(root, user_review_subject)
+        current = _review_payload_from_github(github, user_review_subject, observed_at=observed_at,
+                                              verify_participants=True,
+                                              reviewer_ids=allowed_user_ids if review_mode == "external_reviewer" else (),
+                                              historical=previous)
         snapshot = merge_feedback_history(previous, current)
         if review_mode == "solo_owner":
+            participants = _review_participant_ids(github, snapshot, owner_id)
             relay_approval = _read_user_review_relay_approval(
                 github, session=session, readiness=readiness,
                 owner_id=owner_id, verifier_id=verifier_id,
@@ -5309,6 +5399,7 @@ def _user_review_run(args: argparse.Namespace, repository: str, root: Path, gith
                 review_mode=review_mode, pr_author_user_id=pr_author_id,
                 repository_owner_user_id=owner_id, authenticated_verifier_user_id=verifier_id,
                 allowed_human_user_ids=allowed_user_ids, relay_approval=relay_approval,
+                participant_ids=participants,
                 all_feedback_surfaces_read=True,
                 new_scope_requested=bool(getattr(args, "new_scope", False)),
             )
@@ -5350,8 +5441,13 @@ def _user_review_run(args: argparse.Namespace, repository: str, root: Path, gith
             current_identity = github.authenticated_user()
             identity_unchanged = current_identity.get("id") == identity.get("id")
         second_observed = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
-        second = _review_payload_from_github(github, user_review_subject, observed_at=second_observed)
+        second = _review_payload_from_github(github, user_review_subject, observed_at=second_observed,
+                                             verify_participants=True,
+                                              reviewer_ids=allowed_user_ids if review_mode == "external_reviewer" else (),
+                                              historical=previous)
         second = merge_feedback_history(previous, second)
+        if review_mode == "solo_owner" and _review_participant_ids(github, second, current_owner_id) != participants:
+            raise CLIError("review participant permissions changed during User Review readback")
         if (current_issue.get("state") != "open" or current_adc.pointer != verified_adc.pointer
                 or current_pr_identity != pr_identity or current_readiness != readiness
                 or current_execution_identity != review_execution_identity
@@ -5498,8 +5594,11 @@ def _delivery_final(args: argparse.Namespace, repository: str, root: Path, githu
             blockers.append("solo_owner approved record is not backed by its dedicated carrier")
         fresh_subject = UserReviewSubject(subject, readiness.sha256).validate()
         observed_at = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-        fresh = _review_payload_from_github(github, fresh_subject, observed_at=observed_at)
         previous = _latest_review_snapshot(root, fresh_subject)
+        fresh = _review_payload_from_github(github, fresh_subject, observed_at=observed_at,
+                                            verify_participants=True,
+                                              reviewer_ids=allowed_user_ids if review_mode == "external_reviewer" else (),
+                                              historical=previous)
         fresh = merge_feedback_history(previous, fresh)
         if review_mode == "solo_owner":
             relay_approval = _read_user_review_relay_approval(
@@ -5511,6 +5610,7 @@ def _delivery_final(args: argparse.Namespace, repository: str, root: Path, githu
                 review_mode=review_mode, pr_author_user_id=pr_author_id,
                 repository_owner_user_id=owner_id, authenticated_verifier_user_id=verifier_id,
                 allowed_human_user_ids=allowed_user_ids, relay_approval=relay_approval,
+                participant_ids=_review_participant_ids(github, fresh, owner_id),
                 all_feedback_surfaces_read=True,
             )
         else:
@@ -5569,7 +5669,10 @@ def _delivery_final(args: argparse.Namespace, repository: str, root: Path, githu
         final_readiness = read_readiness(args.readiness)
         final_session = read_review_session(session_path)
         final_observed = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-        final_feedback = _review_payload_from_github(github, fresh_subject, observed_at=final_observed)
+        final_feedback = _review_payload_from_github(github, fresh_subject, observed_at=final_observed,
+                                                     verify_participants=True,
+                                              reviewer_ids=allowed_user_ids if review_mode == "external_reviewer" else (),
+                                              historical=previous)
         final_feedback = merge_feedback_history(previous, final_feedback)
         if review_mode == "solo_owner":
             final_identity = _solo_owner_identity(
@@ -5584,6 +5687,7 @@ def _delivery_final(args: argparse.Namespace, repository: str, root: Path, githu
                 review_mode=review_mode, pr_author_user_id=final_identity[1],
                 repository_owner_user_id=final_identity[0], authenticated_verifier_user_id=final_identity[2],
                 allowed_human_user_ids=(final_identity[0],), relay_approval=final_relay_approval,
+                participant_ids=_review_participant_ids(github, final_feedback, final_identity[0]),
                 all_feedback_surfaces_read=True,
             )
             identity_unchanged = (final_identity == identity and final_relay_approval == relay_approval)

@@ -114,6 +114,8 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [5.4.1 ORA-PERF-004 Observable metrics without schema drift](#541-ora-perf-004-observable-metrics-without-schema-drift)
   - [5.5 TST-PERF-005 Fixed-history performance and verdict parity](#55-tst-perf-005-fixed-history-performance-and-verdict-parity)
     - [5.5.1 ORA-PERF-005 Measured reduction and unchanged evidence](#551-ora-perf-005-measured-reduction-and-unchanged-evidence)
+- [6 TST-URR-001 Review reconfirmation and plan preflight](#6-tst-urr-001-review-reconfirmation-and-plan-preflight)
+  - [6.1 ORA-URR-001 Reconfirmation outcomes](#61-ora-urr-001-reconfirmation-outcomes)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -216,6 +218,8 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
 - [ORA-PERF-004](#ora-perf-004) — 5.4.1 ORA-PERF-004 Observable metrics without schema drift
 - [TST-PERF-005](#tst-perf-005) — 5.5 TST-PERF-005 Fixed-history performance and verdict parity
 - [ORA-PERF-005](#ora-perf-005) — 5.5.1 ORA-PERF-005 Measured reduction and unchanged evidence
+- [TST-URR-001](#tst-urr-001) — 6 TST-URR-001 Review reconfirmation and plan preflight
+- [ORA-URR-001](#ora-urr-001) — 6.1 ORA-URR-001 Reconfirmation outcomes
 <!-- heading-map:end -->
 
 
@@ -850,3 +854,30 @@ Requirement: [REQ-PERF-005](../specs/runtime-spec.md#req-perf-005). Design: [DES
 #### 5.5.1 ORA-PERF-005 Measured reduction and unchanged evidence
 
 The fixture reports actual before/after counters and wall time. The optimized object-fetch count is at least 80 percent lower for the fixed shared-object fixture; if a fixture subcase cannot reach that target, its count and reason are explicit. Every complete normal gate produces an equal verdict, subject, and evidence digest. Every negative case preserves its rejection and write count. No live Issue history is changed.
+
+<a id="tst-urr-001"></a>
+## 6 TST-URR-001 Review reconfirmation and plan preflight
+
+Requirement: [REQ-URR-001](../specs/runtime-spec.md#req-urr-001). Design: [DES-URR-001](../design/runtime-design.md#des-urr-001).
+
+Exercise plan generation and publication preflight, exact predecessor chains, feedback drift and Final Delivery with typed carriers and fake GitHub.
+
+<a id="ora-urr-001"></a>
+### 6.1 ORA-URR-001 Reconfirmation outcomes
+
+New feedback invalidates prior approval. Only a new explicit approval for the unchanged subject and current complete feedback permits delivery. Replay, invalid predecessor, unresolved threads, edits, deletions and identity drift remain blocked. Invalid plans fail before any write.
+
+The focused tests cover CLI target and repository propagation, canonical plan
+validation, V4 reconfirmation with a distinct plan and scope, predecessor
+rejection, feedback edits and deletions, unresolved threads and change requests,
+and Final Delivery with a reconfirmed approval and a changed HEAD.
+
+Exercise three successive approvals, replay of each digest from earlier approvals, zero writes on rejection, same-second additions across feedback surfaces, and missing, changed or deleted saved events. Check the plan and publication preflight against the saved snapshot and verify the latest carrier at the final gate.
+
+Exercise ordinary rework after an approved review with new owner feedback. Preserve the prior approval and saved events, reject edits and subsequent unapproved feedback, and verify the V5 carrier on readback.
+
+Exercise an ordinary auto-close merge with its canonical plan and no deferred-close commit metadata. Verify one exact-HEAD merge request and read-only recovery on a repeated invocation. Preserve explicit commit metadata for the deferred-close path.
+
+Include current change requests and unresolved threads from a verified collaborator and a nonparticipant. Confirm that planning, reconfirmation and final evaluation reject verified participant change requests and unresolved threads. Verify that nonparticipant comments and threads do not change saved review or delivery feedback. Verify external-reviewer approval from an explicitly authenticated read-only reviewer. Exercise permission lookup failure, mismatched identity, missing thread authors and permission caching.
+
+Exercise valid and malformed reserved carriers from nonparticipants through readback and publication. Reject eligible non-owner carriers and unknown permission before writing, and preserve the owner predecessor chain.

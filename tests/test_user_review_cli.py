@@ -6,6 +6,7 @@ import json
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,7 +21,7 @@ from p_ases.github import GitHub, GitHubError, ReadOnlyGitHub
 from p_ases.phases import Attention, IssueKind, Phase
 from p_ases.profile import canonical_project_profile_sha256
 from p_ases.user_review import (
-    FeedbackSnapshot, UserReviewError, UserReviewResult, UserReviewSession, UserReviewSubject,
+    FeedbackEvent, FeedbackSnapshot, UserReviewError, UserReviewResult, UserReviewSession, UserReviewSubject,
     feedback_snapshot_path, read_review_session, review_session_path, write_review_session,
 )
 from p_ases.user_review_relay import (
@@ -28,7 +29,7 @@ from p_ases.user_review_relay import (
 )
 from p_ases.cli import (
     CLIError, _latest_review_snapshot, _parser, _read_only_github,
-    _readiness_phase_blocker, _review_phase_transition, _solo_owner_identity,
+    _readiness_phase_blocker, _review_participant_ids, _review_payload_from_github, _review_phase_transition, _review_repository_owner_id, _solo_owner_identity,
     _user_review_owner_context, _user_review_rework_recovery_run, _user_review_run,
 )
 
@@ -54,6 +55,188 @@ def readonly_fake(github):
 
 
 class UserReviewCliRegressionTests(unittest.TestCase):
+    def test_review_repository_owner_supports_organizations_without_implicit_human_authority(self):
+        github = SimpleNamespace(repo="org/repo", repository_metadata=lambda: {
+            "full_name": "org/repo", "owner": {"id": 7, "login": "org", "type": "Organization"},
+        })
+        self.assertEqual(_review_repository_owner_id(github), 0)
+        github.repo = "other/repo"
+        with self.assertRaisesRegex(ValueError, "identity"):
+            _review_repository_owner_id(github)
+
+    def test_external_review_preserves_historical_feedback_before_merging(self):
+        event = FeedbackEvent("pr-comment", "12", 2, "outsider", "User", "2026-01-01T00:00:00Z",
+                              "2026-01-01T00:00:00Z", "questions", None, "a" * 64, "https://example.com/12")
+        historical = FeedbackSnapshot(USER_SUBJECT, (event,), (), "2026-01-01T00:00:00Z").validate()
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch("p_ases.cli._latest_review_snapshot", return_value=historical), \
+                patch("p_ases.cli.merge_feedback_history", return_value=historical) as merge:
+            self._run_review(Path(temporary), self.FakeGitHub(), "start")
+            self.assertEqual(merge.call_args.args[0], historical)
+
+    def test_only_verified_participant_threads_block(self):
+        class Permissions:
+            def issue_comments(self, number): return []
+            def pull_conversation_comments(self, number): return []
+            def pull_reviews(self, number): return []
+            def pull_diff_comments(self, number): return []
+            def pull_review_threads(self, number):
+                return [{"id": "thread", "isResolved": False, "isOutdated": False,
+                         "comments": [{"databaseId": 12}]}]
+            def collaborator_permission(self, login):
+                return {"permission": "write" if login == "writer" else "read",
+                        "user": {"id": 2, "login": login, "type": "User"}}
+
+        event = FeedbackEvent("diff-comment", "12", 2, "writer", "User", "2026-01-01T00:00:00Z",
+                              "2026-01-01T00:00:00Z", "questions", HEAD, "a" * 64, "https://example.com/12")
+        deleted = replace(event, deleted=True, deleted_at="2026-01-02T00:00:00Z")
+        history = FeedbackSnapshot(USER_SUBJECT, (deleted,), (), "2026-01-02T00:00:00Z").validate()
+        from p_ases.user_review import merge_feedback_history
+        current = replace(history, events=(), observed_at="2026-01-03T00:00:00Z")
+        self.assertTrue(merge_feedback_history(history, current).events[0].deleted)
+        with patch("p_ases.cli._review_repository_owner_id", return_value=1), \
+                patch("p_ases.cli.normalize_github_feedback", return_value=(event,)):
+            snapshot = _review_payload_from_github(Permissions(), USER_SUBJECT, observed_at="2026-01-01T00:00:00Z", verify_participants=True)
+            self.assertEqual(snapshot.unresolved_thread_ids, ("thread",))
+        outsider = FeedbackEvent(**{**event.__dict__, "actor_login": "outsider"})
+        with patch("p_ases.cli._review_repository_owner_id", return_value=1), \
+                patch("p_ases.cli.normalize_github_feedback", return_value=(outsider,)):
+            snapshot = _review_payload_from_github(Permissions(), USER_SUBJECT, observed_at="2026-01-01T00:00:00Z", verify_participants=True)
+            self.assertEqual(snapshot.unresolved_thread_ids, ())
+            self.assertEqual(snapshot.events, ())
+        with patch("p_ases.cli._review_repository_owner_id", return_value=1), \
+                patch("p_ases.cli.normalize_github_feedback", return_value=()):
+            with self.assertRaises(GitHubError):
+                _review_payload_from_github(Permissions(), USER_SUBJECT, observed_at="2026-01-01T00:00:00Z", verify_participants=True)
+
+    def test_nonparticipant_decision_comment_cannot_block_review(self):
+        event = FeedbackEvent("pr-comment", "12", 2, "reader", "User", "2026-01-01T00:00:00Z",
+                              "2026-01-01T00:00:00Z", "changes_requested", HEAD, "a" * 64,
+                              "https://example.com/12")
+        github = SimpleNamespace(issue_comments=lambda _: [], pull_conversation_comments=lambda _: [],
+                                 pull_reviews=lambda _: [], pull_diff_comments=lambda _: [],
+                                 pull_review_threads=lambda _: [],
+                                 collaborator_permission=lambda _: {"permission": "read",
+                                     "user": {"id": 2, "login": "reader", "type": "User"}})
+        with patch("p_ases.cli._review_repository_owner_id", return_value=1),                 patch("p_ases.cli.normalize_github_feedback", return_value=(event,)):
+            snapshot = _review_payload_from_github(github, USER_SUBJECT,
+                observed_at="2026-01-01T00:00:00Z", verify_participants=True)
+        self.assertEqual(snapshot.events, ())
+
+    def test_external_review_preserves_explicit_reviewer_and_ignores_unrelated_feedback(self):
+        from p_ases.user_review import evaluate_user_review, feedback_digest
+        timestamp = "2026-01-01T00:00:00Z"
+        approval = FeedbackEvent("pr-review", "12", 2, "reader", "User", timestamp,
+                                 timestamp, "approved", HEAD, "a" * 64, "https://example.com/12")
+        outsider = FeedbackEvent("pr-comment", "13", 3, "outsider", "User", timestamp,
+                                 timestamp, "questions", None, "b" * 64, "https://example.com/13")
+        diff = replace(outsider, channel="diff-comment", event_id="14", head_sha40=HEAD)
+        writer = replace(diff, event_id="15", actor_id=4, actor_login="writer")
+        permissions = {"reader": (2, "read"), "outsider": (3, "read"), "writer": (4, "write")}
+        threads = []
+        github = SimpleNamespace(issue_comments=lambda _: [], pull_conversation_comments=lambda _: [],
+                                 pull_reviews=lambda _: [], pull_diff_comments=lambda _: [],
+                                 pull_review_threads=lambda _: threads,
+                                 collaborator_permission=lambda login: {
+                                     "permission": permissions[login][1], "user": {
+                                         "id": permissions[login][0], "login": login, "type": "User"}})
+        def collect(events):
+            with patch("p_ases.cli._review_repository_owner_id", return_value=1),                     patch("p_ases.cli.normalize_github_feedback", return_value=events):
+                return _review_payload_from_github(github, USER_SUBJECT, observed_at=timestamp,
+                                                   verify_participants=True, reviewer_ids=(2,))
+        baseline = collect((approval,))
+        threads.append({"id": "outsider-thread", "isResolved": False, "isOutdated": False,
+                        "comments": [{"databaseId": 14}]})
+        current = collect((approval, outsider, diff))
+        self.assertEqual(current.events, baseline.events)
+        self.assertEqual(current.unresolved_thread_ids, ())
+        self.assertEqual(feedback_digest(current.events), feedback_digest(baseline.events))
+        def evaluate(snapshot):
+            return evaluate_user_review(USER_SUBJECT, READINESS, HEAD, snapshot.events,
+                review_mode="external_reviewer", allowed_human_user_ids=(2,),
+                unresolved_thread_ids=snapshot.unresolved_thread_ids)
+        self.assertEqual(evaluate(baseline).status, "APPROVED")
+        self.assertEqual(evaluate(current), evaluate(baseline))
+        threads.append({"id": "writer-thread", "isResolved": False, "isOutdated": False,
+                        "comments": [{"databaseId": 15}]})
+        blocked = collect((approval, outsider, diff, writer))
+        self.assertEqual(blocked.unresolved_thread_ids, ("writer-thread",))
+        self.assertEqual(evaluate(blocked).status, "BLOCKED")
+
+    def test_review_participants_require_verified_repository_permission(self):
+        class Permissions:
+            def __init__(self):
+                self.calls = []
+
+            def collaborator_permission(self, login):
+                self.calls.append(login)
+                if login == "unavailable":
+                    raise GitHubError("unavailable", status_code=503)
+                permission = {"writer": "write", "outsider": "read"}[login]
+                return {"permission": permission, "user": {
+                    "id": {"writer": 2, "outsider": 3}[login], "login": login, "type": "User",
+                }}
+
+        def event(identifier, login, actor_type="User"):
+            return SimpleNamespace(actor_id=identifier, actor_login=login, actor_type=actor_type,
+                                   kind="changes_requested", deleted=False)
+
+        github = Permissions()
+        snapshot = SimpleNamespace(events=(event(1, "owner"), event(2, "writer"),
+                                           event(2, "writer"), event(3, "outsider"),
+                                           event(4, "robot[bot]", "Bot")))
+        self.assertEqual(_review_participant_ids(github, snapshot, 1), {1, 2})
+        self.assertEqual(github.calls, ["writer", "outsider"])
+        with self.assertRaisesRegex(ValueError, "permission"):
+            _review_participant_ids(github, SimpleNamespace(events=(event(9, "unavailable"),)), 1)
+        with self.assertRaisesRegex(ValueError, "mismatched"):
+            _review_participant_ids(github, SimpleNamespace(events=(event(9, "writer"),)), 1)
+
+    def test_historical_participant_is_preserved_after_permission_downgrade(self):
+        from p_ases.user_review import merge_feedback_history
+        event = FeedbackEvent("pr-comment", "12", 2, "writer", "User", "2026-01-01T00:00:00Z",
+                              "2026-01-01T00:00:00Z", "questions", None, "a" * 64, "https://example.com/12")
+        previous = FeedbackSnapshot(USER_SUBJECT, (event,), (), "2026-01-01T00:00:00Z").validate()
+        github = SimpleNamespace(issue_comments=lambda _: [], pull_conversation_comments=lambda _: [],
+                                 pull_reviews=lambda _: [], pull_diff_comments=lambda _: [],
+                                 pull_review_threads=lambda _: [],
+                                 collaborator_permission=lambda login: {"permission": "read", "user": {
+                                     "id": 2, "login": login, "type": "User"}})
+        def collect(events, historical=None):
+            with patch("p_ases.cli._review_repository_owner_id", return_value=1), \
+                    patch("p_ases.cli.normalize_github_feedback", return_value=events):
+                return _review_payload_from_github(github, USER_SUBJECT, observed_at="2026-01-02T00:00:00Z",
+                                                   verify_participants=True, historical=historical)
+        self.assertEqual(collect((event,)).events, ())
+        live = collect((event,), previous)
+        self.assertEqual(merge_feedback_history(previous, live).events, (event,))
+        changed = replace(event, body_sha256="b" * 64, updated_at="2026-01-02T00:00:00Z", edited=True)
+        self.assertTrue(merge_feedback_history(previous, collect((changed,), previous)).events[0].edited)
+        self.assertTrue(merge_feedback_history(previous, collect((), previous)).events[0].deleted)
+
+    def test_initial_owner_plan_rejects_feedback_changed_during_session(self):
+        session = UserReviewSession(USER_SUBJECT, "2026-01-01T00:01:00Z").validate()
+        event = FeedbackEvent("pr-comment", "12", 42, "writer", "User", "2026-01-01T00:00:00Z",
+                              "2026-01-01T00:02:00Z", "questions", None, "a" * 64,
+                              "https://example.com/12", edited=True).validate()
+        args = SimpleNamespace(session=Path("session"), readiness=Path("readiness"), feedback_snapshot=Path("feedback"))
+        self_approval = replace(event, channel="pr-review", kind="approved", head_sha40=HEAD,
+                                updated_at=event.created_at, edited=False)
+        cases = ((event, "deleted or edited"),
+                 (replace(event, edited=False, deleted=True, deleted_at="2026-01-01T00:02:00Z"), "deleted or edited"),
+                 (self_approval, "formal self-approval"))
+        for changed, reason in cases:
+            snapshot = FeedbackSnapshot(USER_SUBJECT, (changed,), (), "2026-01-01T00:03:00Z").validate()
+            with patch("p_ases.cli.read_review_session", return_value=session), \
+                    patch("p_ases.cli.read_readiness", return_value=READINESS), \
+                    patch("p_ases.cli.read_feedback_snapshot", return_value=snapshot), \
+                    patch("p_ases.cli._require_current_user_review_authority"), \
+                    patch("p_ases.cli._solo_owner_identity", return_value=(42, 42, 99)), \
+                    patch("p_ases.cli._review_payload_from_github", return_value=snapshot), \
+                    patch("p_ases.cli._review_participant_ids", return_value={42}):
+                with self.assertRaisesRegex(UserReviewError, reason):
+                    _user_review_owner_context(args, "octo/repo", ROOT, ReadOnlyGitHub("octo/repo"), issue_number=31)
+
     class FakeGitHub:
         def __init__(self, phase="verification", attention=None, kind_labels=None,
                      repository="octo/repo", issue_number=31, pr_number=37):
@@ -149,7 +332,7 @@ class UserReviewCliRegressionTests(unittest.TestCase):
             pointer=SimpleNamespace(state="approved", comment_id=5, sha256="f" * 64),
         )
 
-        def feedback(_github, subject, *, observed_at):
+        def feedback(_github, subject, *, observed_at, verify_participants=False, reviewer_ids=(), historical=None):
             return FeedbackSnapshot(subject, (), (), observed_at).validate()
 
         argv = ["user-review", verb, str(issue_number), str(pr_number), requested_head,
@@ -228,8 +411,6 @@ class UserReviewCliRegressionTests(unittest.TestCase):
             remediation_scope_sha256="a" * 64, bootstrap=False,
             predecessor_comment_id=100,
         )
-        recovery = "{\"schema\":\"PASES_USER_REVIEW_REWORK_RECOVERY_V1\"}"
-
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / ".agent").mkdir()
@@ -241,7 +422,6 @@ class UserReviewCliRegressionTests(unittest.TestCase):
             github.comments = [
                 issue_comment(100, v4, "2026-11-28T09:00:00Z"),
                 issue_comment(101, v5, "2026-11-28T09:01:00Z"),
-                issue_comment(102, recovery, "2026-11-28T09:02:00Z"),
             ]
             current_adc = SimpleNamespace(pointer=SimpleNamespace(
                 state="approved", comment_id=subject.adc_comment_id,
@@ -293,6 +473,17 @@ class UserReviewCliRegressionTests(unittest.TestCase):
                              "PASES_USER_REVIEW_DECISION_V4")
             self.assertEqual(read_review_session(review_session_path(root, review_subject)), saved_session)
             self.assertEqual(github.label_writes, [["kind:child", "phase:user-review"]])
+            github.comments.append(issue_comment(
+                104, '{"schema":"PASES\\u005fUSER_REVIEW_REWORK_RECOVERY_V1",',
+                "2026-11-28T09:03:00Z",
+            ))
+            status, blocked, _transition = self._run_review(
+                root, github, "status", readiness=readiness, current_adc=current_adc,
+                review_mode="solo_owner", real_pr_subject=True, real_feedback=True,
+                repository=repository, issue_number=issue_number, pr_number=pr_number,
+            )
+            self.assertEqual((status, blocked["status"]), (2, "BLOCKED"), blocked)
+            self.assertEqual(github.comment_writes, 0)
 
     def test_solo_owner_identity_rejects_generic_writable_github_client(self):
         with self.assertRaisesRegex(CLIError, "dedicated read-only"):
@@ -414,7 +605,7 @@ class UserReviewCliRegressionTests(unittest.TestCase):
             subject = SimpleNamespace(
                 verification_subject=verification_subject, readiness_sha256="b" * 64,
             )
-            session = SimpleNamespace(subject=subject, sha256="c" * 64)
+            session = SimpleNamespace(subject=subject, sha256="c" * 64, started_at="2026-01-01T00:00:00Z")
             readiness = SimpleNamespace(status="PASS", subject=verification_subject, sha256="b" * 64)
             snapshot = SimpleNamespace(subject=subject, unresolved_thread_ids=(), events=())
             current = SimpleNamespace(events=(), unresolved_thread_ids=())
@@ -425,7 +616,10 @@ class UserReviewCliRegressionTests(unittest.TestCase):
                     patch("p_ases.cli.read_feedback_snapshot", return_value=snapshot), \
                     patch("p_ases.cli._require_current_user_review_authority"), \
                     patch("p_ases.cli._solo_owner_identity", return_value=(3744776, 3744776, 9881)), \
-                    patch("p_ases.cli._review_payload_from_github", return_value=current):
+                    patch("p_ases.cli._review_payload_from_github", return_value=current), \
+                    patch("p_ases.cli.merge_feedback_history", return_value=current), \
+                    patch("p_ases.user_review.validate_review_approval_feedback"), \
+                    patch("p_ases.cli._read_user_review_relay_approval", return_value=None):
                 result = _user_review_owner_context(
                     args, "puchinya/ai-agent-workflow", root,
                     ReadOnlyGitHub("puchinya/ai-agent-workflow"), issue_number=128,

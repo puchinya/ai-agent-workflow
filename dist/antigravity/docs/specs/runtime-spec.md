@@ -45,6 +45,7 @@
   - [18.3 REQ-PERF-003 Live-state and object-validation guarantees](#183-req-perf-003-live-state-and-object-validation-guarantees)
   - [18.4 REQ-PERF-004 Operation diagnostics and progress](#184-req-perf-004-operation-diagnostics-and-progress)
   - [18.5 REQ-PERF-005 Measured performance and evidence parity](#185-req-perf-005-measured-performance-and-evidence-parity)
+- [19 REQ-URR-001 Review reconfirmation](#19-req-urr-001-review-reconfirmation)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -71,6 +72,7 @@
 - [REQ-PERF-003](#req-perf-003) — 18.3 REQ-PERF-003 Live-state and object-validation guarantees
 - [REQ-PERF-004](#req-perf-004) — 18.4 REQ-PERF-004 Operation diagnostics and progress
 - [REQ-PERF-005](#req-perf-005) — 18.5 REQ-PERF-005 Measured performance and evidence parity
+- [REQ-URR-001](#req-urr-001) — 19 REQ-URR-001 Review reconfirmation
 <!-- heading-map:end -->
 
 
@@ -558,3 +560,16 @@ An in-scope command can report wall-clock duration, GitHub GET count by endpoint
 ### 18.5 REQ-PERF-005 Measured performance and evidence parity
 
 The implementation records before-and-after measurements from the same fixed #86-scale history fixture and environment, including immutable-object fetch count, total GitHub GET count, and wall-clock duration. An immutable-object fetch reduction of at least 80 percent is the target; the measured result and category breakdown are reported, with an explanation when the target is missed. No timing or reduction is claimed before measurement. On complete normal fixtures, gate verdicts, subjects, and evidence digests remain equal. Negative conditions retain their rejection outcomes and write counts. Measurements use fixed fixtures; any live repository reads are read-only and do not alter Issue #86 or #85 history.
+
+<a id="req-urr-001"></a>
+## 19 REQ-URR-001 Review reconfirmation
+
+Reject owner plans that cannot pass publication preflight. After new feedback, keep the previous approval stale until a separately authorized, append-only reconfirmation binds the unchanged subject, preceding approval and complete current feedback. Reject replay, changed identity, unresolved threads, change requests, edited or deleted feedback and HEAD or ADC drift. Final Delivery must recheck the latest approval and full feedback.
+
+For an in-scope rework decision, retain the prior approval and its unchanged feedback, and bind the complete current feedback including the new owner request. Reject missing or edited historical evidence and later unapproved changes.
+
+Each reconfirmation must use feedback, plan and approval scope digests unused by any prior approval in the session. Compare the saved snapshot bound by the preceding approval with current events by identity and complete content. New events may share the approval timestamp. Missing or inconsistent saved evidence blocks reconfirmation.
+
+Current change requests and unresolved threads from verified repository participants prevent approval during planning, reconfirmation and final evaluation. Apply REQ-WF-008 to verify the owner or a human with write, maintain or admin permission. Exclude verified nonparticipants from decision-like comments and approval authority. Fail closed when permission cannot be verified. Owner approval remains restricted to the owner. Native GitHub merge restrictions remain a separate gate. External-reviewer mode retains formal evidence from the explicitly authenticated reviewer while excluding unrelated verified nonparticipants from feedback and thread decisions.
+
+Exclude verified nonparticipants from reserved User Review carrier histories before parsing. Apply this boundary to approval, rework and recovery readers and publishers. Malformed eligible records and owner identity mismatches remain blocking.

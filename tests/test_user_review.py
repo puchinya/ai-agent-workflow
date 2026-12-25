@@ -20,7 +20,7 @@ from p_ases.user_review import (
     merge_parent_feedback_history, normalize_github_feedback,
     parent_feedback_snapshot_path, parent_review_session_path, read_parent_feedback_snapshot,
     read_parent_review_session, read_review_session, reject_unattested_chat_event,
-    review_session_path, write_parent_feedback_snapshot, write_parent_review_session,
+    review_session_path, validate_review_approval_feedback, write_parent_feedback_snapshot, write_parent_review_session,
     write_review_session,
 )
 
@@ -384,6 +384,24 @@ class UserReviewTests(unittest.TestCase):
     def test_dismissed_formal_review_never_approves(self):
         result = evaluate(rows(reviews=(github_review(state="DISMISSED"),)))
         self.assertNotEqual(result.status, "APPROVED")
+
+    def test_current_review_opinions_supersede_only_the_same_reviewer_and_head(self):
+        request = rows(reviews=(github_review(4, state="CHANGES_REQUESTED"),))[0]
+        approval = replace(rows(reviews=(github_review(5),))[0],
+                           created_at="2026-10-12T00:01:00Z", updated_at="2026-10-12T00:01:00Z")
+        def check(events):
+            snapshot = FeedbackSnapshot(USER_SUBJECT, tuple(sorted(events, key=lambda row: (row.channel, row.event_id))),
+                                        (), "2026-10-12T00:02:00Z").validate()
+            validate_review_approval_feedback(snapshot, (42, 43))
+        check((request, approval))
+        for invalid in (replace(approval, actor_id=43), replace(approval, head_sha40="f" * 40),
+                        replace(approval, created_at=CREATED, updated_at=CREATED),
+                        replace(approval, edited=True)):
+            with self.assertRaisesRegex(UserReviewError, "unresolved"):
+                check((request, invalid))
+        dismissed = rows(reviews=(github_review(4, state="DISMISSED"),))[0]
+        check((dismissed,))
+        self.assertNotEqual(evaluate((dismissed,)).status, "APPROVED")
 
 
 if __name__ == "__main__":
