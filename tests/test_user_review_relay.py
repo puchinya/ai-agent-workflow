@@ -1769,7 +1769,8 @@ class ReviewHistoryReplayTests(unittest.TestCase):
         self.assertEqual(self.verify(self.comments).comment_id, third.comment_id)
 
     def test_saved_snapshot_preflight_handles_same_second_additions(self):
-        from p_ases.cli import _approved_review_snapshot, _user_review_owner_context
+        from p_ases.cli import (_approved_review_snapshot, _user_review_owner_context,
+                                _user_review_rework_targets)
         from p_ases.user_review import (feedback_snapshot_path, validate_review_reconfirmation,
                                         write_feedback_snapshot)
         baseline_event = carrier_feedback_event(github_comment(
@@ -1788,6 +1789,13 @@ class ReviewHistoryReplayTests(unittest.TestCase):
         current = FeedbackSnapshot(self.subject, tuple(sorted(
             (baseline_event, carrier, same_second, other_surface), key=lambda r: (r.channel, r.event_id),
         )), (), "2026-10-17T09:01:30Z").validate()
+        self.assertEqual(
+            _user_review_rework_targets(
+                current, owner_id=OWNER_ID, session_started_at=first.created_at,
+                control_comment_ids={first.comment_id}, approved_snapshot=baseline,
+            ),
+            ("issue-comment:43", "pr-comment:44"),
+        )
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / ".agent").mkdir()

@@ -2978,12 +2978,14 @@ def _verified_rework_adc_control_ids(
 
 def _user_review_rework_targets(
     snapshot: FeedbackSnapshot, *, owner_id: int, session_started_at: str,
-    control_comment_ids: set[int],
+    control_comment_ids: set[int], approved_snapshot: FeedbackSnapshot | None = None,
 ) -> tuple[str, ...]:
     try:
         session_start = datetime.fromisoformat(session_started_at.replace("Z", "+00:00"))
     except (AttributeError, TypeError, ValueError) as exc:
         raise OwnerAuthorizationError("USER_REVIEW_REWORK session start time is invalid") from exc
+    approved_keys = (None if approved_snapshot is None else
+                     {(event.channel, event.event_id) for event in approved_snapshot.events})
     targets = tuple(sorted({f"{event.channel}:{event.event_id}" for event in snapshot.events
                             if event.actor_id == owner_id and event.actor_type == "User"
                             and event.kind in {"questions", "changes_requested", "blocked"}
@@ -2991,8 +2993,10 @@ def _user_review_rework_targets(
                             and not (event.channel == "issue-comment"
                                      and event.event_id.isdigit()
                                      and int(event.event_id) in control_comment_ids)
-                            and datetime.fromisoformat(event.updated_at.replace("Z", "+00:00"))
-                                > session_start}))
+                            and ((event.channel, event.event_id) not in approved_keys
+                                 if approved_keys is not None else
+                                 datetime.fromisoformat(event.updated_at.replace("Z", "+00:00"))
+                                 > session_start)}))
     if not targets:
         raise OwnerAuthorizationError(
             "USER_REVIEW_REWORK requires owner feedback created or updated after the exact User Review session began"
@@ -3244,6 +3248,7 @@ def _user_review_rework_context(
                 or (prior_review_approval is not None
                     and prior_review_approval.comment_id != prior_review_id)):
             raise OwnerAuthorizationError("historical User Review carrier differs from the exact rework plan")
+    approved_snapshot: FeedbackSnapshot | None = None
     if not bootstrap and prior_review_approval is not None:
         approved_snapshot = _approved_review_snapshot(root, session, prior_review_approval.feedback_sha256)
         _verify_rework_prior_approval(snapshot, approved_snapshot, prior_review_approval)
@@ -3278,7 +3283,7 @@ def _user_review_rework_context(
                    snapshot, owner_id=owner_id,
                    session_started_at=(prior_review_approval.created_at
                                        if prior_review_approval is not None else session.started_at),
-                   control_comment_ids=control_ids,
+                   control_comment_ids=control_ids, approved_snapshot=approved_snapshot,
                )))
     details = {
         "review_session_sha256": session.sha256,
