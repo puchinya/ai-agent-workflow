@@ -506,9 +506,10 @@ def validate_review_reconfirmation(snapshot: FeedbackSnapshot, approval: Any,
     if (len(carriers) != 1 or carriers[0].body_sha256 != approval.body_sha256
             or carriers[0].actor_id != owner_id or carriers[0].actor_type != "User"
             or carriers[0].created_at != approval.created_at or carriers[0].updated_at != approval.created_at
+            or carriers[0].edited or carriers[0].deleted
             or approval.owner_id != owner_id):
         raise UserReviewError("preceding approval is missing or changed")
-    if any(row.deleted or row.edited for row in snapshot.events):
+    if any(row.deleted for row in snapshot.events):
         raise UserReviewError("edited or deleted feedback prevents reconfirmation")
     # The approval bound these exact events. Current permission cannot prove
     # that a historical author was a nonparticipant when approval was given.
@@ -518,6 +519,8 @@ def validate_review_reconfirmation(snapshot: FeedbackSnapshot, approval: Any,
     if carrier_key in baseline or any(current.get(key) != row for key, row in baseline.items()):
         raise UserReviewError("preceding approval feedback was changed or deleted")
     additions = [row for key, row in current.items() if key not in baseline and key != carrier_key]
+    if any(row.edited for row in additions):
+        raise UserReviewError("edited or deleted feedback prevents reconfirmation")
     participants = frozenset(participant_ids) | {owner_id}
     additions = [row for row in additions if row.actor_type == "User" and row.actor_id in participants]
     if not additions:

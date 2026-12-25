@@ -1528,6 +1528,18 @@ class ReviewReconfirmationTests(unittest.TestCase):
                                     "2026-10-17T09:02:30Z").validate()
         approved_snapshot = FeedbackSnapshot(review_subject, (), (), "2026-10-17T09:00:00Z").validate()
         validate_review_reconfirmation(snapshot, first, OWNER_ID, approved_snapshot)
+        old_edited = replace(technical, event_id="199", created_at="2026-10-17T08:57:00Z",
+                             updated_at="2026-10-17T08:58:00Z", edited=True)
+        edited_baseline = replace(approved_snapshot, events=(old_edited,))
+        bound_first = replace(first, feedback_sha256=feedback_digest(edited_baseline.events))
+        current_events = tuple(sorted((*snapshot.events, old_edited), key=lambda row: (row.channel, row.event_id)))
+        current = replace(snapshot, events=current_events)
+        validate_review_reconfirmation(current, bound_first, OWNER_ID, edited_baseline)
+        changed_events = tuple(replace(row, body_sha256="b" * 64) if row == old_edited else row
+                               for row in current_events)
+        with self.assertRaisesRegex(UserReviewError, "changed or deleted"):
+            validate_review_reconfirmation(replace(current, events=changed_events), bound_first,
+                                           OWNER_ID, edited_baseline)
         outsider = replace(technical, actor_id=12345, actor_login="outsider")
         historical = replace(approved_snapshot, events=(outsider,))
         historical_approval = replace(first, feedback_sha256=feedback_digest(historical.events))
