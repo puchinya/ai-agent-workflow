@@ -874,6 +874,6 @@ and Final Delivery with a reconfirmed approval and a changed HEAD.
 
 Exercise three successive approvals, replay of each digest from earlier approvals, zero writes on rejection, same-second additions across feedback surfaces, and missing, changed or deleted saved events. Check the plan and publication preflight against the saved snapshot and verify the latest carrier at the final gate.
 
-Include current change requests and unresolved threads from a verified collaborator and a nonparticipant. Confirm that planning, reconfirmation and final evaluation reject the collaborator's request and retain the nonparticipant's feedback without blocking approval. Exercise permission lookup failure, mismatched identity, missing thread authors and permission caching.
+Include current change requests and unresolved threads from a verified collaborator and a nonparticipant. Confirm that planning, reconfirmation and final evaluation reject the collaborator's request and exclude new nonparticipant feedback. Exercise permission lookup failure, mismatched identity, missing thread authors and permission caching. Verify that a downgrade preserves live historical feedback while actual edits and deletions remain blocking. Check formal requests followed by approval or dismissal, including different reviewers, different HEADs and ambiguous timestamps.
 
 Exercise valid and malformed reserved carriers from nonparticipants through readback and publication. Reject eligible non-owner carriers and unknown permission before writing, and preserve the owner predecessor chain.

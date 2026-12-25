@@ -138,6 +138,28 @@ class UserReviewCliRegressionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "mismatched"):
             _review_participant_ids(github, SimpleNamespace(events=(event(9, "writer"),)), 1)
 
+    def test_historical_participant_is_preserved_after_permission_downgrade(self):
+        from p_ases.user_review import merge_feedback_history
+        event = FeedbackEvent("pr-comment", "12", 2, "writer", "User", "2026-01-01T00:00:00Z",
+                              "2026-01-01T00:00:00Z", "questions", None, "a" * 64, "https://example.com/12")
+        previous = FeedbackSnapshot(USER_SUBJECT, (event,), (), "2026-01-01T00:00:00Z").validate()
+        github = SimpleNamespace(issue_comments=lambda _: [], pull_conversation_comments=lambda _: [],
+                                 pull_reviews=lambda _: [], pull_diff_comments=lambda _: [],
+                                 pull_review_threads=lambda _: [],
+                                 collaborator_permission=lambda login: {"permission": "read", "user": {
+                                     "id": 2, "login": login, "type": "User"}})
+        def collect(events, historical=None):
+            with patch("p_ases.cli._review_repository_owner_id", return_value=1), \
+                    patch("p_ases.cli.normalize_github_feedback", return_value=events):
+                return _review_payload_from_github(github, USER_SUBJECT, observed_at="2026-01-02T00:00:00Z",
+                                                   verify_participants=True, historical=historical)
+        self.assertEqual(collect((event,)).events, ())
+        live = collect((event,), previous)
+        self.assertEqual(merge_feedback_history(previous, live).events, (event,))
+        changed = replace(event, body_sha256="b" * 64, updated_at="2026-01-02T00:00:00Z", edited=True)
+        self.assertTrue(merge_feedback_history(previous, collect((changed,), previous)).events[0].edited)
+        self.assertTrue(merge_feedback_history(previous, collect((), previous)).events[0].deleted)
+
     class FakeGitHub:
         def __init__(self, phase="verification", attention=None, kind_labels=None,
                      repository="octo/repo", issue_number=31, pr_number=37):
@@ -233,7 +255,7 @@ class UserReviewCliRegressionTests(unittest.TestCase):
             pointer=SimpleNamespace(state="approved", comment_id=5, sha256="f" * 64),
         )
 
-        def feedback(_github, subject, *, observed_at, verify_participants=False):
+        def feedback(_github, subject, *, observed_at, verify_participants=False, historical=None):
             return FeedbackSnapshot(subject, (), (), observed_at).validate()
 
         argv = ["user-review", verb, str(issue_number), str(pr_number), requested_head,
@@ -518,6 +540,7 @@ class UserReviewCliRegressionTests(unittest.TestCase):
                     patch("p_ases.cli._require_current_user_review_authority"), \
                     patch("p_ases.cli._solo_owner_identity", return_value=(3744776, 3744776, 9881)), \
                     patch("p_ases.cli._review_payload_from_github", return_value=current), \
+                    patch("p_ases.cli.merge_feedback_history", return_value=current), \
                     patch("p_ases.user_review.validate_review_approval_feedback"), \
                     patch("p_ases.cli._read_user_review_relay_approval", return_value=None):
                 result = _user_review_owner_context(

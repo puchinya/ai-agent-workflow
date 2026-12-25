@@ -460,11 +460,24 @@ def validate_review_approval_feedback(snapshot: FeedbackSnapshot, participant_id
     participants = frozenset(participant_ids)
     subject = snapshot.subject
     head = subject.verification_subject.pr_head_sha40
-    if any(not row.deleted and row.actor_type == "User" and row.actor_id in participants
-           and row.kind in {"changes_requested", "blocked"}
-           and (row.head_sha40 == head or row.subject_sha256 == subject.sha256
-                or (row.channel == "pr-review" and row.head_sha40 is None))
-           for row in snapshot.events):
+    for row in snapshot.events:
+        if (row.deleted or row.actor_type != "User" or row.actor_id not in participants
+                or row.kind not in {"changes_requested", "blocked"}
+                or not (row.head_sha40 == head or row.subject_sha256 == subject.sha256
+                        or (row.channel == "pr-review" and row.head_sha40 is None))):
+            continue
+        # GitHub represents a dismissed formal review as blocked. A dismissal
+        # removes that review's opinion, and a later approval by the same
+        # reviewer supersedes an earlier request on the same commit.
+        if row.channel == "pr-review" and row.kind == "blocked":
+            continue
+        if row.channel == "pr-review" and row.head_sha40 == head and any(
+                later.channel == "pr-review" and later.kind == "approved"
+                and later.actor_type == "User" and later.actor_id == row.actor_id
+                and later.head_sha40 == head and not later.deleted and not later.edited
+                and _time(later.created_at) > _time(row.created_at)
+                for later in snapshot.events):
+            continue
         raise UserReviewError("current subject has unresolved change requests or blocked reviews")
 
 
@@ -503,10 +516,10 @@ def validate_review_reconfirmation(snapshot: FeedbackSnapshot, approval: Any,
     additions = [row for row in additions if row.actor_type == "User" and row.actor_id in participants]
     if not additions:
         raise UserReviewError("reconfirmation requires new feedback")
-    if any(row.actor_type == "User" and row.actor_id in participants
-           and row.kind in {"changes_requested", "blocked"}
+    if any(row.channel != "pr-review" and row.kind in {"changes_requested", "blocked"}
            for row in additions):
         raise UserReviewError("unresolved human feedback prevents reconfirmation")
+    validate_review_approval_feedback(snapshot, participants)
 
 def _evaluate_typed_relay_review(
     session: UserReviewSession,
