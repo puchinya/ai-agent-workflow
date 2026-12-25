@@ -34,6 +34,7 @@
   - [4.1 Consumer verification plan](#41-consumer-verification-plan)
   - [4.2 Scope audit blocker and separate design proposal](#42-scope-audit-blocker-and-separate-design-proposal)
   - [4.3 Review remediation for the epoch paths](#43-review-remediation-for-the-epoch-paths)
+  - [4.4 2026-12-25 隔離 consumer の実測結果](#44-2026-12-25-隔離-consumer-の実測結果)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -129,3 +130,13 @@ The PRBinding history successor now reuses the validated epoch and checks its id
 Full unit discovery: PASS (1,034 tests, 1 skipped). Documentation and distribution validation: PASS. The scope audit and live consumer verification remain separate completion gates.
 
 隔離 consumer [Issue #1](https://github.com/puchinya/pases-issue85-consumer-e2e/issues/1) と [PR #2](https://github.com/puchinya/pases-issue85-consumer-e2e/pull/2) を、明示スキップの承認後に準備した。Ruleset 書き込みと PR マージは未実施。V3 設定 PR の検証を consumer の実 ID に対応させ、既存の PR_MERGE 認可経路で正確な HEAD と base を確認する。独立した人間の承認と実 Activation は未検証。
+
+<a id="2026-12-25-隔離-consumer-の実測結果"></a>
+### 4.4 2026-12-25 隔離 consumer の実測結果
+
+- [Activation Issue #1](https://github.com/puchinya/pases-issue85-consumer-e2e/issues/1) と [Setup PR #2](https://github.com/puchinya/pases-issue85-consumer-e2e/pull/2) は Ruleset スキップの明示選択後に検証した。PR #2 は Owner Decision [#8072528870](https://github.com/puchinya/pases-issue85-consumer-e2e/issues/1#issuecomment-8072528870) により HEAD `60ec5973150bcb48592a13c5ae2d903f49923645` を一度だけ merge し、merge commit `170740eb98e1484ac00cece2a9654f09ef99d683` を確認した。Activation [#8072560967](https://github.com/puchinya/pases-issue85-consumer-e2e/issues/1#issuecomment-8072560967) は ACTIVATED、Ruleset は SKIPPED、required checks は VERIFIED。Issue #1 は OPEN。
+- [Issue #3](https://github.com/puchinya/pases-issue85-consumer-e2e/issues/3) / [PR #5](https://github.com/puchinya/pases-issue85-consumer-e2e/pull/5) の HEAD は `76d1fa224d948af9387d936c9b824d73f216161b`。ADC [#8072865310](https://github.com/puchinya/pases-issue85-consumer-e2e/issues/3#issuecomment-8072865310) を承認済み。CI 5 件、focused tests 68 件、Verification、Acceptance、Self Audit、Independent Review、Readiness は PASS。
+- [Issue #4](https://github.com/puchinya/pases-issue85-consumer-e2e/issues/4) / [PR #6](https://github.com/puchinya/pases-issue85-consumer-e2e/pull/6) の HEAD は `2f72d4ed6f5df096ff6cd8666d1a6fed828180a1`。ADC [#8072888403](https://github.com/puchinya/pases-issue85-consumer-e2e/issues/4#issuecomment-8072888403) を承認済み。CI 5 件、focused tests 68 件、Verification、Acceptance、Self Audit、Independent Review、Readiness は PASS。
+- 両 Independent Review は新規 native child が実施し、host の spawn/session と reviewer ID が取得できないため provenance confidence は LIMITED。両 User Review の開始は BLOCKED。Activation Setup の `solo_owner` 設定が通常 Issue に残り、専用 verifier の repository 制限に一致しない。通常 review 設定への変更案は `.agent/project.json` が現 ADC preflight の許可パス外で BLOCKED。両 PR とも未 merge、Issue は verification のまま。PENDING User Review、通常 Delivery、例外継続・完了の全 live シナリオは UNVERIFIED。
+- Claude Code の追加確認は依頼に従い実施していない。Claude Code の通常 workflow は NOT RUN。Codex 環境からの CLI 実行と独立レビューは上記の範囲で確認した。
+- PR #90 の実装 HEAD `8de0701487f2c0cb3eb491d36dd93fa2ee6de3b3` で全 unit discovery は 1,081 件中 1 件 skipped、残り PASS。CI 5 件 PASS。現行 ADC の current-worktree scope audit は PASS、outside paths は空。状況報告の追加後は新 HEAD の CI と品質証跡を再確認する。
