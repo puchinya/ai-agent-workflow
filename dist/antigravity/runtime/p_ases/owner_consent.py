@@ -92,6 +92,14 @@ def _exception_identity_operation(operation: Any, details: Any) -> bool:
             and details.get("schema") == "PASES_OWNER_EXCEPTION_CLOSE_SCOPE_V1")
 
 
+def _consumer_identity_operation(operation: Any, details: Any) -> bool:
+    """Operations whose consumer identity must be verified against its live gate."""
+    return (_exception_identity_operation(operation, details)
+            or operation in {"ADC_APPROVE", "ADC_SUPERSEDE", "ADC_POINTER_REPAIR", "USER_REVIEW"}
+            or operation == "PR_MERGE" and isinstance(details, dict)
+            and isinstance(details.get("final_delivery_sha256"), str))
+
+
 @contextmanager
 def _owner_identity_scope(identity: OwnerRepositoryIdentity):
     existing = _OWNER_IDENTITY.get()
@@ -105,7 +113,7 @@ def _owner_identity_scope(identity: OwnerRepositoryIdentity):
 
 
 def _identity_from_plan(plan: Any) -> OwnerRepositoryIdentity:
-    if (not isinstance(plan, dict) or not _exception_identity_operation(plan.get("operation"), plan.get("details"))
+    if (not isinstance(plan, dict) or not _consumer_identity_operation(plan.get("operation"), plan.get("details"))
             or not isinstance(plan.get("repository"), str) or REPOSITORY.fullmatch(plan["repository"]) is None
             or not _positive(plan.get("repository_id")) or not _positive(plan.get("owner_id"))):
         raise OwnerDecisionError("exception plan repository identity is malformed")
@@ -116,7 +124,7 @@ def validate_with_plan_owner(function):
     """Use plan identity for structural validation only. Writers verify it against GitHub."""
     @wraps(function)
     def wrapped(plan, *args, **kwargs):
-        if (isinstance(plan, dict) and _exception_identity_operation(plan.get("operation"), plan.get("details"))
+        if (isinstance(plan, dict) and _consumer_identity_operation(plan.get("operation"), plan.get("details"))
                 and plan.get("repository") != _PRODUCTION_IDENTITY.repository):
             with _owner_identity_scope(_identity_from_plan(plan)):
                 return function(plan, *args, **kwargs)
@@ -148,17 +156,17 @@ def verified_exception_owner(function):
             except (OSError, ValueError) as exc:
                 raise OwnerDecisionError("owner authorization plan is invalid") from exc
         if plan is not None:
-            if not _exception_identity_operation(plan.get("operation"), plan.get("details")):
-                raise OwnerDecisionError("consumer owner authorization is limited to recovery and exceptions")
+            if not _consumer_identity_operation(plan.get("operation"), plan.get("details")):
+                raise OwnerDecisionError("consumer owner authorization is limited to supported operations")
             issue_number = plan.get("target_issue_number")
         else:
             operation = bound.get("operation")
             named = function.__name__
-            if operation is not None and not _exception_identity_operation(operation, bound.get("details")):
+            if operation is not None and not _consumer_identity_operation(operation, bound.get("details")):
                 if named == "create_authorization_plan":
                     # Other operations retain their existing pinned identity checks.
                     return function(*args, **kwargs)
-                raise OwnerDecisionError("consumer owner authorization is limited to recovery and exceptions")
+                raise OwnerDecisionError("consumer owner authorization is limited to supported operations")
             if operation is None and named not in {"exception_merge_details", "exception_close_details",
                                                    "apply_recovery", "plan_recovery", "build_recovery_details"}:
                 raise OwnerDecisionError("consumer owner authorization has no supported operation")

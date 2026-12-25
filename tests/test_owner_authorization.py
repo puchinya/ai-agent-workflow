@@ -243,6 +243,27 @@ class FakeMergeGitHub:
 
 
 class OwnerAuthorizationTests(unittest.TestCase):
+    def test_adc_approve_resume_only_publishes_before_any_transaction(self):
+        plan = {"operation": "ADC_APPROVE", "target_issue_number": 82}
+        decision = {"status": "AUTHORIZED", "evidence_type": "PASES_OWNER_DECISION_V4",
+                    "evidence_channel": "operator_reported_cli_v1"}
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "adc.md"
+            source.write_bytes(b"exact candidate")
+            args = SimpleNamespace(plan=root / "plan.json", subject_file=source)
+            github = FakeGitHub()
+            for comments, expected_status in (([], 0), ([{"body": "<!-- PASES_ADC_PUBLISH_V1"}], 2)):
+                with self.subTest(comments=comments), \
+                        patch("p_ases.cli.read_authorization_plan", return_value=plan), \
+                        patch("p_ases.cli.resume_authorization", return_value=decision), \
+                        patch("p_ases.cli.verify_adc", side_effect=ADCError("Issue has no Agent Development Contract pointer")), \
+                        patch.object(github, "issue_comments", return_value=comments), \
+                        patch("p_ases.cli._publish_owner_approved_ordinary_adc", return_value={"status": "PUBLISHED"}) as publish, \
+                        patch("p_ases.cli._json"):
+                    self.assertEqual(_owner_authorization_resume_command(args, REPOSITORY, root, github), expected_status)
+                    self.assertEqual(publish.call_count, int(expected_status == 0))
+
     def test_consumer_exception_merge_uses_exact_message_for_legacy_number(self):
         github = Mock()
         github.repo = "example/consumer"
@@ -1405,6 +1426,12 @@ class OwnerAuthorizationTests(unittest.TestCase):
             self.assertEqual(publish.call_args.kwargs["repair_predecessor"], repair)
 
     def test_ordinary_adc_approve_uses_v4_and_existing_pointer_writer(self):
+        class ConsumerGitHub(FakeGitHub):
+            repo = "example/consumer"
+
+            def repository_metadata(self):
+                return {"id": 123, "full_name": self.repo, "owner": {"id": 456, "type": "User"}}
+
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary) / "candidate.md"
             source.write_bytes(b"exact approved ordinary ADC bytes\n")
@@ -1421,6 +1448,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
             )
             plan = {
                 "operation": "ADC_APPROVE", "issue_number": 82, "target_issue_number": 82,
+                "repository": "example/consumer", "repository_id": 123, "owner_id": 456,
                 "subject_sha256": subject_sha256, "plan_sha256": "a" * 64,
                 "approval_scope_sha256": "d" * 64, "details": {"publish_state": "approved"},
             }
@@ -1435,7 +1463,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
                         "Issue has no Agent Development Contract pointer"), published]), \
                     patch("p_ases.cli.publish_adc", return_value=pointer) as publish:
                 result = _publish_owner_approved_ordinary_adc(
-                    args, REPOSITORY, FakeGitHub(), plan, decision, subject_bytes=source.read_bytes(),
+                    args, "example/consumer", ConsumerGitHub(), plan, decision, subject_bytes=source.read_bytes(),
                 )
             self.assertEqual(result["status"], "PUBLISHED")
             self.assertEqual(result["operation"], "ADC_APPROVE")
@@ -1474,6 +1502,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
             }
             plan = {
                 "operation": "ADC_SUPERSEDE", "issue_number": 82, "target_issue_number": 82,
+                "repository": REPOSITORY, "repository_id": REPOSITORY_ID, "owner_id": OWNER_ID,
                 "subject_sha256": subject_sha256, "plan_sha256": "a" * 64,
                 "approval_scope_sha256": "d" * 64, "details": predecessor,
             }
@@ -1643,6 +1672,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
             )
             plan = {
                 "operation": "ADC_SUPERSEDE", "issue_number": 128, "target_issue_number": 128,
+                "repository": REPOSITORY, "repository_id": REPOSITORY_ID, "owner_id": OWNER_ID,
                 "subject_sha256": subject_sha256, "plan_sha256": "a" * 64,
                 "approval_scope_sha256": "d" * 64, "details": predecessor,
             }

@@ -87,6 +87,32 @@ def operator_reported_decision_body(**overrides: object) -> str:
 
 
 class OwnerDecisionRecordTests(unittest.TestCase):
+    def test_consumer_ordinary_operations_require_live_activation_and_owner(self):
+        class Consumer:
+            repo = "example/consumer"
+
+            def repository_metadata(self):
+                return {"id": 123, "full_name": self.repo, "owner": {"id": 456, "type": "User"}}
+
+        @verified_exception_owner
+        def inspect_owner(github, *, operation, issue_number, details=None):
+            return owner_identity()
+
+        consumer = Consumer()
+        for operation, details in (("ADC_APPROVE", None), ("ADC_SUPERSEDE", None),
+                                   ("ADC_POINTER_REPAIR", None), ("USER_REVIEW", None),
+                                   ("PR_MERGE", {"final_delivery_sha256": "a" * 64})):
+            with self.subTest(operation=operation):
+                with patch("p_ases.phase_evidence._check_activation") as activation:
+                    identity = inspect_owner(consumer, operation=operation, issue_number=3, details=details)
+                    self.assertEqual((identity.repository, identity.repository_id, identity.owner_id),
+                                     (consumer.repo, 123, 456))
+                    activation.assert_called_once_with(consumer, 3)
+                with patch("p_ases.phase_evidence._check_activation", side_effect=ValueError("no gate")):
+                    with self.assertRaisesRegex(ValueError, "no gate"):
+                        inspect_owner(consumer, operation=operation, issue_number=3, details=details)
+        self.assertEqual(owner_identity().repository, REPOSITORY)
+
     def test_consumer_exception_identity_requires_live_owner_and_gate_selection(self):
         class Consumer:
             repo = "example/consumer"

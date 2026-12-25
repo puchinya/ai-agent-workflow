@@ -4301,9 +4301,16 @@ def _publish_owner_approved_ordinary_adc(
     issue_number = plan["target_issue_number"]
     operation = plan["operation"]
     if (operation not in {"ADC_APPROVE", "ADC_SUPERSEDE", "ADC_POINTER_REPAIR"}
-            or issue_number in {None, 57, 63} or plan["issue_number"] != issue_number
-            or repository.casefold() != "puchinya/ai-agent-workflow"):
+            or issue_number is None or plan["issue_number"] != issue_number
+            or plan.get("repository") != repository or github.repo != repository
+            or (repository.casefold() == "puchinya/ai-agent-workflow" and issue_number in {57, 63})):
         raise OwnerAuthorizationError("ordinary ADC publication requires a standard V4 Issue plan")
+    metadata = github.repository_metadata()
+    owner = metadata.get("owner") if isinstance(metadata, dict) else None
+    if (not isinstance(metadata, dict) or metadata.get("id") != plan.get("repository_id")
+            or metadata.get("full_name") != repository or not isinstance(owner, dict)
+            or owner.get("type") != "User" or owner.get("id") != plan.get("owner_id")):
+        raise OwnerAuthorizationError("ADC publication repository owner differs from the exact plan")
     if (args.subject_file is None or args.subject_file.is_symlink() or not args.subject_file.is_file()
             or args.subject_file.read_bytes() != subject_bytes
             or hashlib.sha256(subject_bytes).hexdigest() != plan["subject_sha256"]):
@@ -4313,9 +4320,9 @@ def _publish_owner_approved_ordinary_adc(
     try:
         contract = parse_adc(subject_bytes, repository, issue_number)
         verified_decision = read_verified_owner_decision(
-            github, issue_number=issue_number, owner_id=_ISSUE63_OWNER_ID,
+            github, issue_number=issue_number, owner_id=plan["owner_id"],
             operation=operation, subject_sha256=contract.sha256,
-            expected_plan_sha256=plan["plan_sha256"], repository_id=_ISSUE63_REPOSITORY_ID,
+            expected_plan_sha256=plan["plan_sha256"], repository_id=plan["repository_id"],
             expected_approval_scope_sha256=plan["approval_scope_sha256"],
             expected_schema="PASES_OWNER_DECISION_V4",
         )
@@ -4891,7 +4898,8 @@ def _owner_authorization_resume_command(args: argparse.Namespace, repository: st
         if (plan["operation"] in {"ADC_APPROVE", "ADC_SUPERSEDE", "ADC_POINTER_REPAIR"}
                 and result.get("status") == "AUTHORIZED"):
             if (plan["target_issue_number"] is None
-                    or plan["target_issue_number"] in {57, 63}
+                    or (repository.casefold() == "puchinya/ai-agent-workflow"
+                        and plan["target_issue_number"] in {57, 63})
                     or result.get("evidence_type") != "PASES_OWNER_DECISION_V4"
                     or result.get("evidence_channel") != "operator_reported_cli_v1"):
                 _json(result)
@@ -4910,6 +4918,20 @@ def _owner_authorization_resume_command(args: argparse.Namespace, repository: st
             try:
                 current = verify_adc(github, plan["target_issue_number"]).pointer
             except ADCError as exc:
+                if (plan["operation"] == "ADC_APPROVE"
+                        and str(exc) == "Issue has no Agent Development Contract pointer"):
+                    from .adc import PUBLISH_TXN_SENTINEL
+                    comments = github.issue_comments(plan["target_issue_number"])
+                    if not any(isinstance(row.get("body"), str) and row["body"].startswith(PUBLISH_TXN_SENTINEL)
+                               for row in comments):
+                        path = getattr(args, "subject_file", None)
+                        if path is None or path.is_symlink() or not path.is_file():
+                            raise OwnerAuthorizationError("ADC_APPROVE resume requires the same regular --subject-file")
+                        result = _publish_owner_approved_ordinary_adc(
+                            args, repository, github, plan, result, subject_bytes=path.read_bytes(), root=root,
+                        )
+                        _json(result)
+                        return 0
                 _json({**result, "status": "AUTHORIZED_PENDING_OPERATION",
                        "adc_readback": "UNAVAILABLE_OR_NOT_PUBLISHED", "reason": str(exc)})
                 return 2
