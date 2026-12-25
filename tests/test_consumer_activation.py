@@ -319,7 +319,9 @@ class ConsumerActivationTests(unittest.TestCase):
     def test_ruleset_skip_requires_current_failure_and_records_no_policy_claim(self):
         github = FakeGitHub()
         profile = _default_profile(REPO)
-        profile["branch"]["required_checks"] = [{"name": "ci", "trusted_app_id": APP_ID}]
+        profile["branch"]["required_checks"] = [{"name": "ci", "trusted_app_id": APP_ID},
+                                               {"name": "build", "trusted_app_id": APP_ID}]
+        github.checks.append({**github.checks[0], "id": 2, "name": "build"})
         profile["final_delivery"] = {"review_mode": "solo_owner"}
         profile["activation"] = {"issue_number": ISSUE}
         blocked = {"blockers": ["CURRENT_BRANCH_POLICY_READBACK_INCOMPLETE"],

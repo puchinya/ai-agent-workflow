@@ -2884,7 +2884,7 @@ def read_consumer_activation_history(
                 expected_setup.update({
                     "branch_policy_sha256": record.branch_policy_sha256,
                     "required_checks": [{"context": item.name, "integration_id": item.app_id}
-                                         for item in record.required_check_runs],
+                                         for item in sorted(record.required_check_runs, key=lambda item: item.name)],
                     "review_mode": record.review_mode,
                     "ruleset_id": record.ruleset_id,
                     "ruleset_applied_record_id": record.ruleset_applied_record_id,
@@ -2893,7 +2893,7 @@ def read_consumer_activation_history(
             elif record.schema_version == 3:
                 expected_setup.update({
                     "required_checks": [{"context": item.name, "integration_id": item.app_id}
-                                         for item in record.required_check_runs],
+                                         for item in sorted(record.required_check_runs, key=lambda item: item.name)],
                     "review_mode": record.review_mode, "setup_branch": record.setup_branch,
                     "ruleset_skip_reason": record.ruleset_skip_reason,
                 })
