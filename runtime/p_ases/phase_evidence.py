@@ -397,7 +397,8 @@ def _artifact_impacts(verified: VerifiedADC) -> tuple[dict[str, tuple[str, ...]]
     paths: dict[str, tuple[str, ...]] = {}
     reasons: dict[str, str] = {}
     for role, declaration in lines.items():
-        matched = tuple(sorted(set(DOC_PATH.findall(declaration))))
+        # Sentence punctuation can immediately follow a Markdown path.
+        matched = tuple(sorted({path.rstrip(".") for path in DOC_PATH.findall(declaration)}))
         normalized = declaration.casefold()
         if "not applicable" in normalized or "unchanged" in normalized:
             if matched:

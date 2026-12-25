@@ -336,6 +336,15 @@ class GenericPhaseEvidenceTests(unittest.TestCase):
                 section=lambda _name: impact + "- Specification: docs/specs/workflow-spec.md\n",
             )))
 
+    def test_artifact_paths_exclude_sentence_periods(self):
+        impact = ("- Specification: create docs/specs/example.md.\n"
+                  "- Design: create docs/design/example.md.\n"
+                  "- Testing: create docs/testing/example.md and update docs/testing/traceability.md.\n")
+        roles, _ = module._artifact_impacts(SimpleNamespace(contract=SimpleNamespace(section=lambda _: impact)))
+        self.assertEqual(roles["specification"], ("docs/specs/example.md",))
+        self.assertEqual(roles["design"], ("docs/design/example.md",))
+        self.assertEqual(roles["test-oracle"], ("docs/testing/example.md", "docs/testing/traceability.md"))
+
 
 class ImmutableObjectReadTests(unittest.TestCase):
     @staticmethod
