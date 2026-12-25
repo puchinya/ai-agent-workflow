@@ -788,6 +788,7 @@ def create_authorization_plan(
                 from .consumer_activation import skipped_setup_merge_details
                 expected_details = skipped_setup_merge_details(
                     github, issue_number=target_issue_number, pr_number=pr_number, pr_head_sha40=pr_head_sha40,
+                    solo_owner_review=details.get("review_authority") == "EXACT_OWNER_PR_MERGE_V1",
                 )
                 expected_subject = hashlib.sha256(_canonical({
                     "repository": owner_identity().repository, "target_issue_number": target_issue_number,
@@ -1117,6 +1118,11 @@ def _validate_plan(value: Any) -> dict[str, Any]:
         elif details.get("schema") == "PASES_CONSUMER_ACTIVATION_SKIP_MERGE_SCOPE_V1":
             expected_fields = {"schema", "target_issue_number", "pr_base_ref", "pr_base_sha40",
                                "pr_title_sha256", "pr_body_sha256", "merge_commit_title", "merge_commit_message"}
+            if "review_authority" in details or "review_risk" in details:
+                expected_fields |= {"review_authority", "review_risk"}
+                if (details.get("review_authority") != "EXACT_OWNER_PR_MERGE_V1" or
+                        details.get("review_risk") != "Independent GitHub review is waived for this isolated Setup PR only."):
+                    raise OwnerAuthorizationError("Activation setup review authority is invalid")
             if (set(details) != expected_fields or details.get("target_issue_number") != target
                     or plan["issue_number"] != target or not isinstance(details.get("pr_base_ref"), str)
                     or not details["pr_base_ref"] or not isinstance(details.get("pr_base_sha40"), str)

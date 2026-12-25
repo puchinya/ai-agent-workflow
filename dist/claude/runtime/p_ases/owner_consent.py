@@ -193,6 +193,7 @@ def verified_exception_owner(function):
             current = skipped_setup_merge_details(
                 github, issue_number=issue_number, pr_number=pr_number, pr_head_sha40=head,
                 merged=merged, frozen_base_sha40=details.get("pr_base_sha40") if merged else None,
+                solo_owner_review=details.get("review_authority") == "EXACT_OWNER_PR_MERGE_V1",
             )
             if current != details:
                 raise OwnerDecisionError("Activation Setup merge scope differs from the live PR")

@@ -541,9 +541,69 @@ class ConsumerActivationTests(unittest.TestCase):
             github.pull_reviews = lambda _n: []
             with self.assertRaisesRegex(ConsumerActivationError, "independent human approval"):
                 consumer_activation.verify_setup_pr_ready_to_merge(github, PR)
+            with patch.object(github, "pull_request", side_effect=lambda n: {
+                    **original_pr(n), "user": {"id": 3744776, "type": "User"}}), \
+                    patch.object(github, "pull_review_decision", return_value={
+                        "state": "OPEN", "headRefOid": HEAD_SHA, "reviewDecision": "REVIEW_REQUIRED"}):
+                waived = consumer_activation.verify_setup_pr_ready_to_merge(
+                    github, PR, solo_owner_review=True)
+                self.assertEqual(waived["reviewer_ids"], [])
+                self.assertEqual(waived["review_authority"], "EXACT_OWNER_PR_MERGE_V1")
+                scoped = consumer_activation.skipped_setup_merge_details(
+                    github, issue_number=ISSUE, pr_number=PR, pr_head_sha40=HEAD_SHA, solo_owner_review=True)
+                self.assertEqual(scoped["review_authority"], "EXACT_OWNER_PR_MERGE_V1")
+                self.assertNotEqual(scoped, details)
+                github.pull_reviews = lambda _n: [{"state": "CHANGES_REQUESTED"}]
+                with self.assertRaisesRegex(ConsumerActivationError, "requested changes"):
+                    consumer_activation.verify_setup_pr_ready_to_merge(github, PR, solo_owner_review=True)
+                github.pull_reviews = lambda _n: []
+            with self.assertRaisesRegex(ConsumerActivationError, "repository owner"):
+                consumer_activation.verify_setup_pr_ready_to_merge(github, PR, solo_owner_review=True)
             github.checks[0]["conclusion"] = "failure"
             with self.assertRaisesRegex(ConsumerActivationError, "not currently successful"):
                 consumer_activation.verify_setup_pr_ready_to_merge(github, PR)
+
+    def test_solo_owner_setup_requires_exact_premerge_owner_decision(self):
+        from types import SimpleNamespace
+        owner = {"id": 42, "type": "User"}
+        pr = {"user": owner, "merged_by": owner, "merge_commit_sha": MERGE_SHA, "body": "setup"}
+        github = SimpleNamespace(
+            repo=REPO, repository_metadata=lambda: {"id": 123, "owner": owner},
+            commit_details=lambda _: {"parents": [{"sha": MAIN_SHA}, {"sha": HEAD_SHA}]},
+            issue_comments=lambda _: [{"id": 9, "body": "<!-- PASES_OWNER_DECISION_V4"}],
+            pull_reviews=lambda _: [], pull_review_threads=lambda _: [],
+        )
+        decision = SimpleNamespace(operation="PR_MERGE", subject_sha256="",
+                                   pr_number=PR, pr_head_sha40=HEAD_SHA,
+                                   plan_sha256="d" * 64, approval_scope_sha256="e" * 64)
+        details = {"review_authority": "EXACT_OWNER_PR_MERGE_V1"}
+        subject = hashlib.sha256(consumer_activation._canonical({
+            "repository": REPO, "target_issue_number": ISSUE, "pr_number": PR,
+            "pr_head_sha40": HEAD_SHA, "details": details,
+        })).hexdigest()
+        decision.subject_sha256 = subject
+        verified = SimpleNamespace(comment_id=9, created_at="2026-10-14T11:59:00Z")
+        with patch("p_ases.consumer_activation._decode", return_value={"activation_issue_number": ISSUE}), \
+                patch("p_ases.consumer_activation.skipped_setup_merge_details", return_value=details), \
+                patch("p_ases.owner_consent.parse_owner_decision", return_value=decision), \
+                patch("p_ases.owner_consent.read_verified_owner_decision", return_value=verified) as read:
+            consumer_activation._verify_solo_owner_setup_review(github, PR, pr, HEAD_SHA, MERGED_AT)
+            self.assertEqual(read.call_args.kwargs["subject_sha256"], subject)
+            self.assertEqual(read.call_args.kwargs["expected_pr_head_sha40"], HEAD_SHA)
+            verified.created_at = "2026-10-14T12:01:00Z"
+            with self.assertRaisesRegex(ConsumerActivationError, "before merge"):
+                consumer_activation._verify_solo_owner_setup_review(github, PR, pr, HEAD_SHA, MERGED_AT)
+            verified.created_at = "2026-10-14T11:59:00Z"
+            github.pull_review_threads = lambda _: [{"isResolved": False}]
+            with self.assertRaisesRegex(ConsumerActivationError, "unresolved"):
+                consumer_activation._verify_solo_owner_setup_review(github, PR, pr, HEAD_SHA, MERGED_AT)
+            github.pull_review_threads = lambda _: []
+            github.pull_reviews = lambda _: [{"state": "CHANGES_REQUESTED"}]
+            with self.assertRaisesRegex(ConsumerActivationError, "requested changes"):
+                consumer_activation._verify_solo_owner_setup_review(github, PR, pr, HEAD_SHA, MERGED_AT)
+            github.issue_comments = lambda _: []
+            with self.assertRaisesRegex(ConsumerActivationError, "missing or ambiguous"):
+                consumer_activation._verify_solo_owner_setup_review(github, PR, pr, HEAD_SHA, MERGED_AT)
 
     def test_unavailable_admin_can_prepare_skip_only_after_live_policy_denial(self):
         github = FakeGitHub()

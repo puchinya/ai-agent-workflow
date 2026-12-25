@@ -1,5 +1,9 @@
 # Issue #85 Owner Exception and Recovery 状況
 
+- 後継 ADC [#8070681404](https://github.com/puchinya/ai-agent-workflow/issues/85#issuecomment-8070681404) は隔離 Ruleset-skip V3 Setup の明示的 solo_owner review 選択を認可した。通常の独立レビュー要件は維持する。
+- 隔離 [PR #2](https://github.com/puchinya/pases-issue85-consumer-e2e/pull/2) の必須チェックは PASS。Owner 判断を含む exact PR_MERGE 計画の承認と Activation readback は別途必要。live E2E と現 HEAD の最終ゲートは未完了。
+- ローカル全ユニットは 1,078 件中 1 skipped で PASS。文書検証、format、3 ホスト配布物の生成・検証も PASS。
+
 - Ruleset スキップ対応の後継 ADC は [#8067577595](https://github.com/puchinya/ai-agent-workflow/issues/85#issuecomment-8067577595) で承認済み。SHA-256 は `57498527726151ca8e9aad0fad75386ccddd1a1465840ca0b553e00ffc01488f`。Phase 証跡を再発行し、既存 epoch を保持した。
 - Ruleset の読取または書込が HTTP 403 で拒否された場合にスキップを提示する。書込拒否時は計画不変の readback を要する。明示選択後の V3 記録は Ruleset を検証済みとしない。独立レビューと trusted checks は引き続き必要。
 - ローカル全 unit discovery は PASS（1,077 tests、1 skipped）。Activation focused tests は PASS（35 tests）。文書、traceability、3 host 配布物の検証は PASS。隔離 consumer の live V3 Activation と Codex/Claude Code の live E2E は UNVERIFIED。

@@ -683,7 +683,8 @@ def _check_setup_pr(github: GitHub, pr: dict[str, Any], expected: dict[str, Any]
 
 def skipped_setup_merge_details(github: GitHub, *, issue_number: int, pr_number: int,
                                 pr_head_sha40: str, merged: bool = False,
-                                frozen_base_sha40: str | None = None) -> dict[str, Any]:
+                                frozen_base_sha40: str | None = None,
+                                solo_owner_review: bool = False) -> dict[str, Any]:
     """Bind an exact V3 setup PR to the existing PR_MERGE authorization."""
     metadata = github.repository_metadata()
     owner = metadata.get("owner") if isinstance(metadata, dict) else None
@@ -731,6 +732,9 @@ def skipped_setup_merge_details(github: GitHub, *, issue_number: int, pr_number:
     if closing_issue_references(title, github.repo) or closing_issue_references(body, github.repo):
         raise ConsumerActivationError("Activation Setup PR must leave its Issue open")
     return {
+        **({"review_authority": "EXACT_OWNER_PR_MERGE_V1",
+            "review_risk": "Independent GitHub review is waived for this isolated Setup PR only."}
+           if solo_owner_review else {}),
         "schema": "PASES_CONSUMER_ACTIVATION_SKIP_MERGE_SCOPE_V1",
         "target_issue_number": issue_number, "pr_base_ref": branch, "pr_base_sha40": base_sha,
         "pr_title_sha256": hashlib.sha256(title.encode()).hexdigest(),
@@ -741,10 +745,13 @@ def skipped_setup_merge_details(github: GitHub, *, issue_number: int, pr_number:
 
 
 def verify_setup_pr_ready_to_merge(github: GitHub, pr_number: int, *,
-                                   policy_github: GitHub | None = None) -> dict[str, Any]:
+                                   policy_github: GitHub | None = None,
+                                   solo_owner_review: bool = False) -> dict[str, Any]:
     """Require fresh Activation V2 policy, checks and independent review before merge."""
     body = github.pull_request(pr_number).get("body")
     marker = SETUP_MARKER_V3 if isinstance(body, str) and body.startswith(SETUP_MARKER_V3) else SETUP_MARKER_V2
+    if solo_owner_review and marker != SETUP_MARKER_V3:
+        raise ConsumerActivationError("solo_owner review is limited to Ruleset-skip V3 Setup")
     if marker != SETUP_MARKER_V3:
         try:
             require_local_activation_execution()
@@ -864,15 +871,22 @@ def verify_setup_pr_ready_to_merge(github: GitHub, pr_number: int, *,
 
         aggregate = github.pull_review_decision(pr_number)
         if (aggregate.get("state") != "OPEN" or aggregate.get("headRefOid") != head_sha
-                or aggregate.get("reviewDecision") != "APPROVED"):
+                or aggregate.get("reviewDecision") == "CHANGES_REQUESTED"):
+            raise ConsumerActivationError("Activation Setup PR review state is invalid or requests changes")
+        if solo_owner_review:
+            if version != 3 or author_id != owner["id"]:
+                raise ConsumerActivationError("solo_owner review requires the repository owner as Setup PR author")
+        elif aggregate.get("reviewDecision") != "APPROVED":
             raise ConsumerActivationError("Activation Setup PR lacks an approved review decision on its exact HEAD")
         reviews = github.pull_reviews(pr_number)
+        if solo_owner_review and any(row.get("state") == "CHANGES_REQUESTED" for row in reviews):
+            raise ConsumerActivationError("solo_owner review cannot bypass requested changes")
         independent = [row for row in reviews if row.get("state") == "APPROVED"
                        and row.get("commit_id") == head_sha
                        and isinstance(row.get("user"), dict)
                        and type(row["user"].get("id")) is int and row["user"]["id"] != author_id
                        and row["user"].get("type") == "User"]
-        if not independent:
+        if not independent and not solo_owner_review:
             raise ConsumerActivationError("Activation Setup PR lacks an independent human approval on its exact HEAD")
         threads = github.pull_review_threads(pr_number)
         unresolved = [thread for thread in threads if thread.get("isResolved") is not True]
@@ -889,6 +903,7 @@ def verify_setup_pr_ready_to_merge(github: GitHub, pr_number: int, *,
             "applied_record_id": policy["applied_record_id"] if policy else None,
             "check_evidence": check_evidence,
             "reviewer_ids": sorted({row["user"]["id"] for row in independent}),
+            "review_authority": "EXACT_OWNER_PR_MERGE_V1" if solo_owner_review else "INDEPENDENT_REVIEW",
             "resolved_thread_count": len(threads),
         }
 
@@ -1018,6 +1033,64 @@ def _verify_skipped_setup_review(github: GitHub, pr_number: int, pr: dict[str, A
         raise ConsumerActivationError("Ruleset skip setup PR has unresolved review threads")
 
 
+def _verify_solo_owner_setup_review(github: GitHub, pr_number: int, pr: dict[str, Any],
+                                    head_sha: str, merged_at: str) -> None:
+    """Verify the exact owner-authorized waiver, never synthesize a GitHub review."""
+    from .owner_consent import (
+        OwnerRepositoryIdentity, SCHEMA_V4, _owner_identity_scope,
+        parse_owner_decision, read_verified_owner_decision,
+    )
+    metadata = github.repository_metadata()
+    owner = metadata.get("owner") if isinstance(metadata, dict) else None
+    author, merger = pr.get("user"), pr.get("merged_by")
+    if (not isinstance(owner, dict) or owner.get("type") != "User"
+            or type(owner.get("id")) is not int or owner["id"] < 1
+            or not isinstance(author, dict) or author.get("id") != owner["id"]
+            or author.get("type") != "User" or not isinstance(merger, dict)
+            or merger.get("id") != owner["id"] or merger.get("type") != "User"
+            or type(metadata.get("id")) is not int or metadata["id"] < 1):
+        raise ConsumerActivationError("solo_owner setup requires the repository owner as author and merger")
+    commit = github.commit_details(pr.get("merge_commit_sha"))
+    parents = commit.get("parents", [])
+    if len(parents) != 2 or parents[1].get("sha") != head_sha:
+        raise ConsumerActivationError("solo_owner setup requires the exact two-parent merge")
+    issue_number = _decode(pr.get("body"), SETUP_MARKER_V3, "Activation Setup PR", allow_trailer=True)["activation_issue_number"]
+    details = skipped_setup_merge_details(
+        github, issue_number=issue_number, pr_number=pr_number, pr_head_sha40=head_sha,
+        merged=True, frozen_base_sha40=parents[0].get("sha"), solo_owner_review=True,
+    )
+    subject = hashlib.sha256(_canonical({
+        "repository": github.repo, "target_issue_number": issue_number,
+        "pr_number": pr_number, "pr_head_sha40": head_sha, "details": details,
+    })).hexdigest()
+    candidates = []
+    for row in github.issue_comments(issue_number):
+        body = row.get("body")
+        if not isinstance(body, str) or not body.startswith("<!-- PASES_OWNER_DECISION_V4"):
+            continue
+        decision = parse_owner_decision(body)
+        if (decision.operation == "PR_MERGE" and decision.subject_sha256 == subject
+                and decision.pr_number == pr_number and decision.pr_head_sha40 == head_sha):
+            candidates.append((row, decision))
+    if len(candidates) != 1:
+        raise ConsumerActivationError("exact solo_owner PR_MERGE decision is missing or ambiguous")
+    row, decision = candidates[0]
+    identity = OwnerRepositoryIdentity(github.repo, metadata["id"], owner["id"])
+    with _owner_identity_scope(identity):
+        verified = read_verified_owner_decision(
+            github, issue_number=issue_number, owner_id=owner["id"], operation="PR_MERGE",
+            subject_sha256=subject, expected_pr_number=pr_number, expected_pr_head_sha40=head_sha,
+            expected_plan_sha256=decision.plan_sha256, repository_id=metadata["id"],
+            expected_approval_scope_sha256=decision.approval_scope_sha256, expected_schema=SCHEMA_V4,
+        )
+    if verified.comment_id != row.get("id") or _timestamp(verified.created_at, "owner decision") > _timestamp(merged_at, "merge"):
+        raise ConsumerActivationError("solo_owner decision was not recorded before merge")
+    if any(r.get("state") == "CHANGES_REQUESTED" for r in github.pull_reviews(pr_number)):
+        raise ConsumerActivationError("solo_owner review cannot bypass requested changes")
+    if any(t.get("isResolved") is not True for t in github.pull_review_threads(pr_number)):
+        raise ConsumerActivationError("Ruleset skip setup PR has unresolved review threads")
+
+
 def _validate_merged_setup(github: GitHub, pr_number: int, expected: dict[str, Any], *,
                            require_current_adc: bool, require_current_admin: bool,
                            require_current_policy: bool = True,
@@ -1095,7 +1168,13 @@ def _validate_merged_setup(github: GitHub, pr_number: int, expected: dict[str, A
             github, head["sha"], checks, expected_check_runs, merged_at,
         )
         if is_skipped:
-            _verify_skipped_setup_review(github, pr_number, pr, head["sha"], merged_at)
+            try:
+                _verify_skipped_setup_review(github, pr_number, pr, head["sha"], merged_at)
+            except ConsumerActivationError as independent_error:
+                try:
+                    _verify_solo_owner_setup_review(github, pr_number, pr, head["sha"], merged_at)
+                except ConsumerActivationError as owner_error:
+                    raise independent_error from owner_error
         if is_v2 and require_current_policy:
             if policy_github is None:
                 raise ConsumerActivationError("V2 Admin reader is missing for current policy verification")

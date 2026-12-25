@@ -3653,6 +3653,8 @@ def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
     pr_number: int | None = None
     pr_head: str | None = None
     adc_scope_preflight: dict[str, Any] | None = None
+    if getattr(args, "solo_owner_setup_review", False) and operation != "PR_MERGE":
+        raise OwnerAuthorizationError("solo_owner setup review requires PR_MERGE")
     if operation in {"ADC_APPROVE", "ADC_SUPERSEDE", "ADC_POINTER_REPAIR"}:
         if args.subject_file is None or args.ruleset_plan is not None:
             raise OwnerAuthorizationError(f"{operation} plan requires --subject-file")
@@ -3807,10 +3809,13 @@ def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
         elif skipped_setup:
             details = skipped_setup_merge_details(
                 github, issue_number=target_issue, pr_number=pr_number, pr_head_sha40=pr_head,
+                solo_owner_review=getattr(args, "solo_owner_setup_review", False),
             )
             _owner_merge_gate(args, root, github, {"target_issue_number": target_issue,
                               "pr_number": pr_number, "pr_head_sha40": pr_head, "details": details})
         elif target_issue not in {57, 63}:
+            if getattr(args, "solo_owner_setup_review", False):
+                raise OwnerAuthorizationError("solo_owner setup review is limited to Ruleset-skip V3 Setup")
             gate = _owner_merge_gate(
                 args, root, github,
                 {"repository": repository, "target_issue_number": target_issue, "pr_number": pr_number,
@@ -3948,6 +3953,7 @@ def _validate_owner_authorization_source(args: argparse.Namespace, plan: dict[st
             from .consumer_activation import skipped_setup_merge_details
             details = skipped_setup_merge_details(
                 github, issue_number=target, pr_number=plan["pr_number"], pr_head_sha40=plan["pr_head_sha40"],
+                solo_owner_review=plan["details"].get("review_authority") == "EXACT_OWNER_PR_MERGE_V1",
             )
             expected = hashlib.sha256(_canonical({
                 "repository": repository, "target_issue_number": target, "pr_number": plan["pr_number"],
@@ -4469,6 +4475,7 @@ def _merge_readback(github: GitHub, plan: dict[str, Any]) -> dict[str, Any]:
             github, issue_number=plan["target_issue_number"], pr_number=plan["pr_number"],
             pr_head_sha40=plan["pr_head_sha40"], merged=True,
             frozen_base_sha40=plan["details"]["pr_base_sha40"],
+            solo_owner_review=plan["details"].get("review_authority") == "EXACT_OWNER_PR_MERGE_V1",
         )
         message = github.commit_details(pr["merge_commit_sha"]).get("message")
         if details != plan["details"] or not isinstance(message, str) or closing_issue_references(message):
@@ -4558,7 +4565,10 @@ def _owner_merge_gate(args: argparse.Namespace, root: Path, github: GitHub,
                       plan: dict[str, Any], *,
                       policy_github: GitHub | None = None) -> dict[str, Any]:
     if plan.get("details", {}).get("schema") == "PASES_CONSUMER_ACTIVATION_SKIP_MERGE_SCOPE_V1":
-        return verify_setup_pr_ready_to_merge(github, plan["pr_number"], policy_github=policy_github)
+        return verify_setup_pr_ready_to_merge(
+            github, plan["pr_number"], policy_github=policy_github,
+            solo_owner_review=plan["details"].get("review_authority") == "EXACT_OWNER_PR_MERGE_V1",
+        )
     if plan.get("details", {}).get("schema") == "PASES_OWNER_EXCEPTION_MERGE_SCOPE_V1":
         from .owner_recovery import exception_merge_details
         current = exception_merge_details(
@@ -4718,6 +4728,7 @@ def _perform_authorized_merge(args: argparse.Namespace, root: Path, github: GitH
             from .consumer_activation import skipped_setup_merge_details
             live_details = skipped_setup_merge_details(
                 github, issue_number=target, pr_number=plan["pr_number"], pr_head_sha40=plan["pr_head_sha40"],
+                solo_owner_review=plan["details"].get("review_authority") == "EXACT_OWNER_PR_MERGE_V1",
             )
         elif exception_merge:
             from .owner_recovery import exception_merge_details
@@ -7142,6 +7153,8 @@ def _parser() -> argparse.ArgumentParser:
                             help="pre-decision feedback snapshot for USER_REVIEW")
     owner_plan.add_argument("--original-rework-plan", type=Path,
                             help="exact original USER_REVIEW_REWORK plan for Issue #81 recovery")
+    owner_plan.add_argument("--solo-owner-setup-review", action="store_true",
+                            help="select explicit owner review for a Ruleset-skip V3 Setup PR only")
     owner_plan.add_argument("--pr", type=_positive_number, help="exact PR number for PR_MERGE")
     owner_plan.add_argument("--head", help="exact current PR HEAD SHA-40 for PR_MERGE")
     owner_plan.add_argument("--exception-completion-id", type=_positive_number,
