@@ -24,6 +24,7 @@ from p_ases.evidence_store import VerificationSubject
 from p_ases.cli import (
     OwnerAuthorizationError, _read_review_record, _verified_rework_feedback_events,
     _verified_bootstrap_additional_post_v5_feedback_event, _verified_rework_feedback_scope,
+    _verify_rework_prior_approval,
 )
 from p_ases.github import GitHubError, ReadOnlyGitHub
 from p_ases.owner_authorization import BOOTSTRAP_REWORK_ADDITIONAL_POST_V5_FEEDBACK
@@ -47,6 +48,7 @@ from p_ases.user_review_relay import (
     USER_REVIEW_REWORK_RECOVERY_SCHEMA_V1,
     UserReviewDecisionHistory,
     UserReviewRelayChangeRequest,
+    UserReviewRelayApproval,
     UserReviewRelayError,
     publish_operator_reported_user_review_rework_decision,
     has_user_review_decision_marker,
@@ -272,6 +274,39 @@ def rework_fixture():
 
 
 class UserReviewRelayTests(unittest.TestCase):
+    def test_rework_preserves_prior_approval_and_accepts_new_feedback(self):
+        original = replace(carrier_feedback_event(github_comment(
+            "Earlier feedback", comment_id=42, created_at="2026-10-17T09:00:30Z",
+        )), kind="questions")
+        approved = feedback_snapshot(original)
+        carrier = carrier_feedback_event(github_comment("Approval", comment_id=100))
+        new = replace(original, event_id="43", created_at="2026-10-17T09:03:00Z",
+                      updated_at="2026-10-17T09:03:00Z", body_sha256="3" * 64,
+                      source_url=f"https://github.com/{REPOSITORY}/pull/64#issuecomment-43")
+        snapshot = feedback_snapshot(original, carrier, new)
+        approval = UserReviewRelayApproval(
+            comment_id=100, body_sha256=carrier.body_sha256, owner_id=OWNER_ID,
+            created_at=carrier.created_at, review_session_sha256=SESSION.sha256,
+            predecessor_comment_id=None, feedback_sha256=feedback_digest(approved.events),
+        )
+        _verify_rework_prior_approval(snapshot, approved, approval)
+        baseline, _ = _verified_rework_feedback_scope(
+            snapshot, snapshot, control_comment_ids={100}, bootstrap=False,
+            owner_id=OWNER_ID, pr_head_sha40=PR_HEAD_SHA40,
+        )
+        self.assertEqual(baseline, snapshot.events)
+        for bad in (replace(original, body_sha256="4" * 64), replace(carrier, edited=True)):
+            changed = feedback_snapshot(*(bad if row.event_id == bad.event_id else row
+                                          for row in snapshot.events))
+            with self.assertRaises(OwnerAuthorizationError):
+                _verify_rework_prior_approval(changed, approved, approval)
+        with self.assertRaises(OwnerAuthorizationError):
+            _verified_rework_feedback_scope(
+                snapshot, feedback_snapshot(original, carrier, new, replace(new, event_id="44")),
+                control_comment_ids={100}, bootstrap=False, owner_id=OWNER_ID,
+                pr_head_sha40=PR_HEAD_SHA40,
+            )
+
     def test_carrier_detection_ignores_prose_schema_mentions(self) -> None:
         self.assertFalse(has_user_review_decision_marker(
             "Contract prose mentions `PASES_USER_REVIEW_DECISION_V3` as a schema name."

@@ -874,6 +874,10 @@ and Final Delivery with a reconfirmed approval and a changed HEAD.
 
 Exercise three successive approvals, replay of each digest from earlier approvals, zero writes on rejection, same-second additions across feedback surfaces, and missing, changed or deleted saved events. Check the plan and publication preflight against the saved snapshot and verify the latest carrier at the final gate.
 
+Exercise ordinary rework after an approved review with new owner feedback. Preserve the prior approval and saved events, reject edits and subsequent unapproved feedback, and verify the V5 carrier on readback.
+
+Exercise an ordinary auto-close merge with its canonical plan and no deferred-close commit metadata. Verify one exact-HEAD merge request and read-only recovery on a repeated invocation. Preserve explicit commit metadata for the deferred-close path.
+
 Include current change requests and unresolved threads from a verified collaborator and a nonparticipant. Confirm that planning, reconfirmation and final evaluation reject the collaborator's request and retain the nonparticipant's feedback without blocking approval. Exercise permission lookup failure, mismatched identity, missing thread authors and permission caching.
 
 Exercise valid and malformed reserved carriers from nonparticipants through readback and publication. Reject eligible non-owner carriers and unknown permission before writing, and preserve the owner predecessor chain.

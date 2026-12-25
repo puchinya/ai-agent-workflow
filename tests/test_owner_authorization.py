@@ -1048,6 +1048,39 @@ class OwnerAuthorizationTests(unittest.TestCase):
             self.assertEqual(first["issue_state"], "open")
             self.assertEqual(github.calls, 1)
 
+    def test_ordinary_merge_uses_bound_head_without_deferred_close_metadata(self):
+        head = "d" * 40
+        details = {
+            "target_issue_number": 93, "association_mode": "auto_close",
+            "pr_base_ref": "main", "pr_base_sha40": "a" * 40, "merge_method": "merge",
+            "final_delivery_sha256": "b" * 64,
+            "final_delivery_subject_sha256": hashlib.sha256(
+                owner_module._canonical({"issue_number": 93})).hexdigest(),
+        }
+        plan = {"repository": REPOSITORY, "owner_id": OWNER_ID, "plan_sha256": "f" * 64,
+                "source_head_sha40": PLAN_HEAD, "target_issue_number": 93, "pr_number": 94,
+                "pr_head_sha40": head, "details": details}
+        decision = {"status": "AUTHORIZED", "operation": "PR_MERGE",
+                    "evidence_type": "PASES_OWNER_DECISION_V4",
+                    "evidence_channel": "operator_reported_cli_v1", "chat_signature": False,
+                    "owner_decision_comment_id": 123}
+        github = SimpleNamespace(
+            pull_request=Mock(return_value={"state": "open", "merged": False,
+                                            "head": {"sha": head},
+                                            "base": {"ref": "main", "sha": "a" * 40}}),
+            merge_pull_request=Mock(),
+        )
+        gate = {"final_delivery_sha256": "b" * 64, "subject": {"issue_number": 93}}
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch("p_ases.cli._owner_merge_gate", return_value=gate), \
+                patch("p_ases.cli.ordinary_merge_details", return_value=details), \
+                patch("p_ases.cli._merge_readback", return_value={"issue_state": "closed"}):
+            first = _perform_authorized_merge(object(), Path(temporary), github, plan, decision)
+            second = _perform_authorized_merge(object(), Path(temporary), github, plan, decision)
+        self.assertEqual(first["status"], "MERGED")
+        self.assertEqual(second["status"], "MERGED_READBACK")
+        github.merge_pull_request.assert_called_once_with(94, head)
+
     def test_issue63_merge_preflight_rejects_auto_close_tokens_and_incomplete_metadata(self):
         cases = (
             ("commit", lambda github: github.commit_rows[0]["commit"].update({"message": "Fixes #63"}),

@@ -3010,9 +3010,10 @@ def _verified_rework_feedback_scope(
     if current.unresolved_thread_ids != snapshot.unresolved_thread_ids:
         raise OwnerAuthorizationError("complete pre-decision feedback changed or contains unapproved new comments")
     control_ids = {str(comment_id) for comment_id in control_comment_ids}
-    current_feedback = tuple(event for event in current.events
-                             if not (event.channel == "issue-comment" and event.event_id in control_ids))
     snapshot_by_key = {(event.channel, event.event_id): event for event in snapshot.events}
+    current_feedback = tuple(event for event in current.events
+                             if not (event.channel == "issue-comment" and event.event_id in control_ids
+                                     and (bootstrap or (event.channel, event.event_id) not in snapshot_by_key)))
     current_by_key = {(event.channel, event.event_id): event for event in current_feedback}
     if any(current_by_key.get(key) != event for key, event in snapshot_by_key.items()):
         raise OwnerAuthorizationError("historical pre-decision feedback differs from the immutable snapshot")
@@ -3137,6 +3138,23 @@ def _verified_rework_feedback_events(
     return tuple(sorted((*baseline_events, event), key=lambda row: (row.channel, row.event_id)))
 
 
+def _verify_rework_prior_approval(
+    snapshot: FeedbackSnapshot, approved_snapshot: FeedbackSnapshot, approval: UserReviewRelayApproval,
+) -> None:
+    """Preserve the previously approved feedback while allowing new rework feedback."""
+    if (snapshot.subject != approved_snapshot.subject or not approval.feedback_sha256
+            or feedback_digest(approved_snapshot.events) != approval.feedback_sha256):
+        raise OwnerAuthorizationError("prior rework approval does not bind the saved feedback")
+    current = {(event.channel, event.event_id): event for event in snapshot.events}
+    if any(current.get((event.channel, event.event_id)) != event or event.deleted
+           for event in approved_snapshot.events):
+        raise OwnerAuthorizationError("prior approved feedback was changed or deleted")
+    carrier = current.get(("issue-comment", str(approval.comment_id)))
+    if (carrier is None or carrier.actor_id != approval.owner_id or carrier.actor_type != "User"
+            or carrier.body_sha256 != approval.body_sha256 or carrier.created_at != approval.created_at
+            or carrier.updated_at != approval.created_at or carrier.edited or carrier.deleted):
+        raise OwnerAuthorizationError("prior rework approval carrier is missing or changed")
+
 def _user_review_rework_context(
     args: argparse.Namespace, repository: str, github: GitHub, root: Path,
     issue_number: int, *, expected_plan: dict[str, Any] | None = None,
@@ -3216,8 +3234,7 @@ def _user_review_rework_context(
     if expected_plan is None or expected_prior_review_id is not None or extra_decision is None:
         prior_review_approval = _read_user_review_relay_approval(
             github, session=session, readiness=readiness, owner_id=owner_id,
-            verifier_id=verifier_id, feedback_sha256=feedback_digest(snapshot.events),
-            through_comment_id=expected_prior_review_id,
+            verifier_id=verifier_id, through_comment_id=expected_prior_review_id,
         )
     if expected_plan is None:
         prior_review_id = None if prior_review_approval is None else prior_review_approval.comment_id
@@ -3227,6 +3244,9 @@ def _user_review_rework_context(
                 or (prior_review_approval is not None
                     and prior_review_approval.comment_id != prior_review_id)):
             raise OwnerAuthorizationError("historical User Review carrier differs from the exact rework plan")
+    if not bootstrap and prior_review_approval is not None:
+        approved_snapshot = _approved_review_snapshot(root, session, prior_review_approval.feedback_sha256)
+        _verify_rework_prior_approval(snapshot, approved_snapshot, prior_review_approval)
     if bootstrap and prior_review_id is None:
         raise OwnerAuthorizationError("Issue #81 bootstrap requires its exact prior User Review decision carrier")
     observed_at = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
@@ -3255,7 +3275,9 @@ def _user_review_rework_context(
                                        current.unresolved_thread_ids, current.observed_at).validate()
     targets = (list(BOOTSTRAP_REWORK_TARGETS) if bootstrap
                else list(_user_review_rework_targets(
-                   snapshot, owner_id=owner_id, session_started_at=session.started_at,
+                   snapshot, owner_id=owner_id,
+                   session_started_at=(prior_review_approval.created_at
+                                       if prior_review_approval is not None else session.started_at),
                    control_comment_ids=control_ids,
                )))
     details = {
@@ -4500,7 +4522,7 @@ def _perform_authorized_merge(args: argparse.Namespace, root: Path, github: GitH
     _create_merge_attempt(path, intent, root=root)
     response_error: GitHubError | None = None
     try:
-        if plan["target_issue_number"] != 57:
+        if plan["target_issue_number"] == 63:
             github.merge_pull_request(
                 plan["pr_number"], plan["pr_head_sha40"],
                 commit_title=plan["details"]["merge_commit_title"],
