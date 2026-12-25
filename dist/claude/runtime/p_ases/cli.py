@@ -2662,6 +2662,7 @@ def _delivery_readiness(args: argparse.Namespace, repository: str, root: Path, g
 
 def _review_payload_from_github(github: GitHub, subject: UserReviewSubject,
                                 *, observed_at: str, verify_participants: bool = False,
+                                reviewer_ids: Iterable[int] = (),
                                 historical: FeedbackSnapshot | None = None) -> FeedbackSnapshot:
     if historical is not None and historical.validate().subject != subject:
         raise UserReviewError("historical feedback belongs to another exact User Review subject")
@@ -2671,8 +2672,8 @@ def _review_payload_from_github(github: GitHub, subject: UserReviewSubject,
     issue_comments = github.issue_comments(verification_subject.issue_number)
     # Verified PR_MERGE operation comments are machine authorization records,
     # not new human questions about the reviewed PR. Exclude *only* these
-    # authenticated, direct/list/direct-verified owner carriers. All ordinary
-    # human feedback (including owner-authored prose) remains in the snapshot.
+    # authenticated, direct/list/direct-verified owner carriers. Ordinary
+    # feedback is projected to the verified participants below.
     candidates = [row for row in issue_comments
                   if isinstance(row, dict)
                   and _has_owner_decision_marker(row.get("body"))
@@ -2705,6 +2706,10 @@ def _review_payload_from_github(github: GitHub, subject: UserReviewSubject,
     owner_id = _review_repository_owner_id(github) if ordered else None
     participants = (_review_participant_ids(github, snapshot, owner_id, events=ordered)
                     if owner_id is not None else frozenset())
+    explicit_reviewers = frozenset(reviewer_ids)
+    if any(type(user_id) is not int or user_id < 1 for user_id in explicit_reviewers):
+        raise GitHubError("explicit reviewer identity is invalid")
+    participants = participants | explicit_reviewers
     active = [thread for thread in threads if thread.get("isResolved") is False
               and thread.get("isOutdated") is False]
     unresolved: list[str] = []
@@ -2716,7 +2721,10 @@ def _review_payload_from_github(github: GitHub, subject: UserReviewSubject,
                     or any(not isinstance(row, dict) or type(row.get("databaseId")) is not int
                            or str(row["databaseId"]) not in by_id for row in comments)):
                 raise GitHubError("GitHub review thread author evidence is incomplete")
-            unresolved.append(thread["id"])
+            thread_events = tuple(by_id[str(row["databaseId"])] for row in comments)
+            if any(event.actor_type == "User" and event.actor_id in participants
+                   for event in thread_events):
+                unresolved.append(thread["id"])
     # Decision-like comments from verified nonparticipants have no review authority.
     authoritative = tuple(event for event in ordered
                           if (event.channel, event.event_id) in historical_keys
@@ -5376,7 +5384,9 @@ def _user_review_run(args: argparse.Namespace, repository: str, root: Path, gith
         observed_at = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
         previous = _latest_review_snapshot(root, user_review_subject)
         current = _review_payload_from_github(github, user_review_subject, observed_at=observed_at,
-                                              verify_participants=review_mode == "solo_owner", historical=previous)
+                                              verify_participants=True,
+                                              reviewer_ids=allowed_user_ids if review_mode == "external_reviewer" else (),
+                                              historical=previous)
         snapshot = merge_feedback_history(previous, current)
         if review_mode == "solo_owner":
             participants = _review_participant_ids(github, snapshot, owner_id)
@@ -5432,7 +5442,9 @@ def _user_review_run(args: argparse.Namespace, repository: str, root: Path, gith
             identity_unchanged = current_identity.get("id") == identity.get("id")
         second_observed = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
         second = _review_payload_from_github(github, user_review_subject, observed_at=second_observed,
-                                             verify_participants=review_mode == "solo_owner", historical=previous)
+                                             verify_participants=True,
+                                              reviewer_ids=allowed_user_ids if review_mode == "external_reviewer" else (),
+                                              historical=previous)
         second = merge_feedback_history(previous, second)
         if review_mode == "solo_owner" and _review_participant_ids(github, second, current_owner_id) != participants:
             raise CLIError("review participant permissions changed during User Review readback")
@@ -5584,7 +5596,9 @@ def _delivery_final(args: argparse.Namespace, repository: str, root: Path, githu
         observed_at = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
         previous = _latest_review_snapshot(root, fresh_subject)
         fresh = _review_payload_from_github(github, fresh_subject, observed_at=observed_at,
-                                            verify_participants=review_mode == "solo_owner", historical=previous)
+                                            verify_participants=True,
+                                              reviewer_ids=allowed_user_ids if review_mode == "external_reviewer" else (),
+                                              historical=previous)
         fresh = merge_feedback_history(previous, fresh)
         if review_mode == "solo_owner":
             relay_approval = _read_user_review_relay_approval(
@@ -5656,7 +5670,9 @@ def _delivery_final(args: argparse.Namespace, repository: str, root: Path, githu
         final_session = read_review_session(session_path)
         final_observed = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
         final_feedback = _review_payload_from_github(github, fresh_subject, observed_at=final_observed,
-                                                     verify_participants=review_mode == "solo_owner", historical=previous)
+                                                     verify_participants=True,
+                                              reviewer_ids=allowed_user_ids if review_mode == "external_reviewer" else (),
+                                              historical=previous)
         final_feedback = merge_feedback_history(previous, final_feedback)
         if review_mode == "solo_owner":
             final_identity = _solo_owner_identity(
