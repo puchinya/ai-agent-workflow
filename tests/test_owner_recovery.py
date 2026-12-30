@@ -225,6 +225,9 @@ class LiveEpochGitHub:
         timestamp = (payload.get("applied_at")
                      if schema in {APPLIED_SCHEMA, EXCEPTION_APPLIED_SCHEMA}
                      else payload.get("created_at") or "2026-12-04T00:00:00Z")
+        if schema in {EXCEPTION_INTENT_SCHEMA, EXCEPTION_APPLIED_SCHEMA}:
+            # The server clock is independent of every time written in the body.
+            timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         comment_id = max((row["id"] for row in self.comments), default=699) + 1
         row = {
             "id": comment_id, "body": body, "created_at": timestamp, "updated_at": timestamp,
@@ -665,7 +668,7 @@ class OwnerRecoveryTests(unittest.TestCase):
 
     def test_exception_merge_scope_requires_a_paired_owner_completion_receipt(self):
         github = LiveEpochGitHub()
-        created_at = "2026-12-04T00:00:00Z"
+        created_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         operation_id = "f" * 64
         intent = {
             "schema": EXCEPTION_INTENT_SCHEMA, "operation": "OWNER_EXCEPTION_COMPLETE",
@@ -857,6 +860,15 @@ class OwnerRecoveryTests(unittest.TestCase):
                 active = read_current_epoch(github, root, ISSUE)
                 self.assertEqual(retry["status"], "NOOP")
                 self.assertEqual(len(github.label_writes), 1)
+                # The Owner may approve long after planning. The records carry their own
+                # publication time, and a resumed operation keeps its first Intent.
+                records = [(row, json.loads(row["body"].splitlines()[1])) for row in github.comments
+                           if row["body"].startswith("<!-- PASES_OWNER_EXCEPTION")]
+                self.assertEqual([EXCEPTION_INTENT_SCHEMA, EXCEPTION_APPLIED_SCHEMA],
+                                 [payload["schema"] for _row, payload in records])
+                self.assertEqual("2026-12-04T00:00:00Z", plan["details"]["created_at"])
+                self.assertNotEqual(plan["details"]["created_at"], records[0][1]["created_at"])
+                self.assertEqual(records[0][1]["created_at"], records[1][1]["created_at"])
                 from p_ases.current_epoch import CurrentEpochError
                 advanced_head = "9" * 40
                 github.pr["head"]["sha"] = advanced_head

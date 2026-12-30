@@ -609,6 +609,8 @@ At any supported active lifecycle Phase, the runtime can present independently e
 <a id="req-oex-002-exact-exception-continuation"></a>
 ### 19.2 REQ-OEX-002 Exact exception continuation
 
+An exception Intent records the time of its own publication, not the time of the approved plan. Approval may follow planning by any interval within the plan's expiry. A resumed operation keeps the `created_at` of its existing Intent.
+
 Planning may observe a passing gate or no gates. A passing observation grants no waiver. After an authorized continuation, each descendant commit must remain within the exact allowed paths. A merge or an unlisted path requires new authorization. Required GitHub checks must match the configured App identity when one is specified.
 
 When an explicitly authorized execution epoch marks prior Binding provenance `UNVERIFIED`, pre-epoch Phase receipts remain historical records. Reissue uses a verified complete chain from the active epoch and never treats those historical receipts as authority.

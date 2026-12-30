@@ -41,6 +41,7 @@
   - [4.4 2026-12-25 隔離 consumer の実測結果](#44-2026-12-25-隔離-consumer-の実測結果)
   - [4.5 2026-12-31 隔離 consumer の再実測](#45-2026-12-31-隔離-consumer-の再実測)
   - [4.6 2026-12-31 GitHub 読取の削減](#46-2026-12-31-github-読取の削減)
+  - [4.7 2026-12-31 例外完了の実測と時刻の修正](#47-2026-12-31-例外完了の実測と時刻の修正)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -188,3 +189,12 @@ Full unit discovery: PASS (1,034 tests, 1 skipped). Documentation and distributi
 - 測定は各 1 回である。確認の途中で変わり、終了前に元へ戻った変更は検出できない。
 - 手元の Git object を使う変更の後、同じ測定は 27.0 秒、`gh` 92 件、うち 304 応答 62 件、それ以外 30 件となった。拒否した POST 入力の SHA-256 は上の表と同じである。
 - 全 unit test は 1,118 件中 1 件 skipped、失敗なし。
+
+<a id="2026-12-31-例外完了の実測と時刻の修正"></a>
+### 4.7 2026-12-31 例外完了の実測と時刻の修正
+
+- 隔離 consumer の Issue #8 で、直接承認された計画 `6203d9c88cacdca56396d8432b7bb2746b828f1801d660cf45d0ec91872bd862` を適用した。Owner Decision [#8238059309](https://github.com/puchinya/pases-issue85-consumer-e2e/issues/8#issuecomment-8238059309) は AUTHORIZED となった。
+- `recovery exception-apply` は Intent [#8238099693](https://github.com/puchinya/pases-issue85-consumer-e2e/issues/8#issuecomment-8238099693) を公開した後、`owner exception event/publication time is outside 0..300 seconds` で BLOCKED となった。Applied は未公開である。label、PR #9、Issue の状態は変わっていない。
+- 原因は、Intent の `created_at` に計画の作成時刻を記録していたことである。計画から300秒を超えて適用すると必ず停止した。公開時刻を記録するように修正し、再開時は既存の Intent の時刻を維持する。
+- 既存の test は、record 本文の時刻を fake GitHub の投稿時刻に使っていたため、この不具合を検出できなかった。fake の時計を独立させると、修正前の実装では 3 件が同じ理由で失敗した。
+- Issue #8 の Intent は変更も削除もしない。Issue #8 の例外完了は BLOCKED のままとする。例外継続と例外完了の成功は、まだ実環境で確認していない。Issue #85 への適用は行っていない。

@@ -1856,7 +1856,7 @@ def _apply_exception_unlocked(github: Any, root: Path, plan: dict[str, Any], *,
             "schema": EXCEPTION_APPLIED_SCHEMA,
             "intent_comment_id": intents[0][0] if intents else None,
             "intent_body_sha256": (_sha(intents[0][3]["body"].encode("utf-8")) if intents else None),
-            "created_at": details["created_at"], "quality_status": "NOT_RUN",
+            "created_at": intents[0][2].get("created_at") if intents else None, "quality_status": "NOT_RUN",
         })
         actual_applied = dict(applied[0][2])
         applied_at = actual_applied.pop("applied_at", None)
@@ -1920,7 +1920,7 @@ def _apply_exception_unlocked(github: Any, root: Path, plan: dict[str, Any], *,
         "expires_at": details["expires_at"], "exception_status": details["exception_status"],
         "prohibited_operations": details["prohibited_operations"],
         "owner_decision_comment_id": decision.comment_id,
-        "quality_status": "NOT_RUN", "created_at": details["created_at"],
+        "quality_status": "NOT_RUN",
     }
     if not intents:
         if state["stage"] != "ready":
@@ -1929,6 +1929,8 @@ def _apply_exception_unlocked(github: Any, root: Path, plan: dict[str, Any], *,
             github, Path(root), details, operation=checked["operation"],
             pending_operation_id=operation_id,
         )
+        # The event is this publication, not the plan that the Owner approved earlier.
+        intent_payload["created_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         state = _set_stage(state_path, state, "intent-attempted", root=Path(root))
         intent_id, intent_sha = _post_exception_once(
             github, checked["target_issue_number"], EXCEPTION_INTENT_SCHEMA,
@@ -1938,8 +1940,9 @@ def _apply_exception_unlocked(github: Any, root: Path, plan: dict[str, Any], *,
     else:
         intent_id, _schema, existing_payload, existing_row = intents[0]
         intent_sha = _sha(existing_row["body"].encode("utf-8"))
-        if existing_payload != intent_payload:
+        if {key: value for key, value in existing_payload.items() if key != "created_at"} != intent_payload:
             raise OwnerRecoveryError("existing owner exception Intent differs from the exact plan")
+        intent_payload = existing_payload
         if _STAGES[state["stage"]] < _STAGES["intent-readback"]:
             state = _set_stage(state_path, state, "intent-readback", root=Path(root))
 
@@ -1994,7 +1997,7 @@ def _apply_exception_unlocked(github: Any, root: Path, plan: dict[str, Any], *,
            if key not in {"schema", "created_at", "quality_status"}},
         "schema": EXCEPTION_APPLIED_SCHEMA, "intent_comment_id": intent_id,
         "intent_body_sha256": intent_sha, "exception_status": details["exception_status"],
-        "quality_status": "NOT_RUN", "created_at": details["created_at"],
+        "quality_status": "NOT_RUN", "created_at": intent_payload["created_at"],
         "applied_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     records, _count = _read_exception_records(github, checked["target_issue_number"], operation_id)
