@@ -170,7 +170,8 @@ Full unit discovery: PASS (1,034 tests, 1 skipped). Documentation and distributi
 ### 4.6 2026-12-31 GitHub 読取の削減
 
 - [Issue #96](https://github.com/puchinya/ai-agent-workflow/issues/96) の改善を、2026-12-31 のユーザーの直接指示により PR #90 に含めた。Issue #96 専用の ADC、Phase receipt、独立した PR は作成していない。
-- 同じ直接指示の中で `runtime/p_ases/github.py` の変更も許可された。このファイルは現行の Issue #85 ADC では read-only である。後継 ADC で編集対象に加えるまで、Issue #85 の scope audit はこの変更を理由に BLOCKED となる見込みである。
+- 同じ直接指示の中で `runtime/p_ases/github.py` の変更も許可された。このファイルは runtime の保護対象であり、ADC の編集対象に加えることはできない。候補 ADC の事前検査は `initial edit path is protected` で BLOCKED となった。commit `2ccc84e` の scope audit も、このファイルだけを理由に BLOCKED となった。
+- 続く直接指示により、hash で検証した手元の Git object を使う変更を加えた。`runtime/p_ases/immutable_object_reads.py` も現行 ADC の編集対象に含まれない。`runtime/p_ases/git.py` は変更していない。
 - 規範は REQ-PERF-006 に記載した。REQ-PERF-003 の「既存の live 読取をすべて残す」規定には、その例外を明記した。
 - 隔離 consumer の Issue #7 で、`issue phase-evidence 7 requirements specification` を書き込み拒否の状態で測定した。改善前は HEAD `6e6a56c` を使い、改善後と同じ時間帯に実行した。
 
@@ -185,4 +186,5 @@ Full unit discovery: PASS (1,034 tests, 1 skipped). Documentation and distributi
 - 304 応答が primary rate limit の使用数を増やさないことは、5 種類の endpoint を各 3 回読み、応答 header の使用数で確認した。
 - Issue #8 の `issue advance 8 verification` は、label の PUT 直前まで 24.1 秒、`gh` 95 件、うち 304 応答 62 件だった。改善前の値は測定していない。
 - 測定は各 1 回である。確認の途中で変わり、終了前に元へ戻った変更は検出できない。
-- 全 unit test は 1,111 件中 1 件 skipped、失敗なし。
+- 手元の Git object を使う変更の後、同じ測定は 27.0 秒、`gh` 92 件、うち 304 応答 62 件、それ以外 30 件となった。拒否した POST 入力の SHA-256 は上の表と同じである。
+- 全 unit test は 1,118 件中 1 件 skipped、失敗なし。

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import contextlib
 import copy
 import hashlib
@@ -14,12 +15,16 @@ from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
 
 from p_ases import phase_evidence as module  # noqa: E402
 from p_ases.github import GitHub, GitHubError, ReadOnlyGitHub, conditional_reads  # noqa: E402
+from p_ases.immutable_object_reads import (  # noqa: E402
+    operation_client, read_operation, use_local_objects,
+)
 from p_ases.phase_evidence import (  # noqa: E402
     PhaseEvidenceError, _publish_phase_evidence, verification_read_pass,
 )
@@ -1233,6 +1238,123 @@ class ConditionalReadTests(unittest.TestCase):
         client.request("GET", self.ENDPOINT)
         self.assertIsNotNone(self.calls[-1][1])
         client.verify_read_only_scope()
+
+
+class LocalGitObjectTests(unittest.TestCase):
+    FILES = {"docs/plain.md": b"one\ntwo\n", "docs/no-newline.md": b"one", "docs/blank.md": b"\n\n  x\n\n",
+             "docs/crlf.md": b"one\r\ntwo\r\n", "docs/binary.bin": b"\x00\xff\r\n\x80", "docs/日本.md": "本文\n".encode()}
+    RELIABLE = ("docs/plain.md", "docs/no-newline.md", "docs/日本.md")
+
+    def git(self, *args):
+        return subprocess.run(["git", *args], cwd=self.root, check=True, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE).stdout.decode().strip()
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.git("init", "-q")
+        for key, value in (("user.name", "Test"), ("user.email", "test@example.invalid"),
+                           ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
+            self.git("config", key, value)
+        self.git("remote", "add", "origin", "https://github.com/owner/repo.git")
+        for name, content in self.FILES.items():
+            (self.root / name).parent.mkdir(exist_ok=True)
+            (self.root / name).write_bytes(content)
+        self.git("add", ".")
+        self.git("commit", "-q", "-m", "fixture")
+        self.commit = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/main", self.commit)
+        self.calls = []
+
+    def remote(self, _method, endpoint, payload=None):
+        """Serve the same objects as GitHub, using binary Git output."""
+        self.calls.append(endpoint)
+        name = endpoint.rsplit("/", 1)[-1]
+        if "/git/commits/" in endpoint:
+            return {"sha": name, "tree": {"sha": self.git("rev-parse", name + "^{tree}")}}
+        if "/git/trees/" in endpoint:
+            rows = [row.split("\t", 1) for row in self.git("ls-tree", "-z", name).split("\0") if row]
+            return {"sha": name, "truncated": False, "tree": [
+                dict(zip(("mode", "type", "sha"), fields.split(" ")), path=path) for fields, path in rows]}
+        path = unquote(endpoint.split("/contents/", 1)[1].split("?", 1)[0])
+        content = self.FILES[path]
+        blob = hashlib.sha1(b"blob %d\0" % len(content) + content).hexdigest()
+        return {"type": "file", "path": path, "encoding": "base64", "size": len(content),
+                "sha": blob, "content": base64.b64encode(content).decode()}
+
+    def read(self, *paths, commit=None, local=True, checkout=None):
+        with patch.object(GitHub, "request", self.remote), read_operation():
+            if local:
+                use_local_objects(checkout or self.root)
+            github = operation_client(GitHub("owner/repo"))
+            return [github.regular_content_at_ref(path, commit or self.commit) for path in paths]
+
+    def test_published_objects_need_no_github_read_and_return_equal_bytes(self):
+        self.assertEqual([self.FILES[path] for path in self.RELIABLE], self.read(*self.RELIABLE))
+        self.assertEqual([], self.calls)
+
+    def test_commit_without_a_final_newline_is_read_locally(self):
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        raw = f"tree {tree}\nauthor A <a@example.invalid> 1 +0000\ncommitter A <a@example.invalid> 1 +0000\n\nmerge"
+        commit = subprocess.run(["git", "hash-object", "-t", "commit", "-w", "--stdin"], cwd=self.root, check=True,
+                                input=raw.encode(), stdout=subprocess.PIPE).stdout.decode().strip()
+        self.git("update-ref", "refs/remotes/origin/main", commit)
+        self.assertEqual([b"one\ntwo\n"], self.read("docs/plain.md", commit=commit))
+        self.assertEqual([], self.calls)
+
+    def test_bytes_changed_by_text_conversion_are_read_from_github(self):
+        self.assertEqual(list(self.FILES.values()), self.read(*self.FILES))
+        self.assertTrue(self.calls)
+        self.assertTrue(all("/contents/" in endpoint for endpoint in self.calls))
+        self.assertFalse(any("plain.md" in endpoint for endpoint in self.calls))
+
+    def test_other_origin_unpublished_commit_and_missing_checkout_use_github(self):
+        cases = {
+            "other origin": lambda: self.git("remote", "set-url", "origin", "https://github.com/other/repo.git"),
+            "unpublished": lambda: self.git("update-ref", "-d", "refs/remotes/origin/main"),
+        }
+        for name, prepare in cases.items():
+            with self.subTest(name):
+                prepare()
+                self.calls.clear()
+                self.assertEqual([b"one\ntwo\n"], self.read("docs/plain.md"))
+                self.assertEqual(4, len(self.calls))
+                self.git("remote", "set-url", "origin", "https://github.com/owner/repo.git")
+        self.calls.clear()
+        self.assertEqual([b"one\ntwo\n"], self.read("docs/plain.md", checkout=self.root / "missing"))
+        self.assertEqual(4, len(self.calls))
+
+    def test_altered_local_objects_never_reach_the_caller(self):
+        from p_ases import immutable_object_reads as reads
+        original = reads.run_git
+        for command, count in (("commit", 4), ("ls-tree", 2), ("blob", 1)):
+            with self.subTest(command):
+                def altered(root, *args):
+                    output = original(root, *args)
+                    if command == "ls-tree" and args[0] == "ls-tree":
+                        return output.replace("100644", "100755").replace("docs", "docz")
+                    if args[:2] == ("cat-file", command):
+                        return output.replace("tree ", "tree 0", 1) + "forged"
+                    return output
+                self.calls.clear()
+                with patch.object(reads, "run_git", altered):
+                    self.assertEqual([b"one\ntwo\n"], self.read("docs/plain.md"))
+                self.assertEqual(count, len(self.calls))
+
+    def test_unsafe_paths_stay_rejected(self):
+        blob = self.git("rev-parse", "HEAD:docs/plain.md")
+        self.git("update-index", "--add", "--cacheinfo", f"120000,{blob},docs/link.md")
+        self.git("commit", "-q", "-m", "link")
+        commit = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/main", commit)
+        for path in ("docs/link.md", "docs", "docs/absent.md"):
+            with self.subTest(path), self.assertRaises(GitHubError):
+                self.read(path, commit=commit)
+
+    def test_without_a_selected_checkout_github_is_used(self):
+        self.assertEqual([b"one\ntwo\n"], self.read("docs/plain.md", local=False))
+        self.assertEqual(4, len(self.calls))
 
 
 if __name__ == "__main__":

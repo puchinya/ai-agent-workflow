@@ -11,6 +11,7 @@ import threading
 from collections import OrderedDict
 from concurrent.futures import Future
 
+from .git import GitError, discover_repository, run_git
 from .github import GitHub, GitHubError
 from .operation_metrics import command_metrics
 
@@ -42,6 +43,77 @@ def endpoint_kind(endpoint):
     return "live"
 
 
+def _object_id(kind, raw):
+    return hashlib.sha1(kind.encode("ascii") + b" " + str(len(raw)).encode("ascii") + b"\x00" + raw).hexdigest()
+
+
+class LocalObjects:
+    """Git objects already present in a checkout, accepted only by their own hash.
+
+    A miss, a different origin, or any mismatch returns ``None`` so the caller
+    reads GitHub. Text conversion by the Git boundary can therefore cause an
+    extra GitHub read, but never different bytes.
+    """
+
+    def __init__(self, root):
+        self.root = root
+        self._commits = {}
+        self._origin = None
+
+    def _git(self, *args):
+        try:
+            return run_git(self.root, *args)
+        except (GitError, OSError):
+            return None
+
+    def _same_repository(self, repository):
+        if self._origin is None:
+            try:
+                self._origin = discover_repository(self.root).casefold()
+            except (GitError, OSError):
+                self._origin = ""
+        return self._origin == repository.casefold()
+
+    def _raw(self, kind, sha):
+        """Restore the final newline removed by the Git boundary, or return None."""
+        text = self._git("cat-file", kind, sha)
+        if text is None:
+            return None
+        return next((raw for raw in (text.encode("utf-8"), (text + "\n").encode("utf-8"))
+                     if _object_id(kind, raw) == sha), None)
+
+    def commit_tree(self, repository, commit):
+        """Return the tree of a published commit whose raw bytes match its SHA."""
+        if not self._same_repository(repository):
+            return None
+        if commit not in self._commits:
+            tree = None
+            if self._git("for-each-ref", "--count=1", "--contains", commit, "refs/remotes/origin"):
+                raw = self._raw("commit", commit)
+                first = raw.split(b"\n", 1)[0].decode("ascii", "replace") if raw is not None else ""
+                if first.startswith("tree ") and _sha(first[5:]):
+                    tree = first[5:]
+            self._commits[commit] = tree
+        return self._commits[commit]
+
+    def tree(self, sha):
+        listing = self._git("ls-tree", "-z", sha)
+        if listing is None:
+            return None
+        entries = []
+        for item in listing.split("\x00"):
+            if item:
+                fields, separator, path = item.partition("\t")
+                parts = fields.split(" ")
+                if not separator or len(parts) != 3:
+                    return None
+                entries.append({"path": path, "mode": parts[0], "type": parts[1], "sha": parts[2]})
+        return {"sha": sha, "truncated": False, "tree": entries}
+
+    def blob(self, sha):
+        return self._raw("blob", sha)
+
+
 class ReadContext:
     def __init__(self, metrics, capacity=4096, byte_limit=64 * 1024 * 1024):
         if capacity < 1 or byte_limit < 1:
@@ -57,6 +129,7 @@ class ReadContext:
         self.clients = {}
         self.boundaries = {}
         self.restore = []
+        self.local = None
 
     def boundary(self, github):
         with self.lock:
@@ -163,8 +236,16 @@ class ObjectReader:
             return self.github.request("GET", endpoint)
         return self.context.request(self.github.request, "GET", endpoint)
 
+    def _local_tree_of(self, commit):
+        local = self.context.local
+        return local.commit_tree(self.github.repo, commit) if local is not None else None
+
     def _root(self, commit):
         def load():
+            tree_sha = self._local_tree_of(commit)
+            if tree_sha is not None:
+                self.context.metrics.add("local_git_objects")
+                return tree_sha
             row = self._fetch(f"{self.github.prefix}/git/commits/{commit}")
             tree = row.get("tree") if isinstance(row, dict) else None
             if (not isinstance(row, dict) or row.get("sha") != commit
@@ -173,36 +254,50 @@ class ObjectReader:
             return tree["sha"]
         return self._object("commit", commit, load)
 
-    def _tree(self, sha):
+    @staticmethod
+    def _verified_entries(row, sha):
+        if (not isinstance(row, dict) or row.get("sha") != sha
+                or row.get("truncated") is not False or not isinstance(row.get("tree"), list)):
+            raise GitHubError("evidence Git tree readback is incomplete or truncated")
+        entries = {}
+        modes = {"040000": "tree", "100644": "blob", "100755": "blob",
+                 "120000": "blob", "160000": "commit"}
+        for entry in row["tree"]:
+            if not isinstance(entry, dict):
+                raise GitHubError("evidence Git tree entry is malformed")
+            path, mode, kind, obj = (entry.get(k) for k in ("path", "mode", "type", "sha"))
+            if (not isinstance(path, str) or path in {"", ".", ".."} or "/" in path
+                    or "\x00" in path or path in entries or not isinstance(mode, str)
+                    or mode not in modes or modes[mode] != kind or not _sha(obj)):
+                raise GitHubError("evidence Git tree entry is malformed")
+            entries[path] = (mode, kind, obj)
+        try:
+            ordered = sorted(entries, key=lambda name: (
+                name + ("/" if entries[name][1] == "tree" else "")).encode("utf-8"))
+            raw = b"".join(entries[name][0].lstrip("0").encode("ascii") + b" "
+                           + name.encode("utf-8") + b"\x00" + bytes.fromhex(entries[name][2])
+                           for name in ordered)
+        except UnicodeError as exc:
+            raise GitHubError("evidence Git tree path encoding is invalid") from exc
+        actual = hashlib.sha1(b"tree " + str(len(raw)).encode("ascii") + b"\x00" + raw).hexdigest()
+        if actual != sha:
+            raise GitHubError("evidence Git tree differs from its object ID")
+        return entries
+
+    def _tree(self, sha, commit):
         def load():
-            row = self._fetch(f"{self.github.prefix}/git/trees/{sha}")
-            if (not isinstance(row, dict) or row.get("sha") != sha
-                    or row.get("truncated") is not False or not isinstance(row.get("tree"), list)):
-                raise GitHubError("evidence Git tree readback is incomplete or truncated")
-            entries = {}
-            modes = {"040000": "tree", "100644": "blob", "100755": "blob",
-                     "120000": "blob", "160000": "commit"}
-            for entry in row["tree"]:
-                if not isinstance(entry, dict):
-                    raise GitHubError("evidence Git tree entry is malformed")
-                path, mode, kind, obj = (entry.get(k) for k in ("path", "mode", "type", "sha"))
-                if (not isinstance(path, str) or path in {"", ".", ".."} or "/" in path
-                        or "\x00" in path or path in entries or not isinstance(mode, str)
-                        or mode not in modes or modes[mode] != kind or not _sha(obj)):
-                    raise GitHubError("evidence Git tree entry is malformed")
-                entries[path] = (mode, kind, obj)
-            try:
-                ordered = sorted(entries, key=lambda name: (
-                    name + ("/" if entries[name][1] == "tree" else "")).encode("utf-8"))
-                raw = b"".join(entries[name][0].lstrip("0").encode("ascii") + b" "
-                               + name.encode("utf-8") + b"\x00" + bytes.fromhex(entries[name][2])
-                               for name in ordered)
-            except UnicodeError as exc:
-                raise GitHubError("evidence Git tree path encoding is invalid") from exc
-            actual = hashlib.sha1(b"tree " + str(len(raw)).encode("ascii") + b"\x00" + raw).hexdigest()
-            if actual != sha:
-                raise GitHubError("evidence Git tree differs from its object ID")
-            return entries
+            # Objects outside a locally verified commit keep the GitHub route.
+            if self._local_tree_of(commit) is not None:
+                row = self.context.local.tree(sha)
+                if row is not None:
+                    try:
+                        entries = self._verified_entries(row, sha)
+                    except GitHubError:
+                        pass
+                    else:
+                        self.context.metrics.add("local_git_objects")
+                        return entries
+            return self._verified_entries(self._fetch(f"{self.github.prefix}/git/trees/{sha}"), sha)
         return self._object("tree", sha, load)
 
     def regular_blob_sha_at_ref(self, path, ref):
@@ -211,7 +306,7 @@ class ObjectReader:
             raise GitHubError("evidence content ref must be a full commit SHA")
         tree = self._root(ref)
         for index, part in enumerate(parts):
-            entry = self._tree(tree).get(part)
+            entry = self._tree(tree, ref).get(part)
             if entry is None:
                 raise GitHubError("evidence Git tree path is missing or ambiguous")
             mode, kind, obj = entry
@@ -228,6 +323,13 @@ class ObjectReader:
         blob = self.regular_blob_sha_at_ref(path, ref)
 
         def load():
+            # A locally verified commit authenticates every tree on the path by
+            # hash, so its blob needs no second association proof.
+            if self._local_tree_of(ref) is not None:
+                local = self.context.local.blob(blob)
+                if local is not None:
+                    self.context.metrics.add("local_git_objects")
+                    return blob, self._object("blob", blob, lambda: local)
             # The contents endpoint independently resolves the exact commit and
             # path. A valid tree digest alone cannot authenticate the commit to
             # tree association returned by the commit endpoint.
@@ -261,6 +363,13 @@ def read_operation():
         finally:
             context.close()
             _current.reset(token)
+
+
+def use_local_objects(root):
+    """Let the current command read published Git objects from one checkout."""
+    context = _current.get()
+    if context is not None:
+        context.local = LocalObjects(root)
 
 
 def operation_client(github):

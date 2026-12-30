@@ -63,7 +63,7 @@ from .git import (
 from .document_format import DocumentFormatError, format_tree
 from .documents import DocumentError, validate_documents
 from .github import GitHub, GitHubError, ReadOnlyGitHub, conditional_reads
-from .immutable_object_reads import operation_client, read_operation
+from .immutable_object_reads import operation_client, read_operation, use_local_objects
 from .operation_metrics import current_metrics
 from .execution import (
     AdoptedExecutionEpoch, ExecutionBinding, ExecutionError, ExecutionIdentity, binding_digest,
@@ -7494,6 +7494,7 @@ def main(argv: list[str] | None = None) -> int:
 
 def _main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    use_local_objects(Path(getattr(args, "root", None) or "."))
     try:
         if args.namespace == "project":
             return _project_status(_runtime_root(args))

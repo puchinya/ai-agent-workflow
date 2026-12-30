@@ -631,7 +631,9 @@ Sharing at the request boundary was chosen over passing verified epochs between 
 
 `conditional_reads` in `github.py` is active for one CLI command. A client created inside it adds `--include` to each GET and sends `If-None-Match` when it holds a body for the same endpoint and authentication configuration. GitHub does not count an authorized 304 against the primary rate limit, so before-and-after checks and closing reads stay live without using it up. Each held body is parsed again for every caller. The total held size is limited to 64 MiB. Writes, GraphQL queries, and clients created outside a command use the unchanged argument list. `github.py` remains the only module that starts `gh`.
 
-- Implementation modules for REQ-PERF-006: `runtime/p_ases/github.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`.
+`LocalObjects` in `immutable_object_reads.py` reads raw commits, tree listings, and blobs through the existing `run_git` boundary and recomputes each object ID. `git.py` is unchanged. Its text conversion can alter some bytes, such as CRLF or binary content; the hash then differs and the reader uses GitHub. `cli.py` selects the checkout once per command. No cache directory is created, because the checkout already stores these objects by hash. Saved copies of mutable responses were rejected: a local file could then stand in for an Owner approval.
+
+- Implementation modules for REQ-PERF-006: `runtime/p_ases/github.py`; `runtime/p_ases/immutable_object_reads.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`.
 
 <a id="issue-85-owner-exception-and-recovery"></a>
 ## 13 Issue #85 Owner Exception and Recovery
