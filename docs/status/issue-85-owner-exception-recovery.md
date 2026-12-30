@@ -1,5 +1,9 @@
 # Issue #85 Owner Exception and Recovery 状況
 
+- 後継 ADC [#8233580548](https://github.com/puchinya/ai-agent-workflow/issues/85#issuecomment-8233580548) は、検証済み Activation を持つ consumer の通常 User Review と通常 Delivery、および欠落したローカル epoch 記録の復元を認可した。実装と回帰テストを追加した。
+- 旧作業 worktree のローカル証跡は一時領域とともに失われた。epoch 以外の品質証跡は現 HEAD で再取得する。
+- consumer の通常 User Review、通常 Delivery、例外継続、例外完了の live 実測は UNVERIFIED。
+
 - 後継 ADC [#8070681404](https://github.com/puchinya/ai-agent-workflow/issues/85#issuecomment-8070681404) は隔離 Ruleset-skip V3 Setup の明示的 solo_owner review 選択を認可した。通常の独立レビュー要件は維持する。
 - 隔離 [PR #2](https://github.com/puchinya/pases-issue85-consumer-e2e/pull/2) の必須チェックは PASS。Owner 判断を含む exact PR_MERGE 計画の承認と Activation readback は別途必要。live E2E と現 HEAD の最終ゲートは未完了。
 - ローカル全ユニットは 1,078 件中 1 skipped で PASS。文書検証、format、3 ホスト配布物の生成・検証も PASS。

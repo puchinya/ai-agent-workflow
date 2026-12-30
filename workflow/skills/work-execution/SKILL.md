@@ -71,6 +71,8 @@ For continuation before a PR exists, provide the Issue and `--pre-pr-base` with 
 
 Use the read-only recovery diagnostic even when ADC, Binding, epoch, Verification, Acceptance, Independent Review, or Readiness inputs are broken. Report each independently observed status and provenance; do not let a normal validator failure hide other diagnostics.
 
+If both local execution epoch files are missing, run `issue phase-epoch-rebaseline ISSUE --root PATH --restore-local`. It recreates them only from the verified published epoch and never writes to GitHub. Do not write, copy or edit epoch files by hand. If it blocks, report the reason. Collect quality evidence again at the current HEAD.
+
 Present ordinary Retry, ordinary Recovery, exception continuation, completion with merge, and completion without merge as separate exact plans. Show the current repository/Issue/PR/branch/HEAD/base/ADC, target Phase, affected gates and their current states, rationale, residual risk, allowed paths, expiry/use limit, and prohibited operations. A plan is not approval. The normal Recovery route retains its existing Phase-reentry meaning.
 
 For an exception operation, use the existing canonical owner-plan and V4 Owner Decision flow. Wait for a direct, explicit decision bound to that exact plan and current subject; a previous decision, vague continuation, draft state, or Issue label is not approval. Before apply, recheck the plan, actor, expiry, one-use limit, Issue/PR/branch/HEAD/base/ADC, target Phase, gates, and paths. After continuation, preserve every waived gate as WAIVED or FAILED and return to the normal workflow; rebuild later gates for the current subject.

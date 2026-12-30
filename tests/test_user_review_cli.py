@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import sys
@@ -18,6 +19,8 @@ sys.path.insert(0, str(ROOT / "runtime"))
 from p_ases.delivery import ReadinessResult
 from p_ases.evidence_store import VerificationSubject
 from p_ases.github import GitHub, GitHubError, ReadOnlyGitHub
+from p_ases.owner_authorization import OwnerAuthorizationError
+from p_ases.phase_evidence import PhaseEvidenceError
 from p_ases.phases import Attention, IssueKind, Phase
 from p_ases.profile import canonical_project_profile_sha256
 from p_ases.user_review import (
@@ -28,7 +31,7 @@ from p_ases.user_review_relay import (
     user_review_decision_v4_body, user_review_decision_v5_body,
 )
 from p_ases.cli import (
-    CLIError, _latest_review_snapshot, _parser, _read_only_github,
+    CLIError, _latest_review_snapshot, _merge_readback, _parser, _read_only_github,
     _readiness_phase_blocker, _review_participant_ids, _review_payload_from_github, _review_phase_transition, _review_repository_owner_id, _solo_owner_identity,
     _user_review_owner_context, _user_review_rework_recovery_run, _user_review_run,
 )
@@ -588,6 +591,116 @@ class UserReviewCliRegressionTests(unittest.TestCase):
                             reader, "puchinya/ai-agent-workflow", 128, 129, HEAD, root=root,
                         )
             self.assertTrue(issue_numbers and all(item == 128 for item in issue_numbers))
+
+    def test_solo_owner_identity_accepts_only_a_verified_consumer(self):
+        repository, owner_id, repository_id = "owner/consumer", 440, 556
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / ".agent").mkdir()
+            profile_path = root / ".agent" / "project.json"
+            profile = json.loads((ROOT / ".agent" / "project.json").read_text(encoding="utf-8"))
+            profile["final_delivery"] = {"review_mode": "solo_owner"}
+            profile_path.write_text(json.dumps(profile), encoding="utf-8")
+            reader = ReadOnlyGitHub(repository)
+            metadata = {"id": repository_id, "full_name": repository,
+                        "owner": {"id": owner_id, "login": "owner", "type": "User"}}
+            pull = {
+                "number": 9, "state": "open", "draft": False, "merged": False, "merged_at": None,
+                "body": "Closes #57", "head": {"sha": HEAD, "repo": {"id": repository_id}},
+                "base": {"ref": "main", "sha": "b" * 40, "repo": {"id": repository_id}},
+                "user": {"id": owner_id, "type": "User"},
+            }
+            reader.repository_metadata = lambda: metadata
+            reader.pull_request = lambda _number: pull
+            reader.authenticated_user = lambda: {"id": 9881, "type": "User"}
+            # Production-only Issue numbers are ordinary Issues in a consumer.
+            reader.issue = lambda number: {
+                "number": number, "id": 1, "state": "open", "pull_request": None, "body": "body",
+                "repository_url": f"https://api.github.com/repos/{repository}",
+                "labels": [{"name": "kind:single"}, {"name": "phase:verification"}],
+            }
+            verified = SimpleNamespace(pointer=SimpleNamespace(state="approved"))
+            pinned = SimpleNamespace(activation_issue_number=1, activation_comment_id=70)
+            record = SimpleNamespace(review_mode="solo_owner")
+
+            def identity(name=repository):
+                return _solo_owner_identity(reader, name, 57, 9, HEAD, root=root)
+
+            with patch("p_ases.cli.verify_adc", return_value=verified), \
+                    patch("p_ases.phase_evidence._check_activation") as activation, \
+                    patch("p_ases.cli.read_gate_selection", return_value=(60, pinned, "body")), \
+                    patch("p_ases.cli.read_consumer_activation_history", return_value=[(record, 70)]):
+                self.assertEqual(identity(), (owner_id, owner_id, 9881))
+                with self.assertRaisesRegex(CLIError, "malformed"):
+                    identity("puchinya/ai-agent-workflow")
+                with self.assertRaisesRegex(CLIError, "malformed"):
+                    identity("owner/another")
+
+                activation.side_effect = PhaseEvidenceError("Activation is missing")
+                with self.assertRaisesRegex(CLIError, "Activation is not verified"):
+                    identity()
+                activation.side_effect = None
+                record.review_mode = None
+                with self.assertRaisesRegex(CLIError, "did not select solo_owner"):
+                    identity()
+                record.review_mode = "solo_owner"
+
+                pull["user"] = {"id": 7, "type": "User"}
+                with self.assertRaisesRegex(CLIError, "authored by its repository owner"):
+                    identity()
+                pull["user"] = {"id": owner_id, "type": "User"}
+                pull["head"]["sha"] = "c" * 40
+                with self.assertRaisesRegex(CLIError, "current PR HEAD"):
+                    identity()
+                pull["head"]["sha"] = HEAD
+                metadata["owner"]["type"] = "Organization"
+                with self.assertRaisesRegex(CLIError, "user-owned"):
+                    identity()
+                metadata["owner"]["type"] = "User"
+                profile["final_delivery"] = {"review_mode": "external_reviewer"}
+                profile_path.write_text(json.dumps(profile), encoding="utf-8")
+                with self.assertRaisesRegex(CLIError, "does not enable solo_owner"):
+                    identity()
+
+    def test_solo_owner_identity_keeps_production_repository_and_owner_pins(self):
+        reader = ReadOnlyGitHub("puchinya/ai-agent-workflow")
+        reader.pull_request = lambda _number: {
+            "head": {"sha": HEAD}, "user": {"type": "User", "id": 3744776},
+        }
+        reader.authenticated_user = lambda: {"type": "User", "id": 9881}
+        for repository_id, owner_id in ((556, 3744776), (1401910271, 440)):
+            reader.repository_metadata = lambda: {
+                "id": repository_id, "full_name": "puchinya/ai-agent-workflow",
+                "owner": {"type": "User", "id": owner_id, "login": "puchinya"},
+            }
+            with self.assertRaisesRegex(CLIError, "pinned identity"):
+                _solo_owner_identity(reader, "puchinya/ai-agent-workflow", 63, 64, HEAD)
+        with self.assertRaisesRegex(CLIError, "malformed"):
+            _solo_owner_identity(reader, "puchinya/ai-agent-workflow", 57, 64, HEAD)
+
+    def test_consumer_merge_readback_verifies_its_own_closed_issue(self):
+        repository, body, title = "owner/consumer", "Closes #57", "Consumer change"
+        full = {"full_name": repository}
+        issue = {"number": 57, "state": "closed",
+                 "repository_url": f"https://api.github.com/repos/{repository}"}
+        github = SimpleNamespace(repo=repository, issue=lambda _number: issue, pull_request=lambda _number: {
+            "number": 9, "merged": True, "state": "closed", "title": title, "body": body,
+            "merge_commit_sha": "c" * 40, "head": {"sha": HEAD, "repo": full},
+            "base": {"ref": "main", "repo": full}, "merged_by": {"id": 440, "type": "User"},
+        })
+        plan = {
+            "repository": repository, "owner_id": 440, "pr_number": 9, "pr_head_sha40": HEAD,
+            "target_issue_number": 57, "details": {
+                "pr_base_ref": "main", "pr_body_sha256": hashlib.sha256(body.encode()).hexdigest(),
+                "pr_title_sha256": hashlib.sha256(title.encode()).hexdigest(),
+            },
+        }
+        self.assertEqual(_merge_readback(github, plan)["issue_state"], "closed")
+        for change in ({"state": "open"},
+                       {"repository_url": "https://api.github.com/repos/puchinya/ai-agent-workflow"}):
+            with patch.dict(issue, change), \
+                    self.assertRaisesRegex(OwnerAuthorizationError, "did not close the exact target Issue"):
+                _merge_readback(github, plan)
 
     def test_user_review_owner_context_produces_canonical_profile_digest(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -634,8 +634,12 @@ def _validate_pinned_rework_timestamps(
 def read_current_epoch(github: GitHub, root: Path, issue_number: int,
                        verified: VerifiedADC | None = None, *,
                        allow_pending_recovery_operation_id: str | None = None,
-                       allow_pending_exception_operation_id: str | None = None) -> ActiveExecutionEpoch:
+                       allow_pending_exception_operation_id: str | None = None,
+                       restoration_candidate: Mapping[str, Any] | None = None) -> ActiveExecutionEpoch:
     """Read the active epoch using the latest current state, never older ADCs.
+
+    ``restoration_candidate`` lets the epoch restore writer run every check
+    below on a rebuilt origin before it creates the two missing local files.
 
     A recovery writer may opt into reading through its own single unmatched
     Intent while resuming the exact operation. Ordinary callers remain
@@ -651,8 +655,13 @@ def read_current_epoch(github: GitHub, root: Path, issue_number: int,
         raise CurrentEpochError("pending Owner Exception operation ID is invalid")
     root = Path(root).resolve()
     epoch_path, attachment_path = epoch_paths(root, issue_number)
-    epoch = _private_json(epoch_path, root)
-    attachment = _private_json(attachment_path, root)
+    if restoration_candidate is None:
+        epoch = _private_json(epoch_path, root)
+        attachment = _private_json(attachment_path, root)
+    else:
+        if any(path.exists() or path_has_symlink(path, root=root) for path in (epoch_path, attachment_path)):
+            raise CurrentEpochError("epoch restoration requires both local epoch files to be absent")
+        epoch, attachment = dict(restoration_candidate), None
     base = dict(epoch)
     digest = base.pop("sha256", None)
     if (epoch.get("schema") != ORIGIN_SCHEMA or not isinstance(digest, str)
@@ -673,7 +682,7 @@ def read_current_epoch(github: GitHub, root: Path, issue_number: int,
         "applied_body_sha256": epoch["applied_body_sha256"],
         "work_directory": str(root),
     }
-    if attachment != expected_attachment:
+    if restoration_candidate is None and attachment != expected_attachment:
         raise CurrentEpochError("execution epoch attachment does not match the exact checkout")
     current = verified or verify_adc(github, issue_number)
     if current.pointer.state != "approved":

@@ -138,7 +138,7 @@ from .implementation_scope import (
     ScopeRecordError, finalize_scope_record, prepare_scope_record, verify_scope_records,
 )
 from .phase_restart import PhaseRestartError, restart_issue_phase
-from .epoch_lifecycle import EpochLifecycleError, reset_execution_epoch
+from .epoch_lifecycle import EpochLifecycleError, reset_execution_epoch, restore_execution_epoch
 from .current_epoch import (
     CurrentEpochError, epoch_paths as current_epoch_paths, read_current_epoch,
 )
@@ -3578,7 +3578,7 @@ def _user_review_owner_context(args: argparse.Namespace, repository: str,
     validate_review_approval_feedback(snapshot, participants, session_started_at=session.started_at,
                                       pr_author_user_id=pr_author_id)
     prior = None
-    if issue_number not in {57, 63}:
+    if _production_legacy_target(repository, issue_number) is None:
         prior = _read_user_review_relay_approval(
             github, session=session, readiness=readiness, owner_id=owner_id, verifier_id=verifier_id,
         )
@@ -3813,7 +3813,7 @@ def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
             )
             _owner_merge_gate(args, root, github, {"target_issue_number": target_issue,
                               "pr_number": pr_number, "pr_head_sha40": pr_head, "details": details})
-        elif target_issue not in {57, 63}:
+        elif _production_legacy_target(repository, target_issue) is None:
             if getattr(args, "solo_owner_setup_review", False):
                 raise OwnerAuthorizationError("solo_owner setup review is limited to Ruleset-skip V3 Setup")
             gate = _owner_merge_gate(
@@ -3831,7 +3831,8 @@ def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
             )
         else:
             details = (issue63_deferred_merge_details(github, pr_number=pr_number, pr_head_sha40=pr_head)
-                       if target_issue == 63 else {"target_issue_number": target_issue})
+                       if _production_legacy_target(repository, target_issue) == 63
+                       else {"target_issue_number": target_issue})
         subject_value = {"repository": repository, "target_issue_number": target_issue,
                          "pr_number": pr_number, "pr_head_sha40": pr_head}
         if (target_issue != 57 or repository.casefold() != "puchinya/ai-agent-workflow"
@@ -3977,7 +3978,8 @@ def _validate_owner_authorization_source(args: argparse.Namespace, plan: dict[st
             if expected != plan["subject_sha256"] or details != plan["details"]:
                 raise OwnerAuthorizationError("exception PR_MERGE scope differs from its exact completion record")
             return details
-        if target not in {57, 63}:
+        legacy_issue = _production_legacy_target(repository, target)
+        if legacy_issue is None:
             gate = _owner_merge_gate(args, _runtime_root(args), github, plan)
             if (gate["final_delivery_sha256"] != plan["details"].get("final_delivery_sha256")
                     or hashlib.sha256(_canonical(gate["subject"])).hexdigest()
@@ -3985,15 +3987,15 @@ def _validate_owner_authorization_source(args: argparse.Namespace, plan: dict[st
                 raise OwnerAuthorizationError("ordinary merge Final Delivery changed after exact-plan creation")
         details = (issue63_deferred_merge_details(
             github, pr_number=plan["pr_number"], pr_head_sha40=plan["pr_head_sha40"],
-        ) if target == 63 else {"target_issue_number": target}
-                   if target == 57 else ordinary_merge_details(
+        ) if legacy_issue == 63 else {"target_issue_number": target}
+                   if legacy_issue == 57 else ordinary_merge_details(
                        github, issue_number=target, pr_number=plan["pr_number"],
                        pr_head_sha40=plan["pr_head_sha40"],
                        final_delivery_sha256=plan["details"]["final_delivery_sha256"],
                        final_delivery_subject_sha256=plan["details"]["final_delivery_subject_sha256"]))
         expected_value = {"repository": repository, "target_issue_number": target,
                           "pr_number": plan["pr_number"], "pr_head_sha40": plan["pr_head_sha40"]}
-        if target != 57:
+        if legacy_issue != 57:
             expected_value["details"] = details
         expected = hashlib.sha256(_canonical(expected_value)).hexdigest()
         if expected != plan["subject_sha256"] or details != plan["details"]:
@@ -4476,6 +4478,7 @@ def _merge_readback(github: GitHub, plan: dict[str, Any]) -> dict[str, Any]:
     body = pr.get("body")
     exception_merge = plan["details"].get("schema") == "PASES_OWNER_EXCEPTION_MERGE_SCOPE_V1"
     activation_skip = plan["details"].get("schema") == "PASES_CONSUMER_ACTIVATION_SKIP_MERGE_SCOPE_V1"
+    legacy_issue = _production_legacy_target(plan["repository"], plan["target_issue_number"])
     if activation_skip:
         from .consumer_activation import skipped_setup_merge_details
         details = skipped_setup_merge_details(
@@ -4506,12 +4509,12 @@ def _merge_readback(github: GitHub, plan: dict[str, Any]) -> dict[str, Any]:
         merge_message = merge_commit.get("message") if isinstance(merge_commit, dict) else None
         if not isinstance(merge_message, str) or closing_issue_references(merge_message):
             raise OwnerAuthorizationError("exception merge commit is unreadable or contains an auto-close reference")
-    elif plan["target_issue_number"] == 63:
+    elif legacy_issue == 63:
         details = (
             issue63_deferred_merge_details(
                 github, pr_number=plan["pr_number"], pr_head_sha40=plan["pr_head_sha40"],
                 allow_merged=True,
-            ) if plan["target_issue_number"] == 63 else
+            ) if legacy_issue == 63 else
             deferred_merge_details(
                 github, issue_number=plan["target_issue_number"],
                 pr_number=plan["pr_number"], pr_head_sha40=plan["pr_head_sha40"],
@@ -4528,7 +4531,7 @@ def _merge_readback(github: GitHub, plan: dict[str, Any]) -> dict[str, Any]:
         merge_message = merge_commit.get("message")
         if not isinstance(merge_message, str) or closing_issue_references(merge_message):
             raise OwnerAuthorizationError("merged PR commit message contains an auto-close reference or is unreadable")
-    elif plan["target_issue_number"] == 57:
+    elif legacy_issue == 57:
         from .consumer_activation import SETUP_MARKER_V2, SETUP_MARKER_V3, _decode
         try:
             marker = SETUP_MARKER_V3 if isinstance(body, str) and body.startswith(SETUP_MARKER_V3) else SETUP_MARKER_V2
@@ -4550,13 +4553,13 @@ def _merge_readback(github: GitHub, plan: dict[str, Any]) -> dict[str, Any]:
             raise OwnerAuthorizationError("merged ordinary PR targets a different base branch")
         target_issue = github.issue(target)
         if (target_issue.get("number") != target
-                or target_issue.get("repository_url") != "https://api.github.com/repos/puchinya/ai-agent-workflow"
+                or target_issue.get("repository_url") != f"https://api.github.com/repos/{plan['repository']}"
                 or target_issue.get("state") != "closed"):
             raise OwnerAuthorizationError("ordinary merge did not close the exact target Issue; read-only recovery required")
     return {"pr_number": plan["pr_number"], "head_sha40": plan["pr_head_sha40"],
             "merge_commit_sha40": pr["merge_commit_sha"], "merged_by_id": merger["id"],
-            "issue_state": ("open" if exception_merge or activation_skip or plan["target_issue_number"] == 63 else
-                            target_issue["state"] if plan["target_issue_number"] not in {57, 63} else None)}
+            "issue_state": ("open" if exception_merge or activation_skip or legacy_issue == 63 else
+                            target_issue["state"] if legacy_issue is None else None)}
 
 
 def _exception_merge_gate(github: GitHub, plan: dict[str, Any]) -> dict[str, Any]:
@@ -4586,7 +4589,7 @@ def _owner_merge_gate(args: argparse.Namespace, root: Path, github: GitHub,
         if current != plan["details"]:
             raise OwnerAuthorizationError("exception merge completion, risks, or PR metadata changed after approval")
         return _exception_merge_gate(github, plan)
-    if plan["target_issue_number"] == 57:
+    if _production_legacy_target(plan.get("repository") or github.repo, plan["target_issue_number"]) == 57:
         return verify_setup_pr_ready_to_merge(
             github, plan["pr_number"], policy_github=policy_github,
         )
@@ -4710,7 +4713,7 @@ def _perform_authorized_merge(args: argparse.Namespace, root: Path, github: GitH
             raise
         return {**decision, "status": ("MERGED_AWAITING_ISSUE_CLOSE"
                                          if exception_merge else "MERGED_AWAITING_ISSUE_COMPLETION"
-                                         if plan["target_issue_number"] == 63 else "MERGED_READBACK"), **merged,
+                                         if legacy_target and plan["target_issue_number"] == 63 else "MERGED_READBACK"), **merged,
                 "merge_request_repeated": False, "recovered_from_intent": True}
 
     if (legacy_target and plan["target_issue_number"] == 57
@@ -4747,7 +4750,7 @@ def _perform_authorized_merge(args: argparse.Namespace, root: Path, github: GitH
         else:
             live_details = (issue63_deferred_merge_details(
             github, pr_number=plan["pr_number"], pr_head_sha40=plan["pr_head_sha40"])
-            if target == 63 else ordinary_merge_details(
+            if legacy_target and target == 63 else ordinary_merge_details(
                 github, issue_number=target, pr_number=plan["pr_number"],
                 pr_head_sha40=plan["pr_head_sha40"],
                 final_delivery_sha256=plan["details"]["final_delivery_sha256"],
@@ -4796,7 +4799,7 @@ def _perform_authorized_merge(args: argparse.Namespace, root: Path, github: GitH
         ) from exc
     return {**decision, "status": ("MERGED_AWAITING_ISSUE_CLOSE"
                                     if exception_merge else "MERGED_AWAITING_ISSUE_COMPLETION"
-                                    if plan["target_issue_number"] == 63 else "MERGED"), **merged,
+                                    if legacy_target and plan["target_issue_number"] == 63 else "MERGED"), **merged,
             "merge_request_repeated": False, "merge_gate": gates,
             "response_recovered": response_error is not None}
 
@@ -4952,7 +4955,9 @@ def _owner_authorization_resume_command(args: argparse.Namespace, repository: st
                 result["merge_status"] = ("MERGED_AWAITING_ISSUE_CLOSE"
                                            if plan["details"].get("schema") == "PASES_OWNER_EXCEPTION_MERGE_SCOPE_V1"
                                            else "MERGED_AWAITING_ISSUE_COMPLETION"
-                                           if plan["target_issue_number"] == 63 else "MERGED_READBACK")
+                                           if _production_legacy_target(
+                                               repository, plan["target_issue_number"]) == 63
+                                           else "MERGED_READBACK")
             except OwnerAuthorizationError:
                 current = github.pull_request(plan["pr_number"])
                 result["merge_attempt_intent"] = True
@@ -5072,6 +5077,31 @@ def _verify_ruleset_noop(github: GitHub, plan: dict[str, Any]) -> dict[str, Any]
     return first
 
 
+def _production_legacy_target(repository: Any, issue_number: Any) -> int | None:
+    """Return 57/63 only for the production Issues that own those legacy routes."""
+    if (isinstance(repository, str) and repository.casefold() == "puchinya/ai-agent-workflow"
+            and issue_number in {57, 63}):
+        return issue_number
+    return None
+
+
+def _require_consumer_solo_owner_activation(github: ReadOnlyGitHub, issue_number: int) -> None:
+    """Require the Issue's pinned Activation to have selected solo_owner."""
+    from .phase_evidence import PhaseEvidenceError, _check_activation
+    try:
+        _check_activation(github, issue_number)
+        _comment_id, pinned, _body = read_gate_selection(github, issue_number)
+        history = read_consumer_activation_history(
+            github, github.repo, pinned.activation_issue_number,
+            through_record_id=pinned.activation_comment_id,
+        )
+    except (PhaseEvidenceError, GatePolicyError, ConsumerActivationError, GitHubError) as exc:
+        raise CLIError(f"solo_owner consumer Activation is not verified: {exc}") from exc
+    record = next((item for item, comment_id in history if comment_id == pinned.activation_comment_id), None)
+    if record is None or record.review_mode != "solo_owner":
+        raise CLIError("solo_owner consumer Activation did not select solo_owner review")
+
+
 def _solo_owner_identity(github: ReadOnlyGitHub, repository: str, issue_number: int,
                          pr_number: int, expected_head_sha40: str, *,
                          root: Path | None = None) -> tuple[int, int, int]:
@@ -5082,20 +5112,21 @@ def _solo_owner_identity(github: ReadOnlyGitHub, repository: str, issue_number: 
         github.verify_read_only_scope()
     except GitHubError as exc:
         raise CLIError("User Review read-only verifier route is not positively verified") from exc
-    if (repository.casefold() != "puchinya/ai-agent-workflow"
-            or type(issue_number) is not int or issue_number < 1 or issue_number == 57
+    production = isinstance(repository, str) and repository.casefold() == "puchinya/ai-agent-workflow"
+    if (not isinstance(repository, str) or github.repo.casefold() != repository.casefold()
+            or type(issue_number) is not int or issue_number < 1 or production and issue_number == 57
             or type(pr_number) is not int or pr_number < 1
             or not isinstance(expected_head_sha40, str)
             or re.fullmatch(r"[0-9a-f]{40}", expected_head_sha40) is None):
         raise CLIError("solo_owner Issue, PR or HEAD identity is malformed")
-    if issue_number != 63:
+    if not production or issue_number != 63:
         from .phase_evidence import BOOTSTRAP_ISSUES
         issue = github.issue(issue_number)
         labels = issue.get("labels") if isinstance(issue, dict) else None
         kinds = ([row.get("name") for row in labels if isinstance(row, dict)
                   and isinstance(row.get("name"), str) and row["name"].startswith("kind:")]
                  if isinstance(labels, list) else [])
-        if (issue_number in BOOTSTRAP_ISSUES
+        if (production and issue_number in BOOTSTRAP_ISSUES
                 or not isinstance(issue, dict) or issue.get("number") != issue_number
                 or issue.get("state") != "open" or issue.get("pull_request") is not None
                 or issue.get("repository_url") != f"https://api.github.com/repos/{repository}"
@@ -5109,6 +5140,10 @@ def _solo_owner_identity(github: ReadOnlyGitHub, repository: str, issue_number: 
             or not isinstance(owner, dict) or owner.get("type") != "User"
             or type(owner_id) is not int or owner_id < 1):
         raise CLIError("solo_owner requires verified user-owned repository metadata")
+    if production and (metadata.get("id") != _TRUSTED_REPOSITORY_ID or owner_id != _TRUSTED_OWNER_ID):
+        raise CLIError("solo_owner production repository differs from its pinned identity")
+    if not production:
+        _require_consumer_solo_owner_activation(github, issue_number)
     pr = github.pull_request(pr_number)
     head = pr.get("head") if isinstance(pr, dict) else None
     author = pr.get("user") if isinstance(pr, dict) else None
@@ -6887,6 +6922,10 @@ def _parser() -> argparse.ArgumentParser:
     phase_epoch_rebaseline.add_argument("--repo", help="repository owner/name; defaults to origin")
     phase_epoch_rebaseline.add_argument("--root", type=Path, required=True,
                                         help="the exact authorized Issue worktree")
+    phase_epoch_rebaseline.add_argument(
+        "--restore-local", action="store_true",
+        help="recreate both missing local epoch files from the published epoch; never writes to GitHub",
+    )
     phase_rework = issue_commands.add_parser(
         "phase-rework", help="apply/recover a current-ADC-authorized verification rework"
     )
@@ -8044,7 +8083,8 @@ def _main(argv: list[str] | None = None) -> int:
         if args.verb in {"phase-epoch-rebaseline", "epoch-reset"}:
             root = _repo_root(str(args.root)).resolve()
             try:
-                result = reset_execution_epoch(operation_client(GitHub(repository)), root, args.issue)
+                operation = restore_execution_epoch if args.restore_local else reset_execution_epoch
+                result = operation(operation_client(GitHub(repository)), root, args.issue)
                 _json(result)
                 return 0
             except EpochLifecycleError as exc:

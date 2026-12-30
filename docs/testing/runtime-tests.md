@@ -967,11 +967,15 @@ Requirement: [REQ-JRN-001](../specs/runtime-spec.md#req-jrn-001). Design: [DES-J
 
 For exception re-entry, exercise a real V1 Binding without an epoch and require planning to block without writes. With a verified epoch, apply a pre-PR exception, run normal epoch PR ensure and read the frozen-binding gate. In the real Git main-integration history fixture, reject a mismatched projected epoch and fail if the history successor rereads the current epoch.
 
+For epoch restoration, use tests/test_epoch_lifecycle.py with the real current-epoch reader. Remove both local files and restore them, then retry. Remove only one file, add a V1 Binding, and remove, duplicate, edit or reassign the published records. Change the branch, the ADC chain and the binding digest of an active receipt. Count remote mutations in every case.
+
 <a id="ora-jrn-001"></a>
 <a id="ora-jrn-001-at-most-once-side-effects"></a>
 #### 6.6.1 ORA-JRN-001 At-most-once side effects
 
 The exact completed retry is read-only NOOP. A uniquely verified partial operation performs only its next missing step. Every ambiguous, competing, stale, duplicate, or untrusted state blocks before another write; merge, close, ADC pointer, and receipt effects never duplicate.
+
+Restored epoch files equal the lost files byte for byte, and the retry is NOOP. Every incomplete or mismatched case leaves the local files unchanged. Restoration performs no remote write.
 
 <a id="tst-urr-001"></a>
 ## 7 TST-URR-001 Review reconfirmation and plan preflight

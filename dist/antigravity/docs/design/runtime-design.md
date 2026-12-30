@@ -679,6 +679,8 @@ The repair plan includes the exact new successor ADC bytes, digest and byte leng
 
 Every new write derives its operation ID from the canonical plan, exact subject, and scope. The nonblocking process lock covers reconciliation and all writes for that operation. A durable local stage is flushed before each remote attempt; each comment and complete label set receives exact direct/list/direct readback. Retries recognize only a unique prior exact record or one unambiguously missing next step. A transport error after a possible POST/PUT/merge/close triggers reads only. Another process, expired plan, stale subject, duplicate/edited record, exhausted retry, or unknown partial state returns a bounded blocked result with no dependent mutation. An operation that has completed returns read-only NOOP.
 
+`epoch_lifecycle.py` owns restoration of missing local epoch files. It rebuilds the origin from the published Applied record with the same projection used by a new reset. `current_epoch.read_current_epoch` then runs its complete live validation on that candidate before any file is created. The verified ADC history proves the origin ADC, and the published receipts of the active generation independently confirm the origin digest. Two exclusive file creations follow, with a final readback through the ordinary reader. The default reset route keeps refusing any published epoch, so restoration is always an explicit choice.
+
 <a id="des-int-001"></a>
 <a id="des-int-001-cumulative-base-advance-evidence"></a>
 ### 13.7 DES-INT-001 Cumulative Base Advance evidence

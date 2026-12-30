@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "runtime"))
 
 from p_ases import epoch_lifecycle as module
 from p_ases.github import GitHubError
+from p_ases.phase_evidence import PhaseDecision
 
 
 class FakeGitHub:
@@ -288,6 +289,134 @@ class EpochLifecycleTests(unittest.TestCase):
             with self.assertRaisesRegex(module.EpochLifecycleError, "existing epoch"):
                 self._run(root, github, verified_adc(authorization(128)))
             self.assertEqual((github.post_count, github.label_writes), (0, 0))
+
+
+class EpochRestorationTests(unittest.TestCase):
+    """Exercise restoration through the real current-epoch reader."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.github = FakeGitHub(128)
+        self.adc = verified_adc(authorization(128))
+        self.branch, self.generations = "pases/epoch", (self.adc,)
+        self._call(module.reset_execution_epoch)
+        self.paths = module.epoch_paths(self.root, 128)
+        self.original = [path.read_bytes() for path in self.paths]
+        origin = json.loads(self.original[0])
+        self.receipt = {
+            "schema": "PASES_PHASE_DECISION_V3", "repository": "owner/repo", "issue_number": 128,
+            "issue_kind": "single", "from_phase": "requirements", "to_phase": "specification",
+            "adc_comment_id": 900, "adc_sha256": "d" * 64, "branch_ref": "pases/epoch",
+            "commit_sha40": "b" * 40, "skip_reasons": {},
+            "documents": [{"path": "docs/specs/runtime-spec.md", "role": "specification",
+                           "sha256": "e" * 64}],
+            "phase_generation_comment_id": origin["applied_comment_id"],
+            "phase_generation_sha256": origin["applied_body_sha256"],
+            "binding_sha256": origin["sha256"], "scope_record_sha256": "f" * 64,
+        }
+        self._publish_receipt(self.receipt)
+        self.mutations = (self.github.post_count, self.github.label_writes)
+
+    def _call(self, operation):
+        with patch.object(module, "verify_adc", return_value=self.adc), \
+                patch("p_ases.current_epoch.verify_adc", return_value=self.adc), \
+                patch("p_ases.phase_evidence._verified_adc_history", return_value=self.generations), \
+                patch("p_ases.current_epoch.current_branch", return_value=self.branch), \
+                patch("p_ases.current_epoch.head_sha40", return_value="b" * 40), \
+                patch("p_ases.current_epoch.is_ancestor", return_value=True), \
+                patch.object(module, "current_branch", return_value="pases/epoch"), \
+                patch.object(module, "head_sha40", return_value="b" * 40), \
+                patch.object(module, "is_ancestor", return_value=True), \
+                patch.object(module, "worktree_clean", return_value=True):
+            return operation(self.github, self.root, 128)
+
+    def _publish_receipt(self, payload):
+        self._append(PhaseDecision(payload).body())
+
+    def _append(self, body):
+        comment_id = max(self.github.records) + 1
+        self.github.records[comment_id] = {**self.github.records[1001], "id": comment_id, "body": body}
+        return comment_id
+
+    def _lose_local_state(self):
+        for path in self.paths:
+            path.unlink()
+
+    def _assert_blocked(self, message):
+        before = [path.exists() for path in self.paths]
+        with self.assertRaisesRegex(module.EpochLifecycleError, message):
+            self._call(module.restore_execution_epoch)
+        self.assertEqual([path.exists() for path in self.paths], before)
+        self.assertEqual((self.github.post_count, self.github.label_writes), self.mutations)
+
+    def test_missing_files_are_restored_byte_for_byte_and_retry_is_noop(self):
+        self._lose_local_state()
+        result = self._call(module.restore_execution_epoch)
+        self.assertEqual((result["status"], result["writes_performed"], result["local_files_created"]),
+                         ("RESTORED", 0, 2))
+        self.assertEqual([path.read_bytes() for path in self.paths], self.original)
+        self.assertEqual(self._call(module.restore_execution_epoch)["status"], "NOOP")
+        self.assertEqual([path.read_bytes() for path in self.paths], self.original)
+        self.assertEqual((self.github.post_count, self.github.label_writes), self.mutations)
+
+    def test_ordinary_reset_still_never_restores_a_published_epoch(self):
+        self._lose_local_state()
+        self.github.issue_row["labels"] = [{"name": "kind:single"}, {"name": "phase:ready"}]
+        with self.assertRaisesRegex(module.EpochLifecycleError, "journal already exists"):
+            self._call(module.reset_execution_epoch)
+        self.assertFalse(any(path.exists() for path in self.paths))
+
+    def test_one_missing_file_or_existing_binding_is_blocked(self):
+        for index in (0, 1):
+            with self.subTest(missing=index):
+                self.paths[index].unlink()
+                self._assert_blocked("both local epoch files")
+                self.paths[index].write_bytes(self.original[index])
+        self._lose_local_state()
+        self.paths[0].with_name("execution-binding.json").write_text("{}")
+        self._assert_blocked("V1 Binding")
+
+    def test_missing_or_duplicate_epoch_records_are_blocked(self):
+        self._lose_local_state()
+        duplicate = self._append(self.github.records[1002]["body"])
+        self._assert_blocked("exactly one published")
+        del self.github.records[duplicate]
+        del self.github.records[1001]
+        self._assert_blocked("exactly one published")
+
+    def test_changed_or_foreign_epoch_records_are_blocked(self):
+        self._lose_local_state()
+        applied = self.github.records[1002]
+        original = copy.deepcopy(applied)
+        payload = json.loads(original["body"].split("\n")[1])
+        for change in ({"base_sha40": "c" * 40}, {"epoch_id": "0" * 64}, {"intent_body_sha256": "0" * 64},
+                       {"repository": "owner/other"}, {"unexpected": 1}):
+            with self.subTest(change=change):
+                applied["body"] = module._record(module.APPLIED_SCHEMA, {**payload, **change})
+                self._assert_blocked("does not prove one exact origin")
+        applied.update(copy.deepcopy(original), updated_at="2026-11-19T00:00:00Z")
+        self._assert_blocked("timestamps changed")
+        applied.update(copy.deepcopy(original), user={"id": 7, "type": "User"})
+        self._assert_blocked("author")
+
+    def test_wrong_branch_or_adc_outside_the_chain_is_blocked(self):
+        self._lose_local_state()
+        self.branch = "another/branch"
+        self._assert_blocked("local/remote HEAD")
+        self.branch, self.generations = "pases/epoch", ()
+        self._assert_blocked("outside the verified current ADC chain")
+
+    def test_active_receipt_must_bind_the_restored_digest(self):
+        self._lose_local_state()
+        receipt_id = max(self.github.records)
+        del self.github.records[receipt_id]
+        self._assert_blocked("requires a published receipt")
+        self._publish_receipt(self.receipt)
+        self._publish_receipt({**self.receipt, "binding_sha256": "0" * 64,
+                               "commit_sha40": "9" * 40})
+        self._assert_blocked("does not bind the published")
 
 
 if __name__ == "__main__":
