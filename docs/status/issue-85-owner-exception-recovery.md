@@ -2,7 +2,7 @@
 
 - 後継 ADC [#8233580548](https://github.com/puchinya/ai-agent-workflow/issues/85#issuecomment-8233580548) は、検証済み Activation を持つ consumer の通常 User Review と通常 Delivery、および欠落したローカル epoch 記録の復元を認可した。実装と回帰テストを追加した。
 - 旧作業 worktree のローカル証跡は一時領域とともに失われた。epoch 以外の品質証跡は現 HEAD で再取得する。
-- consumer の通常 User Review、通常 Delivery、例外継続、例外完了の live 実測は UNVERIFIED。
+- consumer 2 件の通常 User Review は live で PENDING に到達した。詳細は 4.5 節に記録した。Owner の承認、通常 Delivery、例外継続、例外完了、Claude Code の通常 workflow は UNVERIFIED。
 
 - 後継 ADC [#8070681404](https://github.com/puchinya/ai-agent-workflow/issues/85#issuecomment-8070681404) は隔離 Ruleset-skip V3 Setup の明示的 solo_owner review 選択を認可した。通常の独立レビュー要件は維持する。
 - 隔離 [PR #2](https://github.com/puchinya/pases-issue85-consumer-e2e/pull/2) の必須チェックは PASS。Owner 判断を含む exact PR_MERGE 計画の承認と Activation readback は別途必要。live E2E と現 HEAD の最終ゲートは未完了。
@@ -39,6 +39,7 @@
   - [4.2 Scope audit blocker and separate design proposal](#42-scope-audit-blocker-and-separate-design-proposal)
   - [4.3 Review remediation for the epoch paths](#43-review-remediation-for-the-epoch-paths)
   - [4.4 2026-12-25 隔離 consumer の実測結果](#44-2026-12-25-隔離-consumer-の実測結果)
+  - [4.5 2026-12-31 隔離 consumer の再実測](#45-2026-12-31-隔離-consumer-の再実測)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -144,3 +145,17 @@ Full unit discovery: PASS (1,034 tests, 1 skipped). Documentation and distributi
 - 両 Independent Review は新規 native child が実施し、host の spawn/session と reviewer ID が取得できないため provenance confidence は LIMITED。両 User Review の開始は BLOCKED。Activation Setup の `solo_owner` 設定が通常 Issue に残り、専用 verifier の repository 制限に一致しない。通常 review 設定への変更案は `.agent/project.json` が現 ADC preflight の許可パス外で BLOCKED。両 PR とも未 merge、Issue は verification のまま。PENDING User Review、通常 Delivery、例外継続・完了の全 live シナリオは UNVERIFIED。
 - Claude Code の追加確認は依頼に従い実施していない。Claude Code の通常 workflow は NOT RUN。Codex 環境からの CLI 実行と独立レビューは上記の範囲で確認した。
 - PR #90 の実装 HEAD `8de0701487f2c0cb3eb491d36dd93fa2ee6de3b3` で全 unit discovery は 1,081 件中 1 件 skipped、残り PASS。CI 5 件 PASS。現行 ADC の current-worktree scope audit は PASS、outside paths は空。状況報告の追加後は新 HEAD の CI と品質証跡を再確認する。
+
+<a id="2026-12-31-隔離-consumer-の再実測"></a>
+### 4.5 2026-12-31 隔離 consumer の再実測
+
+- 失われた consumer の作業領域を元の path に clone し直し、通常の `work bind` を実行した。Issue #3 と #4 の Binding digest は、公開済み Phase receipt の digest と一致した。
+- 現 HEAD の Verification と Acceptance を取り直して公開した。Self Audit と Independent Review も取り直し、Readiness は両 Issue とも PASS となった。
+- Independent Review は Issue ごとに新規 native child が実施し、どちらも PASS。host ID を取得できないため provenance confidence は LIMITED。指摘は重大度 D の 3 件で、未対応として残した。
+- 指摘の 1 件は証跡の名称に関する。`e2e_verification` と記録した観測の実体は、fixture の focused unit test 1 件である。
+- 最初の `user-review start` は BLOCKED となった。Owner Decision 履歴の読取だけが本番の固定 identity と照合していたためである。commit `54b9aeb` で修正し、回帰テストを追加した。
+- 修正後の `user-review start` は両 Issue とも PENDING を返した。readback した Issue label は `phase:user-review` である。
+- 両 Issue の USER_REVIEW 計画を作成した。承認と公開は行っていない。PR #5 と #6 は未 merge。
+- User Review の V4 記録は、どの repository でも Issue 番号 57 と 63 を拒否する。この番号の consumer Issue は承認段階で停止する。
+- 全 unit test は 1,092 件中 1 件 skipped、失敗なし。
+- 後継 ADC に対する Issue #85 の Phase receipt は未発行。最終 HEAD で発行する。
