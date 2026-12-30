@@ -62,7 +62,7 @@ from .git import (
 )
 from .document_format import DocumentFormatError, format_tree
 from .documents import DocumentError, validate_documents
-from .github import GitHub, GitHubError, ReadOnlyGitHub
+from .github import GitHub, GitHubError, ReadOnlyGitHub, conditional_reads
 from .immutable_object_reads import operation_client, read_operation
 from .operation_metrics import current_metrics
 from .execution import (
@@ -130,6 +130,7 @@ from .phase_evidence import (
     publish_phase_evidence,
     reissue_phase_receipts,
     refresh_ready_phase_evidence,
+    verification_read_pass,
     verify_ordinary_issue_context,
     verify_ready_preparation,
     verify_phase_evidence,
@@ -1484,40 +1485,42 @@ def _advance_issue_with_adc_session(
     root: Path | None = None
     approved_adc = None
     ordinary_context = None
-    if ordinary_issue:
-        if args.root is None:
-            raise CLIError("ordinary Issue phase transitions require --root for Activation and ADC verification")
-        root = _repo_root(str(args.root)).resolve()
-        ordinary_context = verify_ordinary_issue_context(
-            github, root, args.issue, kind,
-            require_binding=target in {Phase.EXECUTION, Phase.VERIFICATION},
-        )
-        approved_adc = ordinary_context.verified_adc
-        if phase is Phase.EXECUTION and target is Phase.VERIFICATION:
-            scope_report = approved_path_scope(
-                root, approved_adc,
-                _read_execution_identity(github, root, repository, args.issue, approved_adc),
-                github,
+    known_reads: set[str] = set()
+    with verification_read_pass(github, known_reads):
+        if ordinary_issue:
+            if args.root is None:
+                raise CLIError("ordinary Issue phase transitions require --root for Activation and ADC verification")
+            root = _repo_root(str(args.root)).resolve()
+            ordinary_context = verify_ordinary_issue_context(
+                github, root, args.issue, kind,
+                require_binding=target in {Phase.EXECUTION, Phase.VERIFICATION},
             )
-            if scope_report["status"] != "PASS":
-                return _blocked_result(("approved ADC scope audit blocked phase:verification: "
-                                        + "; ".join(scope_report.get("blockers", ())),))
-            try:
-                require_rework_progress(
-                    github, root, args.issue, current_head=ordinary_context.commit_sha40,
-                    adc_comment_id=approved_adc.pointer.comment_id,
+            approved_adc = ordinary_context.verified_adc
+            if phase is Phase.EXECUTION and target is Phase.VERIFICATION:
+                scope_report = approved_path_scope(
+                    root, approved_adc,
+                    _read_execution_identity(github, root, repository, args.issue, approved_adc),
+                    github,
                 )
-            except VerificationReworkError as exc:
-                return _blocked_result((str(exc),))
-        if target is Phase.EXECUTION:
-            verify_ready_preparation(
-                github, root, args.issue, kind, verified_context=ordinary_context,
-            )
-    if evidence_required:
-        if args.phase_evidence_comment_id is None:
-            raise CLIError("specification, design, and ready transitions require --phase-evidence-comment-id")
-        verify_phase_evidence(github, root, args.issue, args.phase_evidence_comment_id,
-                              phase, target, skip_reasons)
+                if scope_report["status"] != "PASS":
+                    return _blocked_result(("approved ADC scope audit blocked phase:verification: "
+                                            + "; ".join(scope_report.get("blockers", ())),))
+                try:
+                    require_rework_progress(
+                        github, root, args.issue, current_head=ordinary_context.commit_sha40,
+                        adc_comment_id=approved_adc.pointer.comment_id,
+                    )
+                except VerificationReworkError as exc:
+                    return _blocked_result((str(exc),))
+            if target is Phase.EXECUTION:
+                verify_ready_preparation(
+                    github, root, args.issue, kind, verified_context=ordinary_context,
+                )
+        if evidence_required:
+            if args.phase_evidence_comment_id is None:
+                raise CLIError("specification, design, and ready transitions require --phase-evidence-comment-id")
+            verify_phase_evidence(github, root, args.issue, args.phase_evidence_comment_id,
+                                  phase, target, skip_reasons)
     graph_validated = False
     if kind is IssueKind.PARENT and phase is Phase.REQUIREMENTS and target is Phase.READY:
         validate_native_issue_graph(github, args.issue)
@@ -1527,31 +1530,33 @@ def _advance_issue_with_adc_session(
     kept = [label for label in labels if not label.startswith(("phase:", "attention:"))]
     kept.append(f"phase:{next_state.phase.value}")
     kept.extend(f"attention:{item.value}" for item in sorted(next_state.attention, key=lambda x: x.value))
-    if ordinary_issue and root is not None:
-        latest_context = verify_ordinary_issue_context(
-            github, root, args.issue, kind,
-            require_binding=target in {Phase.EXECUTION, Phase.VERIFICATION},
-        )
-        latest_adc = latest_context.verified_adc
-        if (approved_adc is None or latest_adc.pointer != approved_adc.pointer
-                or latest_adc.contract.sha256 != approved_adc.contract.sha256):
-            raise CLIError("approved ADC pointer or generation changed before the phase label write")
-        if target is Phase.VERIFICATION:
-            scope_report = approved_path_scope(
-                root, latest_adc,
-                _read_execution_identity(github, root, repository, args.issue, latest_adc),
-                github,
+    # Every read is repeated here; only endpoint names come from the first pass.
+    with verification_read_pass(github, known_reads):
+        if ordinary_issue and root is not None:
+            latest_context = verify_ordinary_issue_context(
+                github, root, args.issue, kind,
+                require_binding=target in {Phase.EXECUTION, Phase.VERIFICATION},
             )
-            if scope_report["status"] != "PASS":
-                return _blocked_result(("approved ADC scope audit blocked phase:verification: "
-                                        + "; ".join(scope_report.get("blockers", ())),))
-        if target is Phase.EXECUTION:
-            verify_ready_preparation(
-                github, root, args.issue, kind, verified_context=latest_context,
-            )
-    if evidence_required and root is not None:
-        verify_phase_evidence(github, root, args.issue, args.phase_evidence_comment_id,
-                              phase, target, skip_reasons)
+            latest_adc = latest_context.verified_adc
+            if (approved_adc is None or latest_adc.pointer != approved_adc.pointer
+                    or latest_adc.contract.sha256 != approved_adc.contract.sha256):
+                raise CLIError("approved ADC pointer or generation changed before the phase label write")
+            if target is Phase.VERIFICATION:
+                scope_report = approved_path_scope(
+                    root, latest_adc,
+                    _read_execution_identity(github, root, repository, args.issue, latest_adc),
+                    github,
+                )
+                if scope_report["status"] != "PASS":
+                    return _blocked_result(("approved ADC scope audit blocked phase:verification: "
+                                            + "; ".join(scope_report.get("blockers", ())),))
+            if target is Phase.EXECUTION:
+                verify_ready_preparation(
+                    github, root, args.issue, kind, verified_context=latest_context,
+                )
+        if evidence_required and root is not None:
+            verify_phase_evidence(github, root, args.issue, args.phase_evidence_comment_id,
+                                  phase, target, skip_reasons)
     latest = github.issue(args.issue)
     if (latest.get("number") != args.issue or latest.get("state") != "open"
             or latest.get("pull_request") is not None or latest.get("labels") != label_rows
@@ -1577,10 +1582,11 @@ def _advance_issue_with_adc_session(
             ordinary=ordinary_issue,
         )
         if ordinary_issue and root is not None:
-            final_context = verify_ordinary_issue_context(
-                github, root, args.issue, kind,
-                require_binding=target in {Phase.EXECUTION, Phase.VERIFICATION},
-            )
+            with verification_read_pass(github):
+                final_context = verify_ordinary_issue_context(
+                    github, root, args.issue, kind,
+                    require_binding=target in {Phase.EXECUTION, Phase.VERIFICATION},
+                )
             final_adc = final_context.verified_adc
             _validate_issue_advance_readback(
                 final_context.issue, original_issue=issue, repository=repository,
@@ -7482,7 +7488,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    with read_operation():
+    with read_operation(), conditional_reads():
         return _main(argv)
 
 

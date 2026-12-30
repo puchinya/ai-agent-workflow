@@ -114,6 +114,8 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [5.4.1 ORA-PERF-004 Observable metrics without schema drift](#541-ora-perf-004-observable-metrics-without-schema-drift)
   - [5.5 TST-PERF-005 Fixed-history performance and verdict parity](#55-tst-perf-005-fixed-history-performance-and-verdict-parity)
     - [5.5.1 ORA-PERF-005 Measured reduction and unchanged evidence](#551-ora-perf-005-measured-reduction-and-unchanged-evidence)
+  - [5.6 TST-PERF-006 Shared reads within one verification pass](#56-tst-perf-006-shared-reads-within-one-verification-pass)
+    - [5.6.1 ORA-PERF-006 Changes block and writes stay separate](#561-ora-perf-006-changes-block-and-writes-stay-separate)
 - [6 Issue #85 Owner Exception and Recovery runtime tests](#6-issue-85-owner-exception-and-recovery-runtime-tests)
   - [6.1 TST-OEX-001 Action plan separation](#61-tst-oex-001-action-plan-separation)
     - [6.1.1 ORA-OEX-001 Distinct read-only plans](#611-ora-oex-001-distinct-read-only-plans)
@@ -231,6 +233,8 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
 - [ORA-PERF-004](#ora-perf-004) — 5.4.1 ORA-PERF-004 Observable metrics without schema drift
 - [TST-PERF-005](#tst-perf-005) — 5.5 TST-PERF-005 Fixed-history performance and verdict parity
 - [ORA-PERF-005](#ora-perf-005) — 5.5.1 ORA-PERF-005 Measured reduction and unchanged evidence
+- [TST-PERF-006](#tst-perf-006) — 5.6 TST-PERF-006 Shared reads within one verification pass
+- [ORA-PERF-006](#ora-perf-006) — 5.6.1 ORA-PERF-006 Changes block and writes stay separate
 - [TST-OEX-001](#tst-oex-001) — 6.1 TST-OEX-001 Action plan separation
 - [ORA-OEX-001](#ora-oex-001) — 6.1.1 ORA-OEX-001 Distinct read-only plans
 - [TST-OEX-002](#tst-oex-002) — 6.2 TST-OEX-002 Exact one-time Owner Decision
@@ -879,6 +883,20 @@ Requirement: [REQ-PERF-005](../specs/runtime-spec.md#req-perf-005). Design: [DES
 #### 5.5.1 ORA-PERF-005 Measured reduction and unchanged evidence
 
 The fixture reports actual before/after counters and wall time. The optimized object-fetch count is at least 80 percent lower for the fixed shared-object fixture; if a fixture subcase cannot reach that target, its count and reason are explicit. Every complete normal gate produces an equal verdict, subject, and evidence digest. Every negative case preserves its rejection and write count. No live Issue history is changed.
+
+<a id="tst-perf-006"></a>
+<a id="tst-perf-006-shared-reads-within-one-verification-pass"></a>
+### 5.6 TST-PERF-006 Shared reads within one verification pass
+
+Requirement: [REQ-PERF-006](../specs/runtime-spec.md#req-perf-006). Design: [DES-PERF-006](../design/runtime-design.md#des-perf-006).
+
+**Setup and action:** Use tests/test_phase_evidence.py with an exact `GitHub` client over a recorded GET transport that counts calls and concurrency. Repeat reads inside one pass, then change the Issue body, label, comment count, branch HEAD, repository owner, or ADC pointer comment before the pass ends. Change repository counters separately. Fail a prefetch, a closing read, and an ordinary read. Attempt writes inside a pass. Change the Issue between the preflight and the check before publication. Separately, run clients against a fake `gh` that compares ETags itself. Repeat unchanged and changed reads, then return a rate limit, 404, missing headers, invalid JSON, a transport failure, and an unrequested or mismatched 304. Existing Phase and CLI tests cover unchanged verdicts and receipts.
+
+<a id="ora-perf-006"></a>
+<a id="ora-perf-006-changes-block-and-writes-stay-separate"></a>
+#### 5.6.1 ORA-PERF-006 Changes block and writes stay separate
+
+Repeated reads cause one shared GET and one closing GET. Each listed identity or state change blocks, and a counter-only change does not. A failed read is never reused as a result. No more than eight reads run at once. A later pass returns the current values. No write reaches the transport inside a pass or after a change between passes. The client is restored after success and failure. An unchanged read sends its ETag and returns an equal, separate value. A changed read returns the new value. No failure returns a held body, and authentication configurations and clients share nothing.
 
 <a id="issue-85-owner-exception-runtime-tests"></a>
 ## 6 Issue #85 Owner Exception and Recovery runtime tests

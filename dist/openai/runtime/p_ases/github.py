@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import base64
+import contextlib
+import contextvars
 import hashlib
 import json
 import os
 import re
 import subprocess
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -21,6 +24,58 @@ class GitHubError(RuntimeError):
 
 
 GITHUB_API_TIMEOUT_SECONDS = 30
+_CONDITIONAL_BYTE_LIMIT = 64 * 1024 * 1024
+_ETAG = re.compile(r'(?:W/)?"[\x21\x23-\x7e]+"')
+_conditional_reads = contextvars.ContextVar("pases_conditional_reads", default=False)
+
+
+@contextlib.contextmanager
+def conditional_reads():
+    """Let clients created here revalidate repeated GETs with their ETag.
+
+    GitHub still answers every request. Only an explicit 304 for the exact ETag
+    permits a client to use the body it already received in this process.
+    """
+    token = _conditional_reads.set(True)
+    try:
+        yield
+    finally:
+        _conditional_reads.reset(token)
+
+
+class _ConditionalResponses:
+    """Bodies and ETags held by one client, separately for each auth configuration."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._rows: dict[tuple[str, str | None], tuple[str, str]] = {}
+        self._bytes = 0
+
+    def get(self, key: tuple[str, str | None]) -> tuple[str, str] | None:
+        with self._lock:
+            return self._rows.get(key)
+
+    def replace(self, key: tuple[str, str | None], etag: str | None, body: str) -> None:
+        with self._lock:
+            previous = self._rows.pop(key, None)
+            if previous is not None:
+                self._bytes -= len(previous[1])
+            if etag is not None and self._bytes + len(body) <= _CONDITIONAL_BYTE_LIMIT:
+                self._rows[key] = (etag, body)
+                self._bytes += len(body)
+
+
+def _included_response(output: str) -> tuple[int, str | None, str]:
+    """Split ``gh api --include`` output into its status, ETag, and exact body."""
+    head, separator, body = output.partition("\n\n")
+    lines = head.split("\n")
+    status = re.fullmatch(r"HTTP/\S+ (\d{3})(?: .*)?", lines[0].strip())
+    if status is None or not separator:
+        raise ValueError("response headers are missing")
+    tags = [value.strip() for name, colon, value in (line.partition(":") for line in lines[1:])
+            if colon and name.strip().casefold() == "etag"]
+    etag = tags[0] if len(tags) == 1 and _ETAG.fullmatch(tags[0]) else None
+    return int(status.group(1)), etag, body
 
 
 def _positive_int(value: Any, label: str) -> int:
@@ -35,6 +90,7 @@ class GitHub:
     _api_request_count: int = field(default=0, init=False, repr=False)
     _api_elapsed_ms: float = field(default=0.0, init=False, repr=False)
     _admin_config_dir: str | None = field(default=None, init=False, repr=False)
+    _conditional: _ConditionalResponses | None = field(default=None, init=False, repr=False, compare=False)
 
     @property
     def api_metrics(self) -> dict[str, int | float]:
@@ -46,6 +102,8 @@ class GitHub:
             r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", self.repo
         ):
             raise GitHubError("repository must be owner/name")
+        if _conditional_reads.get():
+            self._conditional = _ConditionalResponses()
 
     @property
     def prefix(self) -> str:
@@ -66,6 +124,13 @@ class GitHub:
                 raise GitHubError("GitHub API payload must be an object")
             argv.extend(["--input", "-"])
             input_text = json.dumps(payload, ensure_ascii=True, separators=(",", ":"))
+        conditional = self._conditional if verb == "GET" and payload is None else None
+        key = (endpoint, self._admin_config_dir)
+        held = conditional.get(key) if conditional is not None else None
+        if conditional is not None:
+            argv.append("--include")
+            if held is not None:
+                argv.extend(["--header", f"If-None-Match: {held[0]}"])
         child_env = self._child_environment()
         started = time.perf_counter()
         self._api_request_count += 1
@@ -83,16 +148,34 @@ class GitHub:
             raise GitHubError(f"could not start GitHub API client: {exc}") from exc
         finally:
             self._api_elapsed_ms += (time.perf_counter() - started) * 1000
+        output = result.stdout
+        if conditional is not None:
+            status, etag, output = None, None, ""
+            with contextlib.suppress(ValueError):
+                status, etag, output = _included_response(result.stdout or "")
+            if status == 304 and held is not None and (
+                    etag is None or etag.removeprefix("W/") == held[0].removeprefix("W/")):
+                return json.loads(held[1])
+            conditional.replace(key, None, "")
+            if not result.returncode:
+                if status is None or not 200 <= status < 300:
+                    raise GitHubError(f"GitHub API {verb} {endpoint} returned an unusable response")
+                if etag is not None and output.strip():
+                    try:
+                        json.loads(output)
+                    except json.JSONDecodeError as exc:
+                        raise GitHubError(f"GitHub API {verb} {endpoint} returned invalid JSON") from exc
+                    conditional.replace(key, etag, output)
         if result.returncode:
             # gh stderr may include credentials or payload values; never return it.
             match = re.search(r"\bHTTP\s+(\d{3})\b", result.stderr or "", re.IGNORECASE)
             status_code = int(match.group(1)) if match else None
             raise GitHubError(f"GitHub API {verb} {endpoint} failed (gh exit status {result.returncode})",
                               status_code=status_code)
-        if not result.stdout.strip():
+        if not output.strip():
             return None
         try:
-            return json.loads(result.stdout)
+            return json.loads(output)
         except json.JSONDecodeError as exc:
             raise GitHubError(f"GitHub API {verb} {endpoint} returned invalid JSON") from exc
 

@@ -67,6 +67,7 @@
   - [12.7 DES-PERF-005 Same-fixture comparison and parity](#127-des-perf-005-same-fixture-comparison-and-parity)
   - [12.8 Alternatives considered](#128-alternatives-considered)
   - [12.9 Specification impact](#129-specification-impact)
+  - [12.10 DES-PERF-006 Shared reads within one verification pass](#1210-des-perf-006-shared-reads-within-one-verification-pass)
 - [13 Issue #85 Owner Exception and Recovery](#13-issue-85-owner-exception-and-recovery)
   - [13.1 DES-OEX-001 Action plan types](#131-des-oex-001-action-plan-types)
   - [13.2 DES-OEX-002 Exact Owner application and quality separation](#132-des-oex-002-exact-owner-application-and-quality-separation)
@@ -126,6 +127,7 @@
 - [DES-PERF-003](#des-perf-003) — 12.5 DES-PERF-003 Live reads, validation, and bounded failure behavior
 - [DES-PERF-004](#des-perf-004) — 12.6 DES-PERF-004 Operation diagnostics and progress
 - [DES-PERF-005](#des-perf-005) — 12.7 DES-PERF-005 Same-fixture comparison and parity
+- [DES-PERF-006](#des-perf-006) — 12.10 DES-PERF-006 Shared reads within one verification pass
 - [DES-OEX-001](#des-oex-001) — 13.1 DES-OEX-001 Action plan types
 - [DES-OEX-002](#des-oex-002) — 13.2 DES-OEX-002 Exact Owner application and quality separation
 - [DES-OEX-003](#des-oex-003) — 13.3 DES-OEX-003 Separated completion, merge, and close
@@ -548,6 +550,7 @@ Readiness, Verification, Acceptance, Phase receipt reissue, and scope-record val
 | [REQ-PERF-003](../specs/runtime-spec.md#req-perf-003) | [DES-PERF-003](#des-perf-003) | `ORA-PERF-003`; `TST-PERF-003` |
 | [REQ-PERF-004](../specs/runtime-spec.md#req-perf-004) | [DES-PERF-004](#des-perf-004) | `ORA-PERF-004`; `TST-PERF-004` |
 | [REQ-PERF-005](../specs/runtime-spec.md#req-perf-005) | [DES-PERF-005](#des-perf-005) | `ORA-PERF-005`; `TST-PERF-005` |
+| [REQ-PERF-006](../specs/runtime-spec.md#req-perf-006) | [DES-PERF-006](#des-perf-006) | `ORA-PERF-006`; `TST-PERF-006` |
 
 <a id="des-perf-001"></a>
 <a id="des-perf-001-verified-object-cache-and-path-traversal"></a>
@@ -615,6 +618,20 @@ The implementation changes internal object-read reuse and diagnostics only. It p
 
 - Implementation modules for REQ-F01-203: `runtime/p_ases/adc.py`; `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/implementation_scope.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`; `runtime/p_ases/github.py`; `runtime/p_ases/git.py`.
 - Implementation modules for REQ-RT-014: `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`.
+
+<a id="des-perf-006"></a>
+<a id="des-perf-006-shared-reads-within-one-verification-pass"></a>
+### 12.10 DES-PERF-006 Shared reads within one verification pass
+
+`verification_read_pass` in `phase_evidence.py` replaces `request` on the exact `GitHub` instance for the duration of one pass. It stores each successful GET by endpoint, returns a separate copy to every caller, and refuses other methods. On normal completion it re-reads all mutable endpoints used more than once, with at most eight workers, and compares them. An exception inside the pass propagates without a closing read. The original `request` is always restored. A nested pass joins the outer pass. Restricted clients and test doubles are left unchanged. GraphQL queries do not use this boundary and are never shared.
+
+`_collect_payload` runs in one pass. Publication runs it twice: the preflight, then the complete check before the POST. The second run prefetches the endpoint names of the first run in parallel. Issue Phase advance uses the same structure for its preflight, its check before the label PUT, and its readback. The final Issue read before each write stays outside the pass.
+
+Sharing at the request boundary was chosen over passing verified epochs between functions. It leaves every verification rule in place, and it also covers the repeated Activation history reads.
+
+`conditional_reads` in `github.py` is active for one CLI command. A client created inside it adds `--include` to each GET and sends `If-None-Match` when it holds a body for the same endpoint and authentication configuration. GitHub does not count an authorized 304 against the primary rate limit, so before-and-after checks and closing reads stay live without using it up. Each held body is parsed again for every caller. The total held size is limited to 64 MiB. Writes, GraphQL queries, and clients created outside a command use the unchanged argument list. `github.py` remains the only module that starts `gh`.
+
+- Implementation modules for REQ-PERF-006: `runtime/p_ases/github.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`.
 
 <a id="issue-85-owner-exception-and-recovery"></a>
 ## 13 Issue #85 Owner Exception and Recovery

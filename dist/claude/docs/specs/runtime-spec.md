@@ -45,6 +45,7 @@
   - [18.3 REQ-PERF-003 Live-state and object-validation guarantees](#183-req-perf-003-live-state-and-object-validation-guarantees)
   - [18.4 REQ-PERF-004 Operation diagnostics and progress](#184-req-perf-004-operation-diagnostics-and-progress)
   - [18.5 REQ-PERF-005 Measured performance and evidence parity](#185-req-perf-005-measured-performance-and-evidence-parity)
+  - [18.6 REQ-PERF-006 Shared reads within one verification pass](#186-req-perf-006-shared-reads-within-one-verification-pass)
 - [19 Issue #85 Owner Exception and Recovery](#19-issue-85-owner-exception-and-recovery)
   - [19.1 REQ-OEX-001 Separate action plans](#191-req-oex-001-separate-action-plans)
   - [19.2 REQ-OEX-002 Exact exception continuation](#192-req-oex-002-exact-exception-continuation)
@@ -80,6 +81,7 @@
 - [REQ-PERF-003](#req-perf-003) — 18.3 REQ-PERF-003 Live-state and object-validation guarantees
 - [REQ-PERF-004](#req-perf-004) — 18.4 REQ-PERF-004 Operation diagnostics and progress
 - [REQ-PERF-005](#req-perf-005) — 18.5 REQ-PERF-005 Measured performance and evidence parity
+- [REQ-PERF-006](#req-perf-006) — 18.6 REQ-PERF-006 Shared reads within one verification pass
 - [REQ-OEX-001](#req-oex-001) — 19.1 REQ-OEX-001 Separate action plans
 - [REQ-OEX-002](#req-oex-002) — 19.2 REQ-OEX-002 Exact exception continuation
 - [REQ-OEX-003](#req-oex-003) — 19.3 REQ-OEX-003 Separated exception completion
@@ -562,7 +564,7 @@ Each in-scope command operation shares one immutable-object read context across 
 <a id="req-perf-003-live-state-and-object-validation-guarantees"></a>
 ### 18.3 REQ-PERF-003 Live-state and object-validation guarantees
 
-The optimization preserves every existing live read of mutable Issue, pull request, ADC pointer, comment history, permission, label, and branch HEAD state, including direct/list/direct comparison and readback around writes. It preserves rejection of symlinks at every path level, submodules, non-regular leaves, path-identity and digest mismatches, truncated or malformed trees, cross-repository objects, and subject drift. The exact commit/path contents response is independently checked against the resolved regular tree entry before a path is cached. Cache reuse is confined to the same client and authentication configuration. GitHub read concurrency has a fixed upper bound of eight or fewer, respects rate-limit and Retry-After responses, and fails closed with a reason on timeout, permission failure, or API failure. GitHub writes are not parallelized.
+Except for the sharing defined by [REQ-PERF-006](#req-perf-006), the optimization preserves every existing live read of mutable Issue, pull request, ADC pointer, comment history, permission, label, and branch HEAD state, including direct/list/direct comparison and readback around writes. It preserves rejection of symlinks at every path level, submodules, non-regular leaves, path-identity and digest mismatches, truncated or malformed trees, cross-repository objects, and subject drift. The exact commit/path contents response is independently checked against the resolved regular tree entry before a path is cached. Cache reuse is confined to the same client and authentication configuration. GitHub read concurrency has a fixed upper bound of eight or fewer, respects rate-limit and Retry-After responses, and fails closed with a reason on timeout, permission failure, or API failure. GitHub writes are not parallelized.
 
 <a id="req-perf-004"></a>
 <a id="req-perf-004-operation-diagnostics-and-progress"></a>
@@ -575,6 +577,16 @@ An in-scope command can report wall-clock duration, GitHub GET count by endpoint
 ### 18.5 REQ-PERF-005 Measured performance and evidence parity
 
 The implementation records before-and-after measurements from the same fixed #86-scale history fixture and environment, including immutable-object fetch count, total GitHub GET count, and wall-clock duration. An immutable-object fetch reduction of at least 80 percent is the target; the measured result and category breakdown are reported, with an explanation when the target is missed. No timing or reduction is claimed before measurement. On complete normal fixtures, gate verdicts, subjects, and evidence digests remain equal. Negative conditions retain their rejection outcomes and write counts. Measurements use fixed fixtures; any live repository reads are read-only and do not alter Issue #86 or #85 history.
+
+<a id="req-perf-006"></a>
+<a id="req-perf-006-shared-reads-within-one-verification-pass"></a>
+### 18.6 REQ-PERF-006 Shared reads within one verification pass
+
+Phase receipt collection and Issue Phase advance may share an identical REST GET inside one read-only verification pass. Every mutable response used more than once is fetched again after the last check of that pass and compared with the shared response. Any difference, missing response, rate limit, or API failure blocks the pass. Only repository counters and push timestamps that do not identify a repository are left out of the comparison. A change that is reverted before the closing read is not detectable and is outside this guarantee.
+
+A pass permits no GitHub write and never outlives its own evidence. The full check before a write and the readback after it are separate passes. A later pass may receive endpoint names from an earlier pass and fetch them again with at most eight parallel reads; it never receives a response. Verification rules, verdicts, receipt schemas, receipt bytes, and approval boundaries do not change.
+
+Within one CLI command, a repeated GET is still sent to GitHub, with the ETag of the body that the same client received for the same endpoint and authentication configuration. The client may return that body only when GitHub answers 304 to that request. Any other answer replaces or discards the held body. A failure, rate limit, missing header, or unrequested 304 never returns a held body. Bodies and ETags are kept in memory only and are not shared between clients or commands.
 
 <a id="issue-85-owner-exception-and-recovery"></a>
 ## 19 Issue #85 Owner Exception and Recovery

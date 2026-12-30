@@ -40,6 +40,7 @@
   - [4.3 Review remediation for the epoch paths](#43-review-remediation-for-the-epoch-paths)
   - [4.4 2026-12-25 隔離 consumer の実測結果](#44-2026-12-25-隔離-consumer-の実測結果)
   - [4.5 2026-12-31 隔離 consumer の再実測](#45-2026-12-31-隔離-consumer-の再実測)
+  - [4.6 2026-12-31 GitHub 読取の削減](#46-2026-12-31-github-読取の削減)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -164,3 +165,24 @@ Full unit discovery: PASS (1,034 tests, 1 skipped). Documentation and distributi
 - User Review の V4 記録は、どの repository でも Issue 番号 57 と 63 を拒否する。この番号の consumer Issue は承認段階で停止する。
 - commit `23affb2` の全 unit test は 1,093 件中 1 件 skipped、失敗なし。CI 5 件 PASS。
 - 後継 ADC に対する Issue #85 の Phase receipt は未発行。最終 HEAD で発行する。
+
+<a id="2026-12-31-github-読取の削減"></a>
+### 4.6 2026-12-31 GitHub 読取の削減
+
+- [Issue #96](https://github.com/puchinya/ai-agent-workflow/issues/96) の改善を、2026-12-31 のユーザーの直接指示により PR #90 に含めた。Issue #96 専用の ADC、Phase receipt、独立した PR は作成していない。
+- 同じ直接指示の中で `runtime/p_ases/github.py` の変更も許可された。このファイルは現行の Issue #85 ADC では read-only である。後継 ADC で編集対象に加えるまで、Issue #85 の scope audit はこの変更を理由に BLOCKED となる見込みである。
+- 規範は REQ-PERF-006 に記載した。REQ-PERF-003 の「既存の live 読取をすべて残す」規定には、その例外を明記した。
+- 隔離 consumer の Issue #7 で、`issue phase-evidence 7 requirements specification` を書き込み拒否の状態で測定した。改善前は HEAD `6e6a56c` を使い、改善後と同じ時間帯に実行した。
+
+| 測定項目 | 改善前 | 改善後 |
+|---|---|---|
+| POST 直前までの時間 | 135.5 秒 | 32.6 秒 |
+| `gh` の呼び出し | 253 件 | 110 件 |
+| うち 304 応答 | 0 件 | 62 件 |
+| 304 以外の応答 | 253 件 | 48 件 |
+| 送信前に拒否した POST 入力の SHA-256 | `00d88616ca7cb2bc35eb60b026c2f46b69396895d2b6323a1df04448d60d4103` | 同じ |
+
+- 304 応答が primary rate limit の使用数を増やさないことは、5 種類の endpoint を各 3 回読み、応答 header の使用数で確認した。
+- Issue #8 の `issue advance 8 verification` は、label の PUT 直前まで 24.1 秒、`gh` 95 件、うち 304 応答 62 件だった。改善前の値は測定していない。
+- 測定は各 1 回である。確認の途中で変わり、終了前に元へ戻った変更は検出できない。
+- 全 unit test は 1,111 件中 1 件 skipped、失敗なし。

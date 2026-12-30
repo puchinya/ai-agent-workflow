@@ -1,8 +1,14 @@
 from __future__ import annotations
 
+import contextlib
+import copy
 import hashlib
+import json
+import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
@@ -13,6 +19,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
 
 from p_ases import phase_evidence as module  # noqa: E402
+from p_ases.github import GitHub, GitHubError, ReadOnlyGitHub, conditional_reads  # noqa: E402
+from p_ases.phase_evidence import (  # noqa: E402
+    PhaseEvidenceError, _publish_phase_evidence, verification_read_pass,
+)
 from p_ases.phases import IssueKind, Phase  # noqa: E402
 
 
@@ -935,6 +945,294 @@ class HistoricalGateReplayTests(unittest.TestCase):
                 self.assertNotIn(after["status"], {"VERIFIED", "NOOP", "PASS"})
         if os.environ.get("PASES_GATE_REPLAY_REPORT"):
             Path(os.environ["PASES_GATE_REPLAY_REPORT"]).write_text(json.dumps(measurements, indent=2) + "\n")
+
+
+
+class _RecordedTransport:
+    """Thread-safe GET fixture behind an exact GitHub client."""
+
+    def __init__(self, responses):
+        self.responses = responses
+        self.calls = []
+        self.active = self.peak = 0
+        self.delay = 0.0
+        self.lock = threading.Lock()
+
+    def request(self, method, endpoint, payload=None):
+        with self.lock:
+            self.calls.append((method, endpoint))
+            self.active += 1
+            self.peak = max(self.peak, self.active)
+        try:
+            time.sleep(self.delay)
+            value = self.responses[endpoint]
+            if isinstance(value, Exception):
+                raise value
+            return copy.deepcopy(value)
+        finally:
+            with self.lock:
+                self.active -= 1
+
+    def client(self):
+        github = GitHub("owner/repo")
+        github.request = self.request
+        return github
+
+
+class VerificationReadPassTests(unittest.TestCase):
+    ISSUE = "repos/owner/repo/issues/7"
+    OTHER = "repos/owner/repo/branches/work"
+
+    def setUp(self):
+        self.transport = _RecordedTransport({
+            self.ISSUE: {"number": 7, "state": "open", "body": "contract", "comments": 1,
+                         "labels": [{"name": "phase:design"}]},
+            self.OTHER: {"name": "work", "commit": {"sha": "a" * 40}},
+        })
+        self.github = self.transport.client()
+
+    def read(self, endpoint):
+        return self.github.request("GET", endpoint)
+
+    def test_repeated_reads_share_one_response_and_one_closing_reread(self):
+        with verification_read_pass(self.github):
+            first = self.read(self.ISSUE)
+            first["labels"].clear()
+            for _ in range(4):
+                self.assertEqual("phase:design", self.read(self.ISSUE)["labels"][0]["name"])
+            self.read(self.OTHER)
+        self.assertEqual([("GET", self.ISSUE), ("GET", self.OTHER), ("GET", self.ISSUE)],
+                         self.transport.calls)
+        self.read(self.ISSUE)
+        self.assertEqual(4, len(self.transport.calls))
+
+    def test_changes_to_shared_evidence_block_the_pass(self):
+        cases = {
+            "issue body": (self.ISSUE, {"body": "changed"}),
+            "label": (self.ISSUE, {"labels": [{"name": "phase:ready"}]}),
+            "comment count": (self.ISSUE, {"comments": 2}),
+            "branch HEAD": (self.OTHER, {"commit": {"sha": "b" * 40}}),
+            "owner": ("repos/owner/repo", {"owner": {"id": 2, "login": "other"}}),
+            "ADC pointer comment": ("repos/owner/repo/issues/7/comments?page=1&per_page=100",
+                                    {"body": "pointer 2"}),
+        }
+        for name, (endpoint, change) in cases.items():
+            with self.subTest(name):
+                self.transport.responses.setdefault(endpoint, {
+                    "full_name": "owner/repo", "default_branch": "main", "owner": {"id": 1, "login": "owner"},
+                    "body": "pointer 1"})
+                before = copy.deepcopy(self.transport.responses[endpoint])
+                with self.assertRaisesRegex(PhaseEvidenceError, "changed during verification"):
+                    with verification_read_pass(self.github):
+                        self.read(endpoint)
+                        self.read(endpoint)
+                        self.transport.responses[endpoint] = {**before, **change}
+                self.transport.responses[endpoint] = before
+
+    def test_repository_counters_do_not_block_but_identity_does(self):
+        endpoint = "repos/owner/repo"
+        row = {"full_name": "owner/repo", "default_branch": "main", "id": 1, "pushed_at": "1", "open_issues_count": 1}
+        for change, blocked in (({"pushed_at": "2", "open_issues_count": 5}, False), ({"id": 2}, True)):
+            with self.subTest(change):
+                self.transport.responses[endpoint] = dict(row)
+                context = (self.assertRaises(PhaseEvidenceError) if blocked else contextlib.nullcontext())
+                with context, verification_read_pass(self.github):
+                    self.read(endpoint)
+                    self.read(endpoint)
+                    self.transport.responses[endpoint] = {**row, **change}
+
+    def test_known_reads_fetch_current_values_in_parallel_without_carrying_responses(self):
+        endpoints = [f"repos/owner/repo/issues/{number}" for number in range(100, 124)]
+        self.transport.responses.update({name: {"value": "old"} for name in endpoints})
+        known = set()
+        with verification_read_pass(self.github, known):
+            for name in endpoints:
+                self.read(name)
+        self.assertEqual(set(endpoints), known)
+        self.assertEqual(1, self.transport.peak)
+        self.transport.responses.update({name: {"value": "new"} for name in endpoints})
+        self.transport.calls.clear()
+        self.transport.delay = 0.01
+        with verification_read_pass(self.github, known):
+            self.assertEqual({"new"}, {self.read(name)["value"] for name in endpoints})
+        self.assertEqual(len(endpoints), len(self.transport.calls))
+        self.assertGreater(self.transport.peak, 1)
+        self.assertLessEqual(self.transport.peak, 8)
+
+    def test_failed_prefetch_or_closing_read_blocks_and_restores_the_client(self):
+        original = self.github.request
+        failure = GitHubError("GitHub API GET failed", status_code=403)
+        self.transport.responses[self.OTHER] = failure
+        with self.assertRaisesRegex(PhaseEvidenceError, "cannot be re-read"):
+            with verification_read_pass(self.github, {self.OTHER}):
+                self.fail("a pass must not start after a failed read")
+        self.assertEqual(original, self.github.request)
+        with self.assertRaisesRegex(PhaseEvidenceError, "cannot be re-read"):
+            with verification_read_pass(self.github):
+                self.read(self.ISSUE)
+                self.read(self.ISSUE)
+                self.transport.responses[self.ISSUE] = failure
+        self.assertEqual(original, self.github.request)
+
+    def test_failed_read_is_never_shared_as_a_result(self):
+        self.transport.responses[self.OTHER] = GitHubError("unavailable")
+        with verification_read_pass(self.github):
+            for _ in range(2):
+                with self.assertRaises(GitHubError):
+                    self.read(self.OTHER)
+        self.assertEqual(2, len(self.transport.calls))
+
+    def test_writes_are_refused_inside_a_pass(self):
+        with verification_read_pass(self.github):
+            with self.assertRaisesRegex(GitHubError, "does not permit GitHub writes"):
+                self.github.create_issue_comment(7, "body")
+            with self.assertRaisesRegex(GitHubError, "does not permit GitHub writes"):
+                self.github.replace_issue_labels(7, ["phase:ready"])
+        self.assertEqual([], self.transport.calls)
+
+    def test_nested_pass_joins_the_outer_pass(self):
+        with verification_read_pass(self.github):
+            self.read(self.ISSUE)
+            with verification_read_pass(self.github):
+                self.read(self.ISSUE)
+            self.assertEqual(1, len(self.transport.calls))
+        self.assertEqual(2, len(self.transport.calls))
+
+    def test_restricted_client_keeps_its_own_reads(self):
+        client = ReadOnlyGitHub("owner/repo")
+        with verification_read_pass(client):
+            client.verify_read_only_scope()
+
+    def test_change_between_preflight_and_publication_never_posts(self):
+        endpoint = f"{self.ISSUE}/comments?per_page=100&page=1"
+        self.transport.responses[endpoint] = []
+        decision = SimpleNamespace(payload={}, body=lambda: "body")
+        passes = []
+
+        def collect(github, *_args, **_kwargs):
+            if passes:
+                self.transport.responses[self.ISSUE]["labels"] = [{"name": "phase:ready"}]
+            passes.append(1)
+            issue = github.request("GET", self.ISSUE)
+            adc = SimpleNamespace(pointer="pointer", contract=SimpleNamespace(sha256="c" * 64))
+            return decision, issue, adc, "work", "a" * 40
+
+        self.github.issue_comments = lambda _number: []
+        with patch("p_ases.phase_evidence._collect_payload_once", side_effect=collect), \
+                patch("p_ases.phase_evidence.refresh_adc_forward_generation_session"), \
+                self.assertRaisesRegex(PhaseEvidenceError, "changed"):
+            _publish_phase_evidence(self.github, Path("."), 7, Phase.REQUIREMENTS, Phase.SPECIFICATION)
+        self.assertEqual(2, len(passes))
+        self.assertEqual({"GET"}, {method for method, _endpoint in self.transport.calls})
+
+
+class ConditionalReadTests(unittest.TestCase):
+    """The fake server alone decides whether a representation is unchanged."""
+
+    ENDPOINT = "repos/owner/repo/issues/7"
+
+    def setUp(self):
+        self.rows = {self.ENDPOINT: {"number": 7, "body": "one\n\ntwo"}}
+        self.calls = []
+        self.override = None
+        patcher = patch("p_ases.github.subprocess.run", side_effect=self.run_gh)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        with conditional_reads():
+            self.github = GitHub("owner/repo")
+
+    def run_gh(self, argv, **kwargs):
+        tag = next((value.split(": ", 1)[1] for value in argv if value.startswith("If-None-Match: ")), None)
+        self.calls.append((argv, tag, kwargs))
+        if self.override is not None:
+            code, output, error = self.override
+            return subprocess.CompletedProcess(argv, code, output, error)
+        body = json.dumps(self.rows[argv[4]])
+        current = 'W/"' + hashlib.sha256(body.encode()).hexdigest() + '"'
+        if tag == current:
+            return subprocess.CompletedProcess(
+                argv, 1, f"HTTP/2.0 304 Not Modified\nEtag: {current}\n\n", "gh: HTTP 304")
+        return subprocess.CompletedProcess(argv, 0, f"HTTP/2.0 200 OK\nEtag: {current}\n\n{body}", "")
+
+    def read(self):
+        return self.github.request("GET", self.ENDPOINT)
+
+    def test_unchanged_read_is_revalidated_and_returned_as_a_separate_copy(self):
+        first = self.read()
+        first["body"] = "caller change"
+        self.assertEqual({"number": 7, "body": "one\n\ntwo"}, self.read())
+        self.assertIsNone(self.calls[0][1])
+        self.assertIsNotNone(self.calls[1][1])
+        self.assertEqual(2, self.github.api_metrics["api_calls"])
+
+    def test_changed_read_returns_the_new_body(self):
+        self.read()
+        self.rows[self.ENDPOINT]["body"] = "changed"
+        self.assertEqual("changed", self.read()["body"])
+        self.assertEqual("changed", self.read()["body"])
+
+    def test_unrequested_or_mismatched_not_modified_is_not_evidence(self):
+        self.override = (1, 'HTTP/2.0 304 Not Modified\nEtag: "x"\n\n', "gh: HTTP 304")
+        with self.assertRaises(GitHubError):
+            self.read()
+        self.override = None
+        self.read()
+        self.override = (1, 'HTTP/2.0 304 Not Modified\nEtag: "x"\n\n', "gh: HTTP 304")
+        with self.assertRaises(GitHubError):
+            self.read()
+
+    def test_failures_never_fall_back_to_the_held_body(self):
+        cases = {
+            "rate limit": (1, 'HTTP/2.0 403 Forbidden\n\n{"message":"limit"}', "gh: limit (HTTP 403)"),
+            "missing": (1, 'HTTP/2.0 404 Not Found\n\n{}', "gh: Not Found (HTTP 404)"),
+            "no headers": (0, '{"number": 7}', ""),
+            "bad JSON": (0, 'HTTP/2.0 200 OK\nEtag: "y"\n\n{', ""),
+            "transport": (1, "", "gh: network"),
+        }
+        for name, override in cases.items():
+            with self.subTest(name):
+                self.override = None
+                self.read()
+                self.override = override
+                with self.assertRaises(GitHubError):
+                    self.read()
+                self.override = None
+                self.read()
+                self.assertIsNone(self.calls[-1][1])
+
+    def test_status_code_is_preserved_for_callers(self):
+        self.override = (1, "HTTP/2.0 404 Not Found\n\n{}", "gh: Not Found (HTTP 404)")
+        with self.assertRaises(GitHubError) as raised:
+            self.read()
+        self.assertEqual(404, raised.exception.status_code)
+
+    def test_auth_configurations_clients_and_writes_do_not_share_bodies(self):
+        self.read()
+        self.github._admin_config_dir = "/admin"
+        self.read()
+        self.assertIsNone(self.calls[-1][1])
+        with conditional_reads():
+            other = GitHub("owner/repo")
+        other.request("GET", self.ENDPOINT)
+        self.assertIsNone(self.calls[-1][1])
+        self.override = (0, '{"id": 1}', "")
+        self.github.request("POST", self.ENDPOINT + "/comments", {"body": "x"})
+        self.assertEqual(["gh", "api", "--method", "POST", self.ENDPOINT + "/comments", "--input", "-"],
+                         self.calls[-1][0])
+
+    def test_clients_outside_a_command_keep_the_plain_transport(self):
+        self.override = (0, '{"number": 7}', "")
+        github = GitHub("owner/repo")
+        self.assertEqual({"number": 7}, github.request("GET", self.ENDPOINT))
+        self.assertEqual(["gh", "api", "--method", "GET", self.ENDPOINT], self.calls[-1][0])
+
+    def test_read_only_client_revalidates_without_changing_its_scope(self):
+        with conditional_reads():
+            client = ReadOnlyGitHub("owner/repo")
+        client.request("GET", self.ENDPOINT)
+        client.request("GET", self.ENDPOINT)
+        self.assertIsNotNone(self.calls[-1][1])
+        client.verify_read_only_scope()
 
 
 if __name__ == "__main__":
