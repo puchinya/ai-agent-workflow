@@ -168,7 +168,8 @@ def verified_exception_owner(function):
                     return function(*args, **kwargs)
                 raise OwnerDecisionError("consumer owner authorization is limited to supported operations")
             if operation is None and named not in {"exception_merge_details", "exception_close_details",
-                                                   "apply_recovery", "plan_recovery", "build_recovery_details"}:
+                                                   "apply_recovery", "plan_recovery", "build_recovery_details",
+                                                   "_read_history"}:
                 raise OwnerDecisionError("consumer owner authorization has no supported operation")
             issue_number = bound.get("issue_number")
         if not _positive(issue_number):

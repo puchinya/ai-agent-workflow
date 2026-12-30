@@ -1385,6 +1385,7 @@ def read_authorization_plan(path: Path) -> dict[str, Any]:
     return plan
 
 
+@verified_exception_owner
 def _read_history(
     github: Any, issue_number: int = ISSUE_NUMBER, *, reject_foreign_markers: bool = False,
 ) -> tuple[tuple[int, Any], ...]:

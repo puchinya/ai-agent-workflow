@@ -678,6 +678,59 @@ class UserReviewCliRegressionTests(unittest.TestCase):
         with self.assertRaisesRegex(CLIError, "malformed"):
             _solo_owner_identity(reader, "puchinya/ai-agent-workflow", 57, 64, HEAD)
 
+    def test_consumer_feedback_reads_owner_decisions_with_its_verified_identity(self):
+        repository, owner_id = "owner/consumer", 440
+        payload = {
+            "schema": "PASES_OWNER_DECISION_V4", "repository": repository, "issue_number": 57,
+            "operation": "ADC_APPROVE", "subject_sha256": "a" * 64, "plan_sha256": "f" * 64,
+            "operation_plan_sha256": "a" * 64, "approval_scope_sha256": "d" * 64, "pr_number": None,
+            "pr_head_sha40": None, "owner_id": owner_id,
+            "evidence_channel": "operator_reported_cli_v1", "predecessor_comment_id": None,
+        }
+
+        def carrier(**changes):
+            canonical = json.dumps({**payload, **changes}, sort_keys=True, separators=(",", ":"))
+            return {
+                "id": 70, "body": f"<!-- PASES_OWNER_DECISION_V4\n{canonical}\n-->",
+                "url": f"https://api.github.com/repos/{repository}/issues/comments/70",
+                "issue_url": f"https://api.github.com/repos/{repository}/issues/57",
+                "html_url": f"https://github.com/{repository}/issues/57#issuecomment-70",
+                "created_at": "2026-12-25T00:00:00Z", "updated_at": "2026-12-25T00:00:00Z",
+                "user": {"id": owner_id, "login": "owner", "type": "User"},
+            }
+
+        rows = [carrier()]
+        reader = ReadOnlyGitHub(repository)
+        reader.repository_metadata = lambda: {
+            "id": 556, "full_name": repository, "owner": {"id": owner_id, "login": "owner", "type": "User"},
+        }
+        reader.issue = lambda number: {
+            "number": number, "id": 1, "state": "open", "pull_request": None,
+            "repository_url": f"https://api.github.com/repos/{repository}",
+            "labels": [{"name": "kind:single"}, {"name": "phase:verification"}],
+        }
+        reader.issue_comments = lambda _number: rows
+        reader.issue_comment = lambda _issue, _comment: rows[0]
+        for name in ("pull_conversation_comments", "pull_reviews", "pull_diff_comments", "pull_review_threads"):
+            setattr(reader, name, lambda _number: [])
+        subject = UserReviewSubject(
+            replace(VERIFICATION_SUBJECT, repository=repository, issue_number=57), READINESS.sha256,
+        ).validate()
+
+        def read():
+            return _review_payload_from_github(reader, subject, observed_at="2026-12-26T00:00:00Z")
+
+        with patch("p_ases.phase_evidence._check_activation") as activation:
+            self.assertEqual([event.event_id for event in read().events], ["70"])
+            activation.assert_called_once_with(reader, 57)
+            rows[:] = [carrier(owner_id=3744776)]
+            with self.assertRaises(OwnerAuthorizationError):
+                read()
+            rows[:] = [carrier()]
+            activation.side_effect = PhaseEvidenceError("no gate")
+            with self.assertRaisesRegex(PhaseEvidenceError, "no gate"):
+                read()
+
     def test_consumer_merge_readback_verifies_its_own_closed_issue(self):
         repository, body, title = "owner/consumer", "Closes #57", "Consumer change"
         full = {"full_name": repository}

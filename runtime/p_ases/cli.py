@@ -2693,13 +2693,16 @@ def _review_payload_from_github(github: GitHub, subject: UserReviewSubject,
     # not new human questions about the reviewed PR. Exclude *only* these
     # authenticated, direct/list/direct-verified owner carriers. Ordinary
     # feedback is projected to the verified participants below.
-    candidates = [row for row in issue_comments
-                  if isinstance(row, dict)
-                  and _has_owner_decision_marker(row.get("body"))
-                  and isinstance(row.get("user"), dict)
-                  and row["user"].get("id") == _TRUSTED_OWNER_ID
-                  and row["user"].get("type") == "User"]
-    if candidates:
+    marked = [row for row in issue_comments
+              if isinstance(row, dict)
+              and _has_owner_decision_marker(row.get("body"))
+              and isinstance(row.get("user"), dict)
+              and row["user"].get("type") == "User"]
+    carrier_owner_id = (_TRUSTED_OWNER_ID
+                        if verification_subject.repository.casefold() == "puchinya/ai-agent-workflow"
+                        else _review_repository_owner_id(github) if marked else None)
+    if carrier_owner_id is not None and any(
+            row["user"].get("id") == carrier_owner_id for row in marked):
         history = _verified_owner_history(github, verification_subject.issue_number)
         excluded = {comment_id for comment_id, decision in history
                     if decision.operation == "PR_MERGE"
