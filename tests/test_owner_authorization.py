@@ -181,6 +181,8 @@ def owner_recovery_plan() -> dict[str, object]:
 
 
 class FakeMergeGitHub:
+    repo = REPOSITORY
+
     def __init__(self, *, lose_response: bool = False):
         self.calls = 0
         self.lose_response = lose_response
@@ -2041,6 +2043,44 @@ class OwnerAuthorizationTests(unittest.TestCase):
                 with self.assertRaises(OwnerAuthorizationError):
                     authorize_plan(stale, root, path, stdin=TTY(), input_fn=lambda _prompt: "")
             self.assertEqual(stale.writes, [])
+
+    def test_consumer_merge_details_require_its_verified_identity(self):
+        repository, head, full = "example/consumer", "d" * 40, {"full_name": "example/consumer"}
+
+        class ConsumerMergeGitHub:
+            repo = repository
+            body = "Closes #57"
+
+            def repository_metadata(self):
+                return {"id": 123, "full_name": repository, "default_branch": "main",
+                        "owner": {"id": 456, "type": "User"}}
+
+            def pull_request(self, number):
+                return {"number": number, "state": "open", "merged": False, "draft": False,
+                        "head": {"sha": head, "repo": full}, "title": "Consumer change", "body": self.body,
+                        "base": {"ref": "main", "sha": "b" * 40, "repo": full}}
+
+            def pull_request_commits(self, _number):
+                return [{"sha": head, "commit": {"message": "Add helper"}}]
+
+            def pull_request_closing_issues(self, _number):
+                return [{"number": 57, "repository": repository}] if "Closes" in self.body else []
+
+            def issue_pull_request_cross_references(self, _number):
+                return []
+
+        github = ConsumerMergeGitHub()
+        cases = (("Closes #57", owner_module.ordinary_merge_details, "auto_close"),
+                 ("Refs #57", owner_module.deferred_merge_details, "deferred_close"))
+        for github.body, read, association in cases:
+            with self.subTest(association=association):
+                with patch("p_ases.phase_evidence._check_activation") as activation:
+                    details = read(github, issue_number=57, pr_number=9, pr_head_sha40=head)
+                self.assertEqual((details["association_mode"], details["target_issue_number"]), (association, 57))
+                activation.assert_called_once_with(github, 57)
+                with patch("p_ases.phase_evidence._check_activation", side_effect=ValueError("no gate")), \
+                        self.assertRaisesRegex(ValueError, "no gate"):
+                    read(github, issue_number=57, pr_number=9, pr_head_sha40=head)
 
     def test_adc_supersede_plan_supports_arbitrary_issue_without_legacy_owner_carrier(self):
         with tempfile.TemporaryDirectory() as temporary:

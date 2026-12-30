@@ -433,6 +433,7 @@ def merge_commit_message(issue_number: int) -> str:
     return f"Implementation delivered. Issue #{issue_number} remains open pending verified Consumer Activation V2."
 
 
+@verified_exception_owner
 def deferred_merge_details(github: Any, *, issue_number: int, pr_number: int,
                            pr_head_sha40: str,
                                    allow_merged: bool = False) -> dict[str, Any]:
@@ -559,6 +560,7 @@ def _ordinary_merge_autoclose_scope(github: Any, *, issue_number: int,
     return hashlib.sha256(_canonical(rows)).hexdigest()
 
 
+@verified_exception_owner
 def ordinary_merge_details(github: Any, *, issue_number: int,
                            pr_number: int, pr_head_sha40: str,
                            final_delivery_sha256: str | None = None,
