@@ -155,7 +155,12 @@ Full unit discovery: PASS (1,034 tests, 1 skipped). Documentation and distributi
 - 指摘の 1 件は証跡の名称に関する。`e2e_verification` と記録した観測の実体は、fixture の focused unit test 1 件である。
 - 最初の `user-review start` は BLOCKED となった。Owner Decision 履歴の読取だけが本番の固定 identity と照合していたためである。commit `54b9aeb` で修正し、回帰テストを追加した。
 - 修正後の `user-review start` は両 Issue とも PENDING を返した。readback した Issue label は `phase:user-review` である。
-- 両 Issue の USER_REVIEW 計画を作成した。承認と公開は行っていない。PR #5 と #6 は未 merge。
+- 両 Issue の USER_REVIEW 計画は、直接承認の後に一度だけ公開した。記録は Issue #3 の [#8234756413](https://github.com/puchinya/pases-issue85-consumer-e2e/issues/3#issuecomment-8234756413) と Issue #4 の [#8234756424](https://github.com/puchinya/pases-issue85-consumer-e2e/issues/4#issuecomment-8234756424)。readback はどちらも APPROVED。
+- Final Delivery は両 PR とも READY_FOR_EXPLICIT_MERGE_AUTHORIZATION となった。最初の PR_MERGE 計画は BLOCKED となった。merge 情報の読取が、検証済みの consumer identity の外で動いていたためである。commit `23affb2` で修正し、回帰テストを追加した。
+- 通常 Delivery は PR #5 で完了した。計画 `3827a5cc3ea777fbe6749c35566e328d97e4a558cbe8ee2ae98520c2be5b8b48` の直接承認後、Owner Decision [#8235653581](https://github.com/puchinya/pases-issue85-consumer-e2e/issues/3#issuecomment-8235653581) により一度だけ merge した。merge commit は `71ab8dd9fb8d20c8a30a0d4ba0c7a38c4d8be326`。Issue #3 は自動で CLOSED となり、`delivery finalize` は FINALIZED を返した。
+- PR #6 は未 merge。PR #5 の merge 後、`docs/testing/traceability.md` と `tests/test_p_ases_cli.py` が競合する。作成済みの PR_MERGE 計画は base の変更により使用できない。
+- Issue #4 の `recovery diagnose` は GitHub へ書き込まずに完了し、active epoch を missing と報告した。`recovery exception-plan continue` は、有効な execution epoch がないため BLOCKED となった。
+- Issue #4 では例外操作を測定できない。V1 Binding があり、Phase は user-review で、ADC に epoch reset の認可がない。例外継続と例外完了は、認可を ADC に含む別の consumer Issue で測定する必要があり、UNVERIFIED のままである。
 - User Review の V4 記録は、どの repository でも Issue 番号 57 と 63 を拒否する。この番号の consumer Issue は承認段階で停止する。
-- 全 unit test は 1,092 件中 1 件 skipped、失敗なし。
+- commit `23affb2` の全 unit test は 1,093 件中 1 件 skipped、失敗なし。CI 5 件 PASS。
 - 後継 ADC に対する Issue #85 の Phase receipt は未発行。最終 HEAD で発行する。
