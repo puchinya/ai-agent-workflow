@@ -68,6 +68,7 @@
   - [21.4 REQ-GRD-004 List of missing conditions](#214-req-grd-004-list-of-missing-conditions)
   - [21.5 REQ-GRD-005 No comment edits during User Review](#215-req-grd-005-no-comment-edits-during-user-review)
   - [21.6 REQ-GRD-006 Traceability in the contract before approval](#216-req-grd-006-traceability-in-the-contract-before-approval)
+  - [21.7 REQ-GRD-007 No fixable problem is left behind](#217-req-grd-007-no-fixable-problem-is-left-behind)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -115,6 +116,7 @@
 - [REQ-GRD-004](#req-grd-004) — 21.4 REQ-GRD-004 List of missing conditions
 - [REQ-GRD-005](#req-grd-005) — 21.5 REQ-GRD-005 No comment edits during User Review
 - [REQ-GRD-006](#req-grd-006) — 21.6 REQ-GRD-006 Traceability in the contract before approval
+- [REQ-GRD-007](#req-grd-007) — 21.7 REQ-GRD-007 No fixable problem is left behind
 <!-- heading-map:end -->
 
 
@@ -814,7 +816,7 @@ The Independent Review condition uses the `verdict` of the newest record. It is 
 
 User Review stops when an existing comment is edited or deleted after the review started. The same pull request HEAD cannot start again. Therefore every report on the pull request and the Issue must be complete before `user-review start`. From that point until the merge, no existing comment on the pull request or the Issue may be edited or deleted. A new report is a new comment.
 
-The Skills `user-review`, `delivery-control`, and `independent-review` give this procedure. The output of `user-review start` contains this notice when the command creates or resumes a review, also when the command stops after it saved the review session. `delivery next` shows it for the User Review session that has not started, for the User Review that waits for a decision, and for the merge.
+The Skills `user-review`, `delivery-control`, and `independent-review` give this procedure. The output of `user-review start` contains this notice when the command creates or resumes a review. When the command stops, its output contains the notice whenever the session of the requested review exists, wherever the command stopped. This includes a session that an earlier start saved. Without a session, also after a failed write, the output has no notice. `delivery next` shows it for the User Review session that has not started, for the User Review that waits for a decision, and for the merge.
 
 The notice changes no gate, no saved record, and no GitHub request. P-ASES cannot prevent an edit that a person makes in GitHub. The existing checks still refuse an edited or deleted comment.
 
@@ -827,3 +829,15 @@ A contract that leads to `ready` names `docs/testing/traceability.md` in the Tes
 `adc preflight --candidate` reads the Artifact impact in the same way as the `ready` gate. It returns `BLOCKED` when the contract declares test documents without the traceability matrix, or when the Artifact impact cannot be read. The message names the entry to correct. An owner plan that approves or supersedes a contract uses this preflight, so it stops before the owner is asked. A later scope record does not replace the entry in the contract.
 
 A contract can declare Testing as `not applicable` or `unchanged` with a reason. The preflight does not block it. Its report contains a notice that a single or child Issue cannot enter `ready` with this contract, and the plan command prints the notice. The preflight does not read GitHub and therefore does not decide the Issue kind. Contracts that are already approved stay readable, and the `ready` gate keeps its own check.
+
+<a id="req-grd-007"></a>
+<a id="req-grd-007-no-fixable-problem-is-left-behind"></a>
+### 21.7 REQ-GRD-007 No fixable problem is left behind
+
+A finding of the Independent Review and a problem that is noticed during the work are fixed before User Review starts. This applies to every severity, also to an optional improvement (D), an unstable test, and a missing test. The cost of a new review or a new test run is not a reason to leave a problem.
+
+A problem may stay only when this work cannot fix it. Examples are a missing permission, an external limit, a decision that only the owner can make, and a change that the approved contract excludes. The implementation agent gives the reason to the reviewer. The reviewer checks it and writes it into the `description` of the finding after the text `Cannot be fixed in this work: `. The implementation agent does not edit a finding.
+
+`audit independent` refuses a result with the verdict `PASS` that contains an unresolved finding without this reason. The message names each finding and the two ways to continue: fix it and review the new HEAD, or let the reviewer write the reason. Nothing is recorded in this case.
+
+The severity keeps its meaning. A D finding does not make a review fail and does not set `blocks_readiness`. The record formats do not change. Saved reviews stay readable, and Readiness does not apply this rule to them again. P-ASES cannot decide whether a reason is true. The reviewer and the owner decide that.
