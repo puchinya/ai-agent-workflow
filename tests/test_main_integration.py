@@ -1688,6 +1688,19 @@ class MainIntegrationTests(unittest.TestCase):
                     from p_ases.work import read_pr_binding_history
 
                     historical_rows = read_pr_binding_history(pre_bc_root, ISSUE, github=HistoryGitHub())
+                    from p_ases.work import _read_pr_binding_history
+                    with patch("p_ases.current_epoch.read_current_epoch",
+                               side_effect=AssertionError("history must reuse the validated epoch")):
+                        projected_rows = _read_pr_binding_history(
+                            pre_bc_root, ISSUE, github=HistoryGitHub(), resolve_latest=False,
+                            execution_epoch=epoch,
+                        )
+                        self.assertEqual(projected_rows, historical_rows)
+                        with self.assertRaises(WorkError):
+                            _read_pr_binding_history(
+                                pre_bc_root, ISSUE, github=HistoryGitHub(), resolve_latest=False,
+                                execution_epoch=_epoch(),
+                            )
                     payload_bc, _checked_adc, _checked_pr = _build_expected_payload(
                         pre_bc_root, HistoryGitHub(), REPOSITORY, ISSUE, epoch,
                         binding_ab, HistoryGitHub.live_pr, require_writer_phase=True,

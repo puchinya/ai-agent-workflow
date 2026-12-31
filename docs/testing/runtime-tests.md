@@ -114,8 +114,23 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [5.4.1 ORA-PERF-004 Observable metrics without schema drift](#541-ora-perf-004-observable-metrics-without-schema-drift)
   - [5.5 TST-PERF-005 Fixed-history performance and verdict parity](#55-tst-perf-005-fixed-history-performance-and-verdict-parity)
     - [5.5.1 ORA-PERF-005 Measured reduction and unchanged evidence](#551-ora-perf-005-measured-reduction-and-unchanged-evidence)
-- [6 TST-URR-001 Review reconfirmation and plan preflight](#6-tst-urr-001-review-reconfirmation-and-plan-preflight)
-  - [6.1 ORA-URR-001 Reconfirmation outcomes](#61-ora-urr-001-reconfirmation-outcomes)
+  - [5.6 TST-PERF-006 Shared reads within one verification pass](#56-tst-perf-006-shared-reads-within-one-verification-pass)
+    - [5.6.1 ORA-PERF-006 Changes block and writes stay separate](#561-ora-perf-006-changes-block-and-writes-stay-separate)
+- [6 Issue #85 Owner Exception and Recovery runtime tests](#6-issue-85-owner-exception-and-recovery-runtime-tests)
+  - [6.1 TST-OEX-001 Action plan separation](#61-tst-oex-001-action-plan-separation)
+    - [6.1.1 ORA-OEX-001 Distinct read-only plans](#611-ora-oex-001-distinct-read-only-plans)
+  - [6.2 TST-OEX-002 Exact one-time Owner Decision](#62-tst-oex-002-exact-one-time-owner-decision)
+    - [6.2.1 ORA-OEX-002 Exact operation only](#621-ora-oex-002-exact-operation-only)
+  - [6.3 TST-OEX-003 Separated exception completion](#63-tst-oex-003-separated-exception-completion)
+    - [6.3.1 ORA-OEX-003 Merge and close remain separate](#631-ora-oex-003-merge-and-close-remain-separate)
+  - [6.4 TST-REC-001 Diagnostics with broken gates](#64-tst-rec-001-diagnostics-with-broken-gates)
+    - [6.4.1 ORA-REC-001 Independent read-only result](#641-ora-rec-001-independent-read-only-result)
+  - [6.5 TST-ADC-001 Anchored pointer repair](#65-tst-adc-001-anchored-pointer-repair)
+    - [6.5.1 ORA-ADC-001 No history rewrite](#651-ora-adc-001-no-history-rewrite)
+  - [6.6 TST-JRN-001 Write-once fault injection](#66-tst-jrn-001-write-once-fault-injection)
+    - [6.6.1 ORA-JRN-001 At-most-once side effects](#661-ora-jrn-001-at-most-once-side-effects)
+- [7 TST-URR-001 Review reconfirmation and plan preflight](#7-tst-urr-001-review-reconfirmation-and-plan-preflight)
+  - [7.1 ORA-URR-001 Reconfirmation outcomes](#71-ora-urr-001-reconfirmation-outcomes)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -218,8 +233,22 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
 - [ORA-PERF-004](#ora-perf-004) — 5.4.1 ORA-PERF-004 Observable metrics without schema drift
 - [TST-PERF-005](#tst-perf-005) — 5.5 TST-PERF-005 Fixed-history performance and verdict parity
 - [ORA-PERF-005](#ora-perf-005) — 5.5.1 ORA-PERF-005 Measured reduction and unchanged evidence
-- [TST-URR-001](#tst-urr-001) — 6 TST-URR-001 Review reconfirmation and plan preflight
-- [ORA-URR-001](#ora-urr-001) — 6.1 ORA-URR-001 Reconfirmation outcomes
+- [TST-PERF-006](#tst-perf-006) — 5.6 TST-PERF-006 Shared reads within one verification pass
+- [ORA-PERF-006](#ora-perf-006) — 5.6.1 ORA-PERF-006 Changes block and writes stay separate
+- [TST-OEX-001](#tst-oex-001) — 6.1 TST-OEX-001 Action plan separation
+- [ORA-OEX-001](#ora-oex-001) — 6.1.1 ORA-OEX-001 Distinct read-only plans
+- [TST-OEX-002](#tst-oex-002) — 6.2 TST-OEX-002 Exact one-time Owner Decision
+- [ORA-OEX-002](#ora-oex-002) — 6.2.1 ORA-OEX-002 Exact operation only
+- [TST-OEX-003](#tst-oex-003) — 6.3 TST-OEX-003 Separated exception completion
+- [ORA-OEX-003](#ora-oex-003) — 6.3.1 ORA-OEX-003 Merge and close remain separate
+- [TST-REC-001](#tst-rec-001) — 6.4 TST-REC-001 Diagnostics with broken gates
+- [ORA-REC-001](#ora-rec-001) — 6.4.1 ORA-REC-001 Independent read-only result
+- [TST-ADC-001](#tst-adc-001) — 6.5 TST-ADC-001 Anchored pointer repair
+- [ORA-ADC-001](#ora-adc-001) — 6.5.1 ORA-ADC-001 No history rewrite
+- [TST-JRN-001](#tst-jrn-001) — 6.6 TST-JRN-001 Write-once fault injection
+- [ORA-JRN-001](#ora-jrn-001) — 6.6.1 ORA-JRN-001 At-most-once side effects
+- [TST-URR-001](#tst-urr-001) — 7 TST-URR-001 Review reconfirmation and plan preflight
+- [ORA-URR-001](#ora-urr-001) — 7.1 ORA-URR-001 Reconfirmation outcomes
 <!-- heading-map:end -->
 
 
@@ -855,15 +884,126 @@ Requirement: [REQ-PERF-005](../specs/runtime-spec.md#req-perf-005). Design: [DES
 
 The fixture reports actual before/after counters and wall time. The optimized object-fetch count is at least 80 percent lower for the fixed shared-object fixture; if a fixture subcase cannot reach that target, its count and reason are explicit. Every complete normal gate produces an equal verdict, subject, and evidence digest. Every negative case preserves its rejection and write count. No live Issue history is changed.
 
+<a id="tst-perf-006"></a>
+<a id="tst-perf-006-shared-reads-within-one-verification-pass"></a>
+### 5.6 TST-PERF-006 Shared reads within one verification pass
+
+Requirement: [REQ-PERF-006](../specs/runtime-spec.md#req-perf-006). Design: [DES-PERF-006](../design/runtime-design.md#des-perf-006).
+
+**Setup and action:** Use tests/test_phase_evidence.py with an exact `GitHub` client over a recorded GET transport that counts calls and concurrency. Repeat reads inside one pass, then change the Issue body, label, comment count, branch HEAD, repository owner, or ADC pointer comment before the pass ends. Change repository counters separately. Fail a prefetch, a closing read, and an ordinary read. Attempt writes inside a pass. Change the Issue between the preflight and the check before publication. Separately, run clients against a fake `gh` that compares ETags itself. Repeat unchanged and changed reads, then return a rate limit, 404, missing headers, invalid JSON, a transport failure, and an unrequested or mismatched 304. For local Git objects, use a real temporary repository with plain, CRLF, binary, and non-ASCII files. Change the origin, remove the remote-tracking branch, alter each object type, and request a symlink, a directory, and a missing path. Existing Phase and CLI tests cover unchanged verdicts and receipts.
+
+<a id="ora-perf-006"></a>
+<a id="ora-perf-006-changes-block-and-writes-stay-separate"></a>
+#### 5.6.1 ORA-PERF-006 Changes block and writes stay separate
+
+Repeated reads cause one shared GET and one closing GET. Each listed identity or state change blocks, and a counter-only change does not. A failed read is never reused as a result. No more than eight reads run at once. A later pass returns the current values. No write reaches the transport inside a pass or after a change between passes. The client is restored after success and failure. An unchanged read sends its ETag and returns an equal, separate value. A changed read returns the new value. No failure returns a held body, and authentication configurations and clients share nothing. A published object with a matching hash needs no GitHub read. Every other local result falls back to GitHub, returns the exact GitHub bytes, and keeps the path rejections.
+
+<a id="issue-85-owner-exception-runtime-tests"></a>
+## 6 Issue #85 Owner Exception and Recovery runtime tests
+
+The Oracles below are independent of runtime implementation. Exercise each mutating route with a fake GitHub transport that counts comments, label writes, merges, and closes; snapshot all local and remote state before each scenario.
+
+<a id="tst-oex-001"></a>
+<a id="tst-oex-001-action-plan-separation"></a>
+### 6.1 TST-OEX-001 Action plan separation
+
+Requirement: [REQ-OEX-001](../specs/runtime-spec.md#req-oex-001). Design: [DES-OEX-001](../design/runtime-design.md#des-oex-001).
+
+**Setup and action:** Use tests/test_owner_recovery.py, tests/test_owner_authorization.py, and tests/test_p_ases_cli.py. For multiple active Phases, prepare an Issue/PR with at least one failed or unavailable quality gate. Request ordinary Retry, ordinary Recovery, exception continuation, completion with merge, and completion without merge plans. Compare each canonical plan's operation, exact subject, target Phase where applicable, gates and their states, reason, residual risks, allowed paths, expiry/use limit, and prohibited actions. Count all GitHub and Git writes during planning.
+
+Also exercise continuation before PR creation using exact branch and base refs, and reject a branch with existing PR history. Use real evidence readers for current FAIL and CONCERNS, stale PASS, and current PASS. Exercise the real epoch reader after a label write interruption, an exact retry, a proven HEAD/base advance, and an unproven advance.
+
+<a id="ora-oex-001"></a>
+<a id="ora-oex-001-distinct-read-only-plans"></a>
+#### 6.1.1 ORA-OEX-001 Distinct read-only plans
+
+Each requested action has a distinct canonical operation and complete exact-scope plan even when normal gates are missing or failed. Planning changes no remote or local state and grants no authority. Ordinary Retry and Recovery preserve their previous meanings.
+
+<a id="tst-oex-002"></a>
+<a id="tst-oex-002-exact-one-time-owner-decision"></a>
+### 6.2 TST-OEX-002 Exact one-time Owner Decision
+
+Requirement: [REQ-OEX-002](../specs/runtime-spec.md#req-oex-002). Design: [DES-OEX-002](../design/runtime-design.md#des-oex-002).
+
+**Setup and action:** Use tests/test_owner_recovery.py, tests/test_owner_authorization.py, tests/test_owner_consent.py, and tests/test_p_ases_cli.py. Create an exact exception plan and V4 Owner Decision, then vary Owner ID, operation, plan SHA, approval-scope SHA, Issue/PR, branch/HEAD/base/ADC, Phase, gate list, paths, expiry, and use count. Try an indirect response, a prior OWNER_RECOVERY decision, replay after one successful application, and a simultaneous second process. Verify the continuation record and then rerun ordinary gates for the new subject.
+
+<a id="ora-oex-002"></a>
+<a id="ora-oex-002-exact-operation-only"></a>
+#### 6.2.1 ORA-OEX-002 Exact operation only
+
+Only the authenticated Owner's direct, unexpired, unused decision for the exact plan, scope, and live subject passes before mutation. A successful result is typed EXCEPTION_CONTINUED; waived gates remain WAIVED or FAILED and no normal quality result changes. The next ordinary gate uses the current subject.
+
+<a id="tst-oex-003"></a>
+<a id="tst-oex-003-separated-exception-completion"></a>
+### 6.3 TST-OEX-003 Separated exception completion
+
+Requirement: [REQ-OEX-003](../specs/runtime-spec.md#req-oex-003). Design: [DES-OEX-003](../design/runtime-design.md#des-oex-003).
+
+**Setup and action:** Use tests/test_final_delivery.py, tests/test_deferred_issue_close.py, tests/test_owner_authorization.py, and tests/test_p_ases_cli.py. Apply no-merge completion and verify it records PR disposition without merge/close. For merge completion, require a separate exact PR_MERGE decision; vary required checks, branch protection, mergeability, owner, HEAD/base, and exception record. Inject merge rejection, ambiguous response, and readback drift. Verify that Issue close needs a new ISSUE_CLOSE plan/decision and exact merged-PR readback; inject close rejection and ambiguity.
+
+<a id="ora-oex-003"></a>
+<a id="ora-oex-003-merge-and-close-remain-separate"></a>
+#### 6.3.1 ORA-OEX-003 Merge and close remain separate
+
+No-merge completion has no merge or close side effect. Merge requires its own exact current-subject PR_MERGE decision and still obeys GitHub policy/checks. Issue close occurs only after a separate decision and successful merge readback for the same authorized HEAD. Any denied, ambiguous, or drifted step prevents later writes; no operation reports DELIVERED or quality PASS.
+
+<a id="tst-rec-001"></a>
+<a id="tst-rec-001-diagnostics-with-broken-gates"></a>
+### 6.4 TST-REC-001 Diagnostics with broken gates
+
+Requirement: [REQ-REC-001](../specs/runtime-spec.md#req-rec-001). Design: [DES-REC-001](../design/runtime-design.md#des-rec-001).
+
+**Setup and action:** Use tests/test_owner_recovery.py and tests/test_p_ases_cli.py. Independently remove, corrupt, duplicate, or make unavailable the ADC pointer/body, Binding, epoch, Verification, Acceptance, Independent Review, and Readiness inputs, including simultaneous failures. Run recovery diagnose and compare every source component, status, and provenance. Snapshot the Issue, PR, refs, policy, filesystem, labels, and all records before and after.
+
+<a id="ora-rec-001"></a>
+<a id="ora-rec-001-independent-read-only-result"></a>
+#### 6.4.1 ORA-REC-001 Independent read-only result
+
+Every probe reports verified, missing, invalid, conflicting, unavailable, or untrusted independently. One failed gate cannot hide another observation. The diagnostic changes no local or remote byte and never returns approval or PASS.
+
+<a id="tst-adc-001"></a>
+<a id="tst-adc-001-anchored-pointer-repair"></a>
+### 6.5 TST-ADC-001 Anchored pointer repair
+
+Requirement: [REQ-ADC-001](../specs/runtime-spec.md#req-adc-001). Design: [DES-ADC-001](../design/runtime-design.md#des-adc-001).
+
+**Setup and action:** Use tests/test_adc_intake.py, tests/test_owner_authorization.py, and tests/test_owner_consent.py. Retain the valid-pointer missing/body-mismatch repairs. For pointer-journal damage, build a multi-record Issue history with one independently valid approved anchor and a damaged later record. Plan and authorize exact successor bytes; then test successful append-only repair, retry, missing anchor, wrong Owner, wrong candidate, incomplete/direct-list disagreement, concurrent competing record, observation drift before each append, and ambiguous publication response. Snapshot all old comments and pointer bytes.
+
+<a id="ora-adc-001"></a>
+<a id="ora-adc-001-no-history-rewrite"></a>
+#### 6.5.1 ORA-ADC-001 No history rewrite
+
+Only a stable Issue with a complete observation and independently verified approved anchor can accept the separately authorized exact successor. Repair appends one new record and preserves every old comment byte. No failed, ambiguous, incomplete, or drifting case writes or claims to restore a historical approval.
+
+<a id="tst-jrn-001"></a>
+<a id="tst-jrn-001-write-once-fault-injection"></a>
+### 6.6 TST-JRN-001 Write-once fault injection
+
+Requirement: [REQ-JRN-001](../specs/runtime-spec.md#req-jrn-001). Design: [DES-JRN-001](../design/runtime-design.md#des-jrn-001).
+
+**Setup and action:** Use tests/test_owner_recovery.py, tests/test_adc_intake.py, tests/test_final_delivery.py, tests/test_deferred_issue_close.py, and tests/test_owner_consent.py. Inject process restart or transport failure immediately before and after Intent, ADC candidate, pointer/Applied record, merge, merge readback, close, and close readback. Test exact retry, each uniquely proven partial resume, ambiguous responses, duplicate records, exhausted retry, subject drift, and a real cross-process lock conflict. Count every remote mutation.
+
+For exception re-entry, exercise a real V1 Binding without an epoch and require planning to block without writes. With a verified epoch, apply a pre-PR exception, run normal epoch PR ensure and read the frozen-binding gate. In the real Git main-integration history fixture, reject a mismatched projected epoch and fail if the history successor rereads the current epoch.
+
+For epoch restoration, use tests/test_epoch_lifecycle.py with the real current-epoch reader. Remove both local files and restore them, then retry. Remove only one file, add a V1 Binding, and remove, duplicate, edit or reassign the published records. Change the branch, the ADC chain and the binding digest of an active receipt. Count remote mutations in every case.
+
+<a id="ora-jrn-001"></a>
+<a id="ora-jrn-001-at-most-once-side-effects"></a>
+#### 6.6.1 ORA-JRN-001 At-most-once side effects
+
+The exact completed retry is read-only NOOP. A uniquely verified partial operation performs only its next missing step. Every ambiguous, competing, stale, duplicate, or untrusted state blocks before another write; merge, close, ADC pointer, and receipt effects never duplicate.
+
+Restored epoch files equal the lost files byte for byte, and the retry is NOOP. Every incomplete or mismatched case leaves the local files unchanged. Restoration performs no remote write.
+
 <a id="tst-urr-001"></a>
-## 6 TST-URR-001 Review reconfirmation and plan preflight
+## 7 TST-URR-001 Review reconfirmation and plan preflight
 
 Requirement: [REQ-URR-001](../specs/runtime-spec.md#req-urr-001). Design: [DES-URR-001](../design/runtime-design.md#des-urr-001).
 
 Exercise plan generation and publication preflight, exact predecessor chains, feedback drift and Final Delivery with typed carriers and fake GitHub.
 
 <a id="ora-urr-001"></a>
-### 6.1 ORA-URR-001 Reconfirmation outcomes
+### 7.1 ORA-URR-001 Reconfirmation outcomes
 
 New feedback invalidates prior approval. Only a new explicit approval for the unchanged subject and current complete feedback permits delivery. Replay, invalid predecessor, unresolved threads, edits, deletions and identity drift remain blocked. Invalid plans fail before any write.
 
@@ -881,3 +1021,5 @@ Exercise an ordinary auto-close merge with its canonical plan and no deferred-cl
 Include current change requests and unresolved threads from a verified collaborator and a nonparticipant. Confirm that planning, reconfirmation and final evaluation reject verified participant change requests and unresolved threads. Verify that nonparticipant comments and threads do not change saved review or delivery feedback. Verify external-reviewer approval from an explicitly authenticated read-only reviewer. Exercise permission lookup failure, mismatched identity, missing thread authors and permission caching.
 
 Exercise valid and malformed reserved carriers from nonparticipants through readback and publication. Reject eligible non-owner carriers and unknown permission before writing, and preserve the owner predecessor chain.
+
+Exercise V3 setup merge planning for a non-production consumer identity, exact HEAD and base drift, independent review and trusted checks, rejection of auto-close references, and owner-merged readback. Retain the existing V2 identity restrictions.

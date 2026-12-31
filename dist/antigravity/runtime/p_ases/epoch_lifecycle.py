@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from .adc import ADCError, VerifiedADC, verify_adc
-from .current_epoch import CurrentEpochError, epoch_paths, read_current_epoch
+from .current_epoch import ActiveExecutionEpoch, CurrentEpochError, _carrier, epoch_paths, read_current_epoch
 from .git import GitError, current_branch, head_sha40, is_ancestor, worktree_clean
 from .github import GitHub, GitHubError
 from .path_safety import path_has_symlink
@@ -240,6 +240,182 @@ def _no_remote_epoch_journal(github: GitHub, issue_number: int, comment_count: A
                 )
 
 
+def _epoch_id(record: Mapping[str, Any]) -> str:
+    return _sha(_json({
+        "schema": ORIGIN_SCHEMA,
+        **{key: record[key] for key in (
+            "repository", "issue_number", "issue_id", "adc_comment_id", "adc_sha256",
+            "authorization_sha256", "branch_ref", "base_sha40",
+        )},
+    }))
+
+
+def _origin_record(applied: Mapping[str, Any], applied_id: int, applied_sha: str) -> dict[str, Any]:
+    """Project one exact Applied record onto its immutable local origin."""
+    origin = {
+        "schema": ORIGIN_SCHEMA,
+        **{key: applied[key] for key in (
+            "repository", "issue_number", "issue_id", "adc_comment_id", "adc_sha256",
+            "base_ref", "base_sha40", "branch_ref", "epoch_id",
+            "intent_comment_id", "intent_body_sha256",
+            "predecessor_epoch_id", "predecessor_epoch_sha256",
+            "historical_binding_provenance", "historical_binding_sha256",
+        )},
+        "applied_comment_id": applied_id, "applied_body_sha256": applied_sha,
+    }
+    origin["sha256"] = _sha(_json(origin))
+    return origin
+
+
+def _attachment_record(origin: Mapping[str, Any], root: Path) -> dict[str, Any]:
+    return {
+        "schema": ATTACHMENT_SCHEMA,
+        **{key: origin[key] for key in (
+            "repository", "issue_number", "adc_comment_id", "adc_sha256", "base_ref",
+            "base_sha40", "branch_ref", "epoch_id", "intent_comment_id",
+            "intent_body_sha256", "applied_comment_id", "applied_body_sha256",
+        )},
+        "epoch_sha256": origin["sha256"], "work_directory": str(root),
+    }
+
+
+def _published_epoch_rows(github: GitHub, issue_number: int, comment_count: Any
+                          ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Collect every epoch record and V3 Phase receipt from the full journal window."""
+    from .phase_evidence import SENTINEL_V3
+    if type(comment_count) is not int or comment_count < 1:
+        raise EpochLifecycleError("epoch restoration requires a valid current Issue comment count")
+    intents: list[dict[str, Any]] = []
+    applied: list[dict[str, Any]] = []
+    receipts: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    for page in github.issue_comment_pages_newest(issue_number, comment_count):
+        if not isinstance(page, list):
+            raise EpochLifecycleError("epoch journal page is malformed")
+        for row in page:
+            if (not isinstance(row, dict) or type(row.get("id")) is not int or row["id"] < 1
+                    or row["id"] in seen or not isinstance(row.get("body"), str)):
+                raise EpochLifecycleError("epoch journal comment is malformed or repeated")
+            seen.add(row["id"])
+            for prefix, rows in ((f"<!-- {INTENT_SCHEMA}\n", intents),
+                                 (f"<!-- {APPLIED_SCHEMA}\n", applied),
+                                 (f"{SENTINEL_V3}\n", receipts)):
+                if row["body"].startswith(prefix):
+                    rows.append(row)
+    if len(seen) != comment_count:
+        raise EpochLifecycleError("epoch journal scan is incomplete")
+    return intents, applied, receipts
+
+
+def _verify_active_receipts(github: GitHub, active: ActiveExecutionEpoch, owner_id: int,
+                            receipts: list[dict[str, Any]]) -> None:
+    """Require published receipts of the active generation to name this exact origin."""
+    from .phase_evidence import PhaseDecision, PhaseEvidenceError
+    matched = 0
+    for listed in receipts:
+        try:
+            payload = PhaseDecision.from_body(listed["body"]).payload
+        except PhaseEvidenceError as exc:
+            raise EpochLifecycleError(f"published Phase receipt is invalid: {exc}") from exc
+        if payload["phase_generation_comment_id"] != active.applied_comment_id:
+            continue
+        direct = github.issue_comment(active.issue_number, listed["id"])
+        if (not isinstance(direct, dict) or direct.get("id") != listed["id"]
+                or direct.get("body") != listed["body"]
+                or direct.get("issue_url")
+                   != f"https://api.github.com/repos/{github.repo}/issues/{active.issue_number}"
+                or not isinstance(direct.get("created_at"), str)
+                or direct["created_at"] != direct.get("updated_at")
+                or not isinstance(direct.get("user"), dict) or direct["user"].get("id") != owner_id
+                or payload["phase_generation_sha256"] != active.applied_body_sha256
+                or payload["repository"] != active.repository
+                or payload["issue_number"] != active.issue_number
+                or payload["branch_ref"] != active.branch_ref
+                or payload["binding_sha256"] != active.sha256):
+            raise EpochLifecycleError("active Phase receipt does not bind the published execution epoch")
+        matched += 1
+    if not matched:
+        raise EpochLifecycleError("epoch restoration requires a published receipt of the active Phase generation")
+
+
+def restore_execution_epoch(github: GitHub, root: Path, issue_number: int) -> dict[str, Any]:
+    """Recreate two missing local epoch files from their published records.
+
+    This never writes to GitHub, changes labels or starts another epoch. One
+    missing file, or any competing record, stays blocked for manual review.
+    """
+    from .phase_evidence import PhaseEvidenceError, _verified_adc_history
+    root = Path(root).resolve()
+    if type(issue_number) is not int or issue_number < 1:
+        raise EpochLifecycleError("execution epoch Issue number must be positive")
+    local, attachment_path = epoch_paths(root, issue_number)
+    try:
+        if any(path_has_symlink(path, root=root) for path in (local, attachment_path)):
+            raise EpochLifecycleError("epoch state path uses a symbolic link")
+        present = [path.exists() for path in (local, attachment_path)]
+        if all(present):
+            active = read_current_epoch(github, root, issue_number)
+            return {"status": "NOOP", "issue": issue_number, "epoch_id": active.epoch_id,
+                    "epoch_sha256": active.sha256, "local_files_created": 0, "writes_performed": 0}
+        if any(present):
+            raise EpochLifecycleError("epoch restoration requires both local epoch files to be absent")
+        binding = local.with_name("execution-binding.json")
+        if binding.exists() or binding.is_symlink():
+            raise EpochLifecycleError("cannot restore an epoch beside a current V1 Binding")
+        verified = verify_adc(github, issue_number)
+        if verified.pointer.state != "approved":
+            raise EpochLifecycleError("epoch restoration requires the current approved ADC")
+        metadata = github.repository_metadata()
+        owner = metadata.get("owner") if isinstance(metadata, dict) else None
+        owner_id = owner.get("id") if isinstance(owner, dict) else None
+        if (not isinstance(metadata, dict) or metadata.get("full_name") != github.repo
+                or not isinstance(owner, dict) or owner.get("type") != "User"
+                or type(owner_id) is not int or owner_id < 1):
+            raise EpochLifecycleError("epoch restoration repository or owner identity is invalid")
+        issue = github.issue(issue_number)
+        intents, applied_rows, receipts = _published_epoch_rows(
+            github, issue_number, issue.get("comments") if isinstance(issue, dict) else None,
+        )
+        if len(intents) != 1 or len(applied_rows) != 1:
+            raise EpochLifecycleError("epoch restoration requires exactly one published Intent/Applied pair")
+        intent, intent_sha, intent_row = _carrier(
+            github, issue_number, intents[0]["id"], INTENT_SCHEMA, None, owner_id,
+        )
+        applied, applied_sha, applied_row = _carrier(
+            github, issue_number, applied_rows[0]["id"], APPLIED_SCHEMA, None, owner_id,
+        )
+        shared = AUTH_FIELDS - {"schema"} | {
+            "repository_id", "adc_comment_id", "adc_sha256", "authorization_sha256",
+            "epoch_id", "head_sha40", "issue_body_sha256",
+        }
+        if (intent_row["body"] != intents[0]["body"] or applied_row["body"] != applied_rows[0]["body"]
+                or set(intent) != shared | {"schema", "created_at"}
+                or set(applied) != shared | {"schema", "applied_at", "intent_comment_id", "intent_body_sha256"}
+                or any(intent[key] != applied[key] for key in shared)
+                or applied["intent_comment_id"] != intents[0]["id"]
+                or applied["intent_body_sha256"] != intent_sha
+                or intents[0]["id"] >= applied_rows[0]["id"]
+                or applied["repository"] != github.repo or applied["issue_number"] != issue_number
+                or applied["repository_id"] != metadata.get("id") or applied["owner_id"] != owner_id
+                or applied["epoch_id"] != _epoch_id(applied)):
+            raise EpochLifecycleError("published epoch Intent/Applied pair does not prove one exact origin")
+        if not any(row.pointer.comment_id == applied["adc_comment_id"]
+                   and row.contract.sha256 == applied["adc_sha256"] and row.pointer.state == "approved"
+                   for row in _verified_adc_history(github, issue_number, verified)):
+            raise EpochLifecycleError("epoch origin ADC is outside the verified current ADC chain")
+        origin = _origin_record(applied, applied_rows[0]["id"], applied_sha)
+        candidate = read_current_epoch(github, root, issue_number, verified, restoration_candidate=origin)
+        _verify_active_receipts(github, candidate, owner_id, receipts)
+        _create_once(local, _json(origin) + b"\n", root)
+        _create_once(attachment_path, _json(_attachment_record(origin, root)) + b"\n", root)
+        if read_current_epoch(github, root, issue_number, verified) != candidate:
+            raise EpochLifecycleError("restored execution epoch failed exact readback")
+        return {"status": "RESTORED", "issue": issue_number, "epoch_id": candidate.epoch_id,
+                "epoch_sha256": candidate.sha256, "local_files_created": 2, "writes_performed": 0}
+    except (ADCError, GitError, GitHubError, CurrentEpochError, PhaseEvidenceError, OSError) as exc:
+        raise EpochLifecycleError(str(exc)) from exc
+
+
 def reset_execution_epoch(github: GitHub, root: Path, issue_number: int) -> dict[str, Any]:
     """Append a newly authorized epoch exactly once; completed retries do no writes."""
     root = Path(root).resolve()
@@ -267,16 +443,13 @@ def reset_execution_epoch(github: GitHub, root: Path, issue_number: int) -> dict
             github, root, issue_number, verified, auth, auth["labels_before"],
         )
         issue_sha = _sha(issue["body"].encode("utf-8"))
-        epoch_id = _sha(_json({
-            "schema": ORIGIN_SCHEMA, "repository": github.repo,
-            "issue_number": issue_number, "issue_id": auth["issue_id"],
+        epoch_id = _epoch_id({
+            **auth, "repository": github.repo,
             "adc_comment_id": verified.pointer.comment_id,
-            "adc_sha256": verified.pointer.sha256,
-            "authorization_sha256": auth_sha, "branch_ref": auth["branch_ref"],
-            "base_sha40": auth["base_sha40"],
-        }))
+            "adc_sha256": verified.pointer.sha256, "authorization_sha256": auth_sha,
+        })
         intent = {
-            **auth, "schema": INTENT_SCHEMA, "repository_id": repo_id,
+            **auth, "schema": INTENT_SCHEMA, "repository": github.repo, "repository_id": repo_id,
             "adc_comment_id": verified.pointer.comment_id, "adc_sha256": verified.pointer.sha256,
             "authorization_sha256": auth_sha, "epoch_id": epoch_id,
             "head_sha40": head, "issue_body_sha256": issue_sha,
@@ -316,35 +489,9 @@ def reset_execution_epoch(github: GitHub, root: Path, issue_number: int) -> dict
         applied_id, applied_sha = _post(
             github, root, issue_number, "applied", APPLIED_SCHEMA, applied, owner_id,
         )
-        origin = {
-            "schema": ORIGIN_SCHEMA, "repository": github.repo,
-            "issue_number": issue_number, "issue_id": auth["issue_id"],
-            "adc_comment_id": verified.pointer.comment_id,
-            "adc_sha256": verified.pointer.sha256, "base_ref": auth["base_ref"],
-            "base_sha40": auth["base_sha40"], "branch_ref": auth["branch_ref"],
-            "epoch_id": epoch_id, "intent_comment_id": intent_id,
-            "intent_body_sha256": intent_sha, "applied_comment_id": applied_id,
-            "applied_body_sha256": applied_sha,
-            "predecessor_epoch_id": auth["predecessor_epoch_id"],
-            "predecessor_epoch_sha256": auth["predecessor_epoch_sha256"],
-            "historical_binding_provenance": "UNVERIFIED",
-            "historical_binding_sha256": auth["historical_binding_sha256"],
-        }
-        origin["sha256"] = _sha(_json(origin))
-        attachment = {
-            "schema": ATTACHMENT_SCHEMA, "repository": github.repo,
-            "issue_number": issue_number,
-            "adc_comment_id": verified.pointer.comment_id,
-            "adc_sha256": verified.pointer.sha256,
-            "base_ref": auth["base_ref"], "base_sha40": auth["base_sha40"],
-            "branch_ref": auth["branch_ref"], "epoch_id": epoch_id,
-            "epoch_sha256": origin["sha256"],
-            "intent_comment_id": intent_id, "intent_body_sha256": intent_sha,
-            "applied_comment_id": applied_id, "applied_body_sha256": applied_sha,
-            "work_directory": str(root),
-        }
+        origin = _origin_record(applied, applied_id, applied_sha)
         _create_once(local, _json(origin) + b"\n", root)
-        _create_once(attachment_path, _json(attachment) + b"\n", root)
+        _create_once(attachment_path, _json(_attachment_record(origin, root)) + b"\n", root)
         active = read_current_epoch(github, root, issue_number, verified)
         if active.epoch_id != epoch_id:
             raise EpochLifecycleError("new execution epoch failed exact origin readback")

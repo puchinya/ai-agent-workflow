@@ -17,6 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
 
 from p_ases.adc import (
+    ADCPointer, ADCError, adc_forward_generation_session, inspect_adc_pointer_repair,
+    parse_adc, publish_adc, restore_adc,
     ADCPointer, ADCError, VerifiedADC, adc_forward_generation_session, parse_adc, publish_adc, restore_adc,
     inspect_adc_supersede_repair, refresh_adc_forward_generation_session, validate_approval_ready_adc, verify_adc,
     verify_adc_forward_generations, verify_adc_generation,
@@ -25,6 +27,9 @@ from p_ases.adc_preflight import (
     ADCPreflightError, _build_scoped_paths, approved_path_scope, candidate_preflight,
 )
 from p_ases.github import GitHub, GitHubError
+from p_ases.owner_authorization import _decision_body_v4, create_authorization_plan
+from p_ases.owner_authorization import OwnerAuthorizationError
+from p_ases.cli import _publish_owner_approved_ordinary_adc
 from p_ases.intake import (
     Decision,
     Intent,
@@ -802,6 +807,159 @@ class ADCPublicationTests(unittest.TestCase):
             b"Repository: puchinya/ai-agent-workflow\n" + declaration,
             1,
         )
+
+    def test_adc_pointer_repair_finds_only_the_last_verified_approved_anchor(self):
+        self.github = FakeGitHub("puchinya/ai-agent-workflow", 71)
+        original = adc_bytes("puchinya/ai-agent-workflow", issue=71)
+        anchor = publish_adc(self.github, 71, original, state="approved", explicitly_approved=True)
+        damaged = self.github.create_issue_comment(
+            71, "<!-- PASES_ADC_POINTER_V1\ntruncated immutable pointer record -->",
+        )
+
+        observed_anchor, observation = inspect_adc_pointer_repair(self.github, 71)
+
+        self.assertEqual(observed_anchor, anchor)
+        self.assertEqual(observation["schema"], "PASES_ADC_POINTER_REPAIR_OBSERVATION_V1")
+        self.assertEqual(observation["anchor_record_comment_id"], min(self.pointer_record_ids()))
+        self.assertEqual(observation["damaged_records"], [{
+            "comment_id": damaged["id"],
+            "body_sha256": hashlib.sha256(damaged["body"].encode()).hexdigest(),
+        }])
+
+    def test_adc_pointer_repair_rejects_missing_anchor_and_observation_drift(self):
+        self.github = FakeGitHub("puchinya/ai-agent-workflow", 71)
+        self.github.create_issue_comment(
+            71, "<!-- PASES_ADC_POINTER_V1\ntruncated immutable pointer record -->",
+        )
+        with self.assertRaisesRegex(ADCError, "approved anchor"):
+            inspect_adc_pointer_repair(self.github, 71)
+
+        self.github = FakeGitHub("puchinya/ai-agent-workflow", 71)
+        anchor = publish_adc(
+            self.github, 71, adc_bytes("puchinya/ai-agent-workflow", issue=71),
+            state="approved", explicitly_approved=True,
+        )
+        damaged = self.github.create_issue_comment(
+            71, "<!-- PASES_ADC_POINTER_V1\ntruncated immutable pointer record -->",
+        )
+        _anchor, observation = inspect_adc_pointer_repair(self.github, 71)
+        self.github.comments[damaged["id"]]["body"] = "<!-- PASES_ADC_POINTER_V1\nchanged -->"
+        with self.assertRaisesRegex(ADCError, "observation changed"):
+            inspect_adc_pointer_repair(self.github, 71, expected_observation=observation)
+
+    def test_adc_repair_windows_replacement_uses_write_through(self):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+
+        move = MagicMock(return_value=1)
+        kernel = SimpleNamespace(MoveFileExW=move)
+        destination = Path("state.json")
+        with patch("p_ases.adc.os", SimpleNamespace(name="nt")), \
+                patch("ctypes.WinDLL", return_value=kernel, create=True):
+            from p_ases.adc import _replace_adc_repair_state
+            _replace_adc_repair_state("temporary", destination)
+        move.assert_called_once_with("temporary", str(destination), 0x00000009)
+
+    def test_adc_pointer_repair_publishes_new_generation_without_rewriting_history(self):
+        self.github = FakeGitHub("puchinya/ai-agent-workflow", 71)
+        owner_id = 3744776
+        self.github.authenticated_identity = {"id": owner_id, "login": "puchinya", "type": "User"}
+        self.github.comment_identity = {
+            "user": copy.deepcopy(self.github.authenticated_identity),
+            "author_association": "OWNER",
+        }
+        self.github.repository_metadata = lambda: {
+            "id": 1401910271, "full_name": self.github.repo,
+            "owner": {"id": owner_id, "login": "puchinya", "type": "User"},
+        }
+        original = adc_bytes("puchinya/ai-agent-workflow", issue=71)
+        anchor = publish_adc(self.github, 71, original, state="approved", explicitly_approved=True)
+        damaged = self.github.create_issue_comment(
+            71, "<!-- PASES_ADC_POINTER_V1\ntruncated immutable pointer record -->",
+        )
+        anchor, observation = inspect_adc_pointer_repair(self.github, 71)
+        successor = self.repair_successor(anchor)
+        candidate_sha256 = hashlib.sha256(successor).hexdigest()
+        details = {
+            "predecessor_comment_id": anchor.comment_id,
+            "predecessor_sha256": anchor.sha256,
+            "predecessor_byte_length": anchor.byte_length,
+            "predecessor_state": anchor.state,
+            "pointer_repair": observation,
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with patch("p_ases.owner_authorization.worktree_clean", return_value=True), \
+                    patch("p_ases.owner_authorization.head_sha40", return_value="b" * 40):
+                plan = create_authorization_plan(
+                    self.github, root, operation="ADC_POINTER_REPAIR",
+                    subject_sha256=candidate_sha256, issue_number=71,
+                    target_issue_number=71, details=details,
+                )
+            decision_body = _decision_body_v4(
+                plan, None, evidence_channel="operator_reported_cli_v1",
+            )
+            decision_comment = self.github.create_issue_comment(71, decision_body)
+            subject_path = root / "successor.md"
+            subject_path.write_bytes(successor)
+            before = {comment_id: comment["body"] for comment_id, comment in self.github.comments.items()}
+
+            decision_result = {
+                "owner_decision_comment_id": decision_comment["id"],
+                "evidence_type": "PASES_OWNER_DECISION_V4",
+                "evidence_channel": "operator_reported_cli_v1",
+            }
+            from p_ases import adc as adc_module
+            append_artifact = adc_module._append_pointer_repair_artifact
+
+            def interrupt_after_checkpoint(*args, **kwargs):
+                comment_id = append_artifact(*args, **kwargs)
+                if kwargs.get("label") == "checkpoint":
+                    raise ADCError("simulated restart after durable checkpoint")
+                return comment_id
+
+            with patch("p_ases.adc._append_pointer_repair_artifact",
+                       side_effect=interrupt_after_checkpoint):
+                with self.assertRaisesRegex(OwnerAuthorizationError, "simulated restart"):
+                    _publish_owner_approved_ordinary_adc(
+                        SimpleNamespace(subject_file=subject_path), self.github.repo,
+                        self.github, plan, decision_result, subject_bytes=successor, root=root,
+                    )
+            checkpoint_count = sum(
+                1 for comment in self.github.comments.values()
+                if isinstance(comment.get("body"), str)
+                and comment["body"].startswith("<!-- PASES_ADC_POINTER_REPAIR_V1\n")
+            )
+            self.assertEqual(checkpoint_count, 1)
+            published = _publish_owner_approved_ordinary_adc(
+                SimpleNamespace(subject_file=subject_path), self.github.repo,
+                self.github, plan, decision_result, subject_bytes=successor, root=root,
+            )
+            committed_comments = copy.deepcopy(self.github.comments)
+            repeated = publish_adc(
+                self.github, 71, successor, state="approved", explicitly_approved=True,
+                supersede=True, expected_current=anchor, pointer_repair=observation,
+                pointer_repair_owner_decision_comment_id=decision_comment["id"],
+                pointer_repair_plan_sha256=plan["plan_sha256"],
+                pointer_repair_approval_scope_sha256=plan["approval_scope_sha256"],
+                attempt_root=root,
+            )
+            self.assertEqual(repeated.comment_id, published["adc_comment_id"])
+            self.assertEqual(self.github.comments, committed_comments)
+
+        self.assertEqual(published["adc_sha256"], candidate_sha256)
+        self.assertEqual(verify_adc(self.github, 71).contract.content, successor)
+        self.assertEqual(verify_adc_generation(self.github, 71, anchor.comment_id, anchor.sha256,
+                                               state="approved").contract.content, original)
+        self.assertEqual(self.github.comments[damaged["id"]]["body"],
+                         "<!-- PASES_ADC_POINTER_V1\ntruncated immutable pointer record -->")
+        self.assertEqual({comment_id: self.github.comments[comment_id]["body"]
+                          for comment_id in before}, before)
+        repair_records = [comment for comment in self.github.comments.values()
+                          if isinstance(comment.get("body"), str)
+                          and comment["body"].startswith("<!-- PASES_ADC_POINTER_REPAIR_V1\n")]
+        self.assertEqual(len(repair_records), 1)
+        self.assertIn(f"Owner Decision Comment ID: {decision_comment['id']}", repair_records[0]["body"])
 
     def test_issue_71_adc_supersede_repairs_only_an_exact_observed_body_mismatch(self):
         self.github = FakeGitHub("puchinya/ai-agent-workflow", 71)

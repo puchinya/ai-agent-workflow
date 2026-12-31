@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
+import copy
 import hashlib
 import json
 import posixpath
 import re
 import tempfile
+import threading
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,7 +28,10 @@ from .consumer_activation import ConsumerActivationError, read_consumer_activati
 from .immutable_object_reads import scoped_reads
 from .operation_metrics import current_metrics
 from .github import GitHub, GitHubError
-from .execution import ExecutionError, binding_digest, read_binding, read_binding_history
+from .execution import (
+    ExecutionError, ExecutionIdentity, binding_digest, execution_identity_digest,
+    read_binding, read_binding_history,
+)
 from .git import GitError, current_branch, head_sha40, is_ancestor
 from .path_safety import path_has_symlink
 from .phases import IssueKind, Phase, parse_phase_labels
@@ -33,6 +40,104 @@ from .work import execution_binding_path
 
 class PhaseEvidenceError(ValueError):
     pass
+
+
+# Repository counters move with unrelated pushes and Issues. They never identify
+# a repository, so they do not take part in the closing comparison.
+_REPOSITORY_COUNTERS = frozenset({
+    "pushed_at", "updated_at", "size", "open_issues", "open_issues_count", "stargazers_count",
+    "watchers", "watchers_count", "forks", "forks_count", "network_count", "subscribers_count",
+})
+_GIT_OBJECT_PATHS = ("/git/commits/", "/git/trees/", "/git/blobs/", "/contents/")
+_PASS_WORKERS = 8
+
+
+def _comparable_response(value: Any) -> Any:
+    if isinstance(value, list):
+        return [_comparable_response(row) for row in value]
+    if isinstance(value, dict):
+        repository = "full_name" in value and "default_branch" in value
+        return {key: _comparable_response(row) for key, row in value.items()
+                if not (repository and key in _REPOSITORY_COUNTERS)}
+    return value
+
+
+class _VerificationReads:
+    """Exact GET responses shared inside one read-only verification pass."""
+
+    def __init__(self, request: Any) -> None:
+        self._request = request
+        self._lock = threading.Lock()
+        self._responses: dict[str, Any] = {}
+        self._uses: Counter[str] = Counter()
+
+    def request(self, method: str, endpoint: str, payload: dict[str, Any] | None = None) -> Any:
+        if not isinstance(method, str) or method.upper() != "GET" or payload is not None:
+            raise GitHubError("a verification read pass does not permit GitHub writes")
+        with self._lock:
+            known = endpoint in self._responses
+        value = None if known else self._request("GET", endpoint)
+        with self._lock:
+            if not known and endpoint in self._responses:
+                if _comparable_response(self._responses[endpoint]) != _comparable_response(value):
+                    raise GitHubError(f"GitHub evidence changed during verification: {endpoint}")
+            elif not known:
+                self._responses[endpoint] = value
+            self._uses[endpoint] += 1
+            return copy.deepcopy(self._responses[endpoint])
+
+    def _fetch_all(self, endpoints: list[str]) -> list[tuple[str, Any]]:
+        if not endpoints:
+            return []
+        try:
+            with ThreadPoolExecutor(max_workers=min(_PASS_WORKERS, len(endpoints))) as pool:
+                return list(zip(endpoints, pool.map(lambda item: self._request("GET", item), endpoints)))
+        except GitHubError as exc:
+            raise PhaseEvidenceError(f"verification evidence cannot be re-read: {exc}") from exc
+
+    def prefetch(self, endpoints: set[str]) -> None:
+        self._responses.update(self._fetch_all(sorted(endpoints)))
+
+    def close(self) -> None:
+        """Re-read every shared response; a pass never outlives its evidence."""
+        shared = sorted(endpoint for endpoint, uses in self._uses.items()
+                        if uses > 1 and not any(part in endpoint for part in _GIT_OBJECT_PATHS))
+        for endpoint, latest in self._fetch_all(shared):
+            if _comparable_response(latest) != _comparable_response(self._responses[endpoint]):
+                raise PhaseEvidenceError(f"GitHub evidence changed during verification: {endpoint}")
+
+    def live_endpoints(self) -> set[str]:
+        return {endpoint for endpoint in self._uses
+                if not any(part in endpoint for part in _GIT_OBJECT_PATHS)}
+
+
+@contextlib.contextmanager
+def verification_read_pass(github: GitHub, known_reads: set[str] | None = None):
+    """Share identical GETs in one read-only pass and re-read them before it ends.
+
+    ``known_reads`` carries endpoint names only, never responses, from an earlier
+    pass. They are fetched again in parallel. A nested pass joins the outer one.
+    Test doubles and restricted clients keep their own unshared reads.
+    """
+    if type(github) is not GitHub or isinstance(
+            getattr(github.request, "__self__", None), _VerificationReads):
+        yield
+        return
+    had_override = "request" in vars(github)
+    previous = vars(github).get("request")
+    reads = _VerificationReads(github.request)
+    try:
+        reads.prefetch(set(known_reads or ()))
+        github.request = reads.request
+        yield
+        reads.close()
+    finally:
+        if had_override:
+            github.request = previous
+        else:
+            vars(github).pop("request", None)
+    if known_reads is not None:
+        known_reads.update(reads.live_endpoints())
 
 
 class VerifiedOrdinaryIssueContext(NamedTuple):
@@ -394,7 +499,8 @@ def _artifact_impacts(verified: VerifiedADC) -> tuple[dict[str, tuple[str, ...]]
     paths: dict[str, tuple[str, ...]] = {}
     reasons: dict[str, str] = {}
     for role, declaration in lines.items():
-        matched = tuple(sorted(set(DOC_PATH.findall(declaration))))
+        # Sentence punctuation can immediately follow a Markdown path.
+        matched = tuple(sorted({path.rstrip(".") for path in DOC_PATH.findall(declaration)}))
         normalized = declaration.casefold()
         if "not applicable" in normalized or "unchanged" in normalized:
             if matched:
@@ -1017,25 +1123,64 @@ def _has_implementation_boundaries(verified: VerifiedADC) -> bool:
         raise PhaseEvidenceError(f"approved ADC implementation boundaries are invalid: {exc}") from exc
 
 
-def _binding_and_scope_history(github: GitHub, root: Path, issue_number: int,
-                               verified: VerifiedADC, branch_ref: str):
-    from .execution import binding_digest, read_binding, read_binding_history
-    from .implementation_scope import ScopeRecordError, verify_scope_record_history
+def _phase_execution_identity(github: GitHub, root: Path, issue_number: int,
+                              verified: VerifiedADC, branch_ref: str,
+                              expected_digest: str | None = None) -> ExecutionIdentity:
+    from .current_epoch import CurrentEpochError, epoch_paths, read_current_epoch
 
-    binding_file = execution_binding_path(Path(root).resolve(), issue_number)
+    epoch_file, attachment = epoch_paths(Path(root).resolve(), issue_number)
     try:
-        binding = read_binding(binding_file)
-        bindings = read_binding_history(binding_file)
-        if (not bindings or bindings[-1] != binding
-                or binding.repository.casefold() != github.repo.casefold()
+        binding_file = execution_binding_path(Path(root).resolve(), issue_number)
+        epoch_present = any(path.exists() or path.is_symlink() for path in (epoch_file, attachment))
+        # Historical V3 receipts may predate the epoch. Verify their exact
+        # immutable legacy generation without using it as current authority.
+        historical_bindings = (read_binding_history(binding_file)
+                               if expected_digest is not None and binding_file.exists() else ())
+        historical_matches = [row for row in historical_bindings if binding_digest(row) == expected_digest]
+        if historical_matches:
+            if len(historical_matches) != 1:
+                raise PhaseEvidenceError("historical Phase Decision has duplicate ExecutionBindings")
+            binding = historical_matches[0]
+        elif epoch_present:
+            if expected_digest is None:
+                binding = read_current_epoch(github, root, issue_number, verified)
+            else:
+                from .implementation_scope import verified_epoch_for_adc
+                binding = verified_epoch_for_adc(github, root, issue_number, verified)
+        else:
+            bindings = read_binding_history(binding_file)
+            if expected_digest is None:
+                binding = read_binding(binding_file)
+                matches = [row for row in bindings if binding_digest(row) == binding_digest(binding)]
+                if not bindings or bindings[-1] != binding or len(matches) != 1:
+                    raise PhaseEvidenceError("Phase Decision V3 requires one current ExecutionBinding")
+            else:
+                matches = [row for row in bindings if binding_digest(row) == expected_digest]
+                if len(matches) != 1:
+                    raise PhaseEvidenceError("historical Phase Decision does not bind one ExecutionBinding")
+                binding = matches[0]
+            if not bindings:
+                raise PhaseEvidenceError("Phase Decision V3 requires one current ExecutionBinding")
+        if (binding.repository.casefold() != github.repo.casefold()
                 or binding.issue_number != issue_number
                 or binding.adc_comment_id != verified.pointer.comment_id
                 or binding.adc_sha256 != verified.contract.sha256
                 or binding.branch_ref != branch_ref
-                or len([row for row in bindings if binding_digest(row) == binding_digest(binding)]) != 1):
-            raise PhaseEvidenceError("Phase Decision V3 requires the exact current ExecutionBinding")
+                or expected_digest is not None and execution_identity_digest(binding) != expected_digest):
+            raise PhaseEvidenceError("Phase Decision V3 requires the exact current execution identity")
+        return binding
+    except (CurrentEpochError, ExecutionError, GitError, GitHubError, OSError) as exc:
+        raise PhaseEvidenceError(f"current execution identity is invalid: {exc}") from exc
+
+
+def _binding_and_scope_history(github: GitHub, root: Path, issue_number: int,
+                               verified: VerifiedADC, branch_ref: str):
+    from .implementation_scope import ScopeRecordError, verify_scope_record_history
+
+    try:
+        binding = _phase_execution_identity(github, root, issue_number, verified, branch_ref)
         scope_history = verify_scope_record_history(github, root, verified, binding, allow_pending=False)
-        return binding_digest(binding), scope_history
+        return execution_identity_digest(binding), scope_history
     except (ExecutionError, GitError, GitHubError, ScopeRecordError, OSError) as exc:
         raise PhaseEvidenceError(f"current Binding/scope-record history is invalid: {exc}") from exc
 
@@ -1060,7 +1205,20 @@ def _collect_payload(github: GitHub, root: Path, issue_number: int, source: Phas
                      skips: Mapping[str, str], *, check_source_phase: bool = True,
                      verified_context: VerifiedOrdinaryIssueContext | None = None,
                      predecessor_receipts: Mapping[tuple[Phase, Phase], tuple[int, PhaseDecision]] | None = None,
+                     known_reads: set[str] | None = None,
                      ) -> tuple[PhaseDecision, dict[str, Any], VerifiedADC, str, str]:
+    with verification_read_pass(github, known_reads):
+        return _collect_payload_once(
+            github, root, issue_number, source, target, skips, check_source_phase=check_source_phase,
+            verified_context=verified_context, predecessor_receipts=predecessor_receipts,
+        )
+
+
+def _collect_payload_once(github: GitHub, root: Path, issue_number: int, source: Phase, target: Phase,
+                          skips: Mapping[str, str], *, check_source_phase: bool,
+                          verified_context: VerifiedOrdinaryIssueContext | None,
+                          predecessor_receipts: Mapping[tuple[Phase, Phase], tuple[int, PhaseDecision]] | None,
+                          ) -> tuple[PhaseDecision, dict[str, Any], VerifiedADC, str, str]:
     if type(issue_number) is not int or issue_number < 1:
         raise PhaseEvidenceError("Issue number must be a positive integer")
     context = (verify_ordinary_issue_context(github, root, issue_number, require_binding=True)
@@ -1217,19 +1375,8 @@ def verify_historical_phase_decision(github: GitHub, root: Path, issue_number: i
     scope_history = None
     if schema == SENTINEL_V3:
         try:
-            binding_file = execution_binding_path(Path(root).resolve(), issue_number)
-            bindings = read_binding_history(binding_file)
-            matches = [binding for binding in bindings
-                       if binding_digest(binding) == payload["binding_sha256"]]
-            if len(matches) != 1:
-                raise PhaseEvidenceError("historical Phase Decision does not bind one immutable ExecutionBinding")
-            binding = matches[0]
-            if (binding.repository.casefold() != github.repo.casefold()
-                    or binding.issue_number != issue_number
-                    or binding.adc_comment_id != verified_adc.pointer.comment_id
-                    or binding.adc_sha256 != verified_adc.contract.sha256
-                    or binding.branch_ref != branch_ref):
-                raise PhaseEvidenceError("historical Phase Decision Binding identity differs from its ADC/branch")
+            binding = _phase_execution_identity(github, root, issue_number, verified_adc, branch_ref,
+                                                payload["binding_sha256"])
             from .implementation_scope import ScopeRecordError, verify_scope_record_history
             scope_history = verify_scope_record_history(github, root, verified_adc, binding,
                                                         allow_pending=False)
@@ -1845,9 +1992,11 @@ def _publish_phase_evidence(github: GitHub, root: Path, issue_number: int,
                             predecessor_receipts: Mapping[tuple[Phase, Phase], tuple[int, PhaseDecision]] | None = None
                             ) -> tuple[int, PhaseDecision]:
     skips = skip_reasons or {}
+    known_reads: set[str] = set()
     decision, issue, verified, branch_ref, commit_sha = _collect_payload(
         github, root, issue_number, source, target, skips,
         check_source_phase=check_source_phase, predecessor_receipts=predecessor_receipts,
+        known_reads=known_reads,
     )
     comment_count = issue.get("comments") if isinstance(issue, dict) else None
     if type(comment_count) is not int or comment_count < 0:
@@ -1877,6 +2026,7 @@ def _publish_phase_evidence(github: GitHub, root: Path, issue_number: int,
             latest_decision, latest_issue, latest_adc, latest_branch, latest_sha = _collect_payload(
                 github, root, issue_number, source, target, skips,
                 check_source_phase=check_source_phase, predecessor_receipts=predecessor_receipts,
+                known_reads=known_reads,
             )
             live_issue = github.issue(issue_number)
             if (not isinstance(live_issue, dict)
@@ -2022,6 +2172,34 @@ def _group_phase_decisions(decisions: tuple[tuple[int, PhaseDecision, str, int],
             raise PhaseEvidenceError("Phase history duplicates a transition for one ADC/Binding/HEAD/scope subject")
         scopes[scope_sha] = (comment_id, decision)
     return result
+
+
+def _partition_epoch_receipts(root: Path, decisions: tuple, epoch: Any, *, repository: str,
+                              issue_number: int, kind: IssueKind, branch_ref: str,
+                              current_sha40: str) -> tuple[tuple, list[int]]:
+    """Retain unverified pre-epoch receipts as history, never as reissue authority."""
+    if epoch is None or epoch.historical_binding_provenance != "UNVERIFIED":
+        return decisions, []
+    origin = epoch.origin
+    eligible, archived = [], []
+    for row in decisions:
+        comment_id, decision, _body, _actor = row
+        payload = decision.payload
+        if (comment_id < origin["intent_comment_id"]
+                and payload["adc_comment_id"] < origin["adc_comment_id"]):
+            if (payload.get("repository", "").casefold() != repository.casefold()
+                    or payload.get("issue_number") != issue_number
+                    or payload.get("issue_kind") != kind.value or payload.get("branch_ref") != branch_ref):
+                raise PhaseEvidenceError("pre-epoch Phase receipt identity differs from the current Issue")
+            try:
+                if not is_ancestor(root, payload["commit_sha40"], current_sha40):
+                    raise PhaseEvidenceError("pre-epoch Phase receipt commit is not an ancestor")
+            except GitError as exc:
+                raise PhaseEvidenceError(f"pre-epoch Phase receipt ancestry cannot be verified: {exc}") from exc
+            archived.append(comment_id)
+        else:
+            eligible.append(row)
+    return tuple(eligible), archived
 
 
 def _verify_receipt_chain(github: GitHub, root: Path, issue_number: int,
@@ -2177,11 +2355,23 @@ def reissue_phase_receipts(github: GitHub, root: Path, issue_number: int) -> dic
             for edge in {edge for chain in chains for edge in chain}
         } if boundary_adc else {}
         history = _phase_history(github, issue_number)
-        groups = _group_phase_decisions(history.decisions, generations)
+        # Validate all ADC references, including archived receipts, before partitioning.
+        _group_phase_decisions(history.decisions, generations)
+        epoch = None
+        if boundary_adc:
+            from .current_epoch import epoch_paths, read_current_epoch
+            epoch_file, attachment = epoch_paths(Path(root).resolve(), issue_number)
+            if any(path.exists() or path.is_symlink() for path in (epoch_file, attachment)):
+                epoch = read_current_epoch(github, root, issue_number, current_adc)
+        eligible, archived_ids = _partition_epoch_receipts(
+            root, history.decisions, epoch, repository=github.repo, issue_number=issue_number,
+            kind=kind, branch_ref=branch_ref, current_sha40=current_sha,
+        )
+        groups = _group_phase_decisions(eligible, generations)
 
         if (metrics := current_metrics()) is not None:
             metrics.stage("phase_historical_decision_verification", len(history.decisions))
-        for _comment_id, decision, _body, _actor_id in history.decisions:
+        for _comment_id, decision, _body, _actor_id in eligible:
             generation_adc = next(
                 row for row in generations
                 if row.pointer.comment_id == decision.payload["adc_comment_id"]
@@ -2221,6 +2411,7 @@ def reissue_phase_receipts(github: GitHub, root: Path, issue_number: int) -> dic
                 "adc_sha256": current_adc.contract.sha256,
                 "phase_generation": active_subject,
                 "verified_comment_ids": [row[0] for row in ordered],
+                "unverified_historical_comment_ids": archived_ids,
                 "appended_comment_ids": [], "writes_performed": 0,
             }
 
@@ -2240,12 +2431,14 @@ def reissue_phase_receipts(github: GitHub, root: Path, issue_number: int) -> dic
         selected_old: list[tuple[int, PhaseDecision]] = []
         older = [row for row in generations
                  if row.pointer.comment_id < current_adc.pointer.comment_id
-                 and row.pointer.state == "approved"]
+                 and row.pointer.state == "approved"] + [current_adc]
         for predecessor_adc in reversed(older):
             candidate_groups = [
                 (key[2], value) for key, value in groups.items()
                 if key[0] == predecessor_adc.pointer.comment_id
                 and key[1] == predecessor_adc.contract.sha256
+                and (predecessor_adc.pointer != current_adc.pointer
+                     or (key[2] == active_subject and key[3] == binding_sha256))
             ]
             if not candidate_groups:
                 continue
@@ -2261,6 +2454,9 @@ def reissue_phase_receipts(github: GitHub, root: Path, issue_number: int) -> dic
                     root, grouped_old_receipts, current_options,
                 )
                 if selected_old_chain is None:
+                    if predecessor_adc.pointer == current_adc.pointer:
+                        # A partial current chain can still resume from its predecessor.
+                        continue
                     raise PhaseEvidenceError(
                         "an intermediate predecessor ADC generation contains an incomplete or conflicting Phase chain"
                     )
@@ -2348,6 +2544,7 @@ def reissue_phase_receipts(github: GitHub, root: Path, issue_number: int) -> dic
             "predecessor_adc_sha256": selected_adc.contract.sha256,
             "predecessor_phase_generation": selected_generation,
             "verified_comment_ids": [row[0] for row in ordered],
+            "unverified_historical_comment_ids": archived_ids,
             "appended_comment_ids": appended,
             "writes_performed": len(appended),
         }

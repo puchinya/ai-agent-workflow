@@ -67,7 +67,16 @@
   - [12.7 DES-PERF-005 Same-fixture comparison and parity](#127-des-perf-005-same-fixture-comparison-and-parity)
   - [12.8 Alternatives considered](#128-alternatives-considered)
   - [12.9 Specification impact](#129-specification-impact)
-- [13 DES-URR-001 Review reconfirmation](#13-des-urr-001-review-reconfirmation)
+  - [12.10 DES-PERF-006 Shared reads within one verification pass](#1210-des-perf-006-shared-reads-within-one-verification-pass)
+- [13 Issue #85 Owner Exception and Recovery](#13-issue-85-owner-exception-and-recovery)
+  - [13.1 DES-OEX-001 Action plan types](#131-des-oex-001-action-plan-types)
+  - [13.2 DES-OEX-002 Exact Owner application and quality separation](#132-des-oex-002-exact-owner-application-and-quality-separation)
+  - [13.3 DES-OEX-003 Separated completion, merge, and close](#133-des-oex-003-separated-completion-merge-and-close)
+  - [13.4 DES-REC-001 Independent diagnostic probes](#134-des-rec-001-independent-diagnostic-probes)
+  - [13.5 DES-ADC-001 Anchored pointer-journal repair](#135-des-adc-001-anchored-pointer-journal-repair)
+  - [13.6 DES-JRN-001 Durable at-most-once journal](#136-des-jrn-001-durable-at-most-once-journal)
+  - [13.7 DES-INT-001 Cumulative Base Advance evidence](#137-des-int-001-cumulative-base-advance-evidence)
+- [14 DES-URR-001 Review reconfirmation](#14-des-urr-001-review-reconfirmation)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -118,7 +127,15 @@
 - [DES-PERF-003](#des-perf-003) — 12.5 DES-PERF-003 Live reads, validation, and bounded failure behavior
 - [DES-PERF-004](#des-perf-004) — 12.6 DES-PERF-004 Operation diagnostics and progress
 - [DES-PERF-005](#des-perf-005) — 12.7 DES-PERF-005 Same-fixture comparison and parity
-- [DES-URR-001](#des-urr-001) — 13 DES-URR-001 Review reconfirmation
+- [DES-PERF-006](#des-perf-006) — 12.10 DES-PERF-006 Shared reads within one verification pass
+- [DES-OEX-001](#des-oex-001) — 13.1 DES-OEX-001 Action plan types
+- [DES-OEX-002](#des-oex-002) — 13.2 DES-OEX-002 Exact Owner application and quality separation
+- [DES-OEX-003](#des-oex-003) — 13.3 DES-OEX-003 Separated completion, merge, and close
+- [DES-REC-001](#des-rec-001) — 13.4 DES-REC-001 Independent diagnostic probes
+- [DES-ADC-001](#des-adc-001) — 13.5 DES-ADC-001 Anchored pointer-journal repair
+- [DES-JRN-001](#des-jrn-001) — 13.6 DES-JRN-001 Durable at-most-once journal
+- [DES-INT-001](#des-int-001) — 13.7 DES-INT-001 Cumulative Base Advance evidence
+- [DES-URR-001](#des-urr-001) — 14 DES-URR-001 Review reconfirmation
 <!-- heading-map:end -->
 
 
@@ -533,6 +550,7 @@ Readiness, Verification, Acceptance, Phase receipt reissue, and scope-record val
 | [REQ-PERF-003](../specs/runtime-spec.md#req-perf-003) | [DES-PERF-003](#des-perf-003) | `ORA-PERF-003`; `TST-PERF-003` |
 | [REQ-PERF-004](../specs/runtime-spec.md#req-perf-004) | [DES-PERF-004](#des-perf-004) | `ORA-PERF-004`; `TST-PERF-004` |
 | [REQ-PERF-005](../specs/runtime-spec.md#req-perf-005) | [DES-PERF-005](#des-perf-005) | `ORA-PERF-005`; `TST-PERF-005` |
+| [REQ-PERF-006](../specs/runtime-spec.md#req-perf-006) | [DES-PERF-006](#des-perf-006) | `ORA-PERF-006`; `TST-PERF-006` |
 
 <a id="des-perf-001"></a>
 <a id="des-perf-001-verified-object-cache-and-path-traversal"></a>
@@ -601,8 +619,101 @@ The implementation changes internal object-read reuse and diagnostics only. It p
 - Implementation modules for REQ-F01-203: `runtime/p_ases/adc.py`; `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/implementation_scope.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`; `runtime/p_ases/github.py`; `runtime/p_ases/git.py`.
 - Implementation modules for REQ-RT-014: `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`.
 
+<a id="des-perf-006"></a>
+<a id="des-perf-006-shared-reads-within-one-verification-pass"></a>
+### 12.10 DES-PERF-006 Shared reads within one verification pass
+
+`verification_read_pass` in `phase_evidence.py` replaces `request` on the exact `GitHub` instance for the duration of one pass. It stores each successful GET by endpoint, returns a separate copy to every caller, and refuses other methods. On normal completion it re-reads all mutable endpoints used more than once, with at most eight workers, and compares them. An exception inside the pass propagates without a closing read. The original `request` is always restored. A nested pass joins the outer pass. Restricted clients and test doubles are left unchanged. GraphQL queries do not use this boundary and are never shared.
+
+`_collect_payload` runs in one pass. Publication runs it twice: the preflight, then the complete check before the POST. The second run prefetches the endpoint names of the first run in parallel. Issue Phase advance uses the same structure for its preflight, its check before the label PUT, and its readback. The final Issue read before each write stays outside the pass.
+
+Sharing at the request boundary was chosen over passing verified epochs between functions. It leaves every verification rule in place, and it also covers the repeated Activation history reads.
+
+`conditional_reads` in `github.py` is active for one CLI command. A client created inside it adds `--include` to each GET and sends `If-None-Match` when it holds a body for the same endpoint and authentication configuration. GitHub does not count an authorized 304 against the primary rate limit, so before-and-after checks and closing reads stay live without using it up. Each held body is parsed again for every caller. The total held size is limited to 64 MiB. Writes, GraphQL queries, and clients created outside a command use the unchanged argument list. `github.py` remains the only module that starts `gh`.
+
+`LocalObjects` in `immutable_object_reads.py` reads raw commits, tree listings, and blobs through the existing `run_git` boundary and recomputes each object ID. `git.py` is unchanged. Its text conversion can alter some bytes, such as CRLF or binary content; the hash then differs and the reader uses GitHub. `cli.py` selects the checkout once per command. No cache directory is created, because the checkout already stores these objects by hash. Saved copies of mutable responses were rejected: a local file could then stand in for an Owner approval.
+
+- Implementation modules for REQ-PERF-006: `runtime/p_ases/github.py`; `runtime/p_ases/immutable_object_reads.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`.
+
+<a id="issue-85-owner-exception-and-recovery"></a>
+## 13 Issue #85 Owner Exception and Recovery
+
+This design adds generic, exact-subject recovery operations to the existing P-ASES boundaries. owner_recovery.py owns plan construction, evidence records, process locking, durable local attempts, and independent diagnostic aggregation. owner_authorization.py and owner_consent.py own the existing canonical plan and versioned Owner Decision path. adc.py owns pointer observation, validation, and append-only publication. main_integration.py owns cumulative effective-base evidence. delivery.py owns merge and Issue-close preflights and writes. context.py and cli.py expose read-only diagnosis and one-shot commands. GitHub transport remains in github.py; Git reads/writes remain in git.py.
+
+<a id="des-oex-001"></a>
+<a id="des-oex-001-action-plan-types"></a>
+### 13.1 DES-OEX-001 Action plan types
+
+Before PR creation, the continuation subject contains the published branch, HEAD and base. The runtime checks repository identity and the complete PR history for the branch. It records the absence of a PR explicitly and uses the existing V4 decision for the plan digest.
+
+- Implementation modules for REQ-OEX-001: `runtime/p_ases/owner_recovery.py`; `runtime/p_ases/cli.py`.
+
+Action plans reuse the canonical P-ASES owner-plan envelope and exact repository/Issue/PR/branch/HEAD/base/ADC subject. They use distinct operations for ordinary Recovery, exception continuation, exception disposition, PR merge, and Issue close. Continuation details bind the exact target Phase, waived gates and observed gate states, rationale, residual risk, allowed paths, expiry, and one-use limit. Completion details bind the chosen merge/no-merge result and PR disposition. A plan builder reads the live subject and current gate evidence but never requires a quality PASS and never writes a remote record. A plan digest only identifies the proposal; it is not approval.
+
+<a id="des-oex-002"></a>
+<a id="des-oex-002-exact-owner-application-and-quality-separation"></a>
+### 13.2 DES-OEX-002 Exact Owner application and quality separation
+
+The diagnostic reader validates each record and its frozen plan sources. Continuation classifies the current verdict and pins the subject and record digests. The epoch reader verifies historical refs using Git ancestry and PRBinding history when a PR advances. It passes the validated epoch origin to the history reader to avoid recursive verification.
+
+The PRBinding successor verifier receives the same validated epoch from the history reader. It checks the epoch identity against the successor before validating main-integration evidence. External callers without a projected epoch still read the current epoch. Exception planning rejects an unavailable epoch before writing: V1 re-entry does not read exception receipts, so a separate migration or rebaseline must establish a supported epoch first.
+
+- Implementation modules for REQ-OEX-002: `runtime/p_ases/owner_recovery.py`; `runtime/p_ases/owner_authorization.py`; `runtime/p_ases/owner_consent.py`; `runtime/p_ases/current_epoch.py`.
+
+Exception continuation uses a new V4 Owner Decision operation, OWNER_EXCEPTION_CONTINUE, carried by the existing direct same-conversation Owner Decision path. It does not reuse OWNER_RECOVERY or infer a decision from text, labels, draft state, or earlier approvals. Its plan SHA, approval-scope SHA, Issue/PR identity, current HEAD/base/ADC, target Phase, waived gates, and allowed paths are re-read immediately before the first write. The writer uses a separately typed append-only Intent/Applied pair and a per-operation nonblocking lock. The Applied record says EXCEPTION_CONTINUED; each waived gate remains WAIVED or FAILED. The existing current-epoch reader may use this record only as an explicit new execution start and never as a Verification, Acceptance, Review, Readiness, User Review, or Delivery result. Subsequent ordinary gates bind the current subject.
+
+<a id="des-oex-003"></a>
+<a id="des-oex-003-separated-completion-merge-and-close"></a>
+### 13.3 DES-OEX-003 Separated completion, merge, and close
+
+- Implementation modules for REQ-OEX-003: `runtime/p_ases/delivery.py`; `runtime/p_ases/owner_authorization.py`.
+
+No-merge completion records the exact PR disposition and residual risks under one OWNER_EXCEPTION_COMPLETE decision and performs no merge or Issue-close write. A merge completion first records the exact exception disposition, then builds a separate generic PR_MERGE plan that names the exception record and unmet gates. The exception-specific merge variant never satisfies or weakens ordinary Final Delivery. It revalidates live PR mergeability, repository permissions, current branch protection, required checks, repository/Issue association, branch, HEAD, and base before one existing GitHub merge call. GitHub remains the authority for its required-check and protection enforcement; force merge and Admin override are unavailable.
+
+Issue close has its own ISSUE_CLOSE plan and V4 decision. It binds the exact successful merge result and is created only after a fresh readback proves that the same PR merged at the authorized HEAD. Close records durable intent before one GitHub close call, then verifies the complete closed Issue state. A denied, ambiguous, or changed merge/close stops dependent writes. A no-merge completion cannot close the Issue through this route. The existing normal merge preflight and Final Delivery remain unchanged.
+
+<a id="des-rec-001"></a>
+<a id="des-rec-001-independent-diagnostic-probes"></a>
+### 13.4 DES-REC-001 Independent diagnostic probes
+
+- Implementation modules for REQ-REC-001: `runtime/p_ases/owner_recovery.py`; `runtime/p_ases/cli.py`.
+
+recovery diagnose returns a versioned read-only result whose components are independently bounded probes: GitHub Issue/PR identity, ADC pointer journal and named body, local Binding, active epoch, Verification, Acceptance, Independent Review, and Readiness. Each component catches its own unavailable, malformed, conflicting, or untrusted input and emits a status plus provenance; one failed normal validator cannot abort the other probes. The result suggests a next Owner action only when its target and evidence are stable. Diagnostic code cannot call write methods, materialize or repair files, or produce a success/quality verdict.
+
+<a id="des-adc-001"></a>
+<a id="des-adc-001-anchored-pointer-journal-repair"></a>
+### 13.5 DES-ADC-001 Anchored pointer-journal repair
+
+- Implementation modules for REQ-ADC-001: `runtime/p_ases/adc.py`; `runtime/p_ases/owner_authorization.py`; `runtime/p_ases/owner_consent.py`.
+
+The existing valid-pointer/missing-or-edited-comment ADC_SUPERSEDE route remains unchanged. A separate ADC_POINTER_REPAIR V4 plan starts with a complete immutable observation of the Issue, all pointer and publication records, named ADC comments, and stable repository/Issue identities. The scanner validates the uninterrupted pointer-history prefix and selects only its last independently verified approved pointer as the anchor. It records the exact malformed, missing, competing, or changed journal bytes/digests in the repair scope; it never treats that damaged state as authority.
+
+The repair plan includes the exact new successor ADC bytes, digest and byte length, the anchor identity, the full observation digest, the proposed active pointer, and a one-use approval scope. Under an exact Owner Decision, adc.py rechecks the full observation before each step; it appends a durable repair Intent, the successor ADC comment, and a PASES_ADC_POINTER_REPAIR_V1 record that names the anchor, observed damage, candidate, Owner Decision, and replacement pointer. The normal pointer reader accepts a repaired generation only when this record is unique, complete, append-only, and its decision and live observation revalidate. It preserves the damaged history as evidence and never edits the Issue body or old comments. Missing anchor, unstable identity, incomplete snapshots, competing candidates, any drift, or ambiguous writes stop without publication or reconstructed approval.
+
+<a id="des-jrn-001"></a>
+<a id="des-jrn-001-durable-at-most-once-journal"></a>
+### 13.6 DES-JRN-001 Durable at-most-once journal
+
+- Implementation modules for REQ-JRN-001: `runtime/p_ases/owner_recovery.py`; `runtime/p_ases/adc.py`; `runtime/p_ases/delivery.py`.
+
+Every new write derives its operation ID from the canonical plan, exact subject, and scope. The nonblocking process lock covers reconciliation and all writes for that operation. A durable local stage is flushed before each remote attempt; each comment and complete label set receives exact direct/list/direct readback. Retries recognize only a unique prior exact record or one unambiguously missing next step. A transport error after a possible POST/PUT/merge/close triggers reads only. Another process, expired plan, stale subject, duplicate/edited record, exhausted retry, or unknown partial state returns a bounded blocked result with no dependent mutation. An operation that has completed returns read-only NOOP.
+
+`epoch_lifecycle.py` owns restoration of missing local epoch files. It rebuilds the origin from the published Applied record with the same projection used by a new reset. `current_epoch.read_current_epoch` then runs its complete live validation on that candidate before any file is created. The verified ADC history proves the origin ADC, and the published receipts of the active generation independently confirm the origin digest. Two exclusive file creations follow, with a final readback through the ordinary reader. The default reset route keeps refusing any published epoch, so restoration is always an explicit choice.
+
+<a id="des-int-001"></a>
+<a id="des-int-001-cumulative-base-advance-evidence"></a>
+### 13.7 DES-INT-001 Cumulative Base Advance evidence
+
+- Implementation modules for REQ-INT-001: `runtime/p_ases/main_integration.py`; `runtime/p_ases/current_base.py`; `runtime/p_ases/work.py`; `runtime/p_ases/checkpoint.py`.
+
+For a first PR whose base advanced before PR creation, work.py verifies the frozen base is an ancestor of both the live base and the branch HEAD, and that the exact remote refs and clean checkout agree. A new PRBinding schema records the initially observed base and the immutable originating execution binding and HEAD. Its proof is revalidated against the original binding history and live PR; it does not claim the branch contains the newer base. Later HEAD and ADC successors retain the original proof. A further base change requires a separately verified continuation and otherwise blocks. GitHub merge protection remains authoritative.
+
+Each authorized continuation is one append-only edge from the latest verified PR Binding and direct-predecessor ADC to the next effective base and exact current PR HEAD. Historical Evidence remains pinned to the ADC that created it; a later ADC is only the continuation authority and cannot rewrite the evidence's original digest or predecessor. The resolver verifies every edge's exact repository/Issue/PR, ADC comment/body, operation marker, base ancestry, branch, first-parent path set, current ref, and resulting Binding/Checkpoint before accepting the new effective base. Multiple successor ADCs and HEADs form a validated generic chain, with no Issue-number branch. Self-host repairs are reviewed against the stable predecessor contract and tests; the runtime path being repaired cannot authorize its own change.
+
+For an authenticated execution epoch, Phase Decisions and implementation-scope records bind the immutable epoch digest instead of a missing legacy ExecutionBinding. The current ADC, Issue, branch, and workspace are verified by the epoch reader. Scope records retain the same append-only chain and commit ancestry checks. A present but invalid epoch must fail closed without falling back to a legacy binding.
+
 <a id="des-urr-001"></a>
-## 13 DES-URR-001 Review reconfirmation
+## 14 DES-URR-001 Review reconfirmation
 
 The CLI supplies complete target identities to shared read-only plan validation. Owner authorization validates the exact plan before writes. The review relay verifies append-only predecessor links and the review evaluator compares the latest approved feedback with the live complete snapshot. Final Delivery consumes the same evaluation.
 
@@ -624,3 +735,5 @@ The CLI verifies approval authority using the repository owner identity and the 
 The shared User Review carrier reader verifies publisher permission before parsing reserved records. It excludes verified nonparticipants and applies direct/list/direct identity checks to eligible records for approval, rework and recovery. Eligible collaborators cannot publish owner decisions. Unknown permission and malformed eligible records fail closed, including truncated JSON or duplicate keys containing Unicode-escaped reserved markers.
 
 Feedback collection records the verified participant events. Subsequent reads preserve that historical snapshot and merge it with the newly verified events. A later permission downgrade cannot remove an already recorded event from the approval baseline. Reconfirmation checks every event bound by the prior approval and requires new feedback from a current participant. Older snapshots without historical permission evidence remain subject to the same conservative preservation rule.
+
+The V3 setup merge scope is derived from the live marked Activation Issue and same-repository setup PR. The existing PR_MERGE owner-decision route binds the PR content and base, rechecks required checks and independent review, and verifies the owner merge readback. It does not require a prior consumer Activation record for this bootstrap operation.
