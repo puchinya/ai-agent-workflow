@@ -1250,8 +1250,8 @@ class SavedReadNameTests(unittest.TestCase):
             "parent path": self.document(checks={"tests.check": [f"{self.REPO}/../../user"]}),
             "sha": self.document(checks={"tests.check": [f"{self.REPO}/commits/{HEAD}"]}),
             "branch option": self.document(checks={"tests.check": ["branch:--upload-pack=x"]}),
-            "too many": self.document(checks={"tests.check": [f"{self.REPO}/issues/{n}" for n in range(513)]}),
-            "oversized": json.dumps(self.document()).encode() + b" " * (256 * 1024),
+            "too many": self.document(checks={"tests.check": [f"{self.REPO}/issues/{n}" for n in range(verification_reads._MAX_NAMES + 1)]}),
+            "oversized": json.dumps(self.document()).encode() + b" " * verification_reads._MAX_NAMES_BYTES,
         }
         for name, raw in cases.items():
             with self.subTest(name):
@@ -1303,11 +1303,12 @@ class SavedReadNameTests(unittest.TestCase):
         self.assertEqual("PASS", self.run_command())
         self.assertEqual([], list((self.root / ".p_ases").iterdir()))
 
-    def test_a_check_without_names_starts_from_the_other_checks_of_the_issue(self):
+    def test_a_check_never_uses_the_names_of_another_check(self):
         self.store(self.document(checks={"tests.other": [self.ISSUE]}))
         names = verification_reads.ReadNames(self.root)
-        self.assertEqual([self.ISSUE], names.hints("owner/repo", 7, "tests.check"))
-        self.assertEqual([], names.hints("owner/repo", None, "tests.check"))
+        self.assertEqual([self.ISSUE], names.hints("owner/repo", 7, "tests.other"))
+        self.assertEqual([], names.hints("owner/repo", 7, "tests.check"))
+        self.assertEqual([], names.hints("owner/repo", None, "tests.other"))
 
     def test_get_only_client_stays_unmodified_while_a_check_shares_its_reads(self):
         calls, seen = [], []

@@ -1,9 +1,11 @@
 """Shared reads for one read-only verification pass.
 
-A pass shares identical GitHub GETs and identical remote branch reads, and reads
-every shared mutable result again before it ends. It permits no GitHub write and
-never outlives its own evidence. Between commands only the names of reads are
-saved; a name is a prefetch hint and never evidence.
+A pass shares identical GitHub reads and identical remote branch reads, and reads
+every shared mutable result again before it ends. It permits no GitHub write.
+Inside a CLI command, a pass reads live state with combined queries, and its
+closing values may start the next pass while nothing was written. Between
+commands only the names of reads are saved; a name is a prefetch hint and never
+evidence.
 """
 
 from __future__ import annotations
@@ -24,16 +26,17 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Iterable, Iterator, NamedTuple
 
-from . import git
+from . import git, immutable_object_reads
 from .git import GitError
 from .github import GitHub, GitHubError, ReadOnlyGitHub
-from .operation_metrics import current_metrics
+from .github_snapshot import MappedRow, Unit, bound, combined_read, is_comment, is_mapped, unit_of
+from .operation_metrics import current_metrics, observe_remote_access
 from .path_safety import path_has_symlink
 
 NAMES_SCHEMA = "PASES_READ_NAMES_V1"
 PASS_WORKERS = 8
-_MAX_NAMES = 512
-_MAX_NAMES_BYTES = 256 * 1024
+_MAX_NAMES = 4096
+_MAX_NAMES_BYTES = 512 * 1024
 _MAX_NAME_LENGTH = 512
 _ENDPOINT_TEXT = re.compile(r"[A-Za-z0-9._~/?&=%+:,-]+")
 _BRANCH_TEXT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*")
@@ -51,6 +54,8 @@ _REPOSITORY_COUNTERS = frozenset({
 # merged, so they decide nothing; its state, HEAD, base, and merge commit still do.
 _MERGED_PULL_COMPUTED = frozenset({"mergeable", "mergeable_state", "rebaseable", "updated_at"})
 _GIT_OBJECT_PATHS = ("/git/commits/", "/git/trees/", "/git/blobs/", "/contents/")
+_JOB_PATH = "/actions/jobs/"
+_QUERY_TEXT = re.compile(r"\s*query(?:\s|\(|\{)")
 
 
 class VerificationReadError(GitHubError):
@@ -68,19 +73,56 @@ class BranchRead(NamedTuple):
         return f"remote branch {self.remote}/{self.ref}"
 
 
-def comparable_response(value: Any) -> Any:
-    if isinstance(value, list):
-        return [comparable_response(row) for row in value]
-    if isinstance(value, dict):
-        repository = "full_name" in value and "default_branch" in value
-        merged = value.get("merged") is True and "merge_commit_sha" in value
-        return {key: comparable_response(row) for key, row in value.items()
-                if not (repository and key in _REPOSITORY_COUNTERS)
-                and not (merged and key in _MERGED_PULL_COMPUTED)}
+class GraphRead(NamedTuple):
+    """One GraphQL query of a verifier, with its variables as canonical JSON."""
+
+    query: str
+    variables: str
+
+
+ReadName = str | BranchRead | GraphRead
+
+
+def _compared_keys(value: dict[str, Any]) -> set[str]:
+    # Only the fields present in this row count; a converted row must not load more.
+    keys = set(dict.keys(value))
+    if {"full_name", "default_branch"} <= keys:
+        keys -= _REPOSITORY_COUNTERS
+    if "merge_commit_sha" in keys and dict.get(value, "merged") is True:
+        keys -= _MERGED_PULL_COMPUTED
+    return keys
+
+
+def same_evidence(first: Any, second: Any) -> bool:
+    """Compare two readings of one resource.
+
+    A combined reading is compared with a REST reading on every converted field.
+    """
+    if isinstance(first, dict) and isinstance(second, dict):
+        keys, others = _compared_keys(first), _compared_keys(second)
+        if isinstance(first, MappedRow) != isinstance(second, MappedRow):
+            mapped, full = (first, second) if isinstance(first, MappedRow) else (second, first)
+            if mapped.absent & set(full):
+                return False
+            keys, others = (keys, others) if mapped is first else (others, keys)
+            others &= keys
+        return keys == others and all(
+            same_evidence(_ordered(key, dict.get(first, key)), _ordered(key, dict.get(second, key)))
+            for key in keys)
+    if isinstance(first, list) and isinstance(second, list):
+        return len(first) == len(second) and all(map(same_evidence, first, second))
+    return type(first) is type(second) and first == second
+
+
+def _ordered(key: str, value: Any) -> Any:
+    """Labels are a set; neither API promises their order."""
+    if (key == "labels" and isinstance(value, list)
+            and all(isinstance(row, dict) and isinstance(dict.get(row, "name"), str) for row in value)):
+        return sorted(value, key=lambda row: dict.get(row, "name"))
     return value
 
 
-def _is_git_object(name: str | BranchRead) -> bool:
+def _is_git_object(name: ReadName) -> bool:
     return isinstance(name, str) and any(part in name for part in _GIT_OBJECT_PATHS)
 
 
@@ -90,48 +132,216 @@ def _count(name: str, amount: int = 1) -> None:
         metrics.add(name, amount)
 
 
+class CommandReads:
+    """Read state of one CLI command. It is never saved and never outlives the command."""
+
+    def __init__(self, command: str) -> None:
+        self.command = command
+        self.carried: dict[Any, dict[ReadName, Any]] = {}
+        self.units: dict[str, Unit] = {}
+        self.confirmed: set[str] = set()
+        self.written = False
+        self.jobs: dict[Any, Any] = {}
+        self.rest_only = False
+        self.rest_names: set[str] = set()
+
+    def observe(self, access: str) -> None:
+        """Discard every live value before a write or a push starts, whatever its result."""
+        if access != "write":
+            return
+        self.carried.clear()
+        if not self.written:
+            self.confirmed.update(name for name in self.units if "/issues/comments/" in name)
+            self.written = True
+
+
+_COMMAND: contextvars.ContextVar[CommandReads | None] = contextvars.ContextVar(
+    "p_ases_command_reads", default=None)
+
+
+@contextlib.contextmanager
+def command_reads(command: str) -> Iterator[CommandReads]:
+    """Let the passes of one CLI command use combined reads."""
+    state = CommandReads(command)
+    token = _COMMAND.set(state)
+    try:
+        with observe_remote_access(state.observe):
+            yield state
+    finally:
+        _COMMAND.reset(token)
+
+
+def _transport(github: Any, name: str) -> Any:
+    """Return the object that performs one kind of read, or None if it is unknown."""
+    if name not in vars(github):
+        return github
+    context = immutable_object_reads._current.get()
+    for client, attribute, had_override, previous in reversed(context.restore if context is not None else ()):
+        # The operation client only counts requests in front of the former method.
+        if client is github and attribute == name and context.clients.get(id(github)) is github:
+            return getattr(previous, "__self__", None) if had_override else github
+    return getattr(vars(github)[name], "__self__", None)
+
+
 class VerificationReads:
     """Exact read results shared inside one read-only verification pass."""
 
-    def __init__(self, request: Any) -> None:
+    def __init__(self, request: Any, *, graphql: Any = None, repository: str = "",
+                 command: CommandReads | None = None, key: Any = None) -> None:
         self._request = request
+        self._graphql = graphql
+        self._repository = repository
+        self._command = command if graphql is not None else None
+        self._key = key
         self._lock = threading.Lock()
-        self._responses: dict[str | BranchRead, Any] = {}
-        self._uses: Counter[str | BranchRead] = Counter()
-        self._hinted: set[str | BranchRead] = set()
-        self._earlier: set[str | BranchRead] = set()
+        self._combined_lock = threading.RLock()
+        self._responses: dict[ReadName, Any] = {}
+        self._uses: Counter[ReadName] = Counter()
+        self._hinted: set[ReadName] = set()
+        self._earlier: set[ReadName] = set()
+        self._direct: set[str] = set()
         self.get_only_repo: str | None = None
+        if self._command is not None:
+            self._responses.update(self._command.carried.pop(key, {}))
+            _count("carried_reads", len(self._responses))
 
-    def _read(self, name: str | BranchRead) -> Any:
+    @property
+    def combined(self) -> bool:
+        return self._command is not None
+
+    def _read(self, name: ReadName) -> Any:
         if isinstance(name, BranchRead):
             _count("remote_branch_reads")
             return git.remote_branch_sha(Path(name.root), name.ref, name.remote)
-        return self._request("GET", name)
+        if isinstance(name, GraphRead):
+            return self._graphql(name.query, json.loads(name.variables))
+        command = self._command
+        if command is None or _JOB_PATH not in name:
+            return self._request("GET", name)
+        # The verifier compares a job with its Check Run each time it uses the job.
+        if (self._key, name) not in command.jobs:
+            job = self._request("GET", name)
+            if not isinstance(job, dict) or job.get("status") != "completed":
+                return job
+            command.jobs[(self._key, name)] = job
+        return command.jobs[(self._key, name)]
 
-    def _shared(self, name: str | BranchRead) -> Any:
+    def _settled(self, name: ReadName) -> bool:
+        return _is_git_object(name) or (self._command is not None and (self._key, name) in self._command.jobs)
+
+    def _unit(self, name: ReadName) -> Unit | None:
+        """Return the combined read for a name, or None when it is read through REST."""
+        command = self._command
+        if (command is None or command.rest_only or not isinstance(name, str) or name in command.rest_names
+                or self._needs_direct_read(name)):
+            return None
+        return unit_of(self._repository, name) or command.units.get(name)
+
+    def _needs_direct_read(self, name: ReadName) -> bool:
+        """A comment that first appears after a write is also read directly."""
+        command = self._command
+        return (command is not None and command.written and is_comment(self._repository, name)
+                and name not in command.confirmed)
+
+    def _combined(self, units: Iterable[Unit]) -> dict[ReadName, Any]:
+        """Read units together. A failure leaves every name to REST for this command."""
+        command = self._command
+        if command is None or command.rest_only or not (selected := set(units)):
+            return {}
+        try:
+            found = combined_read(self._graphql, self._repository, selected)
+        except GitHubError:
+            command.rest_only = True
+            _count("combined_read_failures")
+            return {}
+        _count("combined_reads", found.queries)
+        _count("combined_read_cost", found.cost)
+        command.units.update(found.units)
+        return {name: value for name, value in found.values.items() if name not in command.rest_names}
+
+    def _accept(self, found: dict[ReadName, Any]) -> None:
+        """Hold early results. A result that a check already used must not differ."""
+        with self._lock:
+            for name, value in found.items():
+                if name in self._responses:
+                    if self._uses[name] and not self._settled(name) and not same_evidence(
+                            self._responses[name], value):
+                        raise VerificationReadError(f"GitHub evidence changed during verification: {name}")
+                elif not self._needs_direct_read(name):
+                    self._responses[name] = value
+
+    def _load(self, name: ReadName) -> None:
+        unit = self._unit(name)
+        if unit is not None:
+            with self._combined_lock:
+                if name in self._responses:
+                    return
+                if self._unit(name) is not None:
+                    self._accept(self._combined({unit}))
+                    if name in self._responses:
+                        return
+                    self._command.rest_names.add(name)
+        value = self._read(name)
+        if self._needs_direct_read(name):
+            with self._lock:
+                self._compare_with_list(name, value, self._responses)
+            self._direct.add(name)
+        with self._lock:
+            if name not in self._responses:
+                self._responses[name] = value
+            elif not same_evidence(self._responses[name], value):
+                raise VerificationReadError(f"GitHub evidence changed during verification: {name}")
+
+    @staticmethod
+    def _compare_with_list(name: str, direct: Any, responses: dict[ReadName, Any]) -> None:
+        identifier = direct.get("id") if isinstance(direct, dict) else None
+        pages = [value for key, value in responses.items()
+                 if isinstance(key, str) and "/comments?" in key and isinstance(value, list)]
+        for row in (row for page in pages for row in page if isinstance(row, MappedRow)):
+            if dict.get(row, "id") == identifier and not same_evidence(row, direct):
+                raise VerificationReadError(f"GitHub evidence changed during verification: {name}")
+
+    def _shared(self, name: ReadName) -> Any:
         with self._lock:
             known = name in self._responses
-        value = None if known else self._read(name)
+        if not known:
+            self._load(name)
         with self._lock:
-            if not known and name in self._responses:
-                if comparable_response(self._responses[name]) != comparable_response(value):
-                    raise VerificationReadError(f"GitHub evidence changed during verification: {name}")
-            elif not known:
-                self._responses[name] = value
             self._uses[name] += 1
             if known:
                 _count("shared_reads")
-            return copy.deepcopy(self._responses[name])
+            value = self._responses[name]
+            return bound(value, functools.partial(self.full, name)) if is_mapped(value) else copy.deepcopy(value)
+
+    def full(self, name: str) -> Any:
+        """Read a combined resource through REST, because a check needs another field."""
+        with self._lock:
+            held = self._responses[name]
+        if not is_mapped(held):
+            return held
+        _count("combined_read_fallbacks")
+        value = self._read(name)
+        if not same_evidence(held, value):
+            raise VerificationReadError(f"GitHub evidence changed during verification: {name}")
+        self._command.rest_names.add(name)
+        with self._lock:
+            self._responses[name] = value
+        return value
 
     def request(self, method: str, endpoint: str, payload: dict[str, Any] | None = None) -> Any:
         if not isinstance(method, str) or method.upper() != "GET" or payload is not None:
             raise GitHubError("a verification read pass does not permit GitHub writes")
         return self._shared(endpoint)
 
+    def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(query, str) or not _QUERY_TEXT.match(query) or not isinstance(variables, dict):
+            raise GitHubError("a verification read pass permits GraphQL query operations only")
+        return self._shared(GraphRead(query, json.dumps(variables, sort_keys=True, separators=(",", ":"))))
+
     def branch_sha(self, root: Path, ref: str, remote: str) -> str:
         return self._shared(BranchRead(str(Path(root).resolve()), remote, ref))
 
-    def _map(self, function: Any, names: list[str | BranchRead]) -> list[Any]:
+    def _map(self, function: Any, names: list[Any]) -> list[Any]:
         if not names:
             return []
         # Each task needs its own copy of the command context for diagnostics.
@@ -139,17 +349,44 @@ class VerificationReads:
         with ThreadPoolExecutor(max_workers=min(PASS_WORKERS, len(names))) as pool:
             return list(pool.map(lambda pair: pair[0].run(function, pair[1]), zip(contexts, names)))
 
-    def _read_all(self, names: Iterable[str | BranchRead]) -> list[tuple[str | BranchRead, Any]]:
+    def _read_all(self, names: Iterable[ReadName]) -> dict[ReadName, Any]:
+        """Read names now, with one combined read and parallel REST reads."""
         ordered = sorted(names, key=str)
+        units = {name: unit for name in ordered if (unit := self._unit(name)) is not None}
+        single = [name for name in ordered if name not in units]
         try:
-            return list(zip(ordered, self._map(self._read, ordered)))
+            if not units:
+                return dict(zip(single, self._map(self._read, single)))
+            # None stands for the combined read, which runs beside the REST reads.
+            combined, *values = self._map(
+                lambda name: self._combined(units.values()) if name is None else self._read(name),
+                [None, *single])
+            found = {**combined, **dict(zip(single, values))}
+            missing = [name for name in ordered if name not in found]
+            found.update(zip(missing, self._map(self._read, missing)))
         except (GitHubError, GitError) as exc:
             raise VerificationReadError(f"verification evidence cannot be re-read: {exc}") from exc
+        return found
+
+    def _confirm(self, names: set[ReadName]) -> dict[ReadName, Any]:
+        """Read used names again and require the same evidence."""
+        _count("closing_reads", len(names))
+        fresh = self._read_all(names)
+        for name in names:
+            if not same_evidence(self._responses[name], fresh[name]):
+                raise VerificationReadError(f"GitHub evidence changed during verification: {name}")
+        # A new comment must agree in its list and in its direct response.
+        for name in names & self._direct:
+            self._compare_with_list(name, fresh[name], fresh)
+        return {name: value for name, value in fresh.items()
+                if name in names or not self._needs_direct_read(name)}
 
     def prefetch(self, names: set[str]) -> None:
         """Read the names of an earlier pass of this command; a failure blocks."""
-        self._responses.update(self._read_all(names))
-        _count("prefetched_reads", len(names))
+        pending = {name for name in names if name not in self._responses}
+        self._accept(self._read_all(pending) if pending else {})
+        self._hinted.update(pending if self.combined else ())
+        _count("prefetched_reads", len(pending))
 
     def prefetch_hints(self, names: Iterable[str | BranchRead]) -> None:
         """Read hinted names early. A failed hint leaves the real check to read."""
@@ -167,24 +404,33 @@ class VerificationReads:
                 pass
             return False, None
 
-        pending = sorted((name for name in set(names) if name not in self._responses), key=str)
+        hinted = {name for name in names if name not in self._responses}
+        units = {name: unit for name in hinted if (unit := self._unit(name)) is not None}
+        if units:
+            self._accept(self._combined(units.values()))
+            self._command.rest_names.update(name for name in units if name not in self._responses)
+        pending = sorted((name for name in hinted if name not in self._responses
+                          and not self._needs_direct_read(name)), key=str)
         found = [(name, value) for name, (ok, value) in zip(pending, self._map(read, pending)) if ok]
         self._responses.update(found)
-        self._hinted.update(name for name, _value in found)
-        _count("prefetched_reads", len(found))
+        self._hinted.update(name for name in hinted if name in self._responses)
+        _count("prefetched_reads", len(self._hinted))
 
     def close(self) -> None:
         """Read every shared mutable result again; a pass never outlives its evidence.
 
         A hinted result was read before its check asked for it. It is read again
-        even after one use, so that an early read never hides a later change.
+        even after one use, so that an early read never hides a later change. A
+        pass with combined reads may start from earlier values, so it reads every
+        used result again. Its fresh values may start the next pass.
         """
-        shared = [name for name, uses in self._uses.items()
-                  if (uses > 1 or name in self._hinted) and not _is_git_object(name)]
-        _count("closing_reads", len(shared))
-        for name, latest in self._read_all(shared):
-            if comparable_response(latest) != comparable_response(self._responses[name]):
-                raise VerificationReadError(f"GitHub evidence changed during verification: {name}")
+        shared = {name for name, uses in self._uses.items()
+                  if (uses > 1 or name in self._hinted or self.combined) and not self._settled(name)}
+        fresh = self._confirm(shared)
+        if self._command is not None:
+            self._command.confirmed.update(self._direct & shared)
+            objects = {name: value for name, value in self._responses.items() if _is_git_object(name)}
+            self._command.carried[self._key] = {**objects, **fresh}
 
     def renew(self) -> None:
         """Start the last complete check of this pass from fresh reads.
@@ -193,21 +439,18 @@ class VerificationReads:
         results serve the rest of the pass, and each one used there is read
         again at close.
         """
-        live = {name for name in self._uses if not _is_git_object(name)}
-        fresh = self._read_all(live)
-        _count("closing_reads", len(fresh))
-        for name, latest in fresh:
-            if comparable_response(latest) != comparable_response(self._responses[name]):
-                raise VerificationReadError(f"GitHub evidence changed during verification: {name}")
+        live = {name for name in self._uses if not self._settled(name)}
+        fresh = self._confirm(live)
         with self._lock:
             self._earlier |= live
-            self._responses = {name: value for name, value in self._responses.items() if _is_git_object(name)}
+            self._responses = {name: value for name, value in self._responses.items() if self._settled(name)}
             self._responses.update(fresh)
-            self._hinted = live
+            self._hinted = set(fresh)
             self._uses.clear()
 
     def live_names(self) -> set[str | BranchRead]:
-        return self._earlier | {name for name in self._uses if not _is_git_object(name)}
+        return {name for name in self._earlier | set(self._uses)
+                if not isinstance(name, GraphRead) and not _is_git_object(name)}
 
 
 def _shareable(github: Any) -> bool:
@@ -234,9 +477,9 @@ def shared_read_client(github: Any) -> Any:
     github.verify_read_only_scope()
     active = _ACTIVE.get()
     client = GitHub(github.repo)
-    client.request = (active.request if active is not None and active.get_only_repo == github.repo
-                      else github.request)
-    client._graphql = github._graphql
+    joined = active is not None and active.get_only_repo == github.repo
+    client.request = active.request if joined else github.request
+    client._graphql = active.graphql if joined and active.combined else github._graphql
     return client
 
 
@@ -269,22 +512,32 @@ def verification_read_pass(github: GitHub, known_reads: set[str] | None = None, 
     ``known_reads`` carries endpoint names only, never responses, from an earlier
     pass of the same command. ``check`` and ``issue_number`` select the names saved
     for a later pass of the same check. A nested pass joins the outer one. Test
-    doubles and restricted clients keep their own unshared reads.
+    doubles and restricted clients keep their own unshared reads. Combined reads
+    need the state of a CLI command and one transport for REST and GraphQL.
     """
     if not _shareable(github) or isinstance(
             getattr(github.request, "__self__", None), VerificationReads):
         yield
         return
     names = _NAMES.get() if check is not None else None
-    had_override = "request" in vars(github)
-    previous = vars(github).get("request")
-    reads = VerificationReads(github.request)
+    replaced = {name: vars(github)[name] for name in ("request", "_graphql") if name in vars(github)}
+    command = _COMMAND.get()
+    transport = _transport(github, "request")
+    if command is None or transport is None or transport is not _transport(github, "_graphql"):
+        command = None
+    reads = VerificationReads(
+        github.request, graphql=github._graphql if command is not None else None, repository=github.repo,
+        command=command,
+        key=(github.repo.casefold(), github._admin_config_dir, get_only) if command is not None else None)
     reads.get_only_repo = github.repo if get_only else None
+    saved_check = check if command is None or check is None else f"{command.command}:{check}"
     try:
         reads.prefetch(set(known_reads or ()))
         if names is not None:
-            reads.prefetch_hints(names.hints(github.repo, issue_number, check))
+            reads.prefetch_hints(names.hints(github.repo, issue_number, saved_check))
         github.request = reads.request
+        if reads.combined:
+            github._graphql = reads.graphql
         token = _ACTIVE.set(reads)
         try:
             yield
@@ -292,14 +545,13 @@ def verification_read_pass(github: GitHub, known_reads: set[str] | None = None, 
             _ACTIVE.reset(token)
         reads.close()
     finally:
-        if had_override:
-            github.request = previous
-        else:
-            vars(github).pop("request", None)
+        for name in ("request", "_graphql"):
+            vars(github).pop(name, None)
+        vars(github).update(replaced)
     if known_reads is not None:
         known_reads.update(name for name in reads.live_names() if isinstance(name, str))
     if names is not None:
-        names.record(github.repo, issue_number, check, reads.live_names())
+        names.record(github.repo, issue_number, saved_check, reads.live_names())
 
 
 def shared_remote_branch_sha(root: Path, branch_ref: str, remote: str = "origin") -> str:
@@ -353,6 +605,7 @@ class ReadNames:
         self._root = Path(root)
         self._rows: dict[tuple[str, int], dict[str, list[str]]] = {}
         self._changed: set[tuple[str, int]] = set()
+        self._recorded: set[str] = set()
 
     def _path(self, issue_number: int) -> Path:
         return self._root / ".p_ases" / "state" / "read-names" / f"issue-{issue_number}.json"
@@ -400,11 +653,9 @@ class ReadNames:
             return []
         root = str(self._root.resolve())
         checks = self._checks(repository, issue_number)
-        # A check without names of its own starts from the other checks of this Issue.
-        rows = checks[check] if check in checks else sorted(set().union(*checks.values()))
         return [BranchRead(root, "origin", name.removeprefix(_BRANCH_PREFIX))
                 if name.startswith(_BRANCH_PREFIX) else name
-                for name in rows]
+                for name in checks.get(check, ())]
 
     def record(self, repository: str, issue_number: int | None, check: str,
                names: set[str | BranchRead]) -> None:
@@ -415,6 +666,7 @@ class ReadNames:
                  for name in names
                  if not isinstance(name, BranchRead) or (name.root, name.remote) == (root, "origin")}
         checks = self._checks(repository, issue_number)
+        self._recorded.add(check)
         rows = sorted(text for text in texts if self._valid(repository, text))
         if checks.get(check) != rows:
             checks[check] = rows
@@ -433,6 +685,8 @@ class ReadNames:
         if not state.is_dir() or path_has_symlink(path, root=self._root):
             return
         checks = self._rows[(repository, issue_number)]
+        if sum(map(len, checks.values())) > _MAX_NAMES:
+            checks = {check: rows for check, rows in checks.items() if check in self._recorded}
         if sum(map(len, checks.values())) > _MAX_NAMES:
             return
         raw = json.dumps({"schema": NAMES_SCHEMA, "repository": repository,
