@@ -389,7 +389,7 @@ Creation is followed by exact API readback; retries reuse one matching PR and am
 <a id="tst-rt-008-contract-byte-identity"></a>
 ### 2.8 TST-RT-008 Contract byte identity
 
-**Setup and action:** Validate, publish, verify, and restore a bounded ADC payload with exact bytes and named comment readback. For ordinary Issues #71 and #128, test the canonical ADC_SUPERSEDE repair path with a valid pointer journal and a missing or body-mismatched named ADC comment. Bind the complete direct/list/direct observation, successor bytes, plan digest, and approval-scope digest, then mutate the observation before publication and assert zero writes. Also reject bootstrap and #57/#63 targets, unsupported or duplicate kind labels, corrupt or competing pointer records, and changed owner/subject data before any write.
+**Setup and action:** Validate, publish, verify, and restore a bounded ADC payload with exact bytes and named comment readback. For ordinary Issues #71 and #128, test the canonical ADC_SUPERSEDE repair path with a valid pointer journal and a missing or body-mismatched named ADC comment. Bind the complete direct/list/direct observation, successor bytes, plan digest, and approval-scope digest, then mutate the observation before publication and assert zero writes. Also reject bootstrap and #57/#63 targets, contradicting or duplicate kind labels, undecided kinds, corrupt or competing pointer records, and changed owner/subject data before any write.
 
 <a id="ora-rt-008"></a>
 <a id="ora-rt-008-expected-result"></a>
@@ -1158,7 +1158,7 @@ Exercise V3 setup merge planning for a non-production consumer identity, exact H
 
 Requirement: [REQ-GRD-001](../specs/runtime-spec.md#req-grd-001). Design: [DES-GRD-001](../design/runtime-design.md#des-grd-001).
 
-**Setup and action:** Send host events in the correct order and in each wrong order: an approval before the plan is presented, no presentation, a reply for another plan, two plans in one answer, another answer in between, a reply that only contains an approval phrase, a subagent report, pasted text, another session, a rejection followed by an approval, a damaged record, and a hook failure. Repeat the presentation after an interruption. Run the terminal command with and without an interactive terminal, and reject a plan there after an approval. Read the presentation from outputs with and without Japanese letters. Publish an approved ADC with and without its owner decision, and with wrong `kind:*` labels.
+**Setup and action:** Send host events in the correct order and in each wrong order: an approval before the plan is presented, no presentation, a reply for another plan, two plans in one answer, another answer in between, a reply that only contains an approval phrase, a subagent report, pasted text, another session, a rejection followed by an approval, a damaged record, and a hook failure. Repeat the presentation after an interruption. Run the terminal command with and without an interactive terminal, and reject a plan there after an approval. Read the presentation from outputs with and without Japanese letters. Publish an approved ADC with and without its owner decision, with wrong `kind:*` labels, and without labels.
 
 <a id="ora-grd-001"></a>
 <a id="ora-grd-001-only-a-recorded-order-permits-a-write"></a>
