@@ -130,12 +130,20 @@ class DistributionMigrationTests(unittest.TestCase):
         self.assertEqual(len(rejected), 1)
 
     def test_source_and_packages_state_the_comment_and_matrix_rules(self):
+        reason = "`Cannot be fixed in this work: `"
         comments = ("Finish every report on the pull request and the Issue before",
                     "After `user-review start` and until the merge, do not edit or delete an existing comment "
                     "on the pull request or the Issue.")
         rules = {
-            "skills/user-review/SKILL.md": comments, "skills/delivery-control/SKILL.md": comments,
-            "skills/independent-review/SKILL.md": ("finish that comment before `user-review start`", comments[1]),
+            "skills/user-review/SKILL.md": comments, "skills/delivery-control/SKILL.md": (
+                *comments, "check that no fixable problem is left", reason),
+            "skills/independent-review/SKILL.md": (
+                "finish that comment before `user-review start`", comments[1],
+                "fixes every finding that the work can fix, of any severity", reason),
+            "skills/work-execution/SKILL.md": (
+                "Fix every problem that you notice during the work in the same work",
+                "Fix every finding that this work can fix, of any severity"),
+            "skills/contract-audit/SKILL.md": ("only with a reason why the work cannot fix it",),
             "skills/adc-authoring/SKILL.md": ("name `docs/testing/traceability.md` in the Testing entry",
                                               "also when the work does not edit that file"),
             "templates/adc-template.md": ("- Testing: <create/update docs/testing/<file>.md>, docs/testing/traceability.md",

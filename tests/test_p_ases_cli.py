@@ -691,6 +691,71 @@ class PasesCLITests(unittest.TestCase):
                     _audit_independent(args, "octo/repo", root, object())
             self.assertFalse((root / ".p_ases" / "audits").exists())
 
+    def test_a_passing_review_records_an_unresolved_finding_only_with_a_reason(self):
+        subject = VerificationSubject("octo/repo", 30, 55, 123, "a" * 64, "b" * 64, "c" * 40)
+        reason = "Cannot be fixed in this work: "
+
+        def record(*rows, unit_status="PASS", verdict="PASS"):
+            with tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                artifact = child_review_context(root, subject)
+                evidence_ref = artifact["review_units"][0]["evidence_refs"][0]
+                artifact["verdict"] = verdict
+                artifact["review_units"][0]["status"] = unit_status
+                artifact["findings"] = [
+                    {"blocks_readiness": False, "description": description, "evidence_ref": evidence_ref,
+                     "finding_id": f"F-{number}", "resolved": resolved, "severity": severity}
+                    for number, (severity, resolved, description) in enumerate(rows, 1)]
+                (root / "child-review.json").write_text(json.dumps(artifact), encoding="utf-8")
+                args = SimpleNamespace(input=root / "child-review.json", issue=30, plan=Path("plan.json"),
+                                       pr=55, head=subject.pr_head_sha40)
+                output = io.StringIO()
+                with patch("p_ases.cli._audit_subject", return_value=(
+                        object(), subject, ("REQ-F01-016", "checklist:01"),
+                        {"checklist:01": "Independent review"})), \
+                        patch("p_ases.cli._read_execution_identity", return_value=object()), \
+                        patch("p_ases.cli.execution_identity_context_id", return_value="execution-binding:current"), \
+                        contextlib.redirect_stdout(output):
+                    try:
+                        status = _audit_independent(args, "octo/repo", root, object())
+                    except CLIError as exc:
+                        self.assertFalse((root / ".p_ases").exists())
+                        return str(exc)
+                saved = read_independent_review(Path(json.loads(output.getvalue())["path"]))
+                self.assertEqual([row[2] for row in rows], [item.description for item in saved.findings])
+                return status
+
+        for severity in ("C", "D"):
+            for description in ("A small problem", reason, f"A small problem. {reason}   ", "Cannot be fixed"):
+                with self.subTest(severity=severity, description=description):
+                    message = record((severity, False, description))
+                    self.assertIn("unresolved findings without a reason: F-1;", message)
+                    self.assertIn("review the new HEAD", message)
+                    self.assertIn(reason + "<reason>", message)
+            self.assertEqual(0, record((severity, False, f"A small problem. {reason}the owner must decide")))
+            self.assertEqual(0, record((severity, True, "A small problem")))
+        message = record(("D", False, "One"), ("A", True, "Two"), ("D", False, f"{reason}a limit"), ("C", False, "Four"))
+        self.assertIn("without a reason: F-1, F-4;", message)
+        # Another verdict keeps its result: the findings are fixed before the next review.
+        self.assertEqual(2, record(("A", False, "A violation"), ("D", False, "One"), verdict="FAIL"))
+        self.assertEqual(2, record(("D", False, "One"), unit_status="FAIL", verdict="FAIL"))
+
+    def test_a_saved_review_with_an_unexplained_finding_stays_readable(self):
+        from p_ases.audits import ReviewFindingV3, ReviewUnitResult, unexplained_findings, write_independent_review
+        subject = VerificationSubject("octo/repo", 30, 55, 123, "a" * 64, "b" * 64, "c" * 40)
+        finding = ReviewFindingV3("D-5", "D", False, "Left without a reason", "a.txt#sha256=" + "d" * 64, False)
+        self.assertEqual(("D-5",), unexplained_findings((finding,)))
+        review = IndependentReviewV3(
+            subject=subject, reviewer_context_id="child", implementation_context_id="execution-binding:current",
+            context_artifact_ref=".p_ases/audits/30/context.json", context_artifact_sha256="e" * 64,
+            review_units=(ReviewUnitResult("REQ-F01-016", "PASS", ("a.txt#sha256=" + "d" * 64,)),),
+            findings=(finding,), verdict="PASS", provenance_confidence="LIMITED", spawn_session_id=None,
+            reviewer_id=None, implementation_binding_id=None).validate()
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / f"independent-{review.sha256}.json"
+            write_independent_review(path, review)
+            self.assertEqual(review, read_independent_review(path))
+
     def test_owner_merge_gate_accepts_only_well_shaped_final_delivery_schemas(self):
         head = "a" * 40
         subject = {

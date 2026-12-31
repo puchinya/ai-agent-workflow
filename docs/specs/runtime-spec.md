@@ -836,7 +836,7 @@ A contract can declare Testing as `not applicable` or `unchanged` with a reason.
 
 A finding of the Independent Review and a problem that is noticed during the work are fixed before User Review starts. This applies to every severity, also to an optional improvement (D), an unstable test, and a missing test. The cost of a new review or a new test run is not a reason to leave a problem.
 
-A problem may stay only when this work cannot fix it. Examples are a missing permission, an external limit, a decision that only the owner can make, and a change that the approved contract excludes. The implementation agent gives the reason to the reviewer. The reviewer checks it and writes it into the `description` of the finding after the text `Cannot be fixed in this work: `. The implementation agent does not edit a finding.
+A problem may stay only when this work cannot fix it. Examples are a missing permission, an external limit, and a decision that only the owner can make. A place outside the approved edit scope is not a reason by itself: ask the owner for a wider contract. When the owner decides to use another Issue, the reason names that Issue. The implementation agent gives the reason to the reviewer. The reviewer checks it and writes it into the `description` of the finding after the text `Cannot be fixed in this work: `. The implementation agent does not edit a finding.
 
 `audit independent` refuses a result with the verdict `PASS` that contains an unresolved finding without this reason. The message names each finding and the two ways to continue: fix it and review the new HEAD, or let the reviewer write the reason. Nothing is recorded in this case.
 

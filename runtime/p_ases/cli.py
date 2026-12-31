@@ -106,8 +106,9 @@ from .work import (
 )
 from .audits import (
     AuditError, AuditItem, IndependentReview, IndependentReviewV2, IndependentReviewV3,
-    ReviewFindingV3, ReviewUnitResult, SelfAudit,
-    read_independent_review, read_self_audit, write_independent_review, write_self_audit,
+    ReviewFindingV3, ReviewUnitResult, SelfAudit, UNFIXABLE_REASON,
+    read_independent_review, read_self_audit, unexplained_findings, write_independent_review,
+    write_self_audit,
 )
 from .delivery import (
     FinalDeliveryResult, PRReadback, ReadinessError, evaluate_final_delivery,
@@ -1970,6 +1971,13 @@ def _audit_independent(args: argparse.Namespace, repository: str, root: Path, gi
         provenance_confidence=confidence, spawn_session_id=host_ids["spawn_session_id"],
         reviewer_id=host_ids["reviewer_id"], implementation_binding_id=host_ids["implementation_binding_id"],
     ).validate(required)
+    unexplained = unexplained_findings(review.findings) if review.verdict == "PASS" else ()
+    if unexplained:
+        raise CLIError(
+            f"independent-review PASS has unresolved findings without a reason: {', '.join(unexplained)}; fix each "
+            "finding and review the new HEAD, or let the reviewer add "
+            f"{UNFIXABLE_REASON + '<reason>'!r} to its description"
+        )
     _write_immutable(context_path, raw, root=root)
     path = root / ".p_ases" / "audits" / str(args.issue) / subject.sha256 / f"independent-{review.sha256}.json"
     write_independent_review(path, review)
@@ -5832,14 +5840,13 @@ def _user_review_run(args: argparse.Namespace, repository: str, root: Path, gith
         return _user_review_rework_recovery_run(args, repository, root, github)
     if getattr(args, "rework_plan", None) is not None:
         return _user_review_rework_run(args, repository, root, github)
-    session_paths: list[Path] = []
     try:
         broker = github
         reader = _read_only_github(github)
         # Every read ends, and is confirmed, before evidence is saved or a phase label changes.
         with get_only_read_pass(reader, check="cli.user_review_run", issue_number=args.issue) as shared:
             user_review_subject, session_path, snapshot, result, issue_kind = _user_review_evaluation(
-                args, repository, root, shared, reader, session_paths,
+                args, repository, root, shared, reader,
             )
         if args.verb != "status":
             snapshot_path = feedback_snapshot_path(root, snapshot)
@@ -5880,19 +5887,30 @@ def _user_review_run(args: argparse.Namespace, repository: str, root: Path, gith
     except (ADCError, PlanError, OracleTraceError, EvidenceError, ReadinessError, UserReviewError,
             UserReviewRelayError, OwnerDecisionError, ProfileError,
             PhaseError, GitHubError, CLIError, OSError, ValueError) as exc:
-        # A start can stop after it saved the session: the review has begun, so the notice applies.
-        started = args.verb == "start" and any(path.is_file() for path in session_paths)
+        started = args.verb == "start" and _user_review_session_saved(args, repository, root)
         return _blocked_result((str(exc),), comment_notice=COMMENT_NOTICE if started else None)
+
+
+def _user_review_session_saved(args: argparse.Namespace, repository: str, root: Path) -> bool:
+    """Tell from local files alone whether the review of the requested Readiness has begun.
+
+    A start can stop at any point, also before it reaches a session that an earlier start saved.
+    """
+    try:
+        readiness = read_readiness(args.readiness)
+        subject = readiness.subject
+        if ((subject.repository, subject.issue_number, subject.pr_number, subject.pr_head_sha40)
+                != (repository, args.issue, args.pr, args.head)):
+            return False
+        return review_session_path(root, UserReviewSubject(subject, readiness.sha256)).is_file()
+    except (ReadinessError, EvidenceError, UserReviewError, OSError, ValueError):
+        return False
 
 
 def _user_review_evaluation(
     args: argparse.Namespace, repository: str, root: Path, github: Any, reader: ReadOnlyGitHub,
-    session_paths: list[Path],
 ) -> tuple[UserReviewSubject, Path, FeedbackSnapshot, UserReviewResult, IssueKind]:
-    """Read and evaluate one exact User Review twice; ``reader`` is the required GET-only client.
-
-    ``session_paths`` receives the session path before it is used, so a caller also knows it after a failure.
-    """
+    """Read and evaluate one exact User Review twice; ``reader`` is the required GET-only client."""
     issue_row, verified_adc = _approved_issue_adc(github, args.issue, repository)
     issue_kind, issue_phase, issue_attention = _issue_kind_phase(issue_row, args.issue)
     requested_kind = getattr(args, "kind", None)
@@ -5953,7 +5971,6 @@ def _user_review_evaluation(
             Phase.USER_REVIEW, readiness_passed=True,
         )
     session_path = review_session_path(root, user_review_subject)
-    session_paths.append(session_path)
     if session_path.exists():
         session = read_review_session(session_path)
         if session.subject != user_review_subject:

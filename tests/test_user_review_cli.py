@@ -33,7 +33,7 @@ from p_ases.user_review_relay import (
 from p_ases.cli import (
     CLIError, _latest_review_snapshot, _merge_readback, _parser, _read_only_github,
     _readiness_phase_blocker, _review_participant_ids, _review_payload_from_github, _review_phase_transition, _review_repository_owner_id, _solo_owner_identity,
-    _user_review_owner_context, _user_review_rework_recovery_run, _user_review_run,
+    _user_review_owner_context, _user_review_rework_recovery_run, _user_review_run, _user_review_session_saved,
 )
 
 
@@ -953,6 +953,54 @@ class UserReviewCliRegressionTests(unittest.TestCase):
                         self.assertIn("during User Review", result["reasons"][0])
                         self.assertNotIn("comment_notice", result)
         self.assertEqual({True, False}, seen)
+
+    def test_a_repeated_start_shows_the_notice_wherever_it_stops(self):
+        for read in range(1, 8):
+            with self.subTest(read=read), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                github = self.FakeGitHub(phase="verification")
+                _status, result, _transition = self._run_review(root, github, "start")
+                self.assertEqual("PENDING", result["status"])
+                github.phase = "verification"
+                for verb, expected in (("start", True), ("sync", False), ("status", False)):
+                    github.attention, github.issue_reads = None, 0
+                    github.add_attention_on_issue_read = read
+                    _status, result, _transition = self._run_review(root, github, verb)
+                    if verb == "start":
+                        self.assertEqual("BLOCKED", result["status"])
+                        # The read that shows the label is the last one: the notice needs no request.
+                        self.assertEqual(read, github.issue_reads)
+                    self.assertEqual(expected, "comment_notice" in result, verb)
+
+    def test_a_start_without_a_saved_session_shows_no_notice(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch("p_ases.cli.write_review_session", side_effect=OSError("disk full")):
+                _status, result, _transition = self._run_review(root, self.FakeGitHub(phase="verification"), "start")
+            self.assertEqual(["disk full"], result["reasons"])
+            self.assertNotIn("comment_notice", result)
+            self.assertFalse(any(root.rglob("session.json")))
+            github = self.FakeGitHub(phase="verification")
+            self._run_review(root, github, "start")
+            self.assertTrue(any(root.rglob("session.json")))
+            _status, result, _transition = self._run_review(root, github, "start", requested_head="9" * 40)
+            self.assertEqual("BLOCKED", result["status"])
+            self.assertNotIn("comment_notice", result)
+            with patch("p_ases.cli.read_readiness", return_value=READINESS):
+                same = {"issue": 31, "pr": 37, "head": HEAD}
+                self.assertTrue(_user_review_session_saved(
+                    SimpleNamespace(readiness=root / "readiness.json", **same), "octo/repo", root))
+                # The saved session belongs to another HEAD, pull request, Issue, or repository.
+                for other, repository in (({"head": "9" * 40}, "octo/repo"), ({"pr": 38}, "octo/repo"),
+                                          ({"issue": 32}, "octo/repo"), ({}, "octo/other")):
+                    with self.subTest(other=other, repository=repository):
+                        args = SimpleNamespace(readiness=root / "readiness.json", **(same | other))
+                        self.assertFalse(_user_review_session_saved(args, repository, root))
+            with patch("p_ases.cli._user_review_evaluation", side_effect=CLIError("stopped")):
+                _status, result, _transition = self._run_review(root, github, "start")
+                self.assertIn("comment_notice", result)
+                args = SimpleNamespace(readiness=root / "missing.json", issue=31, pr=37, head=HEAD)
+                self.assertFalse(_user_review_session_saved(args, "octo/repo", root))
 
     def test_the_notice_adds_no_github_request(self):
         requests = []
