@@ -19,7 +19,7 @@ from p_ases.delivery import (
     FinalDeliveryResult, ReadinessError, ReadinessResult, evaluate_final_delivery, exception_merge_policy,
 )
 from p_ases.evidence_store import VerificationSubject
-from p_ases.user_review import UserReviewResult, UserReviewSubject
+from p_ases.user_review import UserReviewResult, UserReviewSubject, evaluate_user_review
 from p_ases.verification import VerificationResult
 
 
@@ -165,6 +165,15 @@ class FinalDeliveryTests(unittest.TestCase):
         for values in cases:
             with self.subTest(values=values):
                 self.assertEqual(evaluate(**values).status, "BLOCKED")
+
+    def test_readiness_without_a_verified_merge_plan_never_reaches_final_delivery(self):
+        reason = "a merge plan for this exact PR is not verified"
+        blocked = ReadinessResult("BLOCKED", SUBJECT, (reason,), (), None).validate()
+        self.assertFalse(blocked.ready_for_user_review)
+        review = evaluate_user_review(USER_SUBJECT, blocked, HEAD, (), allowed_human_user_ids=(5,),
+                                      all_feedback_surfaces_read=True, required_after="2026-10-18T00:00:00Z")
+        self.assertEqual("BLOCKED", review.status)
+        self.assertEqual("BLOCKED", evaluate(user_review=review).status)
 
     def test_readiness_or_user_review_for_another_subject_blocks(self):
         stale = UserReviewResult("APPROVED", UserReviewSubject(

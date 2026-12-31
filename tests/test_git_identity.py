@@ -252,6 +252,12 @@ class ScopeGuardTests(unittest.TestCase):
         self.commit(ok=True)
         self.write("runtime/p_ases/second.py")
         self.commit(ok=False)
+        # Git shows a rename as the new path only, so both checks must also see the old path.
+        self.git("reset", "--hard", "HEAD~1")
+        self.git("mv", "docs/design/system.md", path)
+        self.assertIn("  - docs/design/system.md", self.commit(ok=False))
+        self.commit("--no-verify", ok=True)
+        self.assertIn("  - docs/design/system.md", self.push(ok=False))
 
     def test_the_check_and_the_audit_give_the_same_result(self):
         self.ready()

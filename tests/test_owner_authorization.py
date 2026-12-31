@@ -2655,6 +2655,7 @@ class ApprovalOrderTests(unittest.TestCase):
             "wrong time order": lambda path: resign(path, approved_at="2020-01-01T00:00:00.000000Z"),
             "invalid time": lambda path: resign(path, approved_at="now"),
             "unknown channel": lambda path: resign(path, channel="file"),
+            "unknown channel without a session": lambda path: resign(path, channel="file", session_sha256=None),
             "missing session": lambda path: resign(path, session_sha256=None),
             "other scope": lambda path: resign(path, approval_scope_sha256="0" * 64),
             "other Issue": lambda path: resign(path, issue_number=7),
@@ -2671,6 +2672,16 @@ class ApprovalOrderTests(unittest.TestCase):
                 action(next(self.root.rglob(f"approval-{plan['plan_sha256']}.json")))
                 with self.assertRaises(ApprovalOrderError):
                     approval_order.require_recorded_approval(self.root, plan)
+        with self.subTest("deleted plan registration"):
+            self.root = self.root / "no-registration"
+            self.root.mkdir()
+            plan = self.plan("no registration")
+            self.present(plan)
+            self.reply(self.APPROVE)
+            self.assertTrue(self.approved(plan))
+            next(self.root.rglob("plan-*.json")).unlink()
+            with self.assertRaisesRegex(ApprovalOrderError, "not registered"):
+                approval_order.require_recorded_approval(self.root, plan)
         with self.subTest("damaged plan registration"):
             self.root = self.root / "registration"
             self.root.mkdir()

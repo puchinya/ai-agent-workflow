@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -381,6 +382,19 @@ class NextConditionTests(unittest.TestCase):
         _result, rows = self.evaluate()
         self.assertEqual("MISSING", rows["verification"]["status"])
 
+        for change in ({"adc_sha256": "9" * 64}, {"pr_number": 65}, {"issue_number": 41}):
+            with self.subTest(change=change):
+                self.setUp()
+                self.save("verification", "verification", "1.json", subject=replace(self.subject, **change))
+                self.assertEqual("MISSING", self.evaluate()[1]["verification"]["status"])
+
+    def test_a_binding_of_an_older_adc_is_missing(self):
+        self.binding = replace(self.binding, adc_sha256="9" * 64)
+        rows = self.evaluate()[1]
+        self.assertEqual(("MISSING", "the work binding belongs to an older ADC"),
+                         (rows["binding"]["status"], rows["binding"]["reason"]))
+        self.assertEqual("WAITING", rows["merge"]["status"])
+
     def test_a_pushed_head_or_worktree_difference_is_missing(self):
         for name, value in (("head", "e" * 40), ("clean", False)):
             with self.subTest(name=name):
@@ -411,6 +425,15 @@ class NextConditionTests(unittest.TestCase):
         self.assertEqual((2, "UNKNOWN"), (code, json.loads(output.getvalue())["status"]))
         self.assertEqual({"GET"}, set(requests))
         self.assertEqual(before, sorted(self.root.rglob("*")))
+
+        def write(state):
+            state.github.create_issue_comment(40, "text")
+
+        requests.clear()
+        with patch("p_ases.github.GitHub.request", run), patch("p_ases.cli.next_conditions", write), \
+                contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            self.assertNotEqual(0, main(["delivery", "next", "40", "--repo", REPOSITORY, "--root", str(self.root)]))
+        self.assertEqual([], requests)
 
 
 if __name__ == "__main__":

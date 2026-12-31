@@ -2728,6 +2728,9 @@ class ScopeRecordCurrentHeadTests(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(ScopeRecordError, "could never complete.*First commit.*" + refused):
                             prepare_scope_record(github, root, 1, plan_path)
+                        # A plan that was published before this check stays readable.
+                        implementation_scope._validate_plan_entries_at_basis(
+                            github, root, verified.contract, (), entries, initial)
                 self.assertEqual(0 if refused else 1, len(github.comments))
 
     def test_scope_record_core_mapping_is_checked_at_evidence_before_applied_write(self):
