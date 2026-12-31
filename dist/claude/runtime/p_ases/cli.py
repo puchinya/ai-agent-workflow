@@ -38,7 +38,7 @@ from .owner_authorization import (
     OwnerAuthorizationError, authorize_chat_confirmed_plan, authorize_operator_reported_plan,
     authorize_plan, bind_adc_candidate_preflight, verify_adc_candidate_preflight,
     create_authorization_plan, deferred_merge_details,
-    issue63_deferred_merge_details, ordinary_merge_details, read_authorization_plan,
+    issue63_deferred_merge_details, ordinary_merge_details, pr_merge_subject_sha256, read_authorization_plan,
     resume_authorization, write_authorization_plan,
     _validate_ordinary_adc_authorization_subject, recovery_scope_sha256,
     recovery_subject_sha256, rework_scope_sha256, validate_bootstrap_rework_source,
@@ -3847,7 +3847,7 @@ def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
         if (target_issue != 57 or repository.casefold() != "puchinya/ai-agent-workflow"
                 or getattr(args, "exception_completion_id", None) is not None or skipped_setup):
             subject_value["details"] = details
-        subject_sha256 = hashlib.sha256(_canonical(subject_value)).hexdigest()
+        subject_sha256 = pr_merge_subject_sha256(subject_value)
     elif operation == "ISSUE_CLOSE":
         if (args.subject_file is not None or args.ruleset_plan is not None
                 or args.pr is None or args.head is None or args.target_issue is None):
@@ -3965,10 +3965,10 @@ def _validate_owner_authorization_source(args: argparse.Namespace, plan: dict[st
                 github, issue_number=target, pr_number=plan["pr_number"], pr_head_sha40=plan["pr_head_sha40"],
                 solo_owner_review=plan["details"].get("review_authority") == "EXACT_OWNER_PR_MERGE_V1",
             )
-            expected = hashlib.sha256(_canonical({
+            expected = pr_merge_subject_sha256({
                 "repository": repository, "target_issue_number": target, "pr_number": plan["pr_number"],
                 "pr_head_sha40": plan["pr_head_sha40"], "details": details,
-            })).hexdigest()
+            })
             if details != plan["details"] or expected != plan["subject_sha256"]:
                 raise OwnerAuthorizationError("Activation PR_MERGE scope differs from the exact setup PR")
             _owner_merge_gate(args, _runtime_root(args), github, plan)
@@ -3983,7 +3983,7 @@ def _validate_owner_authorization_source(args: argparse.Namespace, plan: dict[st
             expected_value = {"repository": repository, "target_issue_number": target,
                               "pr_number": plan["pr_number"],
                               "pr_head_sha40": plan["pr_head_sha40"], "details": details}
-            expected = hashlib.sha256(_canonical(expected_value)).hexdigest()
+            expected = pr_merge_subject_sha256(expected_value)
             if expected != plan["subject_sha256"] or details != plan["details"]:
                 raise OwnerAuthorizationError("exception PR_MERGE scope differs from its exact completion record")
             return details
@@ -4006,7 +4006,7 @@ def _validate_owner_authorization_source(args: argparse.Namespace, plan: dict[st
                           "pr_number": plan["pr_number"], "pr_head_sha40": plan["pr_head_sha40"]}
         if legacy_issue != 57:
             expected_value["details"] = details
-        expected = hashlib.sha256(_canonical(expected_value)).hexdigest()
+        expected = pr_merge_subject_sha256(expected_value)
         if expected != plan["subject_sha256"] or details != plan["details"]:
             raise OwnerAuthorizationError("PR merge subject digest differs from the exact target PR")
     elif plan["operation"] == "ISSUE_CLOSE":

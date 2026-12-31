@@ -202,3 +202,6 @@ Full unit discovery: PASS (1,034 tests, 1 skipped). Documentation and distributi
 - 1回目の適用は Intent の公開後に `Owner Exception decision changed during direct/list/direct readback` で BLOCKED となった。GitHub は、同じ comment の `user.avatar_url` を個別取得と一覧取得で異なる表記で返す。Owner Exception と Owner Recovery の照合が `user` 全体を比べていたため、改変と誤判定した。comment の ID・本文・時刻と、author の ID・login・type だけを比べるように修正した。
 - fake GitHub に同じ表記差を加えると、修正前の実装では 2 件が同じ理由で失敗した。
 - 修正後、GitHub への書き込みを memory 上で模擬した実行で残りの手順を確認し、同じ計画と同じ Owner Decision の続きとして適用した。Applied [#8238748400](https://github.com/puchinya/pases-issue85-consumer-e2e/issues/7#issuecomment-8238748400) が公開され、label は `phase:requirements` から `phase:execution` へ変わった。結果は `EXCEPTION_CONTINUED`、quality は `NOT_RUN` で、前工程の記録は missing のままである。Owner Decision と Intent は各 1 件で、追加していない。
+- Issue #85 の例外完了からマージ、読み戻し、`ISSUE_CLOSE` の計画作成までを、実データの読み取りと memory 上の模擬書き込みで確認した。GitHub への書き込みは行っていない。
+- 模擬実行では、例外 `PR_MERGE` の計画作成が `exception PR_MERGE plan differs from its exact completion and PR` で BLOCKED となった。計画作成側と検査側で、日本語などの non-ASCII 文字を含む subject の hash 計算が異なっていた。`PR_MERGE` の subject は一つの共通関数で計算するように修正した。ASCII だけの subject の hash は変わらない。
+- 例外操作の GitHub 読み取り回数の削減は、直接の Owner 指示により PR #90 の merge 後に別の変更として行う。

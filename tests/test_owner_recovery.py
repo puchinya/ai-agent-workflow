@@ -690,9 +690,9 @@ class OwnerRecoveryTests(unittest.TestCase):
             "gates": {"verification": {"status": "missing", "provenance": "independent test"},
                       "acceptance": {"status": "verified", "provenance": "independent test"}},
             "reason": "complete with a recorded exception",
-            "residual_risks": ["verification remains missing"],
+            "residual_risks": ["検証の結果がまだない。"],
             "allowed_paths": ["runtime/p_ases/owner_recovery.py"],
-            "pr_disposition": "merge", "follow_up": "track the missing verification in the next Issue",
+            "pr_disposition": "merge", "follow_up": "次の Issue で検証を続ける。",
             "expires_at": "2099-01-01T00:00:00Z", "exception_status": "EXCEPTION_COMPLETED",
             "prohibited_operations": ["PR_MERGE", "RULESET_PLAN_APPLY", "ADMIN_AUTH",
                                       "SETUP_PR_MERGE", "ACTIVATION_V2", "ISSUE_CLOSE",
@@ -730,6 +730,23 @@ class OwnerRecoveryTests(unittest.TestCase):
         self.assertEqual(details["unmet_gates"], {"verification": intent["gates"]["verification"]})
         self.assertEqual(details["residual_risks"], intent["residual_risks"])
         self.assertFalse(details["closing_issue_numbers"])
+        # Planning and both later checks must hash non-ASCII exception text identically.
+        from p_ases.cli import _owner_authorization_plan_command, _validate_owner_authorization_source
+        with tempfile.TemporaryDirectory() as directory, \
+                patch("p_ases.owner_recovery.exception_merge_details", return_value=details), \
+                patch("p_ases.cli._owner_merge_gate", return_value={}), patch("p_ases.cli._json"), \
+                patch("p_ases.owner_authorization._check_identity"), \
+                patch("p_ases.owner_authorization.worktree_clean", return_value=True), \
+                patch("p_ases.owner_authorization.head_sha40", return_value=HEAD):
+            root = Path(directory)
+            args = SimpleNamespace(
+                operation="PR_MERGE", pr=PR, head=HEAD, target_issue=ISSUE, subject_file=None,
+                ruleset_plan=None, exception_completion_id=applied_comment["id"], output=root / "merge.json",
+            )
+            with patch.object(github, "pull_request", return_value={"body": f"Refs #{ISSUE}"}):
+                self.assertEqual(0, _owner_authorization_plan_command(args, REPOSITORY, root, github))
+            planned = json.loads(args.output.read_text(encoding="utf-8"))
+            self.assertEqual(details, _validate_owner_authorization_source(args, planned, REPOSITORY, github))
         plan = {"schema": PLAN_SCHEMA, "repository": REPOSITORY, "repository_id": REPOSITORY_ID,
                 "owner_id": OWNER_ID, "issue_number": ISSUE, "target_issue_number": ISSUE,
                 "operation": "PR_MERGE", "subject_sha256": "1" * 64,

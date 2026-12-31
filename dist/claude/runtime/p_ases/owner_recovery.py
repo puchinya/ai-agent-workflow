@@ -1684,18 +1684,18 @@ def exception_merge_details(github: Any, *, issue_number: int, pr_number: int,
 def exception_close_details(github: Any, *, issue_number: int, pr_number: int,
                             pr_head_sha40: str) -> tuple[dict[str, Any], str]:
     """Build a close plan only after exact exception merge and decision readback."""
-    from .owner_authorization import _canonical
+    from .owner_authorization import pr_merge_subject_sha256
     from .work import closing_issue_references
 
     merge_details = exception_merge_details(
         github, issue_number=issue_number, pr_number=pr_number,
         pr_head_sha40=pr_head_sha40, allow_merged=True,
     )
-    merge_subject = _sha(_canonical({
+    merge_subject = pr_merge_subject_sha256({
         "repository": github.repo, "target_issue_number": issue_number,
         "pr_number": pr_number, "pr_head_sha40": pr_head_sha40,
         "details": merge_details,
-    }))
+    })
     try:
         merge_decision = read_verified_owner_decision(
             github, issue_number=issue_number, owner_id=owner_identity().owner_id,

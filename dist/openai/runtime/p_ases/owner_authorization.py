@@ -270,6 +270,11 @@ def _canonical(value: Any) -> bytes:
                       ensure_ascii=True).encode("utf-8")
 
 
+def pr_merge_subject_sha256(value: dict[str, Any]) -> str:
+    """Hash one PR_MERGE subject identically for plan creation and every later check."""
+    return hashlib.sha256(_canonical(value)).hexdigest()
+
+
 def _positive(value: Any) -> bool:
     return type(value) is int and value > 0
 
@@ -792,10 +797,10 @@ def create_authorization_plan(
                     github, issue_number=target_issue_number, pr_number=pr_number, pr_head_sha40=pr_head_sha40,
                     solo_owner_review=details.get("review_authority") == "EXACT_OWNER_PR_MERGE_V1",
                 )
-                expected_subject = hashlib.sha256(_canonical({
+                expected_subject = pr_merge_subject_sha256({
                     "repository": owner_identity().repository, "target_issue_number": target_issue_number,
                     "pr_number": pr_number, "pr_head_sha40": pr_head_sha40, "details": expected_details,
-                })).hexdigest()
+                })
                 if details != expected_details or subject_sha256 != expected_subject:
                     raise OwnerAuthorizationError("Activation PR_MERGE scope differs from the exact setup PR")
             elif details.get("schema") == "PASES_OWNER_EXCEPTION_MERGE_SCOPE_V1":
@@ -805,11 +810,11 @@ def create_authorization_plan(
                     pr_head_sha40=pr_head_sha40,
                     completion_comment_id=details.get("exception_applied_comment_id"),
                 )
-                expected_subject = hashlib.sha256(_canonical({
+                expected_subject = pr_merge_subject_sha256({
                     "repository": owner_identity().repository, "target_issue_number": target_issue_number,
                     "pr_number": pr_number, "pr_head_sha40": pr_head_sha40,
                     "details": expected_details,
-                })).hexdigest()
+                })
                 if details != expected_details or subject_sha256 != expected_subject:
                     raise OwnerAuthorizationError("exception PR_MERGE plan differs from its exact completion and PR")
             elif _legacy_parent(target_issue_number):
