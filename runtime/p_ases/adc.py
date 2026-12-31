@@ -2067,22 +2067,23 @@ def _latest_current_adc_pointer(
 
 def verify_adc(github: GitHub, issue_number: int) -> VerifiedADC:
     try:
-        issue = _check_issue(github.issue(issue_number), github.repo, issue_number)
-        pointer, _operation_id, _record_id = _latest_current_adc_pointer(
-            github, issue_number, issue,
-        )
-        if pointer is None:
-            raise ADCError("Issue has no Agent Development Contract pointer")
-        named = github.issue_comment(issue_number, pointer.comment_id)
-        comment = _check_comment(named, github.repo, issue_number, pointer.comment_id)
-        owner_id = _repository_owner_id(github)
-        comment_role = _comment_carrier_role(github, comment, owner_id)
-        _require_carrier_role(comment_role, pointer.state, "named ADC comment")
-        issue_after = _check_issue(github.issue(issue_number), github.repo, issue_number)
-        if (issue.get("body") != issue_after.get("body")
-                or issue.get("state") != issue_after.get("state")
-                or issue.get("comments") != issue_after.get("comments")):
-            raise ADCError("Issue changed during current ADC readback")
+        with verification_read_pass(github):
+            issue = _check_issue(github.issue(issue_number), github.repo, issue_number)
+            pointer, _operation_id, _record_id = _latest_current_adc_pointer(
+                github, issue_number, issue,
+            )
+            if pointer is None:
+                raise ADCError("Issue has no Agent Development Contract pointer")
+            named = github.issue_comment(issue_number, pointer.comment_id)
+            comment = _check_comment(named, github.repo, issue_number, pointer.comment_id)
+            owner_id = _repository_owner_id(github)
+            comment_role = _comment_carrier_role(github, comment, owner_id)
+            _require_carrier_role(comment_role, pointer.state, "named ADC comment")
+            issue_after = _check_issue(github.issue(issue_number), github.repo, issue_number)
+            if (issue.get("body") != issue_after.get("body")
+                    or issue.get("state") != issue_after.get("state")
+                    or issue.get("comments") != issue_after.get("comments")):
+                raise ADCError("Issue changed during current ADC readback")
     except GitHubError as exc:
         raise ADCError(str(exc)) from exc
     if not isinstance(comment.get("body"), str):

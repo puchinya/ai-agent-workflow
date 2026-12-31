@@ -1776,6 +1776,45 @@ class SharedReadADCPublicationTests(ADCPublicationTests):
         self.assertEqual({(True, True), (False, False)}, set(seen))
         self.assertEqual(6, seen.count((False, False)))
 
+    def test_an_approved_publication_shares_the_reads_before_and_after_it(self):
+        from p_ases.verification_reads import VerificationReads
+
+        repository = "puchinya/ai-agent-workflow"
+        github = _shared_publication_client(repository, 71)
+        content = adc_bytes(repository, issue=71)
+        owner = {"id": 3744776, "login": "puchinya", "type": "User"}
+        github.authenticated_identity = owner
+        github.comment_identity = {"user": owner, "author_association": "OWNER"}
+        request, seen = github.request, []
+
+        def observed(method, endpoint, payload=None):
+            current = vars(github).get("request")
+            seen.append((method == "GET", isinstance(getattr(current, "__self__", None), VerificationReads)))
+            value = request(method, endpoint, payload)
+            if endpoint.startswith("repository_metadata"):
+                value = {"id": 1401910271, "full_name": repository, "owner": owner}
+            return copy.deepcopy(value)
+
+        github.request = observed
+        with tempfile.TemporaryDirectory() as directory, \
+                patch("p_ases.owner_authorization.worktree_clean", return_value=True), \
+                patch("p_ases.owner_authorization.head_sha40", return_value="b" * 40):
+            subject = Path(directory) / "adc.md"
+            subject.write_bytes(content)
+            plan = create_authorization_plan(
+                github, Path(directory), operation="ADC_APPROVE", subject_sha256=hashlib.sha256(content).hexdigest(),
+                issue_number=71, target_issue_number=71, details={"publish_state": "approved"},
+            )
+            comment = github.create_issue_comment(
+                71, _decision_body_v4(plan, None, evidence_channel="operator_reported_cli_v1"))
+            seen.clear()
+            _publish_owner_approved_ordinary_adc(
+                SimpleNamespace(subject_file=subject), repository, github, plan,
+                {"owner_decision_comment_id": comment["id"], "evidence_type": "PASES_OWNER_DECISION_V4",
+                 "evidence_channel": "operator_reported_cli_v1"}, subject_bytes=content)
+        self.assertEqual({(True, True), (False, False)}, set(seen))
+        self.assertEqual(3, seen.count((False, False)))
+
     def test_a_publication_reads_nothing_that_only_other_checks_needed(self):
         from p_ases.verification_reads import ReadNames, saved_read_names
 

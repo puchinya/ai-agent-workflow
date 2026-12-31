@@ -4327,36 +4327,40 @@ def _publish_owner_approved_adc(args: argparse.Namespace, repository: str, githu
     contract = parse_adc(data, repository, plan["issue_number"])
     if contract.sha256 != plan["subject_sha256"]:
         raise OwnerAuthorizationError("successor ADC bytes changed after owner authorization")
+    with shared_read_pass(github):
+        try:
+            verified_decision = read_verified_owner_decision(
+                github, issue_number=plan["issue_number"], owner_id=plan["owner_id"],
+                operation="ADC_SUPERSEDE", subject_sha256=contract.sha256,
+                expected_plan_sha256=plan["plan_sha256"], repository_id=plan["repository_id"],
+                expected_approval_scope_sha256=plan["approval_scope_sha256"],
+                expected_schema="PASES_OWNER_DECISION_V3",
+            )
+        except OwnerDecisionError as exc:
+            raise OwnerAuthorizationError("exact ADC_SUPERSEDE V3 decision did not pass readback") from exc
+        if (verified_decision.comment_id != decision.get("owner_decision_comment_id")
+                or verified_decision.decision.schema != "PASES_OWNER_DECISION_V3"
+                or verified_decision.decision.evidence_channel != "chat_confirmed_gh_v1"):
+            raise OwnerAuthorizationError("ADC publication requires this exact chat-confirmed V3 decision")
+        try:
+            predecessor = plan["details"]
+            repair_observation = predecessor.get("predecessor_repair")
+            if repair_observation is not None:
+                current_pointer, observed = inspect_adc_supersede_repair(github, plan["issue_number"])
+                if observed != repair_observation:
+                    raise ADCError("current ADC repair observation differs from the scope approved in chat")
+            else:
+                current_pointer = verify_adc(github, plan["issue_number"]).pointer
+            if current_pointer.state != "approved":
+                raise ADCError("ADC supersession requires the exact current approved predecessor")
+            if (current_pointer.comment_id != predecessor.get("predecessor_comment_id")
+                    or current_pointer.sha256 != predecessor.get("predecessor_sha256")
+                    or current_pointer.byte_length != predecessor.get("predecessor_byte_length")
+                    or current_pointer.state != predecessor.get("predecessor_state")):
+                raise ADCError("current approved predecessor differs from the scope approved in chat")
+        except ADCError as exc:
+            raise OwnerAuthorizationError(f"approved successor ADC publication failed: {exc}") from exc
     try:
-        verified_decision = read_verified_owner_decision(
-            github, issue_number=plan["issue_number"], owner_id=plan["owner_id"],
-            operation="ADC_SUPERSEDE", subject_sha256=contract.sha256,
-            expected_plan_sha256=plan["plan_sha256"], repository_id=plan["repository_id"],
-            expected_approval_scope_sha256=plan["approval_scope_sha256"],
-            expected_schema="PASES_OWNER_DECISION_V3",
-        )
-    except OwnerDecisionError as exc:
-        raise OwnerAuthorizationError("exact ADC_SUPERSEDE V3 decision did not pass readback") from exc
-    if (verified_decision.comment_id != decision.get("owner_decision_comment_id")
-            or verified_decision.decision.schema != "PASES_OWNER_DECISION_V3"
-            or verified_decision.decision.evidence_channel != "chat_confirmed_gh_v1"):
-        raise OwnerAuthorizationError("ADC publication requires this exact chat-confirmed V3 decision")
-    try:
-        predecessor = plan["details"]
-        repair_observation = predecessor.get("predecessor_repair")
-        if repair_observation is not None:
-            current_pointer, observed = inspect_adc_supersede_repair(github, plan["issue_number"])
-            if observed != repair_observation:
-                raise ADCError("current ADC repair observation differs from the scope approved in chat")
-        else:
-            current_pointer = verify_adc(github, plan["issue_number"]).pointer
-        if current_pointer.state != "approved":
-            raise ADCError("ADC supersession requires the exact current approved predecessor")
-        if (current_pointer.comment_id != predecessor.get("predecessor_comment_id")
-                or current_pointer.sha256 != predecessor.get("predecessor_sha256")
-                or current_pointer.byte_length != predecessor.get("predecessor_byte_length")
-                or current_pointer.state != predecessor.get("predecessor_state")):
-            raise ADCError("current approved predecessor differs from the scope approved in chat")
         validate_approval_ready_adc(
             data, repository, plan["issue_number"], current_pointer=current_pointer, check_current_pointer=True,
         )
@@ -4377,18 +4381,13 @@ def _publish_owner_approved_adc(args: argparse.Namespace, repository: str, githu
             "state": published.pointer.state}
 
 
-def _publish_owner_approved_ordinary_adc(
+def _ordinary_adc_publication_facts(
     args: argparse.Namespace, repository: str, github: GitHub, plan: dict[str, Any],
-    decision: dict[str, Any], *, subject_bytes: bytes, root: Path | None = None,
-) -> dict[str, Any]:
-    """Publish the exact ordinary-Issue ADC named by a V4 owner decision."""
+    decision: dict[str, Any], *, subject_bytes: bytes,
+) -> tuple[Any, Any, ADCPointer | None, Any]:
+    """Read the owner, the exact decision, and the current ADC before its publication."""
     issue_number = plan["target_issue_number"]
     operation = plan["operation"]
-    if (operation not in {"ADC_APPROVE", "ADC_SUPERSEDE", "ADC_POINTER_REPAIR"}
-            or issue_number is None or plan["issue_number"] != issue_number
-            or plan.get("repository") != repository or github.repo != repository
-            or (repository.casefold() == "puchinya/ai-agent-workflow" and issue_number in {57, 63})):
-        raise OwnerAuthorizationError("ordinary ADC publication requires a standard V4 Issue plan")
     metadata = github.repository_metadata()
     owner = metadata.get("owner") if isinstance(metadata, dict) else None
     if (not isinstance(metadata, dict) or metadata.get("id") != plan.get("repository_id")
@@ -4470,6 +4469,28 @@ def _publish_owner_approved_ordinary_adc(
                     or current.sha256 != predecessor.get("predecessor_sha256")
                     or current.byte_length != predecessor.get("predecessor_byte_length")):
                 raise ADCError("ADC_POINTER_REPAIR anchor differs from the exact approved plan")
+    except ADCError as exc:
+        raise OwnerAuthorizationError(f"approved ordinary-Issue ADC publication failed: {exc}") from exc
+    return contract, verified_decision, current, repair_observation
+
+
+def _publish_owner_approved_ordinary_adc(
+    args: argparse.Namespace, repository: str, github: GitHub, plan: dict[str, Any],
+    decision: dict[str, Any], *, subject_bytes: bytes, root: Path | None = None,
+) -> dict[str, Any]:
+    """Publish the exact ordinary-Issue ADC named by a V4 owner decision."""
+    issue_number = plan["target_issue_number"]
+    operation = plan["operation"]
+    if (operation not in {"ADC_APPROVE", "ADC_SUPERSEDE", "ADC_POINTER_REPAIR"}
+            or issue_number is None or plan["issue_number"] != issue_number
+            or plan.get("repository") != repository or github.repo != repository
+            or (repository.casefold() == "puchinya/ai-agent-workflow" and issue_number in {57, 63})):
+        raise OwnerAuthorizationError("ordinary ADC publication requires a standard V4 Issue plan")
+    with shared_read_pass(github):
+        contract, verified_decision, current, repair_observation = _ordinary_adc_publication_facts(
+            args, repository, github, plan, decision, subject_bytes=subject_bytes,
+        )
+    try:
         if "preflight_report_sha256" in plan.get("details", {}):
             validate_approval_ready_adc(
                 subject_bytes, repository, issue_number, current_pointer=current,
@@ -8116,32 +8137,37 @@ def _run(args: argparse.Namespace) -> int:
                                "reasons": ["an exact ADC_SUPERSEDE decision comment ID is required"]})
                         return 2
                     contract = parse_adc(data, repository, args.issue)
-                    metadata = github.repository_metadata()
-                    owner = metadata.get("owner") if isinstance(metadata, dict) else None
-                    owner_id = owner.get("id") if isinstance(owner, dict) else None
-                    repository_id = metadata.get("id") if isinstance(metadata, dict) else None
-                    if (type(owner_id) is not int or owner_id < 1 or owner.get("type") != "User"
-                            or type(repository_id) is not int or repository_id < 1
-                            or metadata.get("full_name", "").casefold() != repository.casefold()):
-                        raise CLIError("ADC supersession requires a verified user-owned repository")
-                    try:
-                        decision = read_verified_owner_decision(
-                            github, issue_number=args.issue, owner_id=owner_id,
-                            operation="ADC_SUPERSEDE", subject_sha256=contract.sha256,
-                            repository_id=repository_id,
-                        )
-                    except OwnerDecisionError as exc:
-                        if "missing exact owner operation/subject" in str(exc):
-                            _json({"status": "PENDING_APPROVAL", "issue": args.issue,
-                                   "operation": "ADC_SUPERSEDE", "adc_sha256": contract.sha256,
-                                   "reasons": [str(exc)]})
-                            return 2
-                        raise CLIError(str(exc)) from exc
-                    if decision.comment_id != args.approval_comment_id:
-                        raise CLIError("ADC_SUPERSEDE comment ID differs from the exact verified decision")
-                    expected_current = verify_adc(github, args.issue).pointer
-                    if expected_current.state != "approved":
-                        raise CLIError("ADC supersession requires the exact current approved predecessor")
+                    decision = None
+                    with shared_read_pass(github):
+                        metadata = github.repository_metadata()
+                        owner = metadata.get("owner") if isinstance(metadata, dict) else None
+                        owner_id = owner.get("id") if isinstance(owner, dict) else None
+                        repository_id = metadata.get("id") if isinstance(metadata, dict) else None
+                        if (type(owner_id) is not int or owner_id < 1 or owner.get("type") != "User"
+                                or type(repository_id) is not int or repository_id < 1
+                                or metadata.get("full_name", "").casefold() != repository.casefold()):
+                            raise CLIError("ADC supersession requires a verified user-owned repository")
+                        try:
+                            decision = read_verified_owner_decision(
+                                github, issue_number=args.issue, owner_id=owner_id,
+                                operation="ADC_SUPERSEDE", subject_sha256=contract.sha256,
+                                repository_id=repository_id,
+                            )
+                        except OwnerDecisionError as exc:
+                            if "missing exact owner operation/subject" not in str(exc):
+                                raise CLIError(str(exc)) from exc
+                            missing_decision = str(exc)
+                        else:
+                            if decision.comment_id != args.approval_comment_id:
+                                raise CLIError("ADC_SUPERSEDE comment ID differs from the exact verified decision")
+                            expected_current = verify_adc(github, args.issue).pointer
+                            if expected_current.state != "approved":
+                                raise CLIError("ADC supersession requires the exact current approved predecessor")
+                    if decision is None:
+                        _json({"status": "PENDING_APPROVAL", "issue": args.issue,
+                               "operation": "ADC_SUPERSEDE", "adc_sha256": contract.sha256,
+                               "reasons": [missing_decision]})
+                        return 2
                     if not args.supersede:
                         raise CLIError("ADC_SUPERSEDE requires --supersede")
                 pointer = publish_adc(github, args.issue, data,
