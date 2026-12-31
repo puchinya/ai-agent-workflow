@@ -25,7 +25,7 @@ OPENAI_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
 ANTIGRAVITY_SCHEMA = "https://antigravity.google/schemas/v1/plugin.json"
 FORBIDDEN_PATH = re.compile(r"(?i)(?:update-template|refresh-template-manifest|template-manifest|update_template|refresh_template)")
 CLI_ROUTES = {
-    "project": {"status"}, "context": {"show"},
+    "project": {"status", "guard"}, "context": {"show"},
     "adc": {"validate", "publish", "verify", "restore", "preflight"},
     "issue": {"validate-split", "split", "advance", "phase-evidence", "phase-reissue",
               "scope-record", "phase-refresh-ready", "phase-restart",
@@ -41,8 +41,14 @@ CLI_ROUTES = {
                  "consumer-activation-verify", "consumer-activation-preflight",
                  "consumer-activation-ruleset-plan", "consumer-activation-ruleset-apply",
                  "consumer-activation-admin-plan", "consumer-activation-admin-apply",
-                 "owner-authorize-plan", "owner-authorize-commit", "owner-authorize-resume"},
+                 "owner-authorize-plan", "owner-authorize-confirm", "owner-authorize-commit",
+                 "owner-authorize-resume", "next"},
 }
+HOOK_ROOTS = {"openai": "PLUGIN_ROOT", "claude": "CLAUDE_PLUGIN_ROOT"}
+HOOK_COMMAND = (
+    'python3 -I -c "import sys; sys.path.insert(0, sys.argv.pop(1)); from p_ases.approval_order import hook_main; '
+    'raise SystemExit(hook_main())" "${%s}/runtime"'
+)
 OLD_COMMAND = re.compile(
     r"(?i)\b(?:init-project|agent-context|validate-docs|run-hook|ensure-milestone|"
     r"start-feature-branch|resolve-implementation-base|recover-implementation-binding|"
@@ -98,6 +104,16 @@ def _repository_source_target(path: object) -> tuple[Path | None, str | None]:
     if target == ROOT.resolve() or ROOT.resolve() not in target.parents:
         return None, "source path resolves outside the repository"
     return target, None
+
+
+def _validate_hooks(host: str, errors: list[str]) -> None:
+    """Allow exactly the approval-order hooks that the packaged runtime implements."""
+    rel = f"dist/{host}/hooks/hooks.json"
+    entry = [{"hooks": [{"type": "command", "command": HOOK_COMMAND % HOOK_ROOTS[host], "timeout": 10}]}]
+    if _load(ROOT / rel, errors) != {"hooks": {"Stop": entry, "UserPromptSubmit": entry}}:
+        errors.append(f"{rel}: must contain exactly the two approval-order hooks")
+    if not (ROOT / "dist" / host / "runtime/p_ases/approval_order.py").is_file():
+        errors.append(f"{rel}: the approval-order runtime module does not exist")
 
 
 def _validate_openai(errors: list[str]) -> None:
@@ -234,7 +250,7 @@ def _validate_antigravity(errors: list[str]) -> None:
         if not isinstance(manifest.get("description"), str):
             errors.append("dist/antigravity/plugin.json: description must be a string")
     root = ROOT / "dist/antigravity"
-    for placeholder in ("agents", "rules", "hooks.json", "mcp_config.json"):
+    for placeholder in ("agents", "rules", "hooks", "hooks.json", "mcp_config.json"):
         if (root / placeholder).exists():
             errors.append(f"dist/antigravity/{placeholder}: placeholder-only host component is forbidden")
 
@@ -244,6 +260,8 @@ def validate() -> list[str]:
     _validate_openai(errors)
     _validate_claude(errors)
     _validate_antigravity(errors)
+    for host in HOOK_ROOTS:
+        _validate_hooks(host, errors)
     for host, forbidden in (("openai", (".claude-plugin/plugin.json",)),
                             ("claude", ("plugin.json",)),
                             ("antigravity", (".claude-plugin/plugin.json",))):

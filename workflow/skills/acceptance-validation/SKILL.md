@@ -11,7 +11,7 @@ Owner: runtime/p_ases/acceptance.py. Inputs are the exact ADC and PR subject, fr
 ## Workflow
 
 1. Confirm the artifact type and current PR HEAD.
-2. Prepare a subject-bound observation template and fill it only with actual observations.
+2. Prepare the subject-bound observations. `acceptance prepare` copies them from the stored evidence of the exact subject and lists the kinds that have no clear evidence in `missing_observations`. Collect that evidence and prepare again; fill a value by hand only from an actual observation.
 3. Validate every acceptance case against its independent Oracle and final Verification.
 4. Publish and verify the recomputed result after all required observations pass.
 5. Keep P-ASES parent acceptance separate from child acceptance and ordinary User Review.

@@ -11,8 +11,9 @@ import sys
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from itertools import product
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Iterator, Mapping
 
 from .adc import (
     ADCError, VerifiedADC, adc_forward_generation_session, _check_comment,
@@ -20,8 +21,9 @@ from .adc import (
     _require_current_publisher,
 )
 from .adc_preflight import (
-    ARTIFACT_ROLES, ADCPreflightError, PROTECTED_RECORD_PATHS,
-    _extract_inline_paths, _matches_family, _parse_implementation_boundaries, _parse_tables,
+    ARTIFACT_ROLES, DOC_LINK, TRACEABILITY_PATH, ADCPreflightError, PROTECTED_RECORD_PATHS,
+    _anchor_section, _extract_inline_paths, _links_in_cell, _markdown_anchors, _matches_family,
+    _normalize_matrix_link, _parse_implementation_boundaries, _parse_tables,
     _validate_traceability, effective_requirement_scope,
     artifact_role_matches_path,
     _path_base, _path_class, _safe_repo_path, boundary_allows,
@@ -398,10 +400,14 @@ def _validate_effective_entries_at_commit(github: GitHub, root: Path, contract: 
                     and not run_git(root, "ls-tree", "-r", "--name-only", commit_sha40, "--", path)):
                 return b""
             raise
+    _validate_effective_entries(root, contract, entries, content_reader, commit_sha40)
+
+
+def _validate_effective_entries(root: Path, contract: Any, entries: Any,
+                                content_reader: Callable[[str], bytes], commit: str) -> None:
+    """Require the complete map of the entries in the content that the reader returns."""
     try:
-        maps, classifications = effective_requirement_scope(
-            root, contract, entries, content_reader=content_reader,
-        )
+        maps, classifications = effective_requirement_scope(root, contract, entries, content_reader=content_reader)
         requirements = sorted({entry["requirement"] for entry in entries})
         for requirement in requirements:
             _planned, blockers = _validate_traceability(
@@ -410,17 +416,192 @@ def _validate_effective_entries_at_commit(github: GitHub, root: Path, contract: 
             )
             if blockers:
                 raise ScopeRecordError(
-                    f"scope-record REQ {requirement} is not fully mapped at {commit_sha40}: "
+                    f"scope-record REQ {requirement} is not fully mapped at {commit}: "
                     + "; ".join(blockers)
                 )
     except ADCPreflightError as exc:
         raise ScopeRecordError(f"scope-record entry does not resolve through effective traceability: {exc}") from exc
 
 
+EXAMPLE_ANCHOR = "scope-plan-example"
+DOCUMENT_ROLES = {"specification": ("specification",), "design": ("design",), "test-oracle": ("oracle", "test")}
+
+
+class _PlanExample:
+    """The best commit that a plan can produce: planned edits changed, every other file as at the basis.
+
+    Finalize accepts changes of the planned paths only. Its own validation of
+    this commit therefore shows whether any evidence commit can pass.
+    """
+
+    def __init__(self, contract: Any, entries: Any, edits: set[str], basis: Callable[[str], bytes]) -> None:
+        self.maps, _classes = _parse_tables(contract)
+        self.entries, self.edits, self.basis = entries, edits, basis
+
+    def reader(self, rows: list[str]) -> Callable[[str], bytes]:
+        matrix = (f'<a id="{EXAMPLE_ANCHOR}"></a>\n# Example\n\n' + "\n".join(rows) + "\n"
+                  if TRACEABILITY_PATH in self.edits else None)
+
+        def read(path: str) -> bytes:
+            if path not in self.edits:
+                return self.basis(path)
+            if path == TRACEABILITY_PATH:
+                return matrix.encode("utf-8")
+            return self._document(path, matrix or self.basis(TRACEABILITY_PATH).decode("utf-8"))
+        return read
+
+    def _document(self, path: str, matrix: str) -> bytes:
+        """Give a planned document every linked anchor and every approved module."""
+        links = {_normalize_matrix_link(destination, "design") for _label, destination in _links_in_cell(matrix)}
+        lines = []
+        for requirement in sorted({entry["requirement"] for entry in self.entries}):
+            modules = {*self.maps[requirement]["modules"],
+                       *(entry["path"] for entry in self._own(requirement, "runtime-module"))}
+            lines.append(f"- Implementation modules for {requirement}: "
+                         + ("; ".join(f"`{module}`" for module in sorted(modules)) or "none"))
+        return "\n\n".join(
+            f'<a id="{link.split("#", 1)[1]}"></a>\n# Example\n\n' + "\n".join(lines)
+            for link in sorted(links) if link.startswith(path + "#")
+        ).encode("utf-8")
+
+    def _own(self, requirement: str, role: str) -> list[Any]:
+        return [entry for entry in self.entries
+                if entry["requirement"] == requirement and entry["artifact_role"] == role]
+
+    def rows(self, requirement: str) -> Iterator[list[str]]:
+        """Yield each distinct set of trace rows that the plan can commit for a requirement."""
+        if TRACEABILITY_PATH not in self.edits:
+            yield []  # The rows of the basis stay in force.
+            return
+        targets = {role: set(self.maps[requirement][role])
+                   for role in ("specification", "design", "oracle", "test", "sources")}
+        targets["sources"].update(entry["path"] for entry in self._own(requirement, "test-source"))
+        choices: list[list[tuple[str, str]]] = []
+        for artifact_role, roles in DOCUMENT_ROLES.items():
+            for entry in self._own(requirement, artifact_role):
+                path = entry["path"]
+                if any(_path_base(target) == path for role in roles for target in targets[role]):
+                    continue
+                anchors = [EXAMPLE_ANCHOR] if path in self.edits else self._anchors(requirement, path)
+                choices.append([(roles[0], f"{path}#{anchor}") for anchor in anchors])
+        for choice in product(*choices):
+            linked = {role: sorted({*values, *(target for name, target in choice if name == role)})
+                      for role, values in targets.items()}
+            yield self._matrix_rows(requirement, linked)
+        if not self._basis_has_rows(requirement):
+            yield []
+
+    def _basis_has_rows(self, requirement: str) -> bool:
+        try:
+            return f"[{requirement}](" in self.basis(TRACEABILITY_PATH).decode("utf-8")
+        except (ScopeRecordError, UnicodeError):
+            return False
+
+    def _anchors(self, requirement: str, path: str) -> list[str]:
+        """Return one anchor of an unchanged document for each different module declaration."""
+        try:
+            text = self.basis(path).decode("utf-8")
+        except (ScopeRecordError, UnicodeError):
+            return [EXAMPLE_ANCHOR]  # The validation names the missing file.
+        phrase = f"implementation modules for {requirement}:".casefold()
+        found: dict[Any, str] = {}
+        for anchor in sorted(_markdown_anchors(text)):
+            if DOC_LINK.fullmatch(f"{path}#{anchor}"):
+                section = _anchor_section(text, anchor) if path.startswith("docs/design/") else None
+                found.setdefault(None if section is None else tuple(
+                    line.strip() for line in section.splitlines() if phrase in line.casefold()), anchor)
+        return list(found.values()) or [EXAMPLE_ANCHOR]
+
+    @staticmethod
+    def _matrix_rows(requirement: str, linked: Mapping[str, list[str]]) -> list[str]:
+        def cell(label: str, values: list[str]) -> str:
+            return " ".join(f"[{label}]({value})" for value in values)
+
+        oracles, tests = linked["oracle"], linked["test"]
+        count = max(len(oracles), len(tests)) if oracles and tests else 0
+        return ["| " + " | ".join((
+            cell(requirement, linked["specification"]), cell("DES-EXAMPLE", linked["design"]),
+            cell("ORA-EXAMPLE", [oracles[index % len(oracles)]]), cell("TST-EXAMPLE", [tests[index % len(tests)]]),
+            cell("test source", [f"../../{path}" for path in linked["sources"]]),
+        )) + " |" for index in range(count)]
+
+
+def _require_completable_plan(github: GitHub, root: Path, contract: Any, entries: Any, planned_entries: Any,
+                              basis_sha40: str) -> None:
+    """Refuse a plan when even its best possible evidence commit would fail finalize."""
+    edits = {entry["path"] for entry in planned_entries if entry["classification"] == "edit"}
+    contents: dict[str, bytes] = {}
+    unreadable: set[str] = set()
+
+    def basis(path: str) -> bytes:
+        if path not in contents:
+            try:
+                contents[path] = github.regular_content_at_ref(path, basis_sha40)
+            except Exception as exc:
+                if run_git(root, "ls-tree", "-r", "--name-only", basis_sha40, "--", path):
+                    unreadable.add(path)
+                raise ScopeRecordError(f"basis file is missing or unreadable: {path}") from exc
+        return contents[path]
+
+    example = _PlanExample(contract, entries, edits, basis)
+    chosen: list[str] = []
+    failure: ScopeRecordError | None = None
+    for requirement in sorted({entry["requirement"] for entry in entries}):
+        own = [entry for entry in entries if entry["requirement"] == requirement]
+        first: ScopeRecordError | None = None
+        for rows in example.rows(requirement):
+            try:
+                _validate_effective_entries(root, contract, own, example.reader(rows), "every possible evidence commit")
+            except ScopeRecordError as exc:
+                first = first or exc
+            else:
+                chosen.extend(rows)
+                break
+        else:
+            failure = first
+            break
+    if failure is None:
+        try:
+            _validate_effective_entries(root, contract, entries, example.reader(chosen), "every possible evidence commit")
+            _require_completable_distribution(root, edits)
+            return
+        except ScopeRecordError as exc:
+            failure = exc
+    if unreadable:
+        raise ScopeRecordError("scope-record plan could not be checked, because these basis files are not readable: "
+                               + ", ".join(sorted(unreadable))) from failure
+    owners = sorted({TRACEABILITY_PATH, *(_path_base(target) for entry in planned_entries
+                                          for target in example.maps[entry["requirement"]]["design"])} - edits)
+    raise ScopeRecordError(
+        f"finalize could never complete this scope-record plan: {failure}. First commit and push what is missing "
+        f"(trace links and module lines belong in {' or '.join(owners) or 'the planned documents'}), then prepare "
+        "the plan at that commit"
+    ) from failure
+
+
+def _require_completable_distribution(root: Path, edits: set[str]) -> None:
+    """Refuse planned generated files that cannot change, because no planned edit is a generator input."""
+    if (not any(path.startswith("dist/") for path in edits)
+            or not all(path.startswith(("dist/", "tests/", "docs/status/", "docs/testing/")) for path in edits)):
+        return
+    try:
+        verify_generated_distribution(root)
+    except ScopeRecordError:
+        return  # The committed tree is outdated, so generating it changes files.
+    raise ScopeRecordError("the planned dist/** files are already up to date and no planned edit changes them")
+
+
 def _validate_plan_entries_at_basis(github: GitHub, root: Path, contract: Any,
                                     completed_entries: Any, planned_entries: Any,
-                                    basis_sha40: str) -> None:
-    """Validate completed history and any planned additions already represented at the basis."""
+                                    basis_sha40: str, *, new_plan: bool = False) -> None:
+    """Validate completed history and any planned additions already represented at the basis.
+
+    ``new_plan`` also refuses a plan that no evidence commit could complete.
+    Published plans keep the former rule, so valid chains stay valid.
+    """
+    if new_plan:
+        _require_completable_plan(github, root, contract, [*completed_entries, *planned_entries],
+                                  planned_entries, basis_sha40)
     try:
         _validate_effective_entries_at_commit(
             github, root, contract, [*completed_entries, *planned_entries], basis_sha40,
@@ -487,6 +668,9 @@ class ScopeRecordHistory:
     plan_comment_ids: tuple[int, ...]
     applied_comment_ids: tuple[int, ...]
     pending_plan: tuple[int, dict[str, Any]] | None = None
+
+
+ScopeObserver = Callable[[VerifiedADC, ExecutionIdentity, ScopeRecordHistory], None]
 
 
 @verified_reads
@@ -834,7 +1018,8 @@ def _prepare_payload(schema: str, subject: Mapping[str, Any], basis: str, entrie
 
 @scoped_reads
 def prepare_scope_record(github: GitHub, root: Path, issue_number: int,
-                         plan_path: Path) -> dict[str, Any]:
+                         plan_path: Path, *, observer: ScopeObserver | None = None) -> dict[str, Any]:
+    """Append one plan. ``observer`` receives the verified ADC, identity, and history."""
     root = Path(root).resolve()
     try:
         basis, raw_entries = _plan_input(plan_path)
@@ -852,7 +1037,7 @@ def prepare_scope_record(github: GitHub, root: Path, issue_number: int,
             )
             _validate_plan_entries_at_basis(
                 github, root, context.verified_adc.contract,
-                history.entries, entries, basis,
+                history.entries, entries, basis, new_plan=True,
             )
             if history.pending_plan is not None:
                 existing_id, existing = history.pending_plan
@@ -861,6 +1046,8 @@ def prepare_scope_record(github: GitHub, root: Path, issue_number: int,
                     plan_nonce=existing.get("plan_nonce"),
                 )
                 if existing == payload:
+                    if observer is not None:
+                        observer(context.verified_adc, binding, history)
                     return {"status": "PREPARED", "issue": issue_number, "comment_id": existing_id,
                             "plan_nonce": payload["plan_nonce"],
                             "scope_record_sha256": history.chain_sha256, "writes_performed": 0}
@@ -886,6 +1073,8 @@ def prepare_scope_record(github: GitHub, root: Path, issue_number: int,
                 raise ScopeRecordError("Binding changed after scope-record plan append")
             if verified.pending_plan is None or verified.pending_plan[0] != comment_id:
                 raise ScopeRecordError("scope-record plan append did not become the unique pending record")
+            if observer is not None:
+                observer(after.verified_adc, after_binding, verified)
             return {"status": "PREPARED", "issue": issue_number, "comment_id": comment_id,
                     "plan_nonce": payload["plan_nonce"],
                     "scope_record_sha256": verified.chain_sha256, "writes_performed": 1}
@@ -897,7 +1086,7 @@ def prepare_scope_record(github: GitHub, root: Path, issue_number: int,
 
 @scoped_reads
 def finalize_scope_record(github: GitHub, root: Path, issue_number: int,
-                          plan_comment_id: int) -> dict[str, Any]:
+                          plan_comment_id: int, *, observer: ScopeObserver | None = None) -> dict[str, Any]:
     root = Path(root).resolve()
     try:
         with adc_forward_generation_session(github, issue_number):
@@ -911,6 +1100,8 @@ def finalize_scope_record(github: GitHub, root: Path, issue_number: int,
                            if row[1] in {APPLIED_SCHEMA, APPLIED_SCHEMA_V2}
                            and row[2].get("plan_comment_id") == plan_comment_id]
                 if len(applied) == 1:
+                    if observer is not None:
+                        observer(context.verified_adc, binding, history)
                     return {"status": "FINALIZED", "issue": issue_number,
                             "comment_id": applied[0][0], "scope_record_sha256": history.chain_sha256,
                             "writes_performed": 0}
@@ -973,6 +1164,8 @@ def finalize_scope_record(github: GitHub, root: Path, issue_number: int,
                     or verified.applied_comment_ids[-1:] != (comment_id,)
                     or verified.chain_sha256 != next_chain):
                 raise ScopeRecordError("applied scope-record append failed full-chain verification")
+            if observer is not None:
+                observer(after.verified_adc, after_binding, verified)
             return {"status": "FINALIZED", "issue": issue_number, "comment_id": comment_id,
                     "evidence_head_sha40": evidence_head, "scope_record_sha256": next_chain,
                     "changed_paths": sorted(changed), "writes_performed": 1}

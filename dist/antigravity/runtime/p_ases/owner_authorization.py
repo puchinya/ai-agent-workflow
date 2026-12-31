@@ -22,6 +22,7 @@ from .git import (
 )
 from .github import GitHubError, ReadOnlyGitHub
 from .adc import is_ordinary_issue_target
+from .approval_order import APPROVAL_PHRASES, normalized_reply
 from .owner_consent import (
     END, FIELDS_V2, FIELDS_V3, FIELDS_V4, OPERATIONS, OWNER_ID, REPOSITORY_ID,
     SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, START_V2, START_V3, START_V4,
@@ -254,10 +255,7 @@ def capture_direct_chat_confirmation(
     checked = _validate_plan(plan)
     if user_role != "user" or same_conversation is not True:
         raise OwnerAuthorizationError("CHAT_PROVENANCE_UNAVAILABLE: direct same-conversation user role is required")
-    normalized = response.strip().casefold() if isinstance(response, str) else ""
-    if normalized not in {
-            "approve", "approved", "承認する", "このshaを承認する", "この計画を承認する",
-            "この草案を承認する", "全文を確認して承認する", "markdown全文を確認して承認する"}:
+    if normalized_reply(response) not in APPROVAL_PHRASES:
         raise OwnerAuthorizationError("CHAT_CONFIRMATION_REQUIRED: response is not an explicit approval")
     return ChatApprovalGrant(
         operation=checked["operation"], repository=checked["repository"],
@@ -2040,14 +2038,16 @@ def authorize_chat_confirmed_plan(
 @verified_exception_owner
 def authorize_operator_reported_plan(
     github: Any, root: Path, plan: dict[str, Any], *,
+    approval_check: Callable[[dict[str, Any]], Any],
     source_validator: Callable[[], Any] | None = None,
     subject_bytes: bytes | None = None,
 ) -> dict[str, Any]:
     """Append standard-host V4/V5 evidence for one exact ordinary-Issue plan.
 
-    The caller is responsible for invoking this only after observing the direct
-    owner approval in the same conversation. This function deliberately takes
-    no transcript, consent flag, role, or conversation claim.
+    ``approval_check`` receives the validated plan and raises unless the local
+    records show the owner's approval directly after its presentation. It runs
+    before the first GitHub access. This function deliberately takes no
+    transcript, consent flag, role, or conversation claim.
     """
     checked = _validate_plan(plan)
     operation = checked["operation"]
@@ -2058,6 +2058,7 @@ def authorize_operator_reported_plan(
                           "OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE", "ISSUE_CLOSE"}
             or (issue_number is None or _legacy_issue(issue_number)) or checked["issue_number"] != issue_number):
         raise OwnerAuthorizationError("CLI V4 authorization is limited to ordinary Issue operations")
+    approval_check(checked)
     try:
         if not worktree_clean(Path(root)) or head_sha40(Path(root)) != checked["source_head_sha40"]:
             raise OwnerAuthorizationError("authorization source HEAD changed or worktree is dirty")
@@ -2143,7 +2144,7 @@ def authorize_operator_reported_plan(
             raise OwnerAuthorizationError("live repository, Issue, PR, source, or plan changed after approval")
     # Revalidate the operation-specific inputs and authenticated actor at the
     # last possible point before the first GitHub mutation.
-    # No response from the first pass reaches this one.
+    # Values kept from the first pass are read again and compared before this pass ends.
     with verification_read_pass(github, check=f"owner_authorization.{operation}.last",
                                 issue_number=issue_number):
         if operation in {"ADC_APPROVE", "ADC_SUPERSEDE", "ADC_POINTER_REPAIR"}:

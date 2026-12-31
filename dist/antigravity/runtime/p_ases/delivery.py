@@ -9,7 +9,7 @@ import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 from .acceptance import AcceptanceResult
 from .audits import AuditError, IndependentReview, IndependentReviewV2, IndependentReviewV3, SelfAudit
@@ -468,6 +468,15 @@ def evaluate_final_delivery(
     ).validate()
 
 
+def _merge_check_matches(pr: PRReadback, details: Mapping[str, Any] | None) -> bool:
+    return (isinstance(details, Mapping)
+            and details.get("target_issue_number") == pr.issue_number
+            and details.get("association_mode") == "auto_close"
+            and details.get("closing_issue_numbers") == [pr.issue_number]
+            and details.get("pr_base_ref") == pr.base_ref
+            and details.get("pr_base_sha40") == pr.base_sha40)
+
+
 def evaluate_readiness(
     *,
     subject: VerificationSubject,
@@ -484,8 +493,13 @@ def evaluate_readiness(
     current_base_advance: CurrentBaseAdvanceEvidence | None = None,
     main_integration: MainIntegrationEvidence | None = None,
     initial_base_proof: InitialPRBaseProof | None = None,
+    merge_details: Mapping[str, Any] | None = None,
 ) -> ReadinessResult:
-    """Pass only when every exact-subject proof and the open PR read back agree."""
+    """Pass only when every exact-subject proof and the open PR read back agree.
+
+    ``merge_details`` is the result of the check that a merge plan repeats. A PR
+    that closes its Issue cannot pass without it, so no caller can forget it.
+    """
     if not isinstance(subject, VerificationSubject):
         raise ReadinessError("Readiness requires an exact Verification subject")
     subject.validate()
@@ -509,6 +523,8 @@ def evaluate_readiness(
                     or pr.head_sha40 != subject.pr_head_sha40 or pr.head_repository != subject.repository
                     or pr.closing_issue_number != subject.issue_number):
                 reasons.append("GitHub PR readback is not the same open, non-draft, non-fork exact subject")
+            if pr.close_on_merge and not _merge_check_matches(pr, merge_details):
+                reasons.append("a merge plan for this exact PR is not verified")
             digest_refs.add(hashlib.sha256(_canonical({
                 "close_on_merge": pr.close_on_merge,
                 "closing_issue_number": pr.closing_issue_number,

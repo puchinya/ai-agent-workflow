@@ -15,9 +15,10 @@ sys.path.insert(0, str(ROOT / "runtime"))
 
 from p_ases import cli
 from p_ases.adc import ADCPointer
-from p_ases.evidence_store import VerificationSubject
+from p_ases.evidence_store import EvidenceRecord, VerificationSubject, evidence_path, write_evidence
 from p_ases.execution import ExecutionBinding, write_binding
 from p_ases.checkpoint import PRBinding, write_pr_binding
+from p_ases.verification import VerificationResult, write_verification_result
 from p_ases.work import execution_binding_path, _pr_binding_version_path
 
 
@@ -370,6 +371,110 @@ class VerificationCLITests(unittest.TestCase):
                 stale_trace = json.loads(stdout.getvalue())
                 self.assertEqual(stale_trace["status"], "BLOCKED")
                 self.assertIn("changed after Plan creation", " ".join(stale_trace["reasons"]))
+
+
+class AcceptancePrepareTests(unittest.TestCase):
+    """`acceptance prepare` fills its input only from clear stored evidence (REQ-GRD-004)."""
+
+    BASE = "c" * 40
+    HEAD = "b" * 40
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.subject = VerificationSubject("owner/repo", 29, 83, 501, "a" * 64, "d" * 64, self.HEAD).validate()
+
+    def record(self, kind, outcome="PASS", *, at="2026-10-11T00:00:00Z", entry="REQ-01|O|T|linux",
+               environment="local", subject=None):
+        record = EvidenceRecord(
+            subject or self.subject, entry, kind, ("python", "-m", "unittest"), "", environment, "local", at, outcome,
+            0 if outcome == "PASS" else 1, "f" * 64).validate()
+        write_evidence(evidence_path(self.root / ".p_ases" / "evidence", record), record)
+        return record
+
+    def fill(self, artifact_type, baseline=BASE):
+        return cli._observations_from_evidence(
+            self.root, self.subject, cli._acceptance_kinds(artifact_type), baseline)
+
+    def test_prepared_input_passes_validation_unedited_for_every_artifact_type(self):
+        verification = VerificationResult("PASS", self.subject, (), "1" * 64, "2" * 64, ("3" * 64,), ()).validate()
+        verified = SimpleNamespace(contract=SimpleNamespace(issue_number=29, section=lambda _name: ""))
+        plan = SimpleNamespace(entries=(SimpleNamespace(req_id="REQ-01"),))
+        identity = object()
+        for artifact_type in ("bug_fix", "design_change", "documentation_only", "feature_e2e", "feature_gui",
+                              "feature_manual", "formatting_only", "spec_change", "test_improvement"):
+            for kind in cli._acceptance_kinds(artifact_type):
+                self.record(kind, "FAIL" if kind == "red_before" else "PASS")
+            output, saved = self.root / f"{artifact_type}.json", self.root / f"{artifact_type}-verification.json"
+            write_verification_result(saved, verification)
+            subject_arguments = ["29", "83", self.HEAD, "plan.json", artifact_type]
+            common = ["--repo", "owner/repo", "--root", str(self.root)]
+            with self.subTest(artifact_type=artifact_type), \
+                    patch.object(cli, "GitHub", return_value=FakePullRequestGitHub()), \
+                    patch.object(cli, "verify_adc", return_value=verified), \
+                    patch.object(cli, "_require_current_adopted_generation"), \
+                    patch.object(cli, "_load_plan", return_value=(plan, ("REQ-01",), (), ())), \
+                    patch.object(cli, "_subject", return_value=self.subject), \
+                    patch.object(cli, "_read_execution_identity", return_value=identity), \
+                    patch.object(cli, "execution_identity_base", return_value=("main", self.BASE)), \
+                    patch.object(cli, "validate_plan_oracles"), \
+                    patch.object(cli, "_calculate_verification", return_value=(verification, [])):
+                stdout = io.StringIO()
+                with contextlib.redirect_stdout(stdout):
+                    code = cli.main(["acceptance", "prepare", *subject_arguments, str(output), *common])
+                self.assertEqual((0, []), (code, json.loads(stdout.getvalue())["missing_observations"]))
+                prepared = json.loads(output.read_text(encoding="utf-8"))
+                self.assertEqual(self.BASE if artifact_type == "bug_fix" else None, prepared["baseline_sha40"])
+                stdout = io.StringIO()
+                with contextlib.redirect_stdout(stdout):
+                    code = cli.main(["acceptance", "validate", *subject_arguments, str(output), str(saved), *common])
+                self.assertEqual((0, "PASS"), (code, json.loads(stdout.getvalue())["status"]), stdout.getvalue())
+
+    def test_kinds_without_evidence_stay_empty_and_are_reported(self):
+        self.record("link_validation")
+        other = VerificationSubject("owner/repo", 29, 83, 501, "a" * 64, "d" * 64, "e" * 40).validate()
+        self.record("acceptance_criteria", subject=other)
+        observations, missing = self.fill("documentation_only")
+        self.assertEqual(["link_validation"], [row.kind for row in observations])
+        self.assertEqual([{"kind": "acceptance_criteria", "reason": "no stored evidence for the exact subject"}],
+                         missing)
+
+    def test_the_newest_record_counts_and_is_never_replaced_by_an_older_pass(self):
+        self.record("oracle_validation", "PASS", at="2026-10-11T00:00:00Z")
+        newest = self.record("oracle_validation", "FAIL", at="2026-10-12T00:00:00Z")
+        observations, missing = self.fill("test_improvement")
+        self.assertEqual([("FAIL", newest.evidence_sha256)],
+                         [(row.outcome, row.evidence_sha256) for row in observations])
+        self.assertEqual([], missing)
+
+    def test_ambiguous_or_unusable_evidence_selects_no_outcome(self):
+        cases = (
+            ("same time", (("PASS", "2026-10-11T00:00:00Z", "A", "1"), ("FAIL", "2026-10-11T00:00:00+00:00", "A", "2"))),
+            ("same time and outcome", (("PASS", "2026-10-11T00:00:00Z", "A", "1"),
+                                       ("PASS", "2026-10-11T00:00:00+00:00", "A", "2"))),
+            ("entries disagree", (("PASS", "2026-10-12T00:00:00Z", "A", "1"), ("FAIL", "2026-10-11T00:00:00Z", "B", "2"))),
+            ("skipped", (("SKIPPED", "2026-10-11T00:00:00Z", "A", "1"),)),
+            ("flaky", (("FLAKY", "2026-10-11T00:00:00Z", "A", "1"),)),
+        )
+        for name, rows in cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                self.root = Path(temporary).resolve()
+                for outcome, at, entry, environment in rows:
+                    self.record("oracle_validation", outcome, at=at, entry=entry, environment=environment)
+                observations, missing = self.fill("test_improvement")
+                self.assertEqual(([], ["oracle_validation"]), (observations, [row["kind"] for row in missing]))
+
+    def test_red_evidence_is_bound_to_the_start_commit_of_the_work(self):
+        self.record("red_before", "FAIL")
+        self.record("green_after")
+        observations, missing = self.fill("bug_fix")
+        self.assertEqual({"red_before": self.BASE, "green_after": self.HEAD},
+                         {row.kind: row.observed_revision_sha40 for row in observations})
+        self.assertEqual([], missing)
+        observations, missing = self.fill("bug_fix", baseline=None)
+        self.assertEqual((["green_after"], ["red_before"]),
+                         ([row.kind for row in observations], [row["kind"] for row in missing]))
 
 
 class VerificationLiveReadTests(unittest.TestCase):

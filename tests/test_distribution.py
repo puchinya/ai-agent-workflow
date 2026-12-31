@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -201,6 +202,71 @@ class DistributionMigrationTests(unittest.TestCase):
             import shutil
             shutil.rmtree(extra_skill, ignore_errors=True)
             shutil.rmtree(old_runtime, ignore_errors=True)
+
+    def test_the_approval_hooks_are_exact_for_each_host(self):
+        files = build_dist.expected_files()
+        self.assertNotIn("dist/antigravity/hooks/hooks.json", files)
+        for host, variable in (("claude", "CLAUDE_PLUGIN_ROOT"), ("openai", "PLUGIN_ROOT")):
+            path = ROOT / f"dist/{host}/hooks/hooks.json"
+            self.assertEqual(files[f"dist/{host}/hooks/hooks.json"], path.read_bytes())
+            hooks = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual({"Stop", "UserPromptSubmit"}, set(hooks["hooks"]))
+            command = hooks["hooks"]["Stop"][0]["hooks"][0]["command"]
+            self.assertTrue(command.endswith(f'"${{{variable}}}/runtime"'))
+            # The command starts the packaged module with no other import path.
+            program, *arguments = shlex.split(command)
+            self.assertEqual("python3", program)
+            with tempfile.TemporaryDirectory() as temporary:
+                # A copy keeps the bytecode cache out of the generated tree.
+                arguments[-1] = str(Path(temporary) / "runtime")
+                shutil.copytree(ROOT / "dist" / host / "runtime", arguments[-1])
+                result = subprocess.run([sys.executable, *arguments], cwd=temporary, input=b"[]",
+                                        capture_output=True, check=False)
+            self.assertEqual((1, b""), (result.returncode, result.stdout))
+            self.assertIn(b"was not recorded", result.stderr)
+
+    def test_the_validator_rejects_every_other_hook_definition(self):
+        original = (ROOT / "dist/claude/hooks/hooks.json").read_bytes()
+
+        def changed(edit):
+            value = json.loads(original)
+            edit(value["hooks"])
+            return json.dumps(value)
+
+        def command(hooks, **values):
+            hooks["Stop"][0]["hooks"][0].update(values)
+
+        variants = {
+            "damaged": "{",
+            "additional event": changed(lambda hooks: hooks.update(PreToolUse=hooks["Stop"])),
+            "missing event": changed(lambda hooks: hooks.pop("Stop")),
+            "other command": changed(lambda hooks: command(hooks, command="python3 other.py")),
+            "other type": changed(lambda hooks: command(hooks, type="prompt")),
+            "additional field": changed(lambda hooks: command(hooks, **{"async": True})),
+            "foreign variable": original.decode().replace("CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT"),
+        }
+        with tempfile.TemporaryDirectory() as temporary, patch.object(validate_dist, "ROOT", Path(temporary)):
+            root = Path(temporary) / "dist/claude"
+            (root / "hooks").mkdir(parents=True)
+            (root / "runtime/p_ases").mkdir(parents=True)
+            module = root / "runtime/p_ases/approval_order.py"
+            module.write_text("", encoding="utf-8")
+            target = root / "hooks/hooks.json"
+
+            def errors():
+                found: list[str] = []
+                validate_dist._validate_hooks("claude", found)
+                return found
+
+            target.write_bytes(original)
+            self.assertEqual([], errors())
+            for name, text in variants.items():
+                with self.subTest(name):
+                    target.write_text(text, encoding="utf-8")
+                    self.assertTrue(errors())
+            target.write_bytes(original)
+            module.unlink()
+            self.assertTrue(errors())
 
     def test_marketplace_source_resolution_rejects_symlink_escape(self):
         with tempfile.TemporaryDirectory() as tmp:

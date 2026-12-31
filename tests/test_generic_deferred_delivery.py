@@ -16,6 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
 
 from p_ases import cli, owner_authorization as owner
+from p_ases.delivery import PRReadback, evaluate_readiness
+from p_ases.evidence_store import VerificationSubject
 from p_ases.github import GitHubError
 
 
@@ -184,6 +186,21 @@ class GenericDeferredDeliveryTests(unittest.TestCase):
             owner.deferred_merge_details(
                 github, issue_number=91, pr_number=120, pr_head_sha40=github.head,
             )
+
+    def test_readiness_never_demands_the_auto_close_check_for_a_deferred_close(self):
+        reason = "a merge plan for this exact PR is not verified"
+        for close_on_merge in (False, True):
+            subject = VerificationSubject("octo/repo", 91, 120, 5, "a" * 64, "c" * 64, "b" * 40).validate()
+            pr = PRReadback(
+                repository="octo/repo", issue_number=91, pr_number=120, state="open", draft=False,
+                base_ref="main", base_sha40="2" * 40, head_ref="work", head_sha40="b" * 40,
+                head_repository="octo/repo", closing_issue_number=91, close_on_merge=close_on_merge,
+            )
+            result = evaluate_readiness(
+                subject=subject, pr=pr, pr_binding=None, work_context=None, verification=None, acceptance=None,
+                self_audit=None, required_item_ids=(), independent_review=None, required_checks_sha256=None,
+            )
+            self.assertEqual(close_on_merge, reason in result.reasons)
 
     def test_generic_pr_merge_plan_is_exactly_bound_to_issue_and_head(self):
         github = FakeDeferredGitHub()

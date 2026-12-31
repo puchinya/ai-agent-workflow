@@ -6,6 +6,7 @@ import hashlib
 import json
 import posixpath
 import re
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Mapping
 
@@ -45,6 +46,7 @@ PROTECTED_RECORD_PATHS = frozenset({
     "runtime/p_ases/github.py", "runtime/p_ases/git.py", "runtime/p_ases/parent_gate.py",
 })
 RECORD_CLASSIFICATIONS = frozenset({"edit", "read-only"})
+TRACEABILITY_PATH = "docs/testing/traceability.md"
 ARTIFACT_ROLES = frozenset({
     "specification", "design", "test-oracle", "test-source", "runtime-module",
     "workflow-guidance", "distribution", "documentation", "status", "adapter", "tool",
@@ -468,7 +470,7 @@ def _repo_bytes(root: Path, path: str, content_reader: Callable[[str], bytes] | 
 def _traceability_rows(root: Path, requirement: str,
                        content_reader: Callable[[str], bytes] | None = None) -> list[list[str]]:
     try:
-        text = _repo_bytes(root, "docs/testing/traceability.md", content_reader).decode("utf-8", errors="strict")
+        text = _repo_bytes(root, TRACEABILITY_PATH, content_reader).decode("utf-8", errors="strict")
     except UnicodeError as exc:
         raise ADCPreflightError("canonical traceability matrix is not valid UTF-8") from exc
     rows: list[list[str]] = []
@@ -922,41 +924,121 @@ def _initial_edit_paths(contract: Any, classifications: Mapping[str, Mapping[str
     return paths
 
 
+@dataclass(frozen=True)
+class ApprovedScope:
+    """Everything that decides whether one path may change under an approved ADC."""
+
+    contract: ADC
+    classifications: Mapping[str, Mapping[str, str]]
+    record_edit_paths: frozenset[str]
+    record_readonly_paths: frozenset[str]
+
+    def outside(self, changed: Any) -> list[str]:
+        """Return the changed paths that this scope does not allow."""
+        boundaries = _parse_implementation_boundaries(self.contract, required=False)
+        initial_paths = _initial_edit_paths(self.contract, self.classifications)
+        generated_initial = ("dist/**" in initial_paths and any(
+            row["family"] == "dist/**" and row["generated_only"] for row in boundaries
+        ))
+        outside: list[str] = []
+        for path in changed:
+            try:
+                _safe_repo_path(path)
+            except ADCPreflightError:
+                outside.append(path)
+                continue
+            row = _path_class(path, self.classifications)
+            if row is not None and row["classification"] == "read-only":
+                outside.append(path)
+                continue
+            initial_edit = path in initial_paths or generated_initial and path.startswith("dist/")
+            registered_edit = path in self.record_edit_paths
+            boundary_ok = not boundaries or boundary_allows(self.contract, path, "edit")
+            if (not (initial_edit or registered_edit) or path in self.record_readonly_paths
+                    or not boundary_ok):
+                outside.append(path)
+        return outside
+
+
+def execution_start_head(root: Path, verified_adc: VerifiedADC, binding: Any) -> str:
+    """Return the immutable start commit of an identity that belongs to the ADC and worktree."""
+    contract = verified_adc.contract
+    if (not isinstance(getattr(binding, "repository", None), str)
+            or binding.repository.casefold() != contract.repository.casefold()
+            or binding.issue_number != contract.issue_number
+            or binding.adc_comment_id != verified_adc.pointer.comment_id
+            or binding.adc_sha256 != verified_adc.contract.sha256):
+        raise ADCPreflightError("current approved ADC and ExecutionBinding identities differ")
+    if isinstance(binding, ExecutionBinding):
+        initial_head = binding.initial_head_sha
+        if Path(binding.work_directory).resolve() != root:
+            raise ADCPreflightError("ExecutionBinding worktree differs from the selected root")
+    elif isinstance(getattr(binding, "observed_start_head_sha40", None), str):
+        initial_head = binding.observed_start_head_sha40
+    else:
+        initial_head = getattr(binding, "base_sha40", None)
+    if not isinstance(initial_head, str) or not SHA40.fullmatch(initial_head):
+        raise ADCPreflightError("ExecutionBinding has no exact immutable start commit")
+    return initial_head
+
+
+def _with_record_classes(classifications: Mapping[str, Mapping[str, str]], entries: Any) -> dict[str, Any]:
+    result = {path: dict(row) for path, row in classifications.items()}
+    for entry in entries:
+        path, classification = entry["path"], entry["classification"]
+        existing = result.get(path)
+        if existing is not None and existing["classification"] != classification:
+            raise ADCPreflightError(f"scope-record path class conflicts with ADC or verified records: {path}")
+        result[path] = {"classification": classification, "reason": entry["reason"], "qualifier": ""}
+    return result
+
+
+def approved_scope(root: Path, contract: ADC, history: Any | None) -> tuple[ApprovedScope, Any, bool]:
+    """Resolve the ADC and its verified scope records with one rule for audit and local check.
+
+    A planned record that is not finalized is present only when the caller read
+    the history with ``allow_pending``; its commit must be possible.
+    """
+    maps, classifications, legacy = _build_scoped_paths(contract, allow_legacy=True)
+    if history is None:
+        return ApprovedScope(contract, classifications, frozenset(), frozenset()), maps, legacy
+    # Reconcile the current exact HEAD against every completed record. V1
+    # history keeps its original historical checks, but its paths must be
+    # represented in the current map when the current documents declare them.
+    maps, classifications = effective_requirement_scope(root, contract, history.entries)
+    planned = () if history.pending_plan is None else tuple(history.pending_plan[1]["entries"])
+    classifications = _with_record_classes(classifications, (*history.entries, *planned))
+    paths = {name: frozenset(entry["path"] for entry in (*history.entries, *planned)
+                             if entry["classification"] == name) for name in ("edit", "read-only")}
+    return ApprovedScope(contract, classifications, paths["edit"], paths["read-only"]), maps, legacy
+
+
 def approved_path_scope(root: Path, verified_adc: VerifiedADC, binding: Any,
-                        github: Any | None = None) -> dict[str, Any]:
-    """Audit the complete committed diff from the immutable V1 binding start."""
+                        github: Any | None = None, *,
+                        observer: Callable[[ApprovedScope], None] | None = None) -> dict[str, Any]:
+    """Audit the complete committed diff from the immutable V1 binding start.
+
+    ``observer`` receives the resolved scope only after a PASS result.
+    """
     with read_operation() as context:
         context.metrics.stage("approved_path_scope", 1)
         return _approved_path_scope(root, verified_adc, binding,
-                                    context.client(github) if github is not None else None)
+                                    context.client(github) if github is not None else None, observer)
 
 
 def _approved_path_scope(root: Path, verified_adc: VerifiedADC, binding: Any,
-                         github: Any | None = None) -> dict[str, Any]:
+                         github: Any | None = None,
+                         observer: Callable[[ApprovedScope], None] | None = None) -> dict[str, Any]:
     root = Path(root).resolve()
     blockers: list[str] = []
     initial_head: str | None = None
-    record_edit_paths: set[str] = set()
-    record_readonly_paths: set[str] = set()
+    scope: ApprovedScope | None = None
+    record_edit_paths: frozenset[str] = frozenset()
+    record_readonly_paths: frozenset[str] = frozenset()
     scope_record_sha256 = hashlib.sha256(b"PASES_IMPLEMENTATION_SCOPE_EMPTY_V1").hexdigest()
     try:
         contract = verified_adc.contract
-        if (not isinstance(getattr(binding, "repository", None), str)
-                or binding.repository.casefold() != contract.repository.casefold()
-                or binding.issue_number != contract.issue_number
-                or binding.adc_comment_id != verified_adc.pointer.comment_id
-                or binding.adc_sha256 != verified_adc.contract.sha256):
-            raise ADCPreflightError("current approved ADC and ExecutionBinding identities differ")
-        if isinstance(binding, ExecutionBinding):
-            initial_head = binding.initial_head_sha
-            if Path(binding.work_directory).resolve() != root:
-                raise ADCPreflightError("ExecutionBinding worktree differs from the selected root")
-        elif isinstance(getattr(binding, "observed_start_head_sha40", None), str):
-            initial_head = binding.observed_start_head_sha40
-        else:
-            initial_head = getattr(binding, "base_sha40", None)
-        if not isinstance(initial_head, str) or not SHA40.fullmatch(initial_head):
-            raise ADCPreflightError("ExecutionBinding has no exact immutable start commit")
+        initial_head = execution_start_head(root, verified_adc, binding)
         if not worktree_clean(root):
             raise ADCPreflightError("approved-scope audit requires a clean worktree")
         current_head = head_sha40(root)
@@ -964,33 +1046,17 @@ def _approved_path_scope(root: Path, verified_adc: VerifiedADC, binding: Any,
             raise ADCPreflightError("current source HEAD is invalid")
         if not is_ancestor(root, initial_head, current_head):
             raise ADCPreflightError("current HEAD does not descend from the immutable execution start")
-        maps, classifications, legacy = _build_scoped_paths(contract, allow_legacy=True)
         boundaries = _parse_implementation_boundaries(contract, required=False)
+        history = None
         if boundaries:
             if github is None:
                 raise ADCPreflightError("bounded implementation scope requires GitHub record verification")
             from .implementation_scope import verify_scope_record_history
             history = verify_scope_record_history(github, root, verified_adc, binding)
-            record_edit_paths = set(history.edit_paths)
-            record_readonly_paths = set(history.readonly_paths)
             scope_record_sha256 = history.chain_sha256
-            # Reconcile the current exact HEAD against every completed record. V1
-            # history keeps its original historical checks, but its paths must be
-            # represented in the current map when the current documents declare them.
-            maps, classifications = effective_requirement_scope(root, contract, history.entries)
-            for entry in history.entries:
-                path = entry["path"]
-                classification = entry["classification"]
-                existing = classifications.get(path)
-                if existing is not None and existing["classification"] != classification:
-                    raise ADCPreflightError(
-                        f"scope-record path class conflicts with ADC or verified records: {path}"
-                    )
-                classifications[path] = {
-                    "classification": classification,
-                    "reason": entry["reason"],
-                    "qualifier": "",
-                }
+        scope, maps, legacy = approved_scope(root, contract, history)
+        classifications = scope.classifications
+        record_edit_paths, record_readonly_paths = scope.record_edit_paths, scope.record_readonly_paths
         if legacy:
             edits, readonly = _scope_summary(classifications)
         else:
@@ -1008,26 +1074,7 @@ def _approved_path_scope(root: Path, verified_adc: VerifiedADC, binding: Any,
         forward = set(changed_paths_between(root, initial_head, current_head))
         reverse = set(changed_paths_between(root, current_head, initial_head))
         changed = sorted(forward | reverse)
-        initial_paths = _initial_edit_paths(contract, classifications)
-        generated_initial = ("dist/**" in initial_paths and any(
-            row["family"] == "dist/**" and row["generated_only"] for row in boundaries
-        ))
-        outside: list[str] = []
-        for path in changed:
-            try:
-                _safe_repo_path(path)
-            except ADCPreflightError:
-                outside.append(path)
-                continue
-            row = _path_class(path, classifications)
-            if row is not None and row["classification"] == "read-only":
-                outside.append(path)
-                continue
-            initial_edit = path in initial_paths or generated_initial and path.startswith("dist/")
-            registered_edit = path in record_edit_paths
-            boundary_ok = not boundaries or boundary_allows(contract, path, "edit")
-            if not (initial_edit or registered_edit) or path in record_readonly_paths or not boundary_ok:
-                outside.append(path)
+        outside = scope.outside(changed)
         if outside:
             blockers.append("committed changed paths are outside the approved edit set: " + ", ".join(outside))
         if any(path.startswith("dist/") for path in changed):
@@ -1055,4 +1102,6 @@ def _approved_path_scope(root: Path, verified_adc: VerifiedADC, binding: Any,
         "blockers": sorted(set(blockers)),
         "writes_performed": 0,
     }
+    if scope is not None and not blockers and observer is not None:
+        observer(scope)
     return _report(base)

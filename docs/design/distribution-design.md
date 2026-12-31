@@ -83,6 +83,8 @@ Canonical files are read as bytes and mapped to package-relative paths. The comp
 
 The OpenAI package uses the portable root manifest and optionally references only resources supported by the current Agent Plugins format. The repository-root `.agents/plugins/marketplace.json` has one `p-ases` entry for `./dist/openai`. The Claude package has its nested manifest and Claude-specific marketplace metadata; its root marketplace manifest has one matching `p-ases` entry for `./dist/claude`. Each path stays inside the GitHub marketplace checkout and targets the corresponding manifest. Neither marketplace source refers to GitHub Release assets or API lookups. Antigravity uses its own root manifest, includes no empty components, and stays local/manual while GitHub marketplace support is unconfirmed. Shared Skills keep host-neutral Markdown; adapters contain host installation and discovery instructions.
 
+The OpenAI and Claude packages contain `hooks/hooks.json`, generated from the adapter file of the same host. Both start `approval_order.py` from the packaged runtime with an isolated interpreter, so files in the user's project are not imported. The validator compares the events and the command with the expected form. Antigravity receives no hook file.
+
 Generated packages include the exact 17 Skills, `standards/`, `templates/`, and `runtime/p_ases/` as required resources. No top-level `bin/` is emitted. No reference repository files are emitted.
 
 <a id="des-dist-004"></a>
@@ -113,6 +115,6 @@ The packager checks tag syntax and version before reading distributions and chec
 - Claiming a GitHub marketplace for Antigravity without confirmed third-party support would overstate the host capability; its local/manual path stays in place.
 - Hand-editing `dist/**` would make fixes non-reproducible.
 - Fetching schemas at runtime would make local builds network-dependent; current host requirements are recorded and validators remain deterministic.
-- Adding placeholder hooks, agents, rules, or MCP configuration would claim unsupported behavior.
+- Adding placeholder hooks, agents, rules, or MCP configuration would claim unsupported behavior. The shipped hooks implement REQ-GRD-001 and are not placeholders.
 - Merge-driven releases, adapter-owned versions, automatic commit-derived version bumps, and release-management frameworks conflict with the explicit tag/canonical-version contract.
 - Shell ZIP and third-party release actions would bypass the explicit deterministic Python packager and `gh release` publication boundary.

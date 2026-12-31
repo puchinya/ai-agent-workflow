@@ -20,7 +20,7 @@ from typing import Any
 
 from .adc import (
     ADCError, adc_forward_generation_session, inspect_adc_pointer_repair,
-    inspect_adc_supersede_repair, parse_adc, publish_adc,
+    inspect_adc_supersede_repair, is_ordinary_issue_target, parse_adc, publish_adc,
     refresh_adc_forward_generation_session, restore_adc, validate_approval_ready_adc,
     verify_adc, verify_adc_generation, verify_adc_forward_generations,
     ADCPointer, POINTER_RECORD_SENTINEL, PUBLISH_TXN_FIELDS, PUBLISH_TXN_SENTINEL,
@@ -28,6 +28,9 @@ from .adc import (
 )
 from .adc_preflight import (
     ADCPreflightError, approved_path_scope, candidate_preflight,
+)
+from .approval_order import (
+    confirm_in_terminal, hooks_observed, presentation_text, register_plan, require_recorded_approval,
 )
 from .admin_auth import AdminAuthError, temporary_admin_client
 from .local_execution import (
@@ -43,9 +46,10 @@ from .owner_authorization import (
     resume_authorization, write_authorization_plan,
     _validate_ordinary_adc_authorization_subject, recovery_scope_sha256,
     recovery_subject_sha256, rework_scope_sha256, validate_bootstrap_rework_source,
-    _read_history as _verified_owner_history,
+    _check_owner_local_tty, _read_history as _verified_owner_history,
 )
 from .owner_authorization import capture_direct_chat_confirmation
+from .next_action import Readers as NextReaders, State as NextState, next_conditions
 from .consumer_activation import (
     ConsumerActivationError, activation_checkpoint_path, activation_setup_requires_admin, activation_skip_requires_admin,
     activation_pr_requires_admin, activation_setting_inventory, read_activation_checkpoint,
@@ -76,6 +80,7 @@ from .execution_adoption import (
     read_execution_identity, refresh_adopted_pr_binding, verify_adopted_execution,
     read_adoption_plan, write_adoption_plan,
 )
+from .commit_guard import guard_status, install_guard, refresh_snapshot, uninstall_guard, write_snapshot
 from .checkpoint import CheckpointError, InitialPRBaseProof, PRBinding, read_pr_binding
 from .current_base import (
     CurrentBaseAdvanceEvidence, CurrentBaseError, current_base_advance_path,
@@ -257,7 +262,12 @@ CLI_ADVANCE_TARGETS = tuple(
 )
 
 def _json(value: Any) -> None:
-    print(json.dumps(value, ensure_ascii=False, indent=2))
+    text = json.dumps(value, ensure_ascii=False, indent=2)
+    try:
+        text.encode(getattr(sys.stdout, "encoding", None) or "utf-8")
+    except UnicodeEncodeError:  # For example, a pipe on Windows. The escaped JSON has the same value.
+        text = json.dumps(value, ensure_ascii=True, indent=2)
+    print(text)
 
 
 def _repo_root(value: str | None) -> Path:
@@ -828,33 +838,65 @@ def _acceptance_template(args: argparse.Namespace, repository: str, root: Path, 
     plan, _required, _oracles, _tests = _load_plan(root, repository, args.issue, args.plan, verified_adc)
     subject = _subject(repository, args.issue, args.pr, args.head, verified_adc, plan)
     pr_readback = _readback_current_pr(github, subject)
-    required_kinds = {
-        "spec_change": ("acceptance_criteria",),
-        "design_change": ("acceptance_criteria",),
-        "bug_fix": ("red_before", "green_after"),
-        "documentation_only": ("link_validation", "acceptance_criteria"),
-        "formatting_only": ("link_validation", "semantic_unchanged"),
-        "test_improvement": ("oracle_validation",),
-        "feature_gui": ("gui_verification",),
-        "feature_e2e": ("e2e_verification",),
-        "feature_manual": ("manual_verification",),
-    }[args.artifact_type]
-    template = {
-        "artifact_type": args.artifact_type,
-        "baseline_sha40": None,
-        "observations": [],
-        "policy_version": ACCEPTANCE_POLICY_VERSION,
-        "required_observation_kinds": list(required_kinds),
-        "schema": "PASES_ACCEPTANCE_INPUT_V1",
-        "subject": subject.as_dict(),
-    }
+    try:
+        identity = _read_execution_identity(github, root, repository, args.issue, verified_adc)
+        baseline = execution_identity_base(identity)[1]
+    except (CLIError, ExecutionError, OSError):
+        baseline = None
+    observations, missing = _observations_from_evidence(
+        root, subject, _acceptance_kinds(args.artifact_type), baseline)
+    template = _acceptance_template_value(
+        args.artifact_type, subject, [row.as_dict() for row in observations],
+        baseline if args.artifact_type == "bug_fix" else None)
     data = _canonical(template) + b"\n"
     _write_immutable(args.output, data, root=root)
     _require_same_pr_readback(github, subject, pr_readback)
     _json({"status": "PREPARED", "subject": subject.as_dict(), "subject_sha256": subject.sha256,
            "artifact_type": args.artifact_type, "policy_version": ACCEPTANCE_POLICY_VERSION,
-           "evidence_refs": [str(args.output)], "reasons": []})
+           "missing_observations": missing, "evidence_refs": [str(args.output)], "reasons": []})
     return 0
+
+
+def _observations_from_evidence(root: Path, subject: VerificationSubject, kinds: list[str],
+                                baseline_sha40: str | None
+                                ) -> tuple[list[AcceptanceObservation], list[dict[str, str]]]:
+    """Select one clear stored observation for each kind; report every other kind.
+
+    The newest record counts for each Plan entry, as in Verification. Entries
+    that disagree about one kind are ambiguous, so no outcome is preferred.
+    """
+    evidence_root = (root / ".p_ases" / "evidence").absolute()
+    records = read_evidence_set(evidence_root, subject)
+    observations: list[AcceptanceObservation] = []
+    missing: list[dict[str, str]] = []
+
+    def observed(record: EvidenceRecord) -> datetime:
+        return datetime.fromisoformat(record.observed_at.replace("Z", "+00:00"))
+
+    for kind in kinds:
+        entries: dict[str, list[EvidenceRecord]] = {}
+        for record in records:
+            if record.evidence_type == kind:
+                entries.setdefault(record.entry_key, []).append(record)
+        latest = [record for rows in entries.values() for record in rows
+                  if observed(record) == max(observed(row) for row in rows)]
+        revision = baseline_sha40 if kind == "red_before" else subject.pr_head_sha40
+        if not latest:
+            reason = "no stored evidence for the exact subject"
+        elif len(latest) != len(entries) or len({record.outcome for record in latest}) != 1:
+            reason = "the newest evidence is ambiguous"
+        elif latest[0].outcome not in {"PASS", "FAIL", "BLOCKED"}:
+            reason = f"the newest evidence is {latest[0].outcome}"
+        elif revision is None:
+            reason = "the start commit of the work is unavailable"
+        else:
+            record = max(sorted(latest, key=lambda row: row.entry_key), key=observed)
+            observations.append(AcceptanceObservation(
+                kind, subject, revision, record.outcome, record.evidence_sha256,
+                evidence_path(evidence_root, record).relative_to(root.absolute()).as_posix()))
+            continue
+        missing.append({"kind": kind, "reason": reason})
+    return observations, missing
 
 
 def _acceptance_kinds(artifact_type: str) -> list[str]:
@@ -1307,6 +1349,31 @@ def _require_current_adopted_generation(github: GitHub, root: Path, repository: 
         raise CLIError("current adopted PRBinding does not bridge the approved ADC and exact PR HEAD")
 
 
+class _ScopeSnapshot:
+    """Store the scope for the Git hooks after a command that verified it.
+
+    The command already succeeded, so a failure is reported and changes no
+    result. The hooks stop a bound branch that has no current snapshot.
+    """
+
+    def __init__(self, github: GitHub, root: Path) -> None:
+        self.github, self.root = github, root
+        self.output: dict[str, Any] = {"scope_snapshot": {"status": "NOT_WRITTEN"}}
+
+    def _write(self, writer: Any, *values: Any) -> None:
+        try:
+            writer(*values)
+            self.output = {"scope_snapshot": {"status": "WRITTEN"}}
+        except (ValueError, GitError, GitHubError, OSError) as exc:
+            self.output = {"scope_snapshot": {"status": "NOT_WRITTEN", "reason": str(exc)}}
+
+    def refresh(self, verified_adc: Any, binding: Any, history: Any = None) -> None:
+        self._write(refresh_snapshot, self.github, self.root, verified_adc, binding, history)
+
+    def store(self, verified_adc: Any, binding: Any, scope: Any) -> None:
+        self._write(write_snapshot, self.root, verified_adc, binding, scope)
+
+
 def _work_json(result: Any, issue_number: int, repository: str, *, extra: dict[str, Any] | None = None) -> int:
     binding = result.binding
     context = result.context
@@ -1457,7 +1524,10 @@ def _work_command(args: argparse.Namespace, repository: str, root: Path, github:
                            adc_comment_id=verified.pointer.comment_id, adc_sha256=verified.pointer.sha256,
                            base_ref=args.base_ref, branch_ref=args.branch_ref,
                            expected_base_sha40=args.base_sha)
-        return _work_json(result, args.issue, repository)
+        snapshot = _ScopeSnapshot(github, root)
+        if result.binding is not None:
+            snapshot.refresh(verified, result.binding)
+        return _work_json(result, args.issue, repository, extra=snapshot.output)
     result = recover_work(root, repository=repository, issue_number=args.issue,
                           adc_comment_id=verified.pointer.comment_id, adc_sha256=verified.pointer.sha256,
                           expected_branch_ref=args.branch_ref)
@@ -2264,6 +2334,15 @@ def _delivery_bootstrap_check(args: argparse.Namespace, repository: str, root: P
     return 0 if result.status == "BOOTSTRAP_TECHNICAL_READY" else 2
 
 
+def _require_known_kind(issue: Any, issue_number: int) -> None:
+    """Stop when a wrong label would hide that an approved ADC needs an owner decision."""
+    rows = issue.get("labels") if isinstance(issue, dict) else None
+    names = [row.get("name") for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+    kinds = [name for name in names if isinstance(name, str) and name.startswith("kind:")]
+    if len(kinds) != 1 or kinds[0] not in {f"kind:{kind.value}" for kind in IssueKind}:
+        raise CLIError(f"approved ADC publication requires exactly one valid kind:* label on Issue #{issue_number}")
+
+
 def _issue_kind_phase(issue: Any, issue_number: int) -> tuple[IssueKind, Phase, frozenset[Attention]]:
     """Read the unique kind, phase, and attention state for lifecycle gates."""
     if (not isinstance(issue, dict) or issue.get("number") != issue_number
@@ -2523,6 +2602,7 @@ def _delivery_readiness(args: argparse.Namespace, repository: str, root: Path, g
     except (ProfileError, VerificationError) as exc:
         blockers.append(f"Required Check policy cannot be trusted: {exc}")
 
+    merge_details = None
     if subject is not None and verified_adc is not None:
         # Earlier read-only checks may share immutable ADC history within this
         # command. Start the final gate with a fresh journal read before using
@@ -2551,6 +2631,14 @@ def _delivery_readiness(args: argparse.Namespace, repository: str, root: Path, g
                 blockers.append("PR identity/base/head changed before Review Readiness persistence")
         except (GitHubError, CLIError, ReadinessError) as exc:
             blockers.append(f"PR final readback failed before Readiness persistence: {exc}")
+        if pr_readback is not None and pr_readback.close_on_merge:
+            # The merge plan repeats this check, so a wrong PR is found before User Review.
+            try:
+                merge_details = ordinary_merge_details(
+                    github, issue_number=args.issue, pr_number=args.pr, pr_head_sha40=subject.pr_head_sha40,
+                )
+            except (OwnerAuthorizationError, OwnerDecisionError, GitHubError, OSError, ValueError) as exc:
+                blockers.append(f"a merge plan could not be created for this PR: {exc}")
         if current_base_evidence is not None and binding is not None and pr_binding is not None:
             try:
                 final_pr_binding = read_pr_binding(pr_binding_path(root, args.issue, github=github))
@@ -2657,6 +2745,7 @@ def _delivery_readiness(args: argparse.Namespace, repository: str, root: Path, g
                           if isinstance(current_base_evidence, MainIntegrationEvidence) else None),
         initial_base_proof=(current_base_evidence
                             if isinstance(current_base_evidence, InitialPRBaseProof) else None),
+        merge_details=merge_details,
     )
     if issue_kind is not None and issue_phase is not None:
         phase_blocker = _readiness_phase_blocker(
@@ -2675,6 +2764,7 @@ def _delivery_readiness(args: argparse.Namespace, repository: str, root: Path, g
                                   if isinstance(current_base_evidence, MainIntegrationEvidence) else None),
                 initial_base_proof=(current_base_evidence
                                     if isinstance(current_base_evidence, InitialPRBaseProof) else None),
+                merge_details=merge_details,
             )
     # The local result is saved only after the last reads were confirmed.
     renew_verification_reads()
@@ -3955,6 +4045,24 @@ def _build_owner_authorization_plan(
     return plan, adc_scope_preflight, subject_sha256, target_issue, pr_number, pr_head
 
 
+def _approval_request(root: Path, plan: dict[str, Any]) -> dict[str, Any]:
+    """Register the plan and return the text that the agent must present."""
+    register_plan(root, plan)
+    return {"approval_scope_sha256": plan["approval_scope_sha256"], "presentation": presentation_text(plan),
+            "approval_hooks_observed": hooks_observed(root)}
+
+
+def _owner_authorization_confirm_command(args: argparse.Namespace, root: Path) -> int:
+    """Record the approval that the owner types in an interactive terminal."""
+    plan = read_authorization_plan(args.plan)
+    _check_owner_local_tty(None)
+    confirmed = confirm_in_terminal(root, plan, stdin=sys.stdin, stdout=sys.stdout)
+    _json({"status": "CONFIRMED" if confirmed else "NOT_CONFIRMED", "operation": plan["operation"],
+           "issue": plan["issue_number"], "plan_sha256": plan["plan_sha256"],
+           "approval_scope_sha256": plan["approval_scope_sha256"]})
+    return 0 if confirmed else 2
+
+
 def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
                                      root: Path, github: GitHub) -> int:
     operation = args.operation
@@ -3964,6 +4072,7 @@ def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
             _build_owner_authorization_plan(args, repository, root, github))
     write_authorization_plan(args.output, plan)
     _json({"status": "PLANNED", "operation": operation, "output": str(args.output),
+           **_approval_request(root, plan),
            "subject_sha256": subject_sha256, "plan_sha256": plan["plan_sha256"],
            "repository": repository, "issue": plan["issue_number"], "target_issue": target_issue,
            "preflight_report_sha256": (None if adc_scope_preflight is None
@@ -4153,6 +4262,8 @@ def _owner_authorization_commit_command(args: argparse.Namespace, repository: st
         raise OwnerAuthorizationError(
             "standard-host authorization is limited to ordinary Issue ADC, User Review/rework, and PR merge plans"
         )
+    # The writer repeats this check, but it first reads the owner identity of a consumer repository.
+    require_recorded_approval(root, plan)
     source_validator = lambda: _validate_owner_authorization_source(args, plan, repository, github)
     subject_bytes = None
     if operation in {"ADC_APPROVE", "ADC_SUPERSEDE", "ADC_POINTER_REPAIR"}:
@@ -4161,7 +4272,8 @@ def _owner_authorization_commit_command(args: argparse.Namespace, repository: st
             raise OwnerAuthorizationError("ADC authorization commit requires the same regular --subject-file")
         subject_bytes = args.subject_file.read_bytes()
     result = authorize_operator_reported_plan(
-        github, root, plan, source_validator=source_validator, subject_bytes=subject_bytes,
+        github, root, plan, approval_check=lambda checked: require_recorded_approval(root, checked),
+        source_validator=source_validator, subject_bytes=subject_bytes,
     )
     if operation in {"ADC_APPROVE", "ADC_SUPERSEDE", "ADC_POINTER_REPAIR"}:
         result = _publish_owner_approved_ordinary_adc(
@@ -5953,6 +6065,26 @@ def _user_review_record(args: argparse.Namespace) -> int:
     return 2
 
 
+def _delivery_next(args: argparse.Namespace, repository: str, root: Path, github: GitHub) -> int:
+    """List the missing conditions before the merge. This command writes nothing."""
+    shared = shared_read_client(_read_only_github(github))
+    with shared_read_pass(shared, get_only=True):
+        result = next_conditions(NextState(shared, root, args.issue, NextReaders(
+            issue_state=lambda row: _issue_kind_phase(row, args.issue),
+            approved_adc=lambda: _approved_issue_adc(shared, args.issue, repository)[1],
+            execution_identity=lambda adc: _read_execution_identity(shared, root, repository, args.issue, adc),
+            path_scope=lambda adc, identity: approved_path_scope(root, adc, identity, shared),
+            pr_binding=lambda: read_pr_binding(pr_binding_path(root, args.issue, github=shared)),
+            merge_details=lambda pr, head: ordinary_merge_details(
+                shared, issue_number=args.issue, pr_number=pr, pr_head_sha40=head),
+            published=lambda kind, value: _exact_published(
+                shared, args.issue, _result_comment(kind, value)) is not None,
+            review_record=_read_review_record,
+        )))
+    _json(result)
+    return 2 if result["status"] == "UNKNOWN" else 0
+
+
 def _delivery_final(args: argparse.Namespace, repository: str, root: Path, github: GitHub) -> int:
     try:
         return _delivery_final_pass(args, repository, root, _read_only_github(github))
@@ -6996,6 +7128,13 @@ def _parser() -> argparse.ArgumentParser:
     project_commands = project.add_subparsers(dest="verb", required=True)
     project_status = project_commands.add_parser("status", help="read profile status without mutation")
     project_status.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
+    guard = project_commands.add_parser("guard", help="manage the Git hooks that check the approved edit scope")
+    guard_commands = guard.add_subparsers(dest="guard_verb", required=True)
+    for verb, description in (("install", "add the two hooks; an existing foreign hook is never replaced"),
+                              ("status", "read the hooks and the scope snapshot of the current branch"),
+                              ("uninstall", "remove only the hooks that P-ASES wrote")):
+        guard_verb = guard_commands.add_parser(verb, help=description)
+        guard_verb.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
 
     context = namespaces.add_parser("context", help="read Issue and frozen work-binding context")
     context_commands = context.add_subparsers(dest="verb", required=True)
@@ -7294,6 +7433,11 @@ def _parser() -> argparse.ArgumentParser:
 
     delivery = namespaces.add_parser("delivery", help="aggregate exact-subject Review Readiness")
     delivery_commands = delivery.add_subparsers(dest="verb", required=True)
+    next_step = delivery_commands.add_parser(
+        "next", help="list every missing condition before the merge, in order, without a write")
+    next_step.add_argument("issue", type=_positive_number)
+    next_step.add_argument("--repo", help="repository owner/name; defaults to origin")
+    next_step.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
     readiness = delivery_commands.add_parser("readiness", help="re-read every delivery gate and persist its result")
     readiness.add_argument("issue", type=_positive_number)
     readiness.add_argument("pr", type=_positive_number)
@@ -7375,6 +7519,11 @@ def _parser() -> argparse.ArgumentParser:
     owner_plan.add_argument("--output", required=True, type=Path, help="create-only canonical plan path")
     owner_plan.add_argument("--repo", help="repository owner/name; defaults to origin")
     owner_plan.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
+    owner_confirm = delivery_commands.add_parser(
+        "owner-authorize-confirm", help="record the owner's approval of one exact plan in an interactive terminal")
+    owner_confirm.add_argument("--plan", required=True, type=Path, help="exact canonical owner authorization plan")
+    owner_confirm.add_argument("--repo", help="repository owner/name; defaults to origin")
+    owner_confirm.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
     owner_commit = delivery_commands.add_parser(
         "owner-authorize-commit", help="commit one exact ordinary-Issue plan after standard-host owner approval")
     owner_commit.add_argument("--plan", required=True, type=Path, help="exact canonical owner authorization plan")
@@ -7633,6 +7782,11 @@ def _main(argv: list[str] | None = None) -> int:
 def _run(args: argparse.Namespace) -> int:
     try:
         if args.namespace == "project":
+            if args.verb == "guard":
+                action = {"install": install_guard, "status": guard_status, "uninstall": uninstall_guard}
+                result = action[args.guard_verb](_runtime_root(args))
+                _json(result)
+                return 0 if args.guard_verb != "install" or result["status"] == "INSTALLED" else 2
             return _project_status(_runtime_root(args))
         if args.namespace == "context":
             root = _runtime_root(args)
@@ -7672,7 +7826,7 @@ def _run(args: argparse.Namespace) -> int:
                            "repository": repository, "issue": args.issue, "pr": args.pr,
                            "head": plan["pr_head_sha40"], "plan_sha256": plan["plan_sha256"],
                            "subject_sha256": plan["subject_sha256"],
-                           "approval_scope_sha256": plan["approval_scope_sha256"],
+                           **_approval_request(root, plan),
                            "target_phase": details["target_phase"], "gates": details["gates"],
                            "allowed_paths": details["allowed_paths"],
                            "residual_risks": details["residual_risks"],
@@ -7710,7 +7864,7 @@ def _run(args: argparse.Namespace) -> int:
                            "issue": args.issue, "pr": args.pr,
                            "head": plan["pr_head_sha40"], "plan_sha256": plan["plan_sha256"],
                            "subject_sha256": plan["subject_sha256"],
-                           "approval_scope_sha256": plan["approval_scope_sha256"],
+                           **_approval_request(root, plan),
                            "target_phase": details["target_phase"],
                            "allowed_paths": details["allowed_paths"],
                            "blockers": details["blockers"],
@@ -7737,6 +7891,8 @@ def _run(args: argparse.Namespace) -> int:
                 return _audit_independent(args, repository, root, github)
             if args.namespace == "delivery" and args.verb == "owner-authorize-plan":
                 return _owner_authorization_plan_command(args, repository, root, github)
+            if args.namespace == "delivery" and args.verb == "owner-authorize-confirm":
+                return _owner_authorization_confirm_command(args, root)
             if args.namespace == "delivery" and args.verb == "owner-authorize-commit":
                 return _owner_authorization_commit_command(args, repository, root, github)
             if args.namespace == "delivery" and args.verb == "owner-authorize-push":
@@ -7993,6 +8149,8 @@ def _run(args: argparse.Namespace) -> int:
                     return _blocked_result((str(exc),))
             if args.verb == "bootstrap-check":
                 return _delivery_bootstrap_check(args, repository, root, github)
+            if args.verb == "next":
+                return _delivery_next(args, repository, root, github)
             if args.verb == "readiness":
                 with adc_forward_generation_session(github, args.issue):
                     return _delivery_readiness(args, repository, root, github)
@@ -8109,7 +8267,14 @@ def _run(args: argparse.Namespace) -> int:
                         identity = _read_execution_identity(
                             github, root, repository, args.issue, context.verified_adc,
                         )
-                        report = approved_path_scope(root, context.verified_adc, identity, github)
+                        snapshot = _ScopeSnapshot(github, root)
+                        report = approved_path_scope(
+                            root, context.verified_adc, identity, github,
+                            observer=lambda scope: snapshot.store(context.verified_adc, identity, scope),
+                        )
+                        # The report carries its own digest, so the local result stays outside it.
+                        if (reason := snapshot.output["scope_snapshot"].get("reason")) is not None:
+                            print(f"scope snapshot was not written: {reason}", file=sys.stderr)
                     except (ADCError, ADCPreflightError, ExecutionError, GitError, GitHubError,
                             PhaseEvidenceError, OSError, ValueError) as exc:
                         report = {
@@ -8131,11 +8296,18 @@ def _run(args: argparse.Namespace) -> int:
                         _json(report)
                         return 2
                 expected_current = None
-                requires_owner_decision = args.state == "approved" and args.supersede
+                operation = "ADC_SUPERSEDE" if args.supersede else "ADC_APPROVE"
+                target = github.issue(args.issue) if args.state == "approved" and not args.supersede else None
+                requires_owner_decision = args.state == "approved" and (
+                    args.supersede or is_ordinary_issue_target(target, args.issue, repository=repository))
+                special_issue = (repository.casefold() == BOOTSTRAP_REPOSITORY.casefold()
+                                 and args.issue in {57, 63} | PHASE_EVIDENCE_BOOTSTRAP_ISSUES)
+                if target is not None and not requires_owner_decision and not special_issue:
+                    _require_known_kind(target, args.issue)
                 if requires_owner_decision:
-                    if args.approval_comment_id is None:
+                    if args.supersede and args.approval_comment_id is None:
                         _json({"status": "PENDING_APPROVAL", "issue": args.issue,
-                               "operation": "ADC_SUPERSEDE",
+                               "operation": operation,
                                "reasons": ["an exact ADC_SUPERSEDE decision comment ID is required"]})
                         return 2
                     contract = parse_adc(data, repository, args.issue)
@@ -8148,11 +8320,12 @@ def _run(args: argparse.Namespace) -> int:
                         if (type(owner_id) is not int or owner_id < 1 or owner.get("type") != "User"
                                 or type(repository_id) is not int or repository_id < 1
                                 or metadata.get("full_name", "").casefold() != repository.casefold()):
-                            raise CLIError("ADC supersession requires a verified user-owned repository")
+                            raise CLIError(("ADC supersession" if args.supersede else "approved ADC publication")
+                                           + " requires a verified user-owned repository")
                         try:
                             decision = read_verified_owner_decision(
                                 github, issue_number=args.issue, owner_id=owner_id,
-                                operation="ADC_SUPERSEDE", subject_sha256=contract.sha256,
+                                operation=operation, subject_sha256=contract.sha256,
                                 repository_id=repository_id,
                             )
                         except OwnerDecisionError as exc:
@@ -8160,18 +8333,18 @@ def _run(args: argparse.Namespace) -> int:
                                 raise CLIError(str(exc)) from exc
                             missing_decision = str(exc)
                         else:
-                            if decision.comment_id != args.approval_comment_id:
-                                raise CLIError("ADC_SUPERSEDE comment ID differs from the exact verified decision")
-                            expected_current = verify_adc(github, args.issue).pointer
-                            if expected_current.state != "approved":
-                                raise CLIError("ADC supersession requires the exact current approved predecessor")
+                            if (args.approval_comment_id is not None or args.supersede) \
+                                    and decision.comment_id != args.approval_comment_id:
+                                raise CLIError(f"{operation} comment ID differs from the exact verified decision")
+                            if args.supersede:
+                                expected_current = verify_adc(github, args.issue).pointer
+                                if expected_current.state != "approved":
+                                    raise CLIError("ADC supersession requires the exact current approved predecessor")
                     if decision is None:
                         _json({"status": "PENDING_APPROVAL", "issue": args.issue,
-                               "operation": "ADC_SUPERSEDE", "adc_sha256": contract.sha256,
+                               "operation": operation, "adc_sha256": contract.sha256,
                                "reasons": [missing_decision]})
                         return 2
-                    if not args.supersede:
-                        raise CLIError("ADC_SUPERSEDE requires --supersede")
                 pointer = publish_adc(github, args.issue, data,
                                       state=args.state,
                                       explicitly_approved=(args.state == "approved"),
@@ -8208,13 +8381,16 @@ def _run(args: argparse.Namespace) -> int:
         if args.verb == "scope-record":
             root = _repo_root(str(args.root)).resolve()
             github = operation_client(GitHub(repository))
+            snapshot = _ScopeSnapshot(github, root)
             try:
                 if args.scope_record_verb == "prepare":
-                    result = prepare_scope_record(github, root, args.issue, args.plan)
+                    result = prepare_scope_record(github, root, args.issue, args.plan, observer=snapshot.refresh)
+                    result.update(snapshot.output)
                 elif args.scope_record_verb == "finalize":
                     result = finalize_scope_record(
-                        github, root, args.issue, args.plan_comment_id,
+                        github, root, args.issue, args.plan_comment_id, observer=snapshot.refresh,
                     )
+                    result.update(snapshot.output)
                 else:
                     result = verify_scope_records(github, root, args.issue)
                 _json(result)

@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,6 +18,7 @@ from p_ases.cli import (
     _merge_readback, _owner_merge_gate, _perform_authorized_merge,
     _review_payload_from_github,
 )
+from p_ases.delivery import _merge_check_matches
 from p_ases.evidence_store import VerificationSubject
 from p_ases.user_review import UserReviewSubject
 from p_ases.owner_authorization import (
@@ -145,6 +147,39 @@ class OrdinaryMergeAuthorizationTests(unittest.TestCase):
             write_authorization_plan(path, plan)
             self.assertEqual(read_authorization_plan(path), plan)
             self.assertEqual(github.posts, 0)
+
+    def test_readiness_accepts_exactly_the_pull_requests_that_the_plan_accepts(self):
+        def change(**values):
+            return lambda github: [setattr(github, name, value) for name, value in values.items()]
+
+        cases = {
+            "correct": lambda github: None,
+            "another Issue in the title": change(title="Fixes #80"),
+            "another Issue in a commit": change(commit_messages=["Closes #80"]),
+            "two closing Issues": change(closing_issues=[{"number": 79, "repository": REPO},
+                                                         {"number": 80, "repository": REPO}]),
+            "no closing Issue": change(closing_issues=[]),
+            "not the default branch": change(base_ref="develop"),
+            "deferred close": change(body="Refs #79"),
+        }
+        for name, apply in cases.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                github = OrdinaryGitHub()
+                apply(github)
+                try:
+                    self.plan(github, Path(directory))
+                    planned = True
+                except OwnerAuthorizationError:
+                    planned = False
+                # Readiness uses the same function, without the later Final Delivery digests.
+                try:
+                    details = ordinary_merge_details(github, issue_number=79, pr_number=80, pr_head_sha40=HEAD)
+                except OwnerAuthorizationError:
+                    details = None
+                readback = SimpleNamespace(issue_number=79, base_ref=github.base_ref, base_sha40=github.base_sha)
+                self.assertEqual(name == "correct", planned)
+                self.assertEqual(planned, _merge_check_matches(readback, details))
+                self.assertEqual(0, github.posts)
 
     def test_stale_head_or_missing_auto_close_never_creates_a_plan(self):
         github = OrdinaryGitHub()

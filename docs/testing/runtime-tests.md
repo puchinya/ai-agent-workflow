@@ -143,6 +143,15 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [6.6.1 ORA-JRN-001 At-most-once side effects](#661-ora-jrn-001-at-most-once-side-effects)
 - [7 TST-URR-001 Review reconfirmation and plan preflight](#7-tst-urr-001-review-reconfirmation-and-plan-preflight)
   - [7.1 ORA-URR-001 Reconfirmation outcomes](#71-ora-urr-001-reconfirmation-outcomes)
+- [8 Issue #101 Process guards tests](#8-issue-101-process-guards-tests)
+  - [8.1 TST-GRD-001 Approval order](#81-tst-grd-001-approval-order)
+    - [8.1.1 ORA-GRD-001 Only a recorded order permits a write](#811-ora-grd-001-only-a-recorded-order-permits-a-write)
+  - [8.2 TST-GRD-002 Scope check before commit and push](#82-tst-grd-002-scope-check-before-commit-and-push)
+    - [8.2.1 ORA-GRD-002 Paths outside the scope do not leave the machine](#821-ora-grd-002-paths-outside-the-scope-do-not-leave-the-machine)
+  - [8.3 TST-GRD-003 Early merge and Acceptance checks](#83-tst-grd-003-early-merge-and-acceptance-checks)
+    - [8.3.1 ORA-GRD-003 Readiness agrees with the merge plan](#831-ora-grd-003-readiness-agrees-with-the-merge-plan)
+  - [8.4 TST-GRD-004 List of missing conditions](#84-tst-grd-004-list-of-missing-conditions)
+    - [8.4.1 ORA-GRD-004 The list is complete and read-only](#841-ora-grd-004-the-list-is-complete-and-read-only)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -273,6 +282,14 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
 - [ORA-JRN-001](#ora-jrn-001) — 6.6.1 ORA-JRN-001 At-most-once side effects
 - [TST-URR-001](#tst-urr-001) — 7 TST-URR-001 Review reconfirmation and plan preflight
 - [ORA-URR-001](#ora-urr-001) — 7.1 ORA-URR-001 Reconfirmation outcomes
+- [TST-GRD-001](#tst-grd-001) — 8.1 TST-GRD-001 Approval order
+- [ORA-GRD-001](#ora-grd-001) — 8.1.1 ORA-GRD-001 Only a recorded order permits a write
+- [TST-GRD-002](#tst-grd-002) — 8.2 TST-GRD-002 Scope check before commit and push
+- [ORA-GRD-002](#ora-grd-002) — 8.2.1 ORA-GRD-002 Paths outside the scope do not leave the machine
+- [TST-GRD-003](#tst-grd-003) — 8.3 TST-GRD-003 Early merge and Acceptance checks
+- [ORA-GRD-003](#ora-grd-003) — 8.3.1 ORA-GRD-003 Readiness agrees with the merge plan
+- [TST-GRD-004](#tst-grd-004) — 8.4 TST-GRD-004 List of missing conditions
+- [ORA-GRD-004](#ora-grd-004) — 8.4.1 ORA-GRD-004 The list is complete and read-only
 <!-- heading-map:end -->
 
 
@@ -1131,3 +1148,62 @@ Include current change requests and unresolved threads from a verified collabora
 Exercise valid and malformed reserved carriers from nonparticipants through readback and publication. Reject eligible non-owner carriers and unknown permission before writing, and preserve the owner predecessor chain.
 
 Exercise V3 setup merge planning for a non-production consumer identity, exact HEAD and base drift, independent review and trusted checks, rejection of auto-close references, and owner-merged readback. Retain the existing V2 identity restrictions.
+
+<a id="issue-101-process-guards-tests"></a>
+## 8 Issue #101 Process guards tests
+
+<a id="tst-grd-001"></a>
+<a id="tst-grd-001-approval-order"></a>
+### 8.1 TST-GRD-001 Approval order
+
+Requirement: [REQ-GRD-001](../specs/runtime-spec.md#req-grd-001). Design: [DES-GRD-001](../design/runtime-design.md#des-grd-001).
+
+**Setup and action:** Send host events in the correct order and in each wrong order: an approval before the plan is presented, no presentation, a reply for another plan, two plans in one answer, another answer in between, a reply that only contains an approval phrase, a subagent report, pasted text, another session, a rejection followed by an approval, a damaged record, and a hook failure. Repeat the presentation after an interruption. Run the terminal command with and without an interactive terminal, and reject a plan there after an approval. Read the presentation from outputs with and without Japanese letters. Publish an approved ADC with and without its owner decision, and with wrong `kind:*` labels.
+
+<a id="ora-grd-001"></a>
+<a id="ora-grd-001-only-a-recorded-order-permits-a-write"></a>
+#### 8.1.1 ORA-GRD-001 Only a recorded order permits a write
+
+The correct order permits exactly one owner decision with unchanged bytes. Every wrong order stops with no GitHub access, names the reason, and leaves no approval record. An interrupted presentation is requested once and the owner replies only once. No message text is stored. An ADC without a matching owner decision is not published.
+
+<a id="tst-grd-002"></a>
+<a id="tst-grd-002-scope-check-before-commit-and-push"></a>
+### 8.2 TST-GRD-002 Scope check before commit and push
+
+Requirement: [REQ-GRD-002](../specs/runtime-spec.md#req-grd-002). Design: [DES-GRD-002](../design/runtime-design.md#des-grd-002).
+
+**Setup and action:** Create real temporary Git repositories. Commit added, changed, deleted, and renamed paths inside and outside the scope, generated files, and several commits. Skip the commit hook and push. Remove, damage, and outdate the snapshot, and rebind the work. Install over a foreign hook and with `core.hooksPath`, and remove the hooks. Remove the runtime. Work on an unbound branch. Use names with a space at the start or the end. Prepare scope plans whose trace link exists at the basis, is supplied by the plan, or can never be supplied. Include an unrelated document, and a plan that can repair only one of two missing links.
+
+<a id="ora-grd-002"></a>
+<a id="ora-grd-002-paths-outside-the-scope-do-not-leave-the-machine"></a>
+#### 8.2.1 ORA-GRD-002 Paths outside the scope do not leave the machine
+
+Every path outside the scope stops the commit, and stops the push when the commit hook was skipped. The remote stays unchanged. The snapshot check and the final audit give the same result for the same paths. A foreign hook stays byte-identical. An unbound branch is never stopped. No check before a commit or push reads GitHub. A scope plan that cannot be finalized writes nothing to GitHub. A plan that supplies its own link is accepted.
+
+<a id="tst-grd-003"></a>
+<a id="tst-grd-003-early-merge-and-acceptance-checks"></a>
+### 8.3 TST-GRD-003 Early merge and Acceptance checks
+
+Requirement: [REQ-GRD-003](../specs/runtime-spec.md#req-grd-003). Design: [DES-GRD-003](../design/runtime-design.md#des-grd-003).
+
+**Setup and action:** Evaluate Readiness with a missing or wrong closing line, another closing Issue in the title or a commit message, a base that is not the default branch, a deferred-close pull request, and an omitted merge check. Prepare Acceptance input with complete, missing, older, and ambiguous evidence for each artifact type.
+
+<a id="ora-grd-003"></a>
+<a id="ora-grd-003-readiness-agrees-with-the-merge-plan"></a>
+#### 8.3.1 ORA-GRD-003 Readiness agrees with the merge plan
+
+Readiness passes only when the merge plan function accepts the same pull request. The deferred-close result is unchanged. The prepared input passes `acceptance validate` without edits when the evidence is complete. Missing or ambiguous kinds stay empty and are reported. The counted GETs of Readiness stay within their limit.
+
+<a id="tst-grd-004"></a>
+<a id="tst-grd-004-list-of-missing-conditions"></a>
+### 8.4 TST-GRD-004 List of missing conditions
+
+Requirement: [REQ-GRD-004](../specs/runtime-spec.md#req-grd-004). Design: [DES-GRD-004](../design/runtime-design.md#des-grd-004).
+
+**Setup and action:** Evaluate an Issue in each stage from missing labels to an open merge. Combine several missing conditions. Make each reader fail once. Record all requests and all files.
+
+<a id="ora-grd-004"></a>
+<a id="ora-grd-004-the-list-is-complete-and-read-only"></a>
+#### 8.4.1 ORA-GRD-004 The list is complete and read-only
+
+All missing conditions appear in the required order with the command or action that satisfies them. A failed reader gives `UNKNOWN` and never `SATISFIED`. Owner steps are marked. No request other than a read is sent, and no file changes.

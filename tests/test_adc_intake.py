@@ -9,9 +9,10 @@ import tempfile
 import threading
 import time
 import unittest
+from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
@@ -2252,6 +2253,7 @@ class ADCPreflightTests(unittest.TestCase):
                 edit_paths=(legacy_entry["path"],),
                 readonly_paths=tuple(sorted(entry["path"] for entry in entries)),
                 entries=tuple(all_entries),
+                pending_plan=None,
             )
             binding = SimpleNamespace(
                 repository="octo/repo", issue_number=1, adc_comment_id=100,
@@ -2435,10 +2437,11 @@ class ScopeRecordCurrentHeadTests(unittest.TestCase):
             "full_name": "octo/repo",
             "owner": {"id": 101, "login": "octo", "type": "User"},
         }
-        github.regular_content_at_ref = lambda path, ref: subprocess.run(
+        # A commit never changes, so each file of it is read once.
+        github.regular_content_at_ref = lru_cache(maxsize=None)(lambda path, ref: subprocess.run(
             ["git", "show", f"{ref}:{path}"], cwd=root, check=True,
             capture_output=True,
-        ).stdout
+        ).stdout)
         return github, verified, binding, binding_digest(binding), initial
 
     @staticmethod
@@ -2566,8 +2569,18 @@ class ScopeRecordCurrentHeadTests(unittest.TestCase):
             with patch.object(implementation_scope, "adc_forward_generation_session",
                               return_value=nullcontext()), \
                     patch.object(implementation_scope, "_current_subject", side_effect=current_subject):
-                first = prepare_scope_record(github, root, 1, plan_path)
-                retry = prepare_scope_record(github, root, 1, plan_path)
+                observed = []
+
+                def observer(*values):
+                    observed.append(values)
+
+                first = prepare_scope_record(github, root, 1, plan_path, observer=observer)
+                retry = prepare_scope_record(github, root, 1, plan_path, observer=observer)
+                # Both results report the planned path, so its commit is possible.
+                for seen_adc, seen_binding, seen_history in observed:
+                    self.assertEqual((verified, binding), (seen_adc, seen_binding))
+                    self.assertEqual([entry], seen_history.pending_plan[1]["entries"])
+                self.assertEqual(2, len(observed))
                 self.assertEqual(first["writes_performed"], 1)
                 self.assertEqual(retry["writes_performed"], 0)
                 self.assertEqual(first["comment_id"], retry["comment_id"])
@@ -2590,12 +2603,15 @@ class ScopeRecordCurrentHeadTests(unittest.TestCase):
                     ["git", "rev-parse", "HEAD"], cwd=root, check=True,
                     capture_output=True, text=True,
                 ).stdout.strip()
+                observed.clear()
                 finalized = finalize_scope_record(
-                    github, root, 1, first["comment_id"],
+                    github, root, 1, first["comment_id"], observer=observer,
                 )
-                finalized_retry = finalize_scope_record(github, root, 1, first["comment_id"])
+                finalized_retry = finalize_scope_record(github, root, 1, first["comment_id"], observer=observer)
                 verified_result = verify_scope_records(github, root, 1)
 
+            self.assertEqual([((entry["path"],), None)] * 2,
+                             [(row[2].edit_paths, row[2].pending_plan) for row in observed])
             self.assertEqual(finalized["writes_performed"], 1)
             self.assertEqual(finalized["evidence_head_sha40"], current_head)
             self.assertEqual(finalized_retry["writes_performed"], 0)
@@ -2667,6 +2683,187 @@ class ScopeRecordCurrentHeadTests(unittest.TestCase):
             self.assertEqual(verified_result["status"], "VERIFIED")
             self.assertEqual(verified_result["edit_paths"], [source_path])
 
+    MATRIX = "docs/testing/traceability.md"
+    MODULE = "runtime/p_ases/unmapped.py"
+
+    @classmethod
+    def _matrix(cls, *rows: tuple[str, str, str]) -> str:
+        """Return a trace matrix with the row of the fixture and one row for each design, oracle, and source."""
+        text = '<a id="ora-wf-009"></a>\n# Traceability\n\n'
+        for design, oracle, source in (("system.md#des-wf-001", "runtime-tests.md#ora-wf-001", "test_feature.py"), *rows):
+            text += (f"| [REQ-01](../specs/product.md#req-01) | [DES-WF-001](../design/{design}) | "
+                     f"[ORA-WF-001]({oracle}) | [TST-WF-001](runtime-tests.md#tst-wf-001) | "
+                     f"[test source](../../tests/{source}) |\n")
+        return text
+
+    def _prepare_plan(self, root: Path, basis_files: dict[str, str | None], entries: list[dict[str, str]]):
+        """Commit the basis files and return the context and a function that prepares the plan there."""
+        from contextlib import ExitStack, nullcontext
+        from p_ases import implementation_scope
+
+        github, verified, binding, binding_sha256, _initial = self._new_context(root)
+        for path, content in basis_files.items():
+            if content is None:
+                subprocess.run(["git", "rm", "-q", path], cwd=root, check=True, capture_output=True)
+                subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                                "commit", "-m", "remove"], cwd=root, check=True, capture_output=True)
+            else:
+                self._commit_file(root, path, content, "basis")
+        basis = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True,
+                               text=True).stdout.strip()
+        subject = {
+            "repository": "octo/repo", "repository_id": 55, "issue_number": 1, "issue_id": 1001,
+            "adc_comment_id": verified.pointer.comment_id, "adc_sha256": verified.contract.sha256,
+            "binding_generation": 1, "binding_sha256": binding_sha256, "branch_ref": binding.branch_ref,
+        }
+        plan_path = root / "plan.json"
+        plan_path.write_text(implementation_scope._canonical({
+            "schema": implementation_scope.INPUT_SCHEMA, "basis_head_sha40": basis, "entries": entries,
+        }), encoding="utf-8")
+        context = SimpleNamespace(verified_adc=verified, commit_sha40=basis, branch_ref=binding.branch_ref,
+                                  issue={"labels": [{"name": "phase:execution"}], "body": ""})
+        stack = ExitStack()
+        stack.enter_context(patch.object(
+            implementation_scope, "adc_forward_generation_session", return_value=nullcontext()))
+        stack.enter_context(patch.object(
+            implementation_scope, "_current_subject", return_value=(subject, binding, context)))
+        self.addCleanup(stack.close)
+        return github, verified, context, lambda: implementation_scope.prepare_scope_record(
+            github, root, 1, plan_path)
+
+    def _finalize_plan(self, root: Path, github, context, prepared, evidence: dict[str, str]):
+        from p_ases.implementation_scope import finalize_scope_record
+
+        for path, content in evidence.items():
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_text(content, encoding="utf-8")
+            subprocess.run(["git", "add", path], cwd=root, check=True, capture_output=True)
+        if evidence:
+            subprocess.run(
+                ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m",
+                 f"Evidence\n\nPASES-Scope-Plan: {prepared['comment_id']}\n"
+                 f"PASES-Scope-Nonce: {prepared['plan_nonce']}"], cwd=root, check=True, capture_output=True)
+        context.commit_sha40 = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+        return finalize_scope_record(github, root, 1, prepared["comment_id"])
+
+    @staticmethod
+    def _plan_entry(role: str, path: str, classification: str = "edit") -> dict[str, str]:
+        return {"requirement": "REQ-01", "artifact_role": role, "path": path, "classification": classification,
+                "reason": "Add a planned path."}
+
+    def test_a_scope_plan_that_finalize_could_never_complete_is_refused_before_a_write(self):
+        from p_ases import implementation_scope
+        from p_ases.implementation_scope import ScopeRecordError
+
+        entry = self._plan_entry
+        module, matrix = entry("runtime-module", self.MODULE), entry("test-oracle", self.MATRIX)
+        source = entry("test-source", "tests/test_feature_extra.py")
+        specification = entry("specification", "docs/specs/unlinked.md")
+        design, note = entry("design", "docs/design/linked.md"), entry("status", "docs/status/note.md")
+        fixed = entry("design", "docs/design/fixed.md", "read-only")
+        # The Japanese heading gives no anchor that a trace link can use.
+        undeclared = {"docs/design/fixed.md": '<a id="des-wf-009"></a>\n# \u8a2d\u8a08\n\nNo module line.\n'}
+        no_module = {"runtime/p_ases/feature.py": None}
+        for name, basis, entries, refused in (
+            ("module without its design entry", {}, [module], "docs/design/system.md"),
+            ("an unrelated document cannot name the module", {}, [module, note], "docs/design/system.md"),
+            ("the matrix cannot name the module", {}, [module, matrix], "docs/design/system.md"),
+            ("one repairable link hides no other problem", {}, [source, matrix, module], "docs/design/system.md"),
+            ("a new design needs its link too", {}, [module, design], self.MATRIX),
+            ("test source without a link", {}, [source], self.MATRIX),
+            ("specification without a link", {}, [specification], self.MATRIX),
+            ("another document cannot add the link", {}, [source, design], self.MATRIX),
+            ("a module of the ADC does not exist yet", no_module, [note], "runtime/p_ases/feature.py"),
+            ("a missing module of the ADC and a new link", no_module, [source, matrix], "runtime/p_ases/feature.py"),
+            ("a fixed design has no module line", undeclared, [fixed, matrix], "no implementation-module mapping"),
+            ("a fixed design does not exist", {}, [fixed, matrix], "docs/design/fixed.md"),
+            ("a fixed module does not exist", {}, [entry("runtime-module", self.MODULE, "read-only"), design, matrix],
+             self.MODULE),
+        ):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                github, verified, context, prepare = self._prepare_plan(root, basis, entries)
+                with self.assertRaisesRegex(ScopeRecordError, "could never complete.*" + refused):
+                    prepare()
+                self.assertEqual(0, len(github.comments))
+                # A plan that was published before this check stays readable.
+                implementation_scope._validate_plan_entries_at_basis(
+                    github, root, verified.contract, (), entries, context.commit_sha40)
+
+    def test_an_unreadable_basis_file_is_not_reported_as_an_impossible_plan(self):
+        from p_ases.implementation_scope import ScopeRecordError
+
+        with tempfile.TemporaryDirectory() as temporary:
+            github, _verified, _context, prepare = self._prepare_plan(
+                Path(temporary), {}, [self._plan_entry("status", "docs/status/note.md")])
+            github.regular_content_at_ref = Mock(side_effect=OSError("connection lost"))
+            with self.assertRaisesRegex(ScopeRecordError, "could not be checked.*traceability.md"):
+                prepare()
+            self.assertEqual(0, len(github.comments))
+
+    def test_every_accepted_scope_plan_can_really_be_finalized(self):
+        entry = self._plan_entry
+        module, matrix = entry("runtime-module", self.MODULE), entry("test-oracle", self.MATRIX)
+        fixed = entry("design", "docs/design/fixed.md", "read-only")
+        own_oracle = "#ora-wf-009"  # The matrix is a planned test document itself and needs a link.
+        declares = f"Implementation modules for REQ-01: `{self.MODULE}`\n"
+        for name, basis, entries, evidence in (
+            ("a file without a trace link", {}, [entry("status", "docs/status/note.md")],
+             {"docs/status/note.md": "Note.\n"}),
+            ("a linked new design names the module", {}, [module, entry("design", "docs/design/linked.md"), matrix], {
+                self.MODULE: "VALUE = 1\n",
+                "docs/design/linked.md": '<a id="des-wf-003"></a>\n# Linked\n\n' + declares,
+                self.MATRIX: self._matrix(("linked.md#des-wf-003", own_oracle, "test_feature.py"))}),
+            ("a new test source and its link", {}, [entry("test-source", "tests/test_feature_extra.py"), matrix], {
+                "tests/test_feature_extra.py": "VALUE = 1\n",
+                self.MATRIX: self._matrix(("system.md#des-wf-001", own_oracle, "test_feature_extra.py"))}),
+            ("a fixed design already names the module",
+             {"docs/design/fixed.md": '<a id="des-wf-009"></a>\n# Fixed\n\n' + declares}, [module, fixed, matrix], {
+                 self.MODULE: "VALUE = 1\n",
+                 self.MATRIX: self._matrix(("fixed.md#des-wf-009", own_oracle, "test_feature.py"))}),
+            # Finalize asks for no module line when the link names a heading instead of an explicit anchor.
+            ("a fixed design is linked by its heading",
+             {"docs/design/fixed.md": '<a id="des-wf-009"></a>\n# Fixed design\n\nNo module line.\n'},
+             [fixed, matrix],
+             {self.MATRIX: self._matrix(("fixed.md#fixed-design", own_oracle, "test_feature.py"))}),
+        ):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                github, _verified, context, prepare = self._prepare_plan(root, basis, entries)
+                prepared = prepare()
+                self.assertEqual(1, len(github.comments))
+                self.assertEqual("FINALIZED", self._finalize_plan(
+                    root, github, context, prepared, evidence)["status"])
+
+    def test_planned_generated_files_need_an_edit_that_can_change_them(self):
+        from p_ases import implementation_scope
+        from p_ases.implementation_scope import ScopeRecordError, _require_completable_distribution
+
+        outdated = ScopeRecordError("differs")
+        for paths, current, refused in (
+            ({"dist/a.md"}, None, True), ({"dist/a.md", "tests/test_a.py", self.MATRIX}, None, True),
+            ({"dist/a.md"}, outdated, False), ({"dist/a.md", "workflow/skills/a/SKILL.md"}, None, False),
+            ({"docs/status/note.md"}, None, False),
+        ):
+            with self.subTest(paths=paths, current=current), patch.object(
+                    implementation_scope, "verify_generated_distribution", side_effect=current):
+                if refused:
+                    with self.assertRaisesRegex(ScopeRecordError, "already up to date"):
+                        _require_completable_distribution(Path("."), paths)
+                else:
+                    _require_completable_distribution(Path("."), paths)
+
+        with tempfile.TemporaryDirectory() as temporary, patch.object(
+                implementation_scope, "boundary_allows", return_value=True), patch(
+                "p_ases.adc_preflight.boundary_allows", return_value=True), patch.object(
+                implementation_scope, "verify_generated_distribution"):
+            github, _verified, _context, prepare = self._prepare_plan(
+                Path(temporary), {}, [self._plan_entry("distribution", "dist/openai/README.md")])
+            with self.assertRaisesRegex(ScopeRecordError, "already up to date"):
+                prepare()
+            self.assertEqual(0, len(github.comments))
+
     def test_scope_record_core_mapping_is_checked_at_evidence_before_applied_write(self):
         from contextlib import nullcontext
         from p_ases import implementation_scope
@@ -2705,7 +2902,9 @@ class ScopeRecordCurrentHeadTests(unittest.TestCase):
                                   return_value=nullcontext()), \
                         patch.object(implementation_scope, "_current_subject",
                                      return_value=(subject, binding, context)):
-                    prepared = prepare_scope_record(github, root, 1, plan_path)
+                    # An older runtime could publish this plan; finalize still refuses it.
+                    with patch.object(implementation_scope, "_require_completable_plan"):
+                        prepared = prepare_scope_record(github, root, 1, plan_path)
                     self.assertEqual(prepared["writes_performed"], 1)
                     destination = root / entry["path"]
                     destination.parent.mkdir(parents=True, exist_ok=True)

@@ -83,6 +83,11 @@
   - [13.6 DES-JRN-001 Durable at-most-once journal](#136-des-jrn-001-durable-at-most-once-journal)
   - [13.7 DES-INT-001 Cumulative Base Advance evidence](#137-des-int-001-cumulative-base-advance-evidence)
 - [14 DES-URR-001 Review reconfirmation](#14-des-urr-001-review-reconfirmation)
+- [15 Issue #101 Process guards design](#15-issue-101-process-guards-design)
+  - [15.1 DES-GRD-001 Recorded approval order](#151-des-grd-001-recorded-approval-order)
+  - [15.2 DES-GRD-002 Scope snapshot and Git hooks](#152-des-grd-002-scope-snapshot-and-git-hooks)
+  - [15.3 DES-GRD-003 Early merge and Acceptance checks](#153-des-grd-003-early-merge-and-acceptance-checks)
+  - [15.4 DES-GRD-004 List of missing conditions](#154-des-grd-004-list-of-missing-conditions)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -148,6 +153,10 @@
 - [DES-JRN-001](#des-jrn-001) — 13.6 DES-JRN-001 Durable at-most-once journal
 - [DES-INT-001](#des-int-001) — 13.7 DES-INT-001 Cumulative Base Advance evidence
 - [DES-URR-001](#des-urr-001) — 14 DES-URR-001 Review reconfirmation
+- [DES-GRD-001](#des-grd-001) — 15.1 DES-GRD-001 Recorded approval order
+- [DES-GRD-002](#des-grd-002) — 15.2 DES-GRD-002 Scope snapshot and Git hooks
+- [DES-GRD-003](#des-grd-003) — 15.3 DES-GRD-003 Early merge and Acceptance checks
+- [DES-GRD-004](#des-grd-004) — 15.4 DES-GRD-004 List of missing conditions
 <!-- heading-map:end -->
 
 
@@ -829,3 +838,57 @@ The shared User Review carrier reader verifies publisher permission before parsi
 Feedback collection records the verified participant events. Subsequent reads preserve that historical snapshot and merge it with the newly verified events. A later permission downgrade cannot remove an already recorded event from the approval baseline. Reconfirmation checks every event bound by the prior approval and requires new feedback from a current participant. Older snapshots without historical permission evidence remain subject to the same conservative preservation rule.
 
 The V3 setup merge scope is derived from the live marked Activation Issue and same-repository setup PR. The existing PR_MERGE owner-decision route binds the PR content and base, rechecks required checks and independent review, and verifies the owner merge readback. It does not require a prior consumer Activation record for this bootstrap operation.
+
+<a id="issue-101-process-guards-design"></a>
+## 15 Issue #101 Process guards design
+
+| Requirement | Design | Verification |
+|---|---|---|
+| [REQ-GRD-001](../specs/runtime-spec.md#req-grd-001) | [DES-GRD-001](#des-grd-001) | `ORA-GRD-001`; `TST-GRD-001` |
+| [REQ-GRD-002](../specs/runtime-spec.md#req-grd-002) | [DES-GRD-002](#des-grd-002) | `ORA-GRD-002`; `TST-GRD-002` |
+| [REQ-GRD-003](../specs/runtime-spec.md#req-grd-003) | [DES-GRD-003](#des-grd-003) | `ORA-GRD-003`; `TST-GRD-003` |
+| [REQ-GRD-004](../specs/runtime-spec.md#req-grd-004) | [DES-GRD-004](#des-grd-004) | `ORA-GRD-004`; `TST-GRD-004` |
+
+<a id="des-grd-001"></a>
+<a id="des-grd-001-recorded-approval-order"></a>
+### 15.1 DES-GRD-001 Recorded approval order
+
+`approval_order.py` owns the local records below `.p_ases/state/approval-order/`: one registration and one approval per plan, and one state file per session. Files are replaced atomically and carry their own digest. A file that does not verify is treated as missing for an approval and as an error for the operator.
+
+The hook entry point reads one JSON object from standard input. It finds the checkout from the working directory of the event and returns without a write when no plan is registered there. `Stop` sets the presented plan of the session or clears it. `UserPromptSubmit` always clears it, and first writes the approval when the message matches. This order makes an approval possible only directly after a presentation. A hook failure ends with a non-blocking error, so a message is never lost and no approval appears.
+
+`write_authorization_plan` in `owner_authorization.py` remains a plain writer. The CLI registers the plan after it. `authorize_operator_reported_plan` requires an approval check from its caller and calls it before the first GitHub access, so no caller can reach the write without a decision about the order. `capture_direct_chat_confirmation` and the hook share one phrase set. `cli.py` adds the presentation to the plan output, adds the terminal command, and requires the owner decision before an approved ADC is published.
+
+- Implementation modules for REQ-GRD-001: `runtime/p_ases/approval_order.py`; `runtime/p_ases/owner_authorization.py`; `runtime/p_ases/cli.py`.
+
+<a id="des-grd-002"></a>
+<a id="des-grd-002-scope-snapshot-and-git-hooks"></a>
+### 15.2 DES-GRD-002 Scope snapshot and Git hooks
+
+`adc_preflight.py` resolves the approved scope into one value and applies it with one function. The final audit and the local check both use this function. `commit_guard.py` stores the resolved value with the ADC identity, the binding digest, and digests of the local identity files. The offline check compares these files with the stored digests and then applies the shared function to the paths from Git.
+
+A planned scope record that is not finalized yet counts as part of the snapshot, because its commit must be possible. The final audit still requires the finalized record.
+
+For a new plan, `implementation_scope.py` builds an example of the best possible evidence commit. Planned edits contain every link and module line that they could supply, and all other files keep their basis content. The validation function of `finalize` then checks this example. When a trace row must link an unchanged document, each different kind of anchor in that document is tried. If no example passes, no real commit can pass. This rule belongs to `prepare` only. Reading the history keeps its former rule, so valid earlier chains stay valid.
+
+The Git hook is a short shell file that starts the module with an isolated Python interpreter. It holds the paths of the interpreter and the runtime. The push hook reads the ref lines from Git and checks each pushed commit of a bound branch. Deleted refs and tags are ignored.
+
+- Implementation modules for REQ-GRD-002: `runtime/p_ases/commit_guard.py`; `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/implementation_scope.py`; `runtime/p_ases/cli.py`.
+
+<a id="des-grd-003"></a>
+<a id="des-grd-003-early-merge-and-acceptance-checks"></a>
+### 15.3 DES-GRD-003 Early merge and Acceptance checks
+
+`cli.py` calls `ordinary_merge_details` without Final Delivery digests during Readiness, inside the existing final reads. `delivery.py` receives the outcome and refuses PASS when an auto-close pull request of an ordinary Issue has no successful merge check. An omitted check is a blocker, so a future caller cannot forget it.
+
+The Acceptance input is filled from `read_evidence_set`, which already verifies every record of the exact subject. The selection rule for the newest record equals the rule in Verification.
+
+- Implementation modules for REQ-GRD-003: `runtime/p_ases/delivery.py`; `runtime/p_ases/cli.py`; `runtime/p_ases/owner_authorization.py`.
+
+<a id="des-grd-004"></a>
+<a id="des-grd-004-list-of-missing-conditions"></a>
+### 15.4 DES-GRD-004 List of missing conditions
+
+`next_action.py` evaluates an ordered list of conditions. Each condition is one function that returns its status, its reason, and its next step. The functions call existing readers and never a gate that writes. An exception in one function gives `UNKNOWN` for that condition only. All GitHub reads share one read pass with a GET-only client. `cli.py` supplies the readers that it owns.
+
+- Implementation modules for REQ-GRD-004: `runtime/p_ases/next_action.py`; `runtime/p_ases/cli.py`.
