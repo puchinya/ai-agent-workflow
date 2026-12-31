@@ -129,6 +129,30 @@ class DistributionMigrationTests(unittest.TestCase):
         self.assertEqual(accepted_restart, [])
         self.assertEqual(len(rejected), 1)
 
+    def test_source_and_packages_state_the_comment_and_matrix_rules(self):
+        comments = ("Finish every report on the pull request and the Issue before",
+                    "After `user-review start` and until the merge, do not edit or delete an existing comment "
+                    "on the pull request or the Issue.")
+        rules = {
+            "skills/user-review/SKILL.md": comments, "skills/delivery-control/SKILL.md": comments,
+            "skills/independent-review/SKILL.md": ("finish that comment before `user-review start`", comments[1]),
+            "skills/adc-authoring/SKILL.md": ("name `docs/testing/traceability.md` in the Testing entry",
+                                              "also when the work does not edit that file"),
+            "templates/adc-template.md": ("- Testing: <create/update docs/testing/<file>.md>, docs/testing/traceability.md",
+                                          "also when the work does not edit that file"),
+        }
+        for relative, expected in rules.items():
+            source = (ROOT / "workflow" / relative).read_text(encoding="utf-8")
+            for text in expected:
+                self.assertIn(text, source, relative)
+            for host in build_dist.HOSTS:
+                copies = [path for path in (ROOT / "dist" / host).rglob(Path(relative).name)
+                          if path.as_posix().endswith(relative)]
+                self.assertEqual(1, len(copies), (host, relative))
+                packaged = copies[0].read_text(encoding="utf-8")
+                for text in expected:
+                    self.assertIn(text, packaged, (host, relative))
+
     def test_canonical_and_all_three_host_skill_and_runtime_sets_are_exact(self):
         self.assertEqual(tuple(build_dist.EXPECTED_SKILLS), SKILLS)
         self.assertEqual({path.name for path in (ROOT / "workflow/skills").iterdir() if path.is_dir()}, set(SKILLS))

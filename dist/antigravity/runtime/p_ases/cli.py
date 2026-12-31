@@ -214,7 +214,7 @@ from .verification_plan import (
 )
 from .path_safety import path_has_symlink
 from .user_review import (
-    FeedbackEvent, FeedbackSnapshot, ParentFeedbackSnapshot, ParentReviewSubject,
+    COMMENT_NOTICE, FeedbackEvent, FeedbackSnapshot, ParentFeedbackSnapshot, ParentReviewSubject,
     ParentUserReviewSession, UserReviewError, UserReviewResult, UserReviewSession, UserReviewSubject,
     capture_authenticated_chat_event, evaluate_parent_user_review, feedback_digest,
     feedback_snapshot_path, merge_feedback_history, merge_parent_feedback_history,
@@ -3845,6 +3845,8 @@ def _build_owner_authorization_plan(
             if adc_scope_preflight["status"] != "PASS":
                 reasons = "; ".join(adc_scope_preflight.get("blockers", ()))
                 raise OwnerAuthorizationError(f"ADC candidate scope preflight is blocked: {reasons}")
+            for notice in adc_scope_preflight.get("notices", ()):
+                print(f"notice: {notice}", file=sys.stderr)
         if operation == "ADC_APPROVE":
             try:
                 verify_adc(github, adc_issue)
@@ -5869,6 +5871,7 @@ def _user_review_run(args: argparse.Namespace, repository: str, root: Path, gith
            "selected_change_request_evidence": result.selected_change_request_evidence,
                "unresolved_thread_ids": list(result.unresolved_thread_ids),
                "reasons": list(result.reasons),
+               **({"comment_notice": COMMENT_NOTICE} if args.verb == "start" else {}),
                "evidence_refs": [str(session_path), str(snapshot_path), str(record_path),
                                  f"pull/{args.pr}", f"issue/{args.issue}"]})
         return 0 if result.status in {"APPROVED", "CHANGES_REQUESTED"} else 2

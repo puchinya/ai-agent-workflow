@@ -905,6 +905,31 @@ class UserReviewCliRegressionTests(unittest.TestCase):
             self.assertEqual(len(github.label_writes), 1)
             self.assertIsNone(result["selected_approval_event"])
 
+    def test_only_a_started_review_shows_the_comment_notice_and_no_record_contains_it(self):
+        fields = {"status", "subject", "subject_sha256", "result_sha256", "feedback_sha256", "next_phase",
+                  "selected_approval_event", "selected_approval_evidence", "selected_change_request_evidence",
+                  "unresolved_thread_ids", "reasons", "evidence_refs"}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            github = self.FakeGitHub(phase="verification")
+            for verb, extra in (("start", {"comment_notice"}), ("sync", set()), ("status", set()),
+                                ("start", {"comment_notice"})):
+                _status, result, _transition = self._run_review(root, github, verb)
+                self.assertEqual("PENDING", result["status"])
+                self.assertEqual(fields | extra, set(result), verb)
+                if extra:
+                    self.assertIn("do not edit or delete an existing comment", result["comment_notice"])
+            saved = [path for path in root.rglob("*.json") if path.is_file()]
+            self.assertGreaterEqual(len(saved), 3)
+            for path in saved:
+                self.assertNotIn("comment_notice", path.read_text(encoding="utf-8"))
+            record = json.loads(next(root.rglob("*.result.json")).read_text(encoding="utf-8"))
+            self.assertEqual({"result", "result_sha256", "schema", "snapshot_sha256", "subject"}, set(record))
+        with tempfile.TemporaryDirectory() as directory:
+            _status, result, _transition = self._run_review(Path(directory), self.FakeGitHub(phase="ready"), "start")
+            self.assertEqual("BLOCKED", result["status"])
+            self.assertNotIn("comment_notice", result)
+
     def test_phase_user_review_resumes_only_existing_exact_session(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
