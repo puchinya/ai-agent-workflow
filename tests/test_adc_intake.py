@@ -2695,8 +2695,14 @@ class ScopeRecordCurrentHeadTests(unittest.TestCase):
         specification = entry("specification", "docs/specs/unlinked.md")
         matrix = entry("test-oracle", "docs/testing/traceability.md")
         design = entry("design", "docs/design/linked.md")
+        note = entry("status", "docs/status/note.md")
         for name, entries, refused in (
-            ("module without its design entry", [module], "document"),
+            ("module without its design entry", [module], "docs/design/system.md"),
+            ("an unrelated document cannot name the module", [module, note], "docs/design/system.md"),
+            ("the matrix cannot name the module", [module, matrix], "docs/design/system.md"),
+            ("one repairable link hides no other problem", [source, matrix, module], "docs/design/system.md"),
+            ("a new design needs its link too", [module, design], "docs/testing/traceability.md"),
+            ("a linked new design can name the module", [module, design, matrix], None),
             ("test source without a link", [source], "docs/testing/traceability.md"),
             ("specification without a link", [specification], "docs/testing/traceability.md"),
             ("another document cannot add the link", [source, design], "docs/testing/traceability.md"),

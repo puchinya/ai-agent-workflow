@@ -43,6 +43,7 @@ Each mistake was repeated with the runtime at `050c205`, before this change, and
 - **Forged local records:** A process that can write below `.p_ases/` can forge an approval record. The records prevent mistakes. They are not host attestation.
 - **Skipped or missing hooks:** `--no-verify` skips a Git hook. A checkout without the hooks has no early check. The final scope audit still covers both cases.
 - **Another checkout:** The Git hooks know only the work bindings of their own checkout. The final scope audit covers a commit from another checkout.
+- **Edited P-ASES hooks:** `project guard install` and `project guard uninstall` replace or remove a hook that carries the P-ASES marker, even when someone edited it. `project guard status` shows such a hook as `CHANGED`.
 - **Converted values (E4):** Issue [#102](https://github.com/puchinya/ai-agent-workflow/issues/102) covers errors in values that are converted from GraphQL.
 - **Recovery and recorded numbers (E3, E5):** Issue [#103](https://github.com/puchinya/ai-agent-workflow/issues/103) covers wrong expectations of a recovery and wrong numbers in a record.
 
@@ -83,7 +84,9 @@ The values were counted on recorded responses. "Counted" is the number of REST r
 
 ## 7 Test strength
 
-Each check was removed or weakened alone in a copy of the repository, in 67 variants. At least one test failed for every variant. The first run did not detect nine variants. Three of them had been written incorrectly or were stopped by a second check, and were corrected. New tests now detect the others.
+Each check was removed or weakened alone in a copy of the repository, in 74 variants. At least one test failed for every variant. The first run had 67 variants and did not detect nine of them. Three of these had been written incorrectly or were stopped by a second check, and were corrected. New tests now detect the others. The later variants cover the corrections after the independent review.
+
+The [first independent review](https://github.com/puchinya/ai-agent-workflow/pull/104#issuecomment-8253007781) of HEAD `1b63acb` gave FAIL. It found scope plans that could still never be completed, a rejection in the terminal that did not end the plan, and failures of the Windows CI job. These findings were corrected and have tests.
 
 ## 8 Known slow operations
 

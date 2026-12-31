@@ -1158,7 +1158,7 @@ Exercise V3 setup merge planning for a non-production consumer identity, exact H
 
 Requirement: [REQ-GRD-001](../specs/runtime-spec.md#req-grd-001). Design: [DES-GRD-001](../design/runtime-design.md#des-grd-001).
 
-**Setup and action:** Send host events in the correct order and in each wrong order: an approval before the plan is presented, no presentation, a reply for another plan, two plans in one answer, another answer in between, a reply that only contains an approval phrase, a subagent report, pasted text, another session, a rejection followed by an approval, a damaged record, and a hook failure. Repeat the presentation after an interruption. Run the terminal command with and without an interactive terminal. Publish an approved ADC with and without its owner decision.
+**Setup and action:** Send host events in the correct order and in each wrong order: an approval before the plan is presented, no presentation, a reply for another plan, two plans in one answer, another answer in between, a reply that only contains an approval phrase, a subagent report, pasted text, another session, a rejection followed by an approval, a damaged record, and a hook failure. Repeat the presentation after an interruption. Run the terminal command with and without an interactive terminal, and reject a plan there after an approval. Read the presentation from outputs with and without Japanese letters. Publish an approved ADC with and without its owner decision, and with wrong `kind:*` labels.
 
 <a id="ora-grd-001"></a>
 <a id="ora-grd-001-only-a-recorded-order-permits-a-write"></a>
@@ -1172,7 +1172,7 @@ The correct order permits exactly one owner decision with unchanged bytes. Every
 
 Requirement: [REQ-GRD-002](../specs/runtime-spec.md#req-grd-002). Design: [DES-GRD-002](../design/runtime-design.md#des-grd-002).
 
-**Setup and action:** Create real temporary Git repositories. Commit added, changed, deleted, and renamed paths inside and outside the scope, generated files, and several commits. Skip the commit hook and push. Remove, damage, and outdate the snapshot, and rebind the work. Install over a foreign hook and with `core.hooksPath`, and remove the hooks. Remove the runtime. Work on an unbound branch. Prepare scope plans whose trace link exists at the basis, is supplied by the plan, or can never be supplied.
+**Setup and action:** Create real temporary Git repositories. Commit added, changed, deleted, and renamed paths inside and outside the scope, generated files, and several commits. Skip the commit hook and push. Remove, damage, and outdate the snapshot, and rebind the work. Install over a foreign hook and with `core.hooksPath`, and remove the hooks. Remove the runtime. Work on an unbound branch. Use names with a space at the start or the end. Prepare scope plans whose trace link exists at the basis, is supplied by the plan, or can never be supplied. Include an unrelated document, and a plan that can repair only one of two missing links.
 
 <a id="ora-grd-002"></a>
 <a id="ora-grd-002-paths-outside-the-scope-do-not-leave-the-machine"></a>

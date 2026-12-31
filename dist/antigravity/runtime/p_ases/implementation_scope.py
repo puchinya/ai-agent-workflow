@@ -20,7 +20,7 @@ from .adc import (
     _require_current_publisher,
 )
 from .adc_preflight import (
-    TRACEABILITY_PATH, UnlinkedPathError,
+    LinkRepairs,
     ARTIFACT_ROLES, ADCPreflightError, PROTECTED_RECORD_PATHS,
     _extract_inline_paths, _matches_family, _parse_implementation_boundaries, _parse_tables,
     _validate_traceability, effective_requirement_scope,
@@ -368,8 +368,12 @@ def _validate_entries(contract: Any, entries: Any,
 def _validate_effective_entries_at_commit(github: GitHub, root: Path, contract: Any,
                                           entries: Any, commit_sha40: str, *,
                                           allow_missing_edit_modules: bool = False,
-                                          allow_missing_edit_paths: bool = False) -> None:
-    """Require new scope entries to resolve through committed traceability at their basis."""
+                                          allow_missing_edit_paths: bool = False,
+                                          repairs: LinkRepairs | None = None) -> None:
+    """Require new scope entries to resolve through committed traceability at their basis.
+
+    With ``repairs``, every missing link is collected there instead of being raised.
+    """
     if not SHA40.fullmatch(commit_sha40):
         raise ScopeRecordError("scope-record traceability basis commit is invalid")
     reader = getattr(github, "regular_content_at_ref", None)
@@ -401,15 +405,15 @@ def _validate_effective_entries_at_commit(github: GitHub, root: Path, contract: 
             raise
     try:
         maps, classifications = effective_requirement_scope(
-            root, contract, entries, content_reader=content_reader,
+            root, contract, entries, content_reader=content_reader, repairs=repairs,
         )
         requirements = sorted({entry["requirement"] for entry in entries})
         for requirement in requirements:
             _planned, blockers = _validate_traceability(
                 root, requirement, maps[requirement], classifications,
-                content_reader=content_reader,
+                content_reader=content_reader, repairs=repairs,
             )
-            if blockers:
+            if blockers and repairs is None:
                 raise ScopeRecordError(
                     f"scope-record REQ {requirement} is not fully mapped at {commit_sha40}: "
                     + "; ".join(blockers)
@@ -418,21 +422,30 @@ def _validate_effective_entries_at_commit(github: GitHub, root: Path, contract: 
         raise ScopeRecordError(f"scope-record entry does not resolve through effective traceability: {exc}") from exc
 
 
-def _require_completable_plan(planned_entries: Any, failure: ScopeRecordError) -> None:
-    """Refuse a plan whose missing trace link its own evidence commit cannot add.
+def _require_completable_plan(github: GitHub, root: Path, contract: Any, entries: Any, planned_entries: Any,
+                              basis_sha40: str, failure: ScopeRecordError) -> None:
+    """Refuse a plan with a missing link that its own evidence commit cannot add.
 
     Finalize needs the complete map, but it accepts changes of the planned paths
-    only. A link that is missing at the basis must therefore be in the plan.
+    only. For every link that is missing at the basis, the plan must therefore
+    contain a document that can supply it.
     """
     edits = {entry["path"] for entry in planned_entries if entry["classification"] == "edit"}
-    unlinked = isinstance(failure.__cause__, UnlinkedPathError)
-    if (TRACEABILITY_PATH in edits if unlinked else any(path.startswith("docs/") for path in edits)):
+    repairs = LinkRepairs()
+    try:
+        _validate_effective_entries_at_commit(
+            github, root, contract, entries, basis_sha40,
+            allow_missing_edit_modules=True, allow_missing_edit_paths=True, repairs=repairs,
+        )
+    except ScopeRecordError as exc:
+        raise ScopeRecordError(f"finalize could never complete this scope-record plan: {exc}") from exc
+    impossible = [(message, documents) for message, documents in repairs.items if not documents & edits]
+    if repairs.items and not impossible:
         return
-    source = TRACEABILITY_PATH if unlinked else "the mapped specification, design, or test document"
-    raise ScopeRecordError(
-        f"finalize could never complete this scope-record plan: {failure}. "
-        f"First commit and push the missing link in {source}, then prepare the plan at that commit"
-    ) from failure
+    message, documents = impossible[0] if impossible else (str(failure), frozenset())
+    step = (f"First commit and push the missing link in {' or '.join(sorted(documents))}, "
+            "then prepare the plan at that commit" if documents else "It needs another approved ADC")
+    raise ScopeRecordError(f"finalize could never complete this scope-record plan: {message}. {step}") from failure
 
 
 def _validate_plan_entries_at_basis(github: GitHub, root: Path, contract: Any,
@@ -450,7 +463,8 @@ def _validate_plan_entries_at_basis(github: GitHub, root: Path, contract: Any,
         )
     except ScopeRecordError as exc:
         if new_plan:
-            _require_completable_plan(planned_entries, exc)
+            _require_completable_plan(github, root, contract, [*completed_entries, *planned_entries],
+                                      planned_entries, basis_sha40, exc)
         # New core links may be supplied by the planned evidence commit. Keep the
         # earlier completed map valid at the basis, then require the full map at evidence.
         _validate_effective_entries_at_commit(

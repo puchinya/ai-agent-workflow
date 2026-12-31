@@ -81,6 +81,9 @@ class ScopeGuardTests(unittest.TestCase):
     def setUp(self):
         # The binding names the absolute worktree, so every test restores the same path.
         for path, template in ((self.root, "work-template"), (self.remote, "remote-template")):
+            for item in path.rglob("*"):  # Git objects are read-only, and Windows keeps such files.
+                if item.is_file() and not item.is_symlink():
+                    item.chmod(0o600)
             shutil.rmtree(path)
             shutil.copytree(self.folder / template, path)
 
@@ -144,8 +147,11 @@ class ScopeGuardTests(unittest.TestCase):
                 self.git("mv", "-f", "tests/unapproved.py", self.MODULE)),
             "rename out of the scope": lambda: self.git("mv", self.MODULE, "runtime/p_ases/moved.py"),
             "mixed": lambda: (self.write(self.MODULE, "VALUE = 3\n"), self.write("other.txt")),
+            "space before the name": lambda: (self.git("rm", "--cached", self.MODULE), self.write(" " + self.MODULE)),
             "name with other characters": lambda: self.write("runtime/p_ases/\u8a66\u9a13.py"),
         }
+        if os.name != "nt":  # Windows has no such name.
+            cases["space after the name"] = lambda: self.write(self.MODULE + " ")
         self.ready()
         for name, change in cases.items():
             with self.subTest(name):
@@ -153,6 +159,8 @@ class ScopeGuardTests(unittest.TestCase):
                 error = self.commit(ok=False)
                 self.assertIn("P-ASES stopped this commit: paths outside the approved edit scope of Issue #1", error)
                 self.assertIn("issue scope-record prepare 1", error)
+                if name == "rename out of the scope":
+                    self.assertIn("  - runtime/p_ases/moved.py\n", error)
                 self.git("reset", "--hard")
                 self.git("clean", "-fd")
         self.write(self.MODULE, "VALUE = 4\n")

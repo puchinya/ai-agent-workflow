@@ -326,6 +326,9 @@ def confirm_in_terminal(root: Path, plan: dict[str, Any], *, stdin: TextIO, stdo
     stdout.write(text + "\n\n> ")
     stdout.flush()
     reply = stdin.readline()
+    if normalized_reply(reply) in REJECTION_PHRASES:
+        # As with a host event, a rejection also withdraws an approval that was not used yet.
+        _end_plan(root, record["plan_sha256"], "rejected")
     if normalized_reply(reply) not in APPROVAL_PHRASES:
         return False
     _approve(root, record, channel="owner_terminal", session_sha256=None,

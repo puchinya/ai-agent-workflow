@@ -869,7 +869,7 @@ The hook entry point reads one JSON object from standard input. It finds the che
 
 A planned scope record that is not finalized yet counts as part of the snapshot, because its commit must be possible. The final audit still requires the finalized record.
 
-`implementation_scope.py` first validates the complete effective map at the basis commit. When that fails, only the planned commit can supply the missing link, so the plan must contain an edit of the matching document. This rule belongs to `prepare` only. Reading the history keeps its former rule, so valid earlier chains stay valid.
+`implementation_scope.py` first validates the complete effective map at the basis commit. When that fails, a second validation collects every missing link together with the documents that can supply it, instead of stopping at the first one. The plan must edit at least one of these documents for each link. This rule belongs to `prepare` only. Reading the history keeps its former rule, so valid earlier chains stay valid.
 
 The Git hook is a short shell file that starts the module with an isolated Python interpreter. It holds the paths of the interpreter and the runtime. The push hook reads the ref lines from Git and checks each pushed commit of a bound branch. Deleted refs and tags are ignored.
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import json
 import hashlib
+import io
 import os
 import subprocess
 import sys
@@ -35,6 +36,7 @@ from p_ases.admin_auth import AdminAuthError
 from p_ases.github import GitHub, GitHubError
 from p_ases.adc import ADCPointer, ADCError
 from p_ases.cli import (
+    _json,
     _create_merge_attempt, _merge_readback, _perform_authorized_merge,
     _owner_authorization_plan_command, _owner_authorization_resume_command,
     _publish_owner_approved_adc, _publish_owner_approved_ordinary_adc,
@@ -2756,9 +2758,8 @@ class ApprovalOrderTests(unittest.TestCase):
         self.assertTrue(self.approved(plan))
 
     def test_the_terminal_records_only_a_typed_approval(self):
-        import io
         plan = self.plan()
-        for typed, expected in (("\n", False), ("", False), ("差し戻す\n", False), (self.APPROVE + "\n", True)):
+        for typed, expected in (("\n", False), ("", False), ("違います\n", False), (self.APPROVE + "\n", True)):
             screen = io.StringIO()
             self.assertIs(expected, approval_order.confirm_in_terminal(
                 self.root, plan, stdin=io.StringIO(typed), stdout=screen))
@@ -2771,6 +2772,32 @@ class ApprovalOrderTests(unittest.TestCase):
         with self.assertRaisesRegex(ApprovalOrderError, "replaced"):
             approval_order.confirm_in_terminal(self.root, plan, stdin=io.StringIO(self.APPROVE),
                                                stdout=io.StringIO())
+
+    def test_a_rejection_in_the_terminal_ends_the_plan_like_a_host_event(self):
+        plan = self.plan()
+        self.present(plan)
+        self.reply(self.APPROVE)
+        self.assertTrue(self.approved(plan))
+        self.assertFalse(approval_order.confirm_in_terminal(
+            self.root, plan, stdin=io.StringIO("差し戻す\n"), stdout=io.StringIO()))
+        with self.assertRaisesRegex(ApprovalOrderError, "rejected"):
+            approval_order.require_recorded_approval(self.root, plan)
+        waiting = self.plan("waiting")
+        self.present(waiting)
+        self.assertIsNotNone(self.answer("別の話です。"))
+        approval_order.confirm_in_terminal(
+            self.root, waiting, stdin=io.StringIO("差し戻す\n"), stdout=io.StringIO())
+        self.assertIsNone(self.answer("別の話です。"))
+
+    def test_the_presentation_can_be_read_from_an_output_without_japanese_letters(self):
+        text = approval_order.presentation_text(self.plan())
+        for encoding in ("cp1252", "ascii", "utf-8"):
+            with self.subTest(encoding):
+                raw = io.BytesIO()
+                stream = io.TextIOWrapper(raw, encoding=encoding, write_through=True)
+                with contextlib.redirect_stdout(stream):
+                    _json({"presentation": text})
+                self.assertEqual({"presentation": text}, json.loads(raw.getvalue().decode(encoding)))
 
     def test_the_writer_checks_the_order_before_any_github_access(self):
         plan = {"repository": REPOSITORY, "operation": "USER_REVIEW", "target_issue_number": 101,

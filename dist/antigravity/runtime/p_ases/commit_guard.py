@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Iterable, TextIO
 
 from .approval_order import ApprovalOrderError, read_record, write_record
-from .git import GitError, changed_paths_between, current_branch, head_sha40, is_ancestor, run_git
+from .git import GitError, current_branch, head_sha40, is_ancestor, run_git
 
 SNAPSHOT_SCHEMA = "PASES_SCOPE_GUARD_SNAPSHOT_V1"
 SNAPSHOT_FIELDS = {
@@ -182,6 +182,13 @@ def _require_inside(issue_number: int, snapshot: dict[str, Any], scope: Any, cha
         )
 
 
+def _changed_paths(root: Path, *revisions: str) -> list[str]:
+    """Return the exact changed names; a rename counts as its old and its new path."""
+    # Status letters and NUL separators keep a space at the start or the end of a name.
+    fields = run_git(root, "diff", "--no-renames", "--name-status", "-z", *revisions, "--").split("\0")
+    return fields[1::2]
+
+
 def check_commit(root: Path) -> int:
     """Check every staged path. Return the number of Issues that were checked."""
     try:
@@ -191,8 +198,7 @@ def check_commit(root: Path) -> int:
     issues = bound_issues(root, branch)
     for issue_number in issues:
         snapshot, scope = read_snapshot(root, issue_number)
-        staged = run_git(root, "diff", "--cached", "--no-renames", "--name-only").splitlines()
-        _require_inside(issue_number, snapshot, scope, staged)
+        _require_inside(issue_number, snapshot, scope, _changed_paths(root, "--cached"))
     return len(issues)
 
 
@@ -221,8 +227,7 @@ def check_push(root: Path, lines: Iterable[str]) -> int:
             if not _SHA40.match(local_sha) or not is_ancestor(root, start, local_sha):
                 raise CommitGuardError(
                     f"the pushed commit does not descend from the start commit of Issue #{issue_number}")
-            changed = {*changed_paths_between(root, start, local_sha), *changed_paths_between(root, local_sha, start)}
-            _require_inside(issue_number, snapshot, scope, changed)
+            _require_inside(issue_number, snapshot, scope, _changed_paths(root, start, local_sha))
             checked += 1
     return checked
 

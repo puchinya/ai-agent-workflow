@@ -1847,6 +1847,20 @@ class PasesCLITests(unittest.TestCase):
                         read.call_args.kwargs["operation"], read.call_args.kwargs["subject_sha256"]))
                     self.assertIsNone(publisher.call_args and publisher.call_args.kwargs["expected_current"])
 
+    def test_a_wrong_kind_label_never_hides_that_an_owner_decision_is_needed(self):
+        for labels in ([], ["kind:single", "kind:parent"], ["kind:singel"], ["phase:requirements"]):
+            github = SimpleNamespace(repo="puchinya/ai-agent-workflow", issue=lambda _number: {
+                "labels": [{"name": name} for name in labels]})
+            with self.subTest(labels=labels), \
+                    patch("p_ases.cli.GitHub", return_value=github), \
+                    patch("p_ases.cli.candidate_preflight", return_value={"status": "PASS"}), \
+                    patch("p_ases.cli.publish_adc", side_effect=AssertionError("published")), \
+                    contextlib.redirect_stdout(io.StringIO()) as output, \
+                    contextlib.redirect_stderr(io.StringIO()) as errors:
+                self.assertEqual(2, main(["adc", "publish", "128", str(Path(__file__)), "--repo",
+                                          "puchinya/ai-agent-workflow", "--state", "approved"]))
+                self.assertIn("exactly one valid kind:* label", output.getvalue() + errors.getvalue())
+
     def test_guard_commands_report_the_hooks_and_the_exit_status(self):
         for verb, status, expected in (("install", "INSTALLED", 0), ("install", "INCOMPLETE", 2),
                                        ("status", "NOT_INSTALLED", 0), ("uninstall", "NOT_INSTALLED", 0)):

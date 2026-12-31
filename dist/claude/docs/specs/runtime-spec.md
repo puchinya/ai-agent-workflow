@@ -768,9 +768,9 @@ The host reports two events. When the agent finishes an answer, the answer count
 
 While a presented plan waits for a reply, an answer that does not present it is held back once, and the agent is told to present the plan again. This wait ends when the owner approves the plan, sends a rejection phrase, the source HEAD changes, or a newer plan for the same Issue and operation is registered.
 
-When hooks are not available, the owner runs `delivery owner-authorize-confirm --plan PATH` in their own terminal. It shows the presentation, reads the reply, and records the approval. It refuses to run without an interactive terminal.
+When hooks are not available, the owner runs `delivery owner-authorize-confirm --plan PATH` in their own terminal. It shows the presentation, reads the reply, and records the approval. A rejection phrase ends the plan and also withdraws an approval that was not used yet, as it does in a conversation. The command refuses to run without an interactive terminal.
 
-For an ordinary Issue, `adc publish --state approved` requires the matching owner decision for the exact ADC bytes. The schema and bytes of GitHub records do not change. These local records prevent procedural mistakes. They are not host attestation and do not stop deliberate falsification.
+For an ordinary Issue, `adc publish --state approved` requires the matching owner decision for the exact ADC bytes. It stops when the Issue does not have exactly one valid `kind:*` label, so a wrong label cannot hide this requirement. The schema and bytes of GitHub records do not change. These local records prevent procedural mistakes. They are not host attestation and do not stop deliberate falsification.
 
 <a id="req-grd-002"></a>
 <a id="req-grd-002-scope-check-before-commit-and-push"></a>
@@ -784,7 +784,7 @@ The check reads only Git and a local scope snapshot. It does not read GitHub. Th
 
 A local hook can be skipped with `--no-verify`. The push check then finds the commit, and the existing scope audits in Verification and Readiness remain the last check.
 
-`issue scope-record prepare` refuses a plan that `finalize` could never complete. A planned specification, design, test specification, or test source needs a link in `docs/testing/traceability.md`. A planned runtime module needs an entry in the mapped design section. When the basis commit lacks this link and the plan does not edit the document that can supply it, `prepare` stops before the first write to GitHub and names the document to commit first. The checks of existing plans and applied records do not change.
+`issue scope-record prepare` refuses a plan that `finalize` could never complete. A planned specification, design, test specification, or test source needs a link in `docs/testing/traceability.md`. A planned runtime module needs an entry in the mapped design section. `prepare` examines every link that is missing at the basis commit. When the plan does not edit a document that can supply one of them, it stops before the first write to GitHub and names the document to commit first. The checks of existing plans and applied records do not change.
 
 <a id="req-grd-003"></a>
 <a id="req-grd-003-early-merge-and-acceptance-checks"></a>

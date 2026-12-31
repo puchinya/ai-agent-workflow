@@ -244,7 +244,7 @@ class NextConditionTests(unittest.TestCase):
         self.head, self.clean = HEAD, True
         self.guard = {"status": "INSTALLED", "snapshots": [{"issue": 40, "status": "CURRENT", "adc_sha256": ADC}]}
         self.rows = [{"number": 64, "state": "open", "merged_at": None, "head": {"sha": HEAD}}]
-        self.issue_state = "open"
+        self.issue_state, self.state_reason = "open", None
         self.scope = {"status": "PASS", "blockers": []}
         self.published = {"verification", "acceptance"}
         self.review = "APPROVED"
@@ -279,7 +279,8 @@ class NextConditionTests(unittest.TestCase):
             return read("issue_state", (IssueKind.SINGLE, self.phase, self.attention))
 
         github = SimpleNamespace(
-            issue=lambda _number: read("issue", {"state": self.issue_state}),
+            issue=lambda _number: read("issue", {
+                "state": self.issue_state, "state_reason": self.state_reason}),
             pull_requests_for_refs=lambda **_refs: read("pulls", self.rows),
             pull_request=lambda _number: read("pull", {
                 "number": 64, "draft": False, "head": {"sha": HEAD}, "base": {"ref": "main"}}))
@@ -407,6 +408,8 @@ class NextConditionTests(unittest.TestCase):
     def test_a_closed_issue_or_a_merged_pull_request_has_no_next_condition(self):
         self.issue_state = "closed"
         self.assertEqual(("CLOSED", None), tuple(self.evaluate()[0][key] for key in ("status", "next")))
+        self.state_reason = "not_planned"
+        self.assertIn("without completion", self.evaluate()[1]["issue"]["reason"])
         self.issue_state = "open"
         self.rows = [{"number": 64, "state": "closed", "merged_at": "2026-10-11T00:00:00Z", "head": {"sha": HEAD}}]
         self.assertEqual("MERGED", self.evaluate()[0]["status"])

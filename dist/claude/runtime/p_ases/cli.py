@@ -262,7 +262,12 @@ CLI_ADVANCE_TARGETS = tuple(
 )
 
 def _json(value: Any) -> None:
-    print(json.dumps(value, ensure_ascii=False, indent=2))
+    text = json.dumps(value, ensure_ascii=False, indent=2)
+    try:
+        text.encode(getattr(sys.stdout, "encoding", None) or "utf-8")
+    except UnicodeEncodeError:  # For example, a pipe on Windows. The escaped JSON has the same value.
+        text = json.dumps(value, ensure_ascii=True, indent=2)
+    print(text)
 
 
 def _repo_root(value: str | None) -> Path:
@@ -2327,6 +2332,15 @@ def _delivery_bootstrap_check(args: argparse.Namespace, repository: str, root: P
            "evidence_sha256": result.sha256 if evidence_comment_id else None,
            "evidence_refs": ([f"Issue #{args.issue} comment {evidence_comment_id}"] if evidence_comment_id else [])})
     return 0 if result.status == "BOOTSTRAP_TECHNICAL_READY" else 2
+
+
+def _require_known_kind(issue: Any, issue_number: int) -> None:
+    """Stop when a wrong label would hide that an approved ADC needs an owner decision."""
+    rows = issue.get("labels") if isinstance(issue, dict) else None
+    names = [row.get("name") for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+    kinds = [name for name in names if isinstance(name, str) and name.startswith("kind:")]
+    if len(kinds) != 1 or kinds[0] not in {f"kind:{kind.value}" for kind in IssueKind}:
+        raise CLIError(f"approved ADC publication requires exactly one valid kind:* label on Issue #{issue_number}")
 
 
 def _issue_kind_phase(issue: Any, issue_number: int) -> tuple[IssueKind, Phase, frozenset[Attention]]:
@@ -8283,9 +8297,11 @@ def _run(args: argparse.Namespace) -> int:
                         return 2
                 expected_current = None
                 operation = "ADC_SUPERSEDE" if args.supersede else "ADC_APPROVE"
+                target = github.issue(args.issue) if args.state == "approved" and not args.supersede else None
                 requires_owner_decision = args.state == "approved" and (
-                    args.supersede or is_ordinary_issue_target(
-                        github.issue(args.issue), args.issue, repository=repository))
+                    args.supersede or is_ordinary_issue_target(target, args.issue, repository=repository))
+                if target is not None and not requires_owner_decision:
+                    _require_known_kind(target, args.issue)
                 if requires_owner_decision:
                     if args.supersede and args.approval_comment_id is None:
                         _json({"status": "PENDING_APPROVAL", "issue": args.issue,

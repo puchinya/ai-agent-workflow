@@ -89,7 +89,8 @@ def _issue(state: State) -> Outcome:
     row = state.github.issue(state.issue_number)
     if row.get("state") == "closed":
         state.values["closed"] = True
-        return Outcome(True, "the Issue is closed; no condition remains")
+        return Outcome(True, "the Issue was closed without completion; no condition remains"
+                       if row.get("state_reason") == "not_planned" else "the Issue is closed; no condition remains")
     value, refused = _attempt(lambda: state.readers.issue_state(row),
                               "correct the state, the kind:* label, or the phase:* label of the Issue")
     if refused is not None:
