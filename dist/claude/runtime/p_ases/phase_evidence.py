@@ -1857,34 +1857,35 @@ def _readback(github: GitHub, issue_number: int, comment_id: int, expected_body:
             or parsed.payload["issue_number"] != issue_number):
         raise PhaseEvidenceError("phase evidence payload belongs to a different repository or Issue")
     try:
-        authenticated = github.authenticated_user()
-        snapshots: list[tuple[Any, ...]] = []
-        for _ in range(2):
-            first = github.issue_comment(issue_number, comment_id)
-            comments = github.issue_comments(issue_number)
-            if not isinstance(comments, list):
-                raise PhaseEvidenceError("phase evidence Issue comment history is malformed")
-            listed = [row for row in comments if isinstance(row, dict) and row.get("id") == comment_id]
-            second = github.issue_comment(issue_number, comment_id)
-            if len(listed) != 1:
-                raise PhaseEvidenceError("phase evidence comment is missing or duplicated in Issue history")
-            identities = [_identity(row, repository=github.repo, issue_number=issue_number,
-                                    authenticated=authenticated)
-                          for row in (first, listed[0], second)]
-            if identities[0] != identities[1] or identities[1] != identities[2]:
-                raise PhaseEvidenceError("phase evidence comment identity changed during readback")
-            if identities[0][1] != expected_body:
-                raise PhaseEvidenceError("phase evidence comment body does not match its verified payload")
-            subjects: list[int] = []
-            for row in comments:
-                body = row.get("body") if isinstance(row, dict) else None
-                if isinstance(body, str) and body.startswith(tuple(f"{item}\n" for item in PHASE_DECISION_SENTINELS)):
-                    candidate = PhaseDecision.from_body(body)
-                    if _receipt_subject(candidate.payload) == _receipt_subject(parsed.payload):
-                        subjects.append(row.get("id"))
-            if subjects != [comment_id]:
-                raise PhaseEvidenceError("phase evidence subject is duplicated or stale in Issue history")
-            snapshots.append(identities[1])
+        with verification_read_pass(github, check="phase_evidence.readback", issue_number=issue_number):
+            authenticated = github.authenticated_user()
+            snapshots: list[tuple[Any, ...]] = []
+            for _ in range(2):
+                first = github.issue_comment(issue_number, comment_id)
+                comments = github.issue_comments(issue_number)
+                if not isinstance(comments, list):
+                    raise PhaseEvidenceError("phase evidence Issue comment history is malformed")
+                listed = [row for row in comments if isinstance(row, dict) and row.get("id") == comment_id]
+                second = github.issue_comment(issue_number, comment_id)
+                if len(listed) != 1:
+                    raise PhaseEvidenceError("phase evidence comment is missing or duplicated in Issue history")
+                identities = [_identity(row, repository=github.repo, issue_number=issue_number,
+                                        authenticated=authenticated)
+                              for row in (first, listed[0], second)]
+                if identities[0] != identities[1] or identities[1] != identities[2]:
+                    raise PhaseEvidenceError("phase evidence comment identity changed during readback")
+                if identities[0][1] != expected_body:
+                    raise PhaseEvidenceError("phase evidence comment body does not match its verified payload")
+                subjects: list[int] = []
+                for row in comments:
+                    body = row.get("body") if isinstance(row, dict) else None
+                    if isinstance(body, str) and body.startswith(tuple(f"{item}\n" for item in PHASE_DECISION_SENTINELS)):
+                        candidate = PhaseDecision.from_body(body)
+                        if _receipt_subject(candidate.payload) == _receipt_subject(parsed.payload):
+                            subjects.append(row.get("id"))
+                if subjects != [comment_id]:
+                    raise PhaseEvidenceError("phase evidence subject is duplicated or stale in Issue history")
+                snapshots.append(identities[1])
     except GitHubError as exc:
         raise PhaseEvidenceError(f"phase evidence GitHub readback failed: {exc}") from exc
     if snapshots[0] != snapshots[1]:
@@ -1938,12 +1939,14 @@ def _publish_phase_evidence(github: GitHub, root: Path, issue_number: int,
     else:
         try:
             refresh_adc_forward_generation_session(github, issue_number)
-            latest_decision, latest_issue, latest_adc, latest_branch, latest_sha = _collect_payload(
-                github, root, issue_number, source, target, skips,
-                check_source_phase=check_source_phase, predecessor_receipts=predecessor_receipts,
-                known_reads=known_reads,
-            )
-            live_issue = github.issue(issue_number)
+            with verification_read_pass(github, known_reads, check="phase_evidence.publish",
+                                        issue_number=issue_number):
+                latest_decision, latest_issue, latest_adc, latest_branch, latest_sha = _collect_payload(
+                    github, root, issue_number, source, target, skips,
+                    check_source_phase=check_source_phase, predecessor_receipts=predecessor_receipts,
+                    known_reads=known_reads,
+                )
+                live_issue = github.issue(issue_number)
             if (not isinstance(live_issue, dict)
                     or live_issue.get("number") != issue_number
                     or live_issue.get("state") != "open"

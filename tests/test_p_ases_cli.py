@@ -2195,6 +2195,22 @@ class PasesCLITests(unittest.TestCase):
         self.assertEqual((args.namespace, args.verb), ("delivery", "final"))
 
 
+class CommandReadStateTests(unittest.TestCase):
+    def test_every_command_has_its_own_state_that_ends_with_it(self):
+        from p_ases import verification_reads
+
+        seen = []
+        with tempfile.TemporaryDirectory() as root, \
+                patch("p_ases.cli._run", side_effect=lambda _args: seen.append(verification_reads._COMMAND.get()) or 0):
+            for argv in (["delivery", "gate-policy", "7"], ["delivery", "gate-policy", "7"],
+                         ["issue", "scope-record", "verify", "7"]):
+                self.assertEqual(0, main([*argv, "--root", root]))
+        self.assertEqual(["delivery-gate-policy", "delivery-gate-policy", "issue-scope-record-verify"],
+                         [state.command for state in seen])
+        self.assertEqual(3, len({id(state) for state in seen}))
+        self.assertIsNone(verification_reads._COMMAND.get())
+
+
 class OperationDiagnosticsTests(unittest.TestCase):
     def test_diagnostics_use_stderr_and_preserve_stdout(self):
         def run(_argv):

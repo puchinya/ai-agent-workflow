@@ -946,7 +946,10 @@ def _check_run_with_creation_time(github: GitHub, row: dict[str, Any]) -> dict[s
     created_at = job.get("created_at") if isinstance(job, dict) else None
     if not isinstance(created_at, str):
         raise ConsumerActivationError("Required Check creation time could not be verified")
-    return {**row, "created_at": created_at}
+    # A copy keeps the knowledge of which fields a combined read did not convert.
+    dated = row.copy()
+    dated["created_at"] = created_at
+    return dated
 
 
 def _required_check_evidence(

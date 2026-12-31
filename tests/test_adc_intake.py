@@ -1832,7 +1832,7 @@ class SharedReadADCPublicationTests(ADCPublicationTests):
             names = ReadNames(root)
             names.record("octo/repo", 1, "other.check", [unrelated])
             names.save()
-            self.assertEqual([unrelated], ReadNames(root).hints("octo/repo", 1, "new.check"))
+            self.assertEqual([unrelated], ReadNames(root).hints("octo/repo", 1, "other.check"))
             with saved_read_names(root):
                 publish_adc(self.github, 1, self.payload, state="approved", explicitly_approved=True)
         self.assertTrue(seen)

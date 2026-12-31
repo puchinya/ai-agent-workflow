@@ -1175,6 +1175,36 @@ class ConsumerActivationTests(unittest.TestCase):
         self.assertGreaterEqual(github.workflow_job_reads, 2)
         self.assertEqual(read_consumer_activation_record(github, REPO, ISSUE), (record, record_id))
 
+    def test_check_evidence_is_equal_with_combined_reads_and_reads_each_job_once(self):
+        from test_github_pr import GitHubServer
+        from p_ases.consumer_activation import _required_check_evidence
+        from p_ases.github import GitHub
+        from p_ases.verification_reads import command_reads, verification_read_pass
+
+        server = GitHubServer()
+        head, checks = server.pulls[9]["head_sha"], (("check 509", 15368), ("check 529", 15368))
+        merged_at = server.TIME.format(30)
+
+        def evidence(github):
+            with verification_read_pass(github):
+                found = _required_check_evidence(github, head, checks, None, merged_at)
+                self.assertEqual(found, _required_check_evidence(github, head, checks, found, merged_at))
+                return found
+
+        with patch("p_ases.github.subprocess.run", side_effect=server.run):
+            plain = evidence(GitHub("owner/repo"))
+            server.calls.clear()
+            with command_reads("tests"):
+                github = GitHub("owner/repo")
+                for _index in range(3):
+                    self.assertEqual(plain, evidence(github))
+                    github.create_issue_comment(7, "a write between the checks")
+                self.assertEqual(2, sum("/actions/jobs/" in name for _kind, name in server.calls))
+                self.assertFalse([name for _kind, name in server.calls if "/check-runs" in name])
+                server.pulls[9]["runs"][0]["completed_at"] = server.TIME.format(5)
+                with self.assertRaisesRegex(ConsumerActivationError, "could not be verified"):
+                    evidence(github)
+
     def test_post_merge_success_cannot_rescue_failed_or_pending_check_at_merge(self):
         for merge_run in (
             {"status": "completed", "conclusion": "failure",

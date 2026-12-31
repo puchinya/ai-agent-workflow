@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from .github import GitHubError
+from .verification_reads import VerificationReadError, verification_read_pass, verified_reads
 
 SCHEMA = "PASES_OWNER_DECISION_V1"
 SCHEMA_V2 = "PASES_OWNER_DECISION_V2"
@@ -182,34 +183,35 @@ def verified_exception_owner(function):
             if plan is not None and _identity_from_plan(plan) != existing:
                 raise OwnerDecisionError("consumer owner plan identity differs from the verified repository")
             return function(*args, **kwargs)
-        metadata = github.repository_metadata()
-        owner = metadata.get("owner") if isinstance(metadata, dict) else None
-        if (not isinstance(metadata, dict) or not isinstance(owner, dict)
-                or not isinstance(metadata.get("full_name"), str)
-                or metadata["full_name"].casefold() != github.repo.casefold()
-                or owner.get("type") != "User" or not _positive(metadata.get("id"))
-                or not _positive(owner.get("id"))):
-            raise OwnerDecisionError("consumer repository or owner identity is invalid")
-        identity = OwnerRepositoryIdentity(github.repo, metadata["id"], owner["id"])
-        if plan is not None and _identity_from_plan(plan) != identity:
-            raise OwnerDecisionError("consumer owner plan identity differs from the verified repository")
-        details = plan.get("details") if isinstance(plan, dict) else bound.get("details")
-        if isinstance(details, dict) and details.get("schema") == "PASES_CONSUMER_ACTIVATION_SKIP_MERGE_SCOPE_V1":
-            from .consumer_activation import skipped_setup_merge_details
-            pr_number = plan.get("pr_number") if isinstance(plan, dict) else bound.get("pr_number")
-            head = plan.get("pr_head_sha40") if isinstance(plan, dict) else bound.get("pr_head_sha40")
-            pr = github.pull_request(pr_number)
-            merged = pr.get("merged") is True
-            current = skipped_setup_merge_details(
-                github, issue_number=issue_number, pr_number=pr_number, pr_head_sha40=head,
-                merged=merged, frozen_base_sha40=details.get("pr_base_sha40") if merged else None,
-                solo_owner_review=details.get("review_authority") == "EXACT_OWNER_PR_MERGE_V1",
-            )
-            if current != details:
-                raise OwnerDecisionError("Activation Setup merge scope differs from the live PR")
-        else:
-            from .phase_evidence import _check_activation
-            _check_activation(github, issue_number)
+        with verification_read_pass(github, check="owner_consent.identity", issue_number=issue_number):
+            metadata = github.repository_metadata()
+            owner = metadata.get("owner") if isinstance(metadata, dict) else None
+            if (not isinstance(metadata, dict) or not isinstance(owner, dict)
+                    or not isinstance(metadata.get("full_name"), str)
+                    or metadata["full_name"].casefold() != github.repo.casefold()
+                    or owner.get("type") != "User" or not _positive(metadata.get("id"))
+                    or not _positive(owner.get("id"))):
+                raise OwnerDecisionError("consumer repository or owner identity is invalid")
+            identity = OwnerRepositoryIdentity(github.repo, metadata["id"], owner["id"])
+            if plan is not None and _identity_from_plan(plan) != identity:
+                raise OwnerDecisionError("consumer owner plan identity differs from the verified repository")
+            details = plan.get("details") if isinstance(plan, dict) else bound.get("details")
+            if isinstance(details, dict) and details.get("schema") == "PASES_CONSUMER_ACTIVATION_SKIP_MERGE_SCOPE_V1":
+                from .consumer_activation import skipped_setup_merge_details
+                pr_number = plan.get("pr_number") if isinstance(plan, dict) else bound.get("pr_number")
+                head = plan.get("pr_head_sha40") if isinstance(plan, dict) else bound.get("pr_head_sha40")
+                pr = github.pull_request(pr_number)
+                merged = pr.get("merged") is True
+                current = skipped_setup_merge_details(
+                    github, issue_number=issue_number, pr_number=pr_number, pr_head_sha40=head,
+                    merged=merged, frozen_base_sha40=details.get("pr_base_sha40") if merged else None,
+                    solo_owner_review=details.get("review_authority") == "EXACT_OWNER_PR_MERGE_V1",
+                )
+                if current != details:
+                    raise OwnerDecisionError("Activation Setup merge scope differs from the live PR")
+            else:
+                from .phase_evidence import _check_activation
+                _check_activation(github, issue_number)
         with _owner_identity_scope(identity):
             return function(*args, **kwargs)
     return wrapped
@@ -394,6 +396,20 @@ def _comment_fingerprint(row: Any, repository: str, issue_number: int) -> tuple[
             user["type"], row.get("url"), row.get("issue_url"), row.get("html_url"))
 
 
+def _decision_reads(function: Any) -> Any:
+    """Share the reads of one decision readback and report a change as a decision error."""
+    shared = verified_reads(function)
+
+    @wraps(function)
+    def wrapped(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return shared(*args, **kwargs)
+        except VerificationReadError as exc:
+            raise OwnerDecisionError(str(exc)) from exc
+    return wrapped
+
+
+@_decision_reads
 def read_verified_owner_decision(
     github: Any, *, issue_number: int, owner_id: int, operation: str,
     subject_sha256: str, expected_pr_number: int | None = None,

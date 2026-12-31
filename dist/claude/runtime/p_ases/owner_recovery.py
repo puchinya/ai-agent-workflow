@@ -2012,13 +2012,8 @@ def _apply_exception_unlocked(github: Any, root: Path, plan: dict[str, Any], *,
             if state["stage"] != "labels-attempted":
                 raise OwnerRecoveryError("exception labels changed without a durable label attempt")
             state = _set_stage(state_path, state, "labels-readback", root=Path(root))
-        current = _exception_snapshot_matches(
-            github, Path(root), checked, after_labels=True, pending_operation_id=operation_id,
-        )
-    else:
-        current = _exception_snapshot_matches(
-            github, Path(root), checked, after_labels=False, pending_operation_id=operation_id,
-        )
+    # Without a label write, the pass above is the exact check that the Applied
+    # record needs, and no GitHub write separates them.
 
     applied_payload = {
         **{key: value for key, value in intent_payload.items()

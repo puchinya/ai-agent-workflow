@@ -8,12 +8,14 @@ import hashlib
 import io
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
+from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -1250,8 +1252,8 @@ class SavedReadNameTests(unittest.TestCase):
             "parent path": self.document(checks={"tests.check": [f"{self.REPO}/../../user"]}),
             "sha": self.document(checks={"tests.check": [f"{self.REPO}/commits/{HEAD}"]}),
             "branch option": self.document(checks={"tests.check": ["branch:--upload-pack=x"]}),
-            "too many": self.document(checks={"tests.check": [f"{self.REPO}/issues/{n}" for n in range(513)]}),
-            "oversized": json.dumps(self.document()).encode() + b" " * (256 * 1024),
+            "too many": self.document(checks={"tests.check": [f"{self.REPO}/issues/{n}" for n in range(verification_reads._MAX_NAMES + 1)]}),
+            "oversized": json.dumps(self.document()).encode() + b" " * verification_reads._MAX_NAMES_BYTES,
         }
         for name, raw in cases.items():
             with self.subTest(name):
@@ -1303,11 +1305,12 @@ class SavedReadNameTests(unittest.TestCase):
         self.assertEqual("PASS", self.run_command())
         self.assertEqual([], list((self.root / ".p_ases").iterdir()))
 
-    def test_a_check_without_names_starts_from_the_other_checks_of_the_issue(self):
+    def test_a_check_never_uses_the_names_of_another_check(self):
         self.store(self.document(checks={"tests.other": [self.ISSUE]}))
         names = verification_reads.ReadNames(self.root)
-        self.assertEqual([self.ISSUE], names.hints("owner/repo", 7, "tests.check"))
-        self.assertEqual([], names.hints("owner/repo", None, "tests.check"))
+        self.assertEqual([self.ISSUE], names.hints("owner/repo", 7, "tests.other"))
+        self.assertEqual([], names.hints("owner/repo", 7, "tests.check"))
+        self.assertEqual([], names.hints("owner/repo", None, "tests.other"))
 
     def test_get_only_client_stays_unmodified_while_a_check_shares_its_reads(self):
         calls, seen = [], []
@@ -1477,6 +1480,708 @@ class VerifierBoundaryTests(unittest.TestCase):
             with self.assertRaises(verification_reads.VerificationReadError):
                 cli._result_after_reads(command)(True)
         self.assertEqual("PASS\n", output.getvalue())
+
+
+class CombinedPassTests(unittest.TestCase):
+    """Combined reads inside one command, over the real client and a synthetic GitHub."""
+
+    REPO = "repos/owner/repo"
+    ISSUE = f"{REPO}/issues/7"
+    BLOCKED = "changed during verification|cannot be re-read"
+    COMMENTS = f"{ISSUE}/comments?page=1&per_page=100"
+    PULL = f"{REPO}/pulls/9"
+
+    def setUp(self):
+        from test_github_pr import GitHubServer
+
+        self.server = GitHubServer()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        (self.root / ".p_ases" / "state").mkdir(parents=True)
+        patcher = patch("p_ases.github.subprocess.run", side_effect=self.server.run)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.command = "tests"
+
+    def in_command(self, body):
+        """Run one CLI command with its own client, as cli.main does."""
+        with conditional_reads(), verification_reads.command_reads(self.command) as state, \
+                verification_reads.saved_read_names(self.root):
+            return body(GitHub("owner/repo"), state)
+
+    def shared(self, github, check="tests.check"):
+        return verification_reads.verification_read_pass(github, check=check, issue_number=7)
+
+    def verify(self, github):
+        """One verifier over the Issue, its comments, the pull request, a branch, and the owner."""
+        issue = github.issue(7)
+        rows = github.issue_comments(7)
+        direct = [github.issue_comment(7, row["id"]) for row in rows]
+        pull = github.pull_request(9)
+        head = github.branch(pull["head"]["ref"])["commit"]["sha"]
+        checks = {row["conclusion"] for row in github.check_runs_for_ref(head)}
+        for field in ("id", "body", "created_at", "updated_at", "user", "issue_url"):
+            self.assertEqual([row[field] for row in rows], [row[field] for row in direct])
+        self.assertEqual("owner", github.authenticated_user()["login"])
+        return (issue["body"], sorted(row["name"] for row in issue["labels"]), [row["body"] for row in rows],
+                pull["head"]["sha"], head, checks)
+
+    def pass_once(self, github, _state=None):
+        with self.shared(github):
+            return self.verify(github)
+
+    @staticmethod
+    def git(*arguments):
+        with subprocess.Popen(["git", *arguments], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
+            return process.wait()
+
+    def test_one_query_serves_a_check_and_one_confirms_it(self):
+        plain = self.verify(GitHub("owner/repo"))
+        before = self.server.count("GET")
+        self.server.calls.clear()
+        self.assertEqual(plain, self.in_command(self.pass_once))
+        self.server.calls.clear()
+        self.assertEqual(plain, self.in_command(self.pass_once))
+        # Only the identity stays a REST resource. It is read, and read again at the end.
+        self.assertEqual({"QUERY": 2, "GET": 2}, dict(Counter(kind for kind, _name in self.server.calls)))
+        self.assertGreaterEqual(before, 8)
+
+    def test_passes_without_a_write_between_them_share_one_confirmation(self):
+        def body(github, _state):
+            return [self.pass_once(github) for _index in range(4)]
+
+        self.in_command(self.pass_once)
+        self.server.calls.clear()
+        self.assertEqual(1, len({repr(row) for row in self.in_command(body)}))
+        self.assertEqual({"QUERY": 5, "GET": 5}, dict(Counter(kind for kind, _name in self.server.calls)))
+
+    CHANGES = {
+        "Issue body": lambda server: server.issues[7].update(body="changed"),
+        "Issue state": lambda server: server.issues[7].update(state="closed"),
+        "label": lambda server: server.issues[7].update(labels=["kind:single", "phase:ready"]),
+        "comment edited": lambda server: server.comments[7][0].update(body="changed", updated=8),
+        "comment deleted": lambda server: server.comments[7].pop(0),
+        "comment added": lambda server: server.comments[7].append(server.comment(150, "new pointer")),
+        "pull request HEAD": lambda server: server.pulls[9].update(
+            head_sha="b" * 40, commits=[("b" * 40, [], "x")]),
+        "pull request state": lambda server: server.pulls[9].update(state="closed"),
+        "branch": lambda server: server.branches.update({"feature/work": f"{50:040x}"}),
+        "branch deleted": lambda server: server.branches.pop("feature/work"),
+        "check result": lambda server: server.pulls[9]["runs"][0].update(conclusion="failure"),
+        "identity": lambda server: server.owner.update(id=5),
+    }
+
+    def test_a_change_after_any_read_blocks_the_pass(self):
+        saved = copy.deepcopy((self.server.issues, self.server.comments, self.server.pulls,
+                               self.server.branches, self.server.owner))
+
+        def reset():
+            (self.server.issues, self.server.comments, self.server.pulls,
+             self.server.branches, self.server.owner) = copy.deepcopy(saved)
+
+        for hinted in (False, True):
+            for name, change in self.CHANGES.items():
+                for moment in ("inside", "between"):
+                    with self.subTest(name=name, moment=moment, hinted=hinted):
+                        reset()
+                        shutil.rmtree(self.root / ".p_ases" / "state" / "read-names", ignore_errors=True)
+                        if hinted:
+                            self.in_command(self.pass_once)
+
+                        def body(github, _state, change=change, moment=moment):
+                            if moment == "between":
+                                self.pass_once(github)
+                                change(self.server)
+                                self.pass_once(github)
+                            else:
+                                with self.shared(github):
+                                    self.verify(github)
+                                    change(self.server)
+                            github.create_issue_comment(7, "the dependent write")
+
+                        with self.assertRaisesRegex(GitHubError, self.BLOCKED):
+                            self.in_command(body)
+                        self.assertEqual(0, self.server.count("POST"))
+
+    def test_a_change_at_every_request_blocks_or_is_seen(self):
+        """No position of a change lets a check finish with a value that is already old."""
+        self.in_command(self.pass_once)
+        self.server.calls.clear()
+        self.in_command(self.pass_once)
+        total = len(self.server.calls)
+        for position in range(total + 1):
+            with self.subTest(position=position):
+                self.server.issues[7]["body"] = "body"
+                self.server.calls.clear()
+
+                def change(_kind, _name, position=position):
+                    if len(self.server.calls) == position + 1:
+                        self.server.issues[7]["body"] = "changed"
+
+                self.server.before = change
+                try:
+                    result = self.in_command(self.pass_once)
+                except GitHubError as exc:
+                    self.assertRegex(str(exc), self.BLOCKED)
+                    result = None
+                self.server.before = None
+                queries = [index for index, call in enumerate(self.server.calls) if call[0] == "QUERY"]
+                if position <= queries[0]:
+                    self.assertEqual("changed", result[0])
+                elif position <= queries[-1]:
+                    self.assertIsNone(result)
+                else:
+                    # The change follows the last read of the Issue.
+                    self.assertEqual("body", result[0])
+
+    def test_an_attempted_write_or_push_discards_every_earlier_value(self):
+        def failing(argv, **options):
+            if "POST" in argv:
+                sys.audit("subprocess.Popen", argv[0], list(argv), None, None)
+                return subprocess.CompletedProcess(argv, 1, "", "gh: HTTP 502")
+            return self.server.run(argv, **options)
+
+        def post(github):
+            github.create_issue_comment(7, "written")
+
+        def failed_post(github):
+            with patch("p_ases.github.subprocess.run", side_effect=failing), self.assertRaises(GitHubError):
+                github.create_issue_comment(7, "lost")
+
+        def label(github):
+            github.replace_issue_labels(7, ["phase:ready"])
+
+        def push(_github):
+            # subprocess.run is replaced here; the audit event comes from the process itself.
+            self.assertNotEqual(0, self.git("-C", str(self.root), "push", "origin", "HEAD"))
+
+        def other_client(_github):
+            GitHub("owner/repo").create_issue_comment(8, "through another client")
+
+        for write in (post, failed_post, label, push, other_client):
+            with self.subTest(write=write.__name__):
+                def body(github, state, write=write):
+                    self.pass_once(github)
+                    self.assertTrue(state.carried)
+                    write(github)
+                    self.assertFalse(state.carried)
+                    self.server.issues[7]["body"] = f"after {write.__name__}"
+                    return self.pass_once(github)
+
+                self.assertEqual(f"after {write.__name__}", self.in_command(body)[0])
+
+    def test_reads_do_not_discard_earlier_values(self):
+        def body(github, state):
+            self.pass_once(github)
+            github.request("GET", self.ISSUE)
+            self.assertEqual(0, self.git("--version"))
+            self.assertTrue(state.carried)
+
+        self.in_command(body)
+
+    def test_a_comment_that_appears_after_a_write_is_read_directly(self):
+        def body(github, _state):
+            self.pass_once(github)
+            created = github.create_issue_comment(7, "written")
+            self.server.calls.clear()
+            self.pass_once(github)
+            direct = f"{self.REPO}/issues/comments/{created['id']}"
+            self.assertEqual([direct] * 2, [name for _kind, name in self.server.calls if "/comments/" in name])
+            self.server.calls.clear()
+            self.pass_once(github)
+            self.assertFalse([name for _kind, name in self.server.calls if "/comments/" in name])
+
+        self.in_command(body)
+
+    def test_a_new_comment_must_agree_in_its_list_and_its_direct_response(self):
+        for change in ({"body": "other"}, {"updated_at": "2026-12-01T00:00:59Z"},
+                       {"user": {"id": 9, "login": "x", "type": "User"}}):
+            with self.subTest(change):
+                self.server.direct_change = {}
+
+                def body(github, _state, change=change):
+                    self.pass_once(github)
+                    created = github.create_issue_comment(7, "written")
+                    self.server.direct_change = change
+                    with self.shared(github):
+                        github.issue_comments(7)
+                        github.issue_comment(7, created["id"])
+
+                with self.assertRaisesRegex(GitHubError, "changed during verification"):
+                    self.in_command(body)
+
+    def test_a_deleted_new_comment_blocks(self):
+        def body(github, _state):
+            created = github.create_issue_comment(7, "written")
+            with self.shared(github):
+                github.issue_comment(7, created["id"])
+                self.server.comments[7].pop()
+
+        with self.assertRaisesRegex(GitHubError, "cannot be re-read"):
+            self.in_command(body)
+
+    def test_a_completed_job_is_read_once_and_its_check_run_every_time(self):
+        def check(github):
+            run = github.check_run(509)
+            return github.workflow_job_for_check_run(run)["created_at"]
+
+        def body(github, _state):
+            with self.shared(github):
+                github.pull_request(9)
+                check(github)
+            github.create_issue_comment(7, "written")
+            with self.shared(github):
+                github.pull_request(9)
+                check(github)
+            jobs = [name for _kind, name in self.server.calls if "/actions/jobs/" in name]
+            self.assertEqual(1, len(jobs))
+            self.server.pulls[9]["runs"][0]["conclusion"] = "failure"
+            github.create_issue_comment(7, "written again")
+            with self.shared(github):
+                github.pull_request(9)
+                with self.assertRaisesRegex(GitHubError, "does not match the Check Run"):
+                    check(github)
+
+        self.in_command(body)
+
+    def test_clients_with_one_authentication_share_fixed_results_and_confirm_live_ones(self):
+        tree = f"{self.REPO}/git/trees/{'c' * 40}"
+        comparison = f"{self.REPO}/compare/{'a' * 40}...{'b' * 40}"
+        fixed = {tree: {"sha": "c" * 40, "tree": []}, comparison: {"status": "ahead"}}
+        rest = self.server.rest
+        self.server.rest = lambda name: fixed[name] if name in fixed else rest(name)
+
+        def check(shared):
+            shared.workflow_job(509)
+            shared.request("GET", tree)
+            shared.compare_commits("a" * 40, "b" * 40)
+            shared.issue(7)
+
+        def body(github, state):
+            with self.shared(github):
+                check(github)
+            for _index in range(2):
+                queries = self.server.count("QUERY")
+                with verification_reads.get_only_read_pass(
+                        ReadOnlyGitHub("owner/repo"), check="tests.reader", issue_number=7) as shared:
+                    check(shared)
+                    self.assertEqual(queries, self.server.count("QUERY"))
+                # Each client reads the live Issue itself before its own pass ends.
+                self.assertEqual(queries + 1, self.server.count("QUERY"))
+            names = [name for kind, name in self.server.calls if kind == "GET"]
+            self.assertEqual([1, 1, 1], [names.count(tree), names.count(comparison),
+                                         sum("/actions/jobs/" in name for name in names)])
+            self.assertEqual(1, len(state.carried))
+            other = GitHub("owner/repo")
+            other._admin_config_dir = str(self.root)
+            with patch.object(GitHub, "_child_environment", return_value={}), self.shared(other):
+                check(other)
+            names = [name for kind, name in self.server.calls if kind == "GET"]
+            self.assertEqual([2, 2], [names.count(tree), sum("/actions/jobs/" in name for name in names)])
+            # A write discards the Git objects, but not a completed job.
+            github.create_issue_comment(7, "written")
+            with self.shared(github):
+                check(github)
+            names = [name for kind, name in self.server.calls if kind == "GET"]
+            self.assertEqual([3, 2], [names.count(tree), sum("/actions/jobs/" in name for name in names)])
+
+        self.in_command(body)
+
+    def test_a_completed_job_of_one_authentication_does_not_settle_it_for_another(self):
+        def body(github, _state):
+            with self.shared(github):
+                github.workflow_job(509)
+            other = GitHub("owner/repo")
+            other._admin_config_dir = str(self.root)
+            self.server.jobs[509]["status"] = "in_progress"
+            with patch.object(GitHub, "_child_environment", return_value={}), self.shared(other):
+                self.assertEqual("in_progress", other.workflow_job(509)["status"])
+                self.server.jobs[509]["status"] = "completed"
+
+        with self.assertRaisesRegex(GitHubError, self.BLOCKED):
+            self.in_command(body)
+
+    def test_each_authentication_receives_its_own_completed_job(self):
+        def body(github, _state):
+            with self.shared(github):
+                github.workflow_job(509)
+            other = GitHub("owner/repo")
+            other._admin_config_dir = str(self.root)
+            self.server.jobs[509] = {**self.server.jobs[509], "runner_name": "visible to one authentication"}
+            with patch.object(GitHub, "_child_environment", return_value={}), self.shared(other):
+                self.assertIn("runner_name", other.workflow_job(509))
+            with self.shared(github):
+                self.assertNotIn("runner_name", github.workflow_job(509))
+
+        self.in_command(body)
+
+    def test_label_lists_agree_when_a_failed_combined_read_leaves_the_next_read_to_rest(self):
+        def body(github, _state):
+            with self.shared(github):
+                before = github.issue(7)["labels"]
+            github.create_issue_comment(7, "written")
+            self.server.graphql_result = lambda _value: {"errors": [{"message": "failed"}]}
+            with self.shared(github):
+                after = github.issue(7)["labels"]
+            self.assertNotEqual(type(before[0]), type(after[0]))
+            self.assertEqual(before, after)
+            self.assertEqual(["phase:design", "kind:single"], [label["name"] for label in after])
+
+        self.in_command(body)
+
+    def test_a_comparison_of_a_branch_name_is_a_live_result(self):
+        self.assertTrue(verification_reads._is_git_object(f"{self.REPO}/compare/{'a' * 40}...{'b' * 40}"))
+        for value in (f"main...{'b' * 40}", f"{'a' * 40}...main", f"{'a' * 40}...{'b' * 39}",
+                      f"{'a' * 40}...{'b' * 40}?page=2"):
+            self.assertFalse(verification_reads._is_git_object(f"{self.REPO}/compare/{value}"), value)
+
+    def test_a_get_only_client_blocks_on_a_change_after_the_values_it_received(self):
+        for name, change in self.CHANGES.items():
+            with self.subTest(name):
+                self.setUp()
+
+                def body(github, _state, change=change):
+                    self.pass_once(github)
+                    change(self.server)
+                    with verification_reads.get_only_read_pass(
+                            ReadOnlyGitHub("owner/repo"), check="tests.reader", issue_number=7) as shared:
+                        self.verify(shared)
+
+                with self.assertRaises((GitHubError, AssertionError)):
+                    self.in_command(body)
+
+    def test_a_command_uses_one_get_only_client(self):
+        self.assertIsNot(verification_reads.command_reader("owner/repo"),
+                         verification_reads.command_reader("owner/repo"))
+
+        def body(_github, _state):
+            reader = verification_reads.command_reader("owner/repo")
+            reader.verify_read_only_scope()
+            self.assertIs(reader, verification_reads.command_reader("owner/repo"))
+            self.assertIsNot(reader, verification_reads.command_reader("owner/other"))
+            reader.request = lambda *_arguments: None
+            fresh = verification_reads.command_reader("owner/repo")
+            self.assertIsNot(reader, fresh)
+            fresh.verify_read_only_scope()
+
+        self.in_command(body)
+
+    def test_an_unfinished_job_is_read_again(self):
+        self.server.jobs[509].update(status="in_progress", conclusion=None, completed_at=None)
+
+        def body(github, _state):
+            for _index in range(2):
+                with self.shared(github):
+                    github.workflow_job(509)
+                github.create_issue_comment(7, "written")
+
+        self.in_command(body)
+        self.assertEqual(4, sum("/actions/jobs/" in name for _kind, name in self.server.calls))
+
+    def test_a_check_reads_only_what_the_same_check_of_the_same_command_used(self):
+        def pull_only(github, _state):
+            with self.shared(github, "tests.pull"):
+                github.pull_request(9)
+
+        self.in_command(self.pass_once)
+        self.in_command(pull_only)
+        self.command = "other"
+        for body in (pull_only, pull_only):
+            self.server.calls.clear()
+            self.in_command(body)
+            self.assertEqual(["QUERY", "QUERY"], [kind for kind, _name in self.server.calls])
+            self.assertFalse(any("issueOrPullRequest" in query for _kind, query in self.server.calls))
+        raw = json.loads((self.root / ".p_ases/state/read-names/issue-7.json").read_text(encoding="utf-8"))
+        self.assertEqual({"tests:tests.check", "tests:tests.pull", "other:tests.pull"}, set(raw["checks"]))
+
+    def test_a_failed_query_leaves_the_command_to_rest_with_the_same_result(self):
+        plain = self.verify(GitHub("owner/repo"))
+        process = subprocess.CompletedProcess
+        for name, result in {
+                "error": lambda value: {**value, "errors": [{"message": "x"}]},
+                "limit": lambda _value: process([], 1, "", "gh: HTTP 403"),
+                "empty": lambda _value: {"data": {}}}.items():
+            with self.subTest(name):
+                self.server.graphql_result = result
+                self.server.calls.clear()
+                self.assertEqual(plain, self.in_command(self.pass_once))
+                self.assertEqual(1, self.server.count("QUERY"))
+
+    def test_rest_and_combined_answers_confirm_each_other(self):
+        """A query that fails only at the end is replaced by REST reads of the same evidence."""
+        for change, blocked in ((None, False), ("changed", True)):
+            with self.subTest(change):
+                self.server.graphql_result = None
+                self.server.issues[7]["body"] = "body"
+
+                def body(github, _state, change=change):
+                    with self.shared(github):
+                        result = self.verify(github)
+                        self.server.graphql_result = lambda value: {**value, "errors": [1]}
+                        if change:
+                            self.server.issues[7]["body"] = change
+                        return result
+
+                context = self.assertRaisesRegex(GitHubError, self.BLOCKED) if blocked else contextlib.nullcontext()
+                with context:
+                    self.in_command(body)
+
+    def test_an_unusable_object_is_read_through_rest(self):
+        self.server.issues[7]["body"] = ""
+        self.server.comments[7][0]["user"] = None
+
+        def body(github, _state):
+            with self.shared(github):
+                self.assertIsNone(github.issue(7)["body"])
+                self.assertIsNone(github.issue_comments(7)[0]["user"])
+
+        self.in_command(body)
+        self.assertLessEqual({self.ISSUE, self.COMMENTS}, {name for _kind, name in self.server.calls})
+
+    def test_an_unconverted_field_is_confirmed_by_rest_and_at_the_end(self):
+        def body(github, _state, change=None, early=False):
+            with self.shared(github):
+                issue = github.issue(7)
+                if early:
+                    self.server.issues[7]["body"] = "changed"
+                self.assertIsNone(issue.get("state_reason"))
+                self.server.issues[7].update(change or {})
+
+        self.in_command(body)
+        self.assertIn(self.ISSUE, {name for _kind, name in self.server.calls})
+        for options in ({"change": {"state": "closed"}}, {"early": True}):
+            with self.subTest(options), self.assertRaisesRegex(GitHubError, "changed during verification"):
+                self.server.issues[7].update(body="body", state="open")
+                self.in_command(lambda github, state, options=options: body(github, state, **options))
+
+    def test_a_bot_login_comes_from_rest_and_does_not_block_a_rest_closing_read(self):
+        for login in ("helper[bot]", "Copilot"):
+            for failing in (False, True):
+                with self.subTest(login=login, failing=failing):
+                    self.server.comments[7][1]["user"] = {**self.server.bot, "login": login}
+
+                    def body(github, _state, failing=failing):
+                        with self.shared(github):
+                            user = github.issue_comments(7)[1]["user"]
+                            before = self.server.count("GET")
+                            self.assertEqual((2, "Bot"), (user["id"], user["type"]))
+                            self.assertEqual(before, self.server.count("GET"))
+                            if failing:
+                                self.server.graphql_result = lambda _value: {"errors": [{"message": "failed"}]}
+                            else:
+                                self.assertEqual(login, user.get("login"))
+                                self.assertEqual(before + 1, self.server.count("GET"))
+
+                    self.addCleanup(setattr, self.server, "graphql_result", None)
+                    self.in_command(body)
+                    self.server.graphql_result = None
+
+    def test_a_row_from_before_two_renewals_fails_as_a_github_error(self):
+        def body(github, _state):
+            with self.shared(github):
+                issue = github.issue(7)
+                for _renewal in range(2):
+                    verification_reads.renew_verification_reads()
+                with self.assertRaisesRegex(GitHubError, "replaced by a later read"):
+                    issue.get("state_reason")
+
+        self.in_command(body)
+
+    def test_a_missing_resource_stays_a_rest_404(self):
+        def body(github, _state):
+            with self.shared(github), self.assertRaises(GitHubError) as raised:
+                github.branch("absent")
+            return raised.exception.status_code
+
+        self.assertEqual(404, self.in_command(body))
+
+    def test_verifier_queries_are_shared_and_confirmed(self):
+        decision = {"value": "APPROVED"}
+        query = "query($owner:String!){reviewDecision}"
+
+        def result(value):
+            return {"data": {"decision": decision["value"]}} if "reviewDecision" in self.server.calls[-1][1] else value
+
+        self.server.graphql_result = result
+
+        def body(github, _state, change=False):
+            with self.shared(github):
+                values = {github._graphql(query, {"owner": "o"})["decision"] for _index in range(3)}
+                with self.assertRaisesRegex(GitHubError, "query operations only"):
+                    github._graphql("mutation{x}", {})
+                decision["value"] = "CHANGES_REQUESTED" if change else decision["value"]
+                return values
+
+        self.assertEqual({"APPROVED"}, self.in_command(body))
+        self.assertEqual(2, self.server.count("QUERY"))
+        with self.assertRaisesRegex(GitHubError, "changed during verification"):
+            self.in_command(lambda github, state: body(github, state, True))
+
+    def test_a_receipt_readback_is_one_pass_and_detects_other_bytes(self):
+        body = module.PhaseDecision({**decision().payload, "repository": "owner/repo", "issue_number": 7}).body()
+
+        def publish(github, state):
+            identifier = github.create_issue_comment(7, body)["id"]
+            self.server.calls.clear()
+            state.identifier = identifier
+            return module._readback(github, 7, identifier, body)
+
+        self.assertEqual(body, self.in_command(publish).body())
+        direct = f"{self.REPO}/issues/comments/"
+        names = [name for kind, name in self.server.calls if kind == "GET"]
+        # The new comment is read directly and confirmed once; its list comes from the combined read.
+        self.assertEqual(2, sum(name.startswith(direct) for name in names))
+        self.assertFalse([name for name in names if "/comments?" in name])
+        self.assertLessEqual(self.server.count("QUERY"), 3)
+
+        for name, change in {
+            "direct": lambda row: self.server.direct_change.update(body=body + " "),
+            "both": lambda row: row.update(body=body + " "),
+            "edited": lambda row: row.update(updated=3),
+        }.items():
+            with self.subTest(name):
+                self.setUp()
+
+                def changed(github, _state, change=change):
+                    identifier = github.create_issue_comment(7, body)["id"]
+                    change(self.server.comments[7][-1])
+                    module._readback(github, 7, identifier, body)
+
+                with self.assertRaises(module.PhaseEvidenceError):
+                    self.in_command(changed)
+
+    def test_the_owner_identity_check_is_one_pass_before_the_operation(self):
+        from p_ases.owner_consent import OwnerDecisionError, owner_identity, verified_exception_owner
+
+        entered = []
+
+        @verified_exception_owner
+        def plan_recovery(github, issue_number):
+            entered.append(owner_identity())
+
+        def gate(github, issue_number):
+            github.issue(issue_number)
+            for row in github.issue_comments(issue_number):
+                github.issue_comment(issue_number, row["id"])
+
+        with patch("p_ases.phase_evidence._check_activation", side_effect=gate):
+            self.in_command(lambda github, _state: plan_recovery(github, 7))
+            self.assertEqual((77, 1), (entered[0].repository_id, entered[0].owner_id))
+            self.assertEqual(0, self.server.count("GET"))
+
+            entered.clear()
+            for change in (lambda: self.server.owner.update(id=5),
+                           lambda: self.server.comments[7][0].update(body="changed")):
+                self.setUp()
+
+                def late(github, issue_number, change=change):
+                    gate(github, issue_number)
+                    change()
+
+                with patch("p_ases.phase_evidence._check_activation", side_effect=late), \
+                        self.assertRaises((GitHubError, OwnerDecisionError)):
+                    self.in_command(lambda github, _state: plan_recovery(github, 7))
+            self.assertEqual([], entered)
+
+    def test_an_owner_decision_readback_reports_a_change_as_a_decision_error(self):
+        from p_ases import owner_consent
+
+        def read(github):
+            github.issue(7)
+            self.server.issues[7].update(body="changed")
+
+        def body(github, _state):
+            owner_consent._decision_reads(read)(github)
+
+        with self.assertRaisesRegex(owner_consent.OwnerDecisionError, "changed during verification"):
+            self.in_command(body)
+
+    def test_get_only_client_keeps_its_restrictions(self):
+        def body(github, _state):
+            self.pass_once(github)
+            reader = ReadOnlyGitHub("owner/repo")
+            self.server.calls.clear()
+            for _index in range(2):
+                with verification_reads.get_only_read_pass(reader, check="tests.reader", issue_number=7) as shared:
+                    self.verify(shared)
+                    reader.verify_read_only_scope()
+                    with self.assertRaises(GitHubError):
+                        shared.create_issue_comment(7, "x")
+            reader.verify_read_only_scope()
+
+        self.in_command(body)
+        self.assertEqual({"QUERY", "GET"}, {kind for kind, _name in self.server.calls})
+
+    def test_combined_reads_need_a_command_and_one_transport(self):
+        self.pass_once(GitHub("owner/repo"))
+        self.assertEqual(0, self.server.count("QUERY"))
+
+        def body(github, _state):
+            github.request = _RecordedTransport({self.ISSUE: {"number": 7}}).request
+            with self.shared(github):
+                github.issue(7)
+
+        self.in_command(body)
+        self.assertEqual(0, self.server.count("QUERY"))
+
+    def test_the_operation_client_keeps_combined_reads(self):
+        def body(github, _state):
+            self.pass_once(operation_client(github))
+
+        with read_operation():
+            self.in_command(body)
+        self.assertGreater(self.server.count("QUERY"), 0)
+
+    def test_renewed_values_are_fresh_and_a_change_before_them_blocks(self):
+        for change in (False, True):
+            with self.subTest(change):
+                def body(github, _state, change=change):
+                    with self.shared(github):
+                        self.verify(github)
+                        if change:
+                            self.server.issues[7]["body"] = "changed"
+                        verification_reads.renew_verification_reads()
+                        self.verify(github)
+
+                context = self.assertRaisesRegex(GitHubError, self.BLOCKED) if change else contextlib.nullcontext()
+                with context:
+                    self.in_command(body)
+
+    def test_reported_counts_equal_the_requests_of_the_transport(self):
+        with command_metrics() as metrics:
+            def body(github, _state):
+                self.pass_once(github)
+                github.create_issue_comment(7, "written")
+                self.pass_once(github)
+
+            self.in_command(body)
+        counts = metrics.report()["counts"]
+        self.assertEqual(self.server.count("GET"), counts["remote_rest"])
+        self.assertEqual(self.server.count("QUERY"), counts["remote_graphql"])
+        self.assertEqual(self.server.count("POST"), counts["remote_write"])
+        self.assertEqual(counts["remote_graphql"], counts["combined_reads"])
+        self.assertEqual(counts["combined_reads"], counts["combined_read_cost"])
+
+    def test_only_exact_reads_count_as_reads(self):
+        from p_ases.operation_metrics import remote_access
+
+        for argv, expected in (
+                (["gh", "api", "--method", "GET", "x"], "rest"), (["gh", "api", "graphql", "--input", "-"], "graphql"),
+                (["gh", "api", "--method", "POST", "x"], "write"), (["gh", "api", "x"], "write"),
+                (["gh", "auth", "login"], "write"), (["git", "-C", "x", "push", "origin"], "write"),
+                (["git", "ls-remote", "origin"], None), (["python3", "push"], None), ([], None),
+                (r'"C:\Program Files\Git\git.exe" push origin', "write"),
+                (r'"C:\bin\gh.exe" api --method GET x', "rest")):
+            with self.subTest(argv):
+                self.assertEqual(expected, remote_access((None, argv, None, None)))
+
+    def test_the_runtime_sends_no_mutation_and_copies_no_response_into_a_plain_row(self):
+        for path in sorted((ROOT / "runtime" / "p_ases").glob("*.py")):
+            source = path.read_text(encoding="utf-8")
+            self.assertIsNone(re.search(r"\bmutation\s*[({]", source), path.name)
+        source = (ROOT / "runtime" / "p_ases" / "consumer_activation.py").read_text(encoding="utf-8")
+        self.assertNotIn("{**row,", source)
 
 
 class ConditionalReadTests(unittest.TestCase):
