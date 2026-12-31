@@ -159,7 +159,8 @@ from .verification import (
 )
 from .verification_reads import (
     saved_read_names, shared_remote_branch_sha as remote_branch_sha,
-    verification_read_pass as shared_read_pass,
+    get_only_read_pass, renew_verification_reads, shared_read_client,
+    verification_read_pass as shared_read_pass, verified_reads,
 )
 
 
@@ -711,6 +712,7 @@ def _verification_collect(args: argparse.Namespace, repository: str, root: Path,
     return 0 if record.outcome == "PASS" else 2
 
 
+@verified_reads
 def _calculate_verification(args: argparse.Namespace, repository: str, root: Path, github: GitHub
                              ) -> tuple[VerificationResult, list[str]]:
     if (metrics := current_metrics()) is not None:
@@ -901,6 +903,7 @@ def _unaccepted_dependencies(github: GitHub, contract: Any) -> tuple[str, ...]:
     return tuple(pending)
 
 
+@verified_reads
 def _calculate_acceptance(args: argparse.Namespace, repository: str, root: Path, github: GitHub,
                           template: dict[str, Any]) -> tuple[AcceptanceResult, list[str]]:
     if (metrics := current_metrics()) is not None:
@@ -977,6 +980,7 @@ def _acceptance_validate(args: argparse.Namespace, repository: str, root: Path, 
     return 0 if result.status == "PASS" else 2
 
 
+@verified_reads
 def _acceptance_recompute_saved(args: argparse.Namespace, repository: str, root: Path, github: GitHub,
                                 result: AcceptanceResult, *,
                                 verification_result: VerificationResult | None = None) -> AcceptanceResult:
@@ -2307,6 +2311,7 @@ def _readiness_phase_blocker(kind: IssueKind, phase: Phase, attention: frozenset
     return None
 
 
+@verified_reads
 def _delivery_readiness(args: argparse.Namespace, repository: str, root: Path, github: GitHub) -> int:
     if (metrics := current_metrics()) is not None:
         metrics.stage("readiness", 1)
@@ -2507,6 +2512,7 @@ def _delivery_readiness(args: argparse.Namespace, repository: str, root: Path, g
         # Earlier read-only checks may share immutable ADC history within this
         # command. Start the final gate with a fresh journal read before using
         # any cached generation evidence for persistence.
+        renew_verification_reads()
         refresh_adc_forward_generation_session(github, args.issue)
         try:
             final_issue = github.issue(args.issue)
@@ -2655,6 +2661,8 @@ def _delivery_readiness(args: argparse.Namespace, repository: str, root: Path, g
                 initial_base_proof=(current_base_evidence
                                     if isinstance(current_base_evidence, InitialPRBaseProof) else None),
             )
+    # The local result is saved only after the last reads were confirmed.
+    renew_verification_reads()
     path = readiness_path(root, result)
     write_readiness(path, result)
     review_schema = ("PASES_INDEPENDENT_REVIEW_V3" if isinstance(independent_review, IndependentReviewV3)
@@ -3558,7 +3566,13 @@ def _user_review_rework_recovery_context(
 def _user_review_owner_context(args: argparse.Namespace, repository: str,
                                root: Path, github: GitHub, *, issue_number: int = 63
                                ) -> dict[str, Any]:
-    github = _read_only_github(github)
+    reader = _read_only_github(github)
+    with get_only_read_pass(reader, check="cli.user_review_owner_context", issue_number=issue_number) as shared:
+        return _user_review_owner_facts(args, repository, root, shared, reader, issue_number=issue_number)
+
+
+def _user_review_owner_facts(args: argparse.Namespace, repository: str, root: Path,
+                             github: Any, reader: ReadOnlyGitHub, *, issue_number: int) -> dict[str, Any]:
     if args.session is None or args.readiness is None or args.feedback_snapshot is None:
         raise OwnerAuthorizationError(
             "USER_REVIEW requires --session, --readiness, and --feedback-snapshot"
@@ -3576,7 +3590,7 @@ def _user_review_owner_context(args: argparse.Namespace, repository: str,
         raise OwnerAuthorizationError("User Review session, Readiness, feedback snapshot, or Issue identity is stale")
     _require_current_user_review_authority(github, issue_number, verification_subject)
     owner_id, pr_author_id, verifier_id = _solo_owner_identity(
-        github, repository, issue_number, verification_subject.pr_number,
+        reader, repository, issue_number, verification_subject.pr_number,
         verification_subject.pr_head_sha40, root=root,
     )
     observed_at = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
@@ -3593,7 +3607,7 @@ def _user_review_owner_context(args: argparse.Namespace, repository: str,
     prior = None
     if _production_legacy_target(repository, issue_number) is None:
         prior = _read_user_review_relay_approval(
-            github, session=session, readiness=readiness, owner_id=owner_id, verifier_id=verifier_id,
+            reader, session=session, readiness=readiness, owner_id=owner_id, verifier_id=verifier_id,
         )
         if prior is not None:
             from .user_review import validate_review_reconfirmation
@@ -5110,6 +5124,7 @@ def _production_legacy_target(repository: Any, issue_number: Any) -> int | None:
     return None
 
 
+@verified_reads
 def _require_consumer_solo_owner_activation(github: ReadOnlyGitHub, issue_number: int) -> None:
     """Require the Issue's pinned Activation to have selected solo_owner."""
     from .phase_evidence import PhaseEvidenceError, _check_activation
@@ -5137,6 +5152,7 @@ def _solo_owner_identity(github: ReadOnlyGitHub, repository: str, issue_number: 
         github.verify_read_only_scope()
     except GitHubError as exc:
         raise CLIError("User Review read-only verifier route is not positively verified") from exc
+    github = shared_read_client(github)
     production = isinstance(repository, str) and repository.casefold() == "puchinya/ai-agent-workflow"
     if (not isinstance(repository, str) or github.repo.casefold() != repository.casefold()
             or type(issue_number) is not int or issue_number < 1 or production and issue_number == 57
@@ -5239,6 +5255,7 @@ def _read_user_review_relay_approval(
         github.verify_read_only_scope()
     except GitHubError as exc:
         raise UserReviewRelayError("User Review carrier reads lack a verified read-only GitHub route") from exc
+    github = shared_read_client(github)
     subject = session.subject.verification_subject
 
     history = _read_user_review_history(github, subject.issue_number, owner_id)
@@ -5631,182 +5648,14 @@ def _user_review_run(args: argparse.Namespace, repository: str, root: Path, gith
     if getattr(args, "rework_plan", None) is not None:
         return _user_review_rework_run(args, repository, root, github)
     blockers: list[str] = []
-    result: UserReviewResult | None = None
-    snapshot: FeedbackSnapshot | None = None
     try:
         broker = github
-        github = _read_only_github(github)
-        issue_row, verified_adc = _approved_issue_adc(github, args.issue, repository)
-        issue_kind, issue_phase, issue_attention = _issue_kind_phase(issue_row, args.issue)
-        requested_kind = getattr(args, "kind", None)
-        if requested_kind is not None and issue_kind is not IssueKind(requested_kind):
-            raise CLIError("User Review --kind differs from the Issue's unique kind:* label")
-        if issue_kind not in {IssueKind.SINGLE, IssueKind.CHILD}:
-            raise CLIError("ordinary User Review requires a single or child Issue")
-        if issue_attention:
-            raise CLIError(
-                "User Review cannot start while Issue has an attention:* state; "
-                "clear attention through the existing attention workflow before continuing"
+        reader = _read_only_github(github)
+        # Every read ends, and is confirmed, before evidence is saved or a phase label changes.
+        with get_only_read_pass(reader, check="cli.user_review_run", issue_number=args.issue) as shared:
+            user_review_subject, session_path, snapshot, result, issue_kind = _user_review_evaluation(
+                args, repository, root, shared, reader,
             )
-        if issue_phase not in {Phase.VERIFICATION, Phase.USER_REVIEW}:
-            raise CLIError(f"User Review cannot start while Issue phase is {issue_phase.value}")
-        plan, _reqs, _oracles, _tests = _load_plan(root, repository, args.issue, args.plan, verified_adc)
-        pr = github.pull_request(args.pr)
-        head = pr.get("head") if isinstance(pr, dict) else None
-        head_sha = head.get("sha") if isinstance(head, dict) else None
-        if head_sha != args.head:
-            raise CLIError("requested HEAD differs from the current GitHub PR HEAD")
-        subject = _subject(repository, args.issue, args.pr, args.head, verified_adc, plan)
-        pr_identity = _readback_current_pr(github, subject)
-        review_execution_identity = _read_execution_identity(github, root, repository, args.issue, verified_adc)
-        review_pr_binding = read_pr_binding(pr_binding_path(root, args.issue, github=github))
-        review_base_evidence = _current_base_evidence_for_pr(
-            root, github, repository, args.issue, review_execution_identity, review_pr_binding, pr,
-        )
-        readiness = read_readiness(args.readiness)
-        if (readiness.status != "PASS" or readiness.subject != subject):
-            raise CLIError("User Review cannot start without current exact-subject Review Readiness PASS")
-        user_review_subject = UserReviewSubject(subject, readiness.sha256).validate()
-        profile = load_profile(root)
-        review_mode = profile.final_delivery_review_mode
-        if review_mode == "solo_owner":
-            owner_id, pr_author_id, verifier_id = _solo_owner_identity(
-                github, repository, args.issue, args.pr, args.head, root=root,
-            )
-            allowed_user_ids = (owner_id,)
-        else:
-            identity = github.authenticated_user()
-            owner_id = pr_author_id = verifier_id = None
-            allowed_user_ids = (identity["id"],)
-        pre_session_issue = github.issue(args.issue)
-        pre_session_kind, pre_session_phase, pre_session_attention = _issue_kind_phase(
-            pre_session_issue, args.issue,
-        )
-        if (pre_session_kind, pre_session_phase, pre_session_attention) != (
-                issue_kind, issue_phase, issue_attention):
-            raise CLIError("Issue kind/phase/attention changed before User Review session access")
-        if pre_session_attention:
-            raise CLIError(
-                "User Review cannot start while Issue has an attention:* state; "
-                "clear attention through the existing attention workflow before continuing"
-            )
-        if pre_session_phase is Phase.VERIFICATION:
-            advance(
-                PhaseState(args.issue, pre_session_kind, pre_session_phase, pre_session_attention),
-                Phase.USER_REVIEW, readiness_passed=True,
-            )
-        session_path = review_session_path(root, user_review_subject)
-        if session_path.exists():
-            session = read_review_session(session_path)
-            if session.subject != user_review_subject:
-                raise UserReviewError("User Review session belongs to a stale or different exact subject")
-        else:
-            if issue_phase is Phase.USER_REVIEW:
-                raise UserReviewError(
-                    "phase:user-review has no immutable session for this exact subject; refusing to create one"
-                )
-            if args.verb != "start":
-                raise UserReviewError("User Review sync/status requires an existing immutable exact-subject session")
-            session_started_at = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
-            session = write_review_session(
-                session_path, UserReviewSession(user_review_subject, session_started_at),
-            )
-        if session.subject != user_review_subject:
-            raise UserReviewError("User Review session belongs to a stale or different exact subject")
-        observed_at = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
-        previous = _latest_review_snapshot(root, user_review_subject)
-        current = _review_payload_from_github(github, user_review_subject, observed_at=observed_at,
-                                              verify_participants=True,
-                                              reviewer_ids=allowed_user_ids if review_mode == "external_reviewer" else (),
-                                              historical=previous)
-        snapshot = merge_feedback_history(previous, current)
-        if review_mode == "solo_owner":
-            participants = _review_participant_ids(github, snapshot, owner_id)
-            relay_approval = _read_user_review_relay_approval(
-                github, session=session, readiness=readiness,
-                owner_id=owner_id, verifier_id=verifier_id,
-            )
-            result = evaluate_user_review(
-                session, readiness, pr_identity["head_sha"], snapshot,
-                review_mode=review_mode, pr_author_user_id=pr_author_id,
-                repository_owner_user_id=owner_id, authenticated_verifier_user_id=verifier_id,
-                allowed_human_user_ids=allowed_user_ids, relay_approval=relay_approval,
-                participant_ids=participants,
-                all_feedback_surfaces_read=True,
-                new_scope_requested=bool(getattr(args, "new_scope", False)),
-            )
-        else:
-            result = evaluate_user_review(
-                user_review_subject, readiness, pr_identity["head_sha"], snapshot.events,
-                allowed_human_user_ids=allowed_user_ids, all_feedback_surfaces_read=True,
-                required_after=session.started_at,
-                new_scope_requested=bool(getattr(args, "new_scope", False)),
-                unresolved_thread_ids=snapshot.unresolved_thread_ids,
-            )
-        current_issue = github.issue(args.issue)
-        current_kind, current_phase, current_attention = _issue_kind_phase(current_issue, args.issue)
-        if (current_kind, current_phase, current_attention) != (issue_kind, issue_phase, issue_attention):
-            raise CLIError("Issue kind/phase/attention changed during User Review; refusing stale session processing")
-        if current_attention:
-            raise CLIError("Issue attention changed during User Review; refusing to persist review evidence")
-        current_adc = verify_adc(github, args.issue)
-        current_pr_identity = _readback_current_pr(github, subject)
-        current_execution_identity = _read_execution_identity(github, root, repository, args.issue, current_adc)
-        current_pr_binding = read_pr_binding(pr_binding_path(root, args.issue, github=github))
-        current_base_proof = _current_base_evidence_for_pr(
-            root, github, repository, args.issue, current_execution_identity, current_pr_binding,
-            github.pull_request(args.pr),
-        )
-        current_readiness = read_readiness(args.readiness)
-        if review_mode == "solo_owner":
-            current_owner_id, current_author_id, current_verifier_id = _solo_owner_identity(
-                github, repository, args.issue, args.pr, args.head, root=root,
-            )
-            second_relay_approval = _read_user_review_relay_approval(
-                github, session=session, readiness=current_readiness,
-                owner_id=current_owner_id, verifier_id=current_verifier_id,
-            )
-            identity_unchanged = ((current_owner_id, current_author_id, current_verifier_id)
-                                  == (owner_id, pr_author_id, verifier_id)
-                                  and second_relay_approval == relay_approval)
-        else:
-            current_identity = github.authenticated_user()
-            identity_unchanged = current_identity.get("id") == identity.get("id")
-        second_observed = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
-        second = _review_payload_from_github(github, user_review_subject, observed_at=second_observed,
-                                             verify_participants=True,
-                                              reviewer_ids=allowed_user_ids if review_mode == "external_reviewer" else (),
-                                              historical=previous)
-        second = merge_feedback_history(previous, second)
-        if review_mode == "solo_owner" and _review_participant_ids(github, second, current_owner_id) != participants:
-            raise CLIError("review participant permissions changed during User Review readback")
-        if (current_issue.get("state") != "open" or current_adc.pointer != verified_adc.pointer
-                or current_pr_identity != pr_identity or current_readiness != readiness
-                or current_execution_identity != review_execution_identity
-                or current_pr_binding != review_pr_binding or current_base_proof != review_base_evidence
-                or not identity_unchanged or not _same_snapshot_payload(snapshot, second)):
-            raise CLIError("Issue, ADC, PR, base proof, Readiness, identity, or feedback changed during User Review readback")
-        if args.verb != "status":
-            persistence_issue = github.issue(args.issue)
-            persistence_kind, persistence_phase, persistence_attention = _issue_kind_phase(
-                persistence_issue, args.issue,
-            )
-            if (persistence_issue.get("state") != "open"
-                    or (persistence_kind, persistence_phase, persistence_attention)
-                    != (issue_kind, issue_phase, issue_attention)):
-                raise CLIError("Issue kind/phase/attention changed immediately before User Review evidence persistence")
-            if persistence_attention:
-                raise CLIError("Issue attention is present immediately before User Review evidence persistence")
-            persist_adc = verify_adc(github, args.issue)
-            persist_identity = _read_execution_identity(github, root, repository, args.issue, persist_adc)
-            persist_binding = read_pr_binding(pr_binding_path(root, args.issue, github=github))
-            persist_proof = _current_base_evidence_for_pr(
-                root, github, repository, args.issue, persist_identity, persist_binding,
-                github.pull_request(args.pr),
-            )
-            if (persist_adc.pointer != verified_adc.pointer or persist_identity != review_execution_identity
-                    or persist_binding != review_pr_binding or persist_proof != review_base_evidence):
-                raise CLIError("ADC, execution identity, PRBinding, or current-base evidence changed immediately before User Review persistence")
         if args.verb != "status":
             snapshot_path = feedback_snapshot_path(root, snapshot)
             write_feedback_snapshot(snapshot_path, snapshot)
@@ -5849,6 +5698,186 @@ def _user_review_run(args: argparse.Namespace, repository: str, root: Path, gith
         return _blocked_result(blockers)
 
 
+def _user_review_evaluation(
+    args: argparse.Namespace, repository: str, root: Path, github: Any, reader: ReadOnlyGitHub,
+) -> tuple[UserReviewSubject, Path, FeedbackSnapshot, UserReviewResult, IssueKind]:
+    """Read and evaluate one exact User Review twice; ``reader`` is the required GET-only client."""
+    issue_row, verified_adc = _approved_issue_adc(github, args.issue, repository)
+    issue_kind, issue_phase, issue_attention = _issue_kind_phase(issue_row, args.issue)
+    requested_kind = getattr(args, "kind", None)
+    if requested_kind is not None and issue_kind is not IssueKind(requested_kind):
+        raise CLIError("User Review --kind differs from the Issue's unique kind:* label")
+    if issue_kind not in {IssueKind.SINGLE, IssueKind.CHILD}:
+        raise CLIError("ordinary User Review requires a single or child Issue")
+    if issue_attention:
+        raise CLIError(
+            "User Review cannot start while Issue has an attention:* state; "
+            "clear attention through the existing attention workflow before continuing"
+        )
+    if issue_phase not in {Phase.VERIFICATION, Phase.USER_REVIEW}:
+        raise CLIError(f"User Review cannot start while Issue phase is {issue_phase.value}")
+    plan, _reqs, _oracles, _tests = _load_plan(root, repository, args.issue, args.plan, verified_adc)
+    pr = github.pull_request(args.pr)
+    head = pr.get("head") if isinstance(pr, dict) else None
+    head_sha = head.get("sha") if isinstance(head, dict) else None
+    if head_sha != args.head:
+        raise CLIError("requested HEAD differs from the current GitHub PR HEAD")
+    subject = _subject(repository, args.issue, args.pr, args.head, verified_adc, plan)
+    pr_identity = _readback_current_pr(github, subject)
+    review_execution_identity = _read_execution_identity(github, root, repository, args.issue, verified_adc)
+    review_pr_binding = read_pr_binding(pr_binding_path(root, args.issue, github=github))
+    review_base_evidence = _current_base_evidence_for_pr(
+        root, github, repository, args.issue, review_execution_identity, review_pr_binding, pr,
+    )
+    readiness = read_readiness(args.readiness)
+    if (readiness.status != "PASS" or readiness.subject != subject):
+        raise CLIError("User Review cannot start without current exact-subject Review Readiness PASS")
+    user_review_subject = UserReviewSubject(subject, readiness.sha256).validate()
+    profile = load_profile(root)
+    review_mode = profile.final_delivery_review_mode
+    if review_mode == "solo_owner":
+        owner_id, pr_author_id, verifier_id = _solo_owner_identity(
+            reader, repository, args.issue, args.pr, args.head, root=root,
+        )
+        allowed_user_ids = (owner_id,)
+    else:
+        identity = github.authenticated_user()
+        owner_id = pr_author_id = verifier_id = None
+        allowed_user_ids = (identity["id"],)
+    pre_session_issue = github.issue(args.issue)
+    pre_session_kind, pre_session_phase, pre_session_attention = _issue_kind_phase(
+        pre_session_issue, args.issue,
+    )
+    if (pre_session_kind, pre_session_phase, pre_session_attention) != (
+            issue_kind, issue_phase, issue_attention):
+        raise CLIError("Issue kind/phase/attention changed before User Review session access")
+    if pre_session_attention:
+        raise CLIError(
+            "User Review cannot start while Issue has an attention:* state; "
+            "clear attention through the existing attention workflow before continuing"
+        )
+    if pre_session_phase is Phase.VERIFICATION:
+        advance(
+            PhaseState(args.issue, pre_session_kind, pre_session_phase, pre_session_attention),
+            Phase.USER_REVIEW, readiness_passed=True,
+        )
+    session_path = review_session_path(root, user_review_subject)
+    if session_path.exists():
+        session = read_review_session(session_path)
+        if session.subject != user_review_subject:
+            raise UserReviewError("User Review session belongs to a stale or different exact subject")
+    else:
+        if issue_phase is Phase.USER_REVIEW:
+            raise UserReviewError(
+                "phase:user-review has no immutable session for this exact subject; refusing to create one"
+            )
+        if args.verb != "start":
+            raise UserReviewError("User Review sync/status requires an existing immutable exact-subject session")
+        session_started_at = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+        session = write_review_session(
+            session_path, UserReviewSession(user_review_subject, session_started_at),
+        )
+    if session.subject != user_review_subject:
+        raise UserReviewError("User Review session belongs to a stale or different exact subject")
+    observed_at = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+    previous = _latest_review_snapshot(root, user_review_subject)
+    current = _review_payload_from_github(github, user_review_subject, observed_at=observed_at,
+                                          verify_participants=True,
+                                          reviewer_ids=allowed_user_ids if review_mode == "external_reviewer" else (),
+                                          historical=previous)
+    snapshot = merge_feedback_history(previous, current)
+    if review_mode == "solo_owner":
+        participants = _review_participant_ids(github, snapshot, owner_id)
+        relay_approval = _read_user_review_relay_approval(
+            reader, session=session, readiness=readiness,
+            owner_id=owner_id, verifier_id=verifier_id,
+        )
+        result = evaluate_user_review(
+            session, readiness, pr_identity["head_sha"], snapshot,
+            review_mode=review_mode, pr_author_user_id=pr_author_id,
+            repository_owner_user_id=owner_id, authenticated_verifier_user_id=verifier_id,
+            allowed_human_user_ids=allowed_user_ids, relay_approval=relay_approval,
+            participant_ids=participants,
+            all_feedback_surfaces_read=True,
+            new_scope_requested=bool(getattr(args, "new_scope", False)),
+        )
+    else:
+        result = evaluate_user_review(
+            user_review_subject, readiness, pr_identity["head_sha"], snapshot.events,
+            allowed_human_user_ids=allowed_user_ids, all_feedback_surfaces_read=True,
+            required_after=session.started_at,
+            new_scope_requested=bool(getattr(args, "new_scope", False)),
+            unresolved_thread_ids=snapshot.unresolved_thread_ids,
+        )
+    # The last complete check starts from fresh reads.
+    renew_verification_reads()
+    current_issue = github.issue(args.issue)
+    current_kind, current_phase, current_attention = _issue_kind_phase(current_issue, args.issue)
+    if (current_kind, current_phase, current_attention) != (issue_kind, issue_phase, issue_attention):
+        raise CLIError("Issue kind/phase/attention changed during User Review; refusing stale session processing")
+    if current_attention:
+        raise CLIError("Issue attention changed during User Review; refusing to persist review evidence")
+    current_adc = verify_adc(github, args.issue)
+    current_pr_identity = _readback_current_pr(github, subject)
+    current_execution_identity = _read_execution_identity(github, root, repository, args.issue, current_adc)
+    current_pr_binding = read_pr_binding(pr_binding_path(root, args.issue, github=github))
+    current_base_proof = _current_base_evidence_for_pr(
+        root, github, repository, args.issue, current_execution_identity, current_pr_binding,
+        github.pull_request(args.pr),
+    )
+    current_readiness = read_readiness(args.readiness)
+    if review_mode == "solo_owner":
+        current_owner_id, current_author_id, current_verifier_id = _solo_owner_identity(
+            reader, repository, args.issue, args.pr, args.head, root=root,
+        )
+        second_relay_approval = _read_user_review_relay_approval(
+            reader, session=session, readiness=current_readiness,
+            owner_id=current_owner_id, verifier_id=current_verifier_id,
+        )
+        identity_unchanged = ((current_owner_id, current_author_id, current_verifier_id)
+                              == (owner_id, pr_author_id, verifier_id)
+                              and second_relay_approval == relay_approval)
+    else:
+        current_identity = github.authenticated_user()
+        identity_unchanged = current_identity.get("id") == identity.get("id")
+    second_observed = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+    second = _review_payload_from_github(github, user_review_subject, observed_at=second_observed,
+                                         verify_participants=True,
+                                          reviewer_ids=allowed_user_ids if review_mode == "external_reviewer" else (),
+                                          historical=previous)
+    second = merge_feedback_history(previous, second)
+    if review_mode == "solo_owner" and _review_participant_ids(github, second, current_owner_id) != participants:
+        raise CLIError("review participant permissions changed during User Review readback")
+    if (current_issue.get("state") != "open" or current_adc.pointer != verified_adc.pointer
+            or current_pr_identity != pr_identity or current_readiness != readiness
+            or current_execution_identity != review_execution_identity
+            or current_pr_binding != review_pr_binding or current_base_proof != review_base_evidence
+            or not identity_unchanged or not _same_snapshot_payload(snapshot, second)):
+        raise CLIError("Issue, ADC, PR, base proof, Readiness, identity, or feedback changed during User Review readback")
+    if args.verb != "status":
+        persistence_issue = github.issue(args.issue)
+        persistence_kind, persistence_phase, persistence_attention = _issue_kind_phase(
+            persistence_issue, args.issue,
+        )
+        if (persistence_issue.get("state") != "open"
+                or (persistence_kind, persistence_phase, persistence_attention)
+                != (issue_kind, issue_phase, issue_attention)):
+            raise CLIError("Issue kind/phase/attention changed immediately before User Review evidence persistence")
+        if persistence_attention:
+            raise CLIError("Issue attention is present immediately before User Review evidence persistence")
+        persist_adc = verify_adc(github, args.issue)
+        persist_identity = _read_execution_identity(github, root, repository, args.issue, persist_adc)
+        persist_binding = read_pr_binding(pr_binding_path(root, args.issue, github=github))
+        persist_proof = _current_base_evidence_for_pr(
+            root, github, repository, args.issue, persist_identity, persist_binding,
+            github.pull_request(args.pr),
+        )
+        if (persist_adc.pointer != verified_adc.pointer or persist_identity != review_execution_identity
+                or persist_binding != review_pr_binding or persist_proof != review_base_evidence):
+            raise CLIError("ADC, execution identity, PRBinding, or current-base evidence changed immediately before User Review persistence")
+    return user_review_subject, session_path, snapshot, result, issue_kind
+
+
 def _user_review_record(args: argparse.Namespace) -> int:
     # A JSON file cannot authenticate a chat author. This command is reserved for a host adapter.
     try:
@@ -5859,9 +5888,19 @@ def _user_review_record(args: argparse.Namespace) -> int:
 
 
 def _delivery_final(args: argparse.Namespace, repository: str, root: Path, github: GitHub) -> int:
+    try:
+        reader = _read_only_github(github)
+        with get_only_read_pass(reader, check="cli.delivery_final", issue_number=args.issue) as shared:
+            return _delivery_final_checks(args, repository, root, shared, reader)
+    except (GitHubError, CLIError) as exc:
+        return _blocked_result((str(exc),))
+
+
+def _delivery_final_checks(args: argparse.Namespace, repository: str, root: Path,
+                           github: Any, reader: ReadOnlyGitHub) -> int:
+    """Evaluate Final Delivery; ``reader`` serves the checks that require the GET-only client."""
     blockers: list[str] = []
     try:
-        github = _read_only_github(github)
         _issue, verified_adc = _approved_issue_adc(github, args.issue, repository)
         plan, _reqs, _oracles, _tests = _load_plan(root, repository, args.issue, args.plan, verified_adc)
         subject = _subject(repository, args.issue, args.pr, args.head, verified_adc, plan)
@@ -5877,7 +5916,7 @@ def _delivery_final(args: argparse.Namespace, repository: str, root: Path, githu
         review_mode = profile.final_delivery_review_mode
         if review_mode == "solo_owner":
             identity = _solo_owner_identity(
-                github, repository, args.issue, args.pr, args.head, root=root,
+                reader, repository, args.issue, args.pr, args.head, root=root,
             )
             owner_id, pr_author_id, verifier_id = identity
             allowed_user_ids = (owner_id,)
@@ -5934,7 +5973,7 @@ def _delivery_final(args: argparse.Namespace, repository: str, root: Path, githu
         fresh = merge_feedback_history(previous, fresh)
         if review_mode == "solo_owner":
             relay_approval = _read_user_review_relay_approval(
-                github, session=session, readiness=readiness,
+                reader, session=session, readiness=readiness,
                 owner_id=owner_id, verifier_id=verifier_id,
             )
             current_review = evaluate_user_review(
@@ -5982,6 +6021,8 @@ def _delivery_final(args: argparse.Namespace, repository: str, root: Path, githu
             current_pr_base_sha40=pr["base_sha"],
             frozen_base_sha40=frozen_base_sha,
         )
+        # The last complete check starts from fresh reads.
+        renew_verification_reads()
         if verify_adc(github, args.issue).pointer != verified_adc.pointer:
             blockers.append("approved ADC pointer changed during Final Delivery")
         if _readback_current_pr(github, subject) != pr:
@@ -6010,10 +6051,10 @@ def _delivery_final(args: argparse.Namespace, repository: str, root: Path, githu
         final_feedback = merge_feedback_history(previous, final_feedback)
         if review_mode == "solo_owner":
             final_identity = _solo_owner_identity(
-                github, repository, args.issue, args.pr, args.head, root=root,
+                reader, repository, args.issue, args.pr, args.head, root=root,
             )
             final_relay_approval = _read_user_review_relay_approval(
-                github, session=final_session, readiness=final_readiness,
+                reader, session=final_session, readiness=final_readiness,
                 owner_id=final_identity[0], verifier_id=final_identity[2],
             )
             final_review = evaluate_user_review(
@@ -6055,6 +6096,8 @@ def _delivery_final(args: argparse.Namespace, repository: str, root: Path, githu
                                          result.current_base_sha40,
                                          result.main_integration_sha256,
                                          result.initial_base_proof_sha256).validate()
+        # The local result is saved only after the last reads were confirmed.
+        renew_verification_reads()
         path = root / ".p_ases" / "final-delivery" / str(args.issue) / f"{result.sha256}.json"
         _write_immutable(path, _canonical(result.as_dict()) + b"\n", root=root)
         _json({**result.as_dict(), "subject_sha256": subject.sha256, "path": str(path),

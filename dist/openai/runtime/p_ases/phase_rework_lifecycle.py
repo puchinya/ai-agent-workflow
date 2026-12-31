@@ -23,6 +23,7 @@ from .git import GitError
 from .github import GitHub, GitHubError
 from .issue_association import IssueAssociationError, parse_issue_association
 from .path_safety import path_has_symlink
+from .verification_reads import verified_reads
 
 AUTH_SCHEMA = "PASES_PHASE_REWORK_AUTH_V1"
 INTENT_SCHEMA = "PASES_ISSUE_VERIFICATION_REWORK_INTENT_V3"
@@ -96,6 +97,7 @@ def _authorization(content: bytes, repository: str, issue_number: int) -> tuple[
     return auth, _sha(_json(auth))
 
 
+@verified_reads
 def _completed(github: GitHub, issue_number: int, epoch: Any) -> int | None:
     """Verify the latest applied V3 and its referenced Intent without older ADCs."""
     origin = epoch.origin
@@ -197,6 +199,15 @@ def _verify_pr(github: GitHub, issue_number: int, auth: Mapping[str, Any]) -> No
         raise PhaseReworkLifecycleError("Phase rework PR Issue association is unsupported")
 
 
+@verified_reads
+def _current_subject(github: GitHub, root: Path, issue_number: int, adc: Any,
+                     auth: Mapping[str, Any], labels: list[str]) -> dict[str, Any]:
+    """Read the live Issue, binding, branch, and PR of one rework as one check."""
+    issue, *_ = _live(github, root, issue_number, adc, auth, labels)
+    _verify_pr(github, issue_number, auth)
+    return issue
+
+
 def _no_review_session(root: Path, issue_number: int) -> None:
     folder = root / ".p_ases" / "user-review" / str(issue_number)
     if path_has_symlink(folder, root=root):
@@ -253,8 +264,7 @@ def apply_phase_rework(github: GitHub, root: Path, issue_number: int, *,
                 or auth["branch_ref"] != epoch.branch_ref
                 or auth["base_sha40"] != epoch.base_sha40):
             raise PhaseReworkLifecycleError("Phase rework authorization differs from the active epoch")
-        initial_issue, *_ = _live(github, root, issue_number, adc, auth, auth["labels_before"])
-        _verify_pr(github, issue_number, auth)
+        initial_issue = _current_subject(github, root, issue_number, adc, auth, auth["labels_before"])
         _no_review_session(root, issue_number)
         if readiness_factory is None:
             raise PhaseReworkLifecycleError("fresh exact-subject PASS Readiness is required")
@@ -270,12 +280,11 @@ def apply_phase_rework(github: GitHub, root: Path, issue_number: int, *,
                       issue_number=issue_number, adc=adc, auth=auth) != (ready_sha, subject_sha):
             raise PhaseReworkLifecycleError("fresh Readiness changed before Phase rework Intent")
         # A fresh Issue/PR read follows the second Readiness calculation, not precedes it.
-        before_intent, *_ = _live(github, root, issue_number, adc, auth, auth["labels_before"])
+        before_intent = _current_subject(github, root, issue_number, adc, auth, auth["labels_before"])
         if before_intent.get("body") != initial_issue["body"]:
             raise PhaseReworkLifecycleError("Phase rework Issue body changed before Intent")
         if before_intent.get("comments") != initial_issue["comments"]:
             raise PhaseReworkLifecycleError("Phase rework Issue comments changed after journal preflight")
-        _verify_pr(github, issue_number, auth)
         intent = {
             **auth, "schema": INTENT_SCHEMA,
             "adc_comment_id": adc.pointer.comment_id,
@@ -288,10 +297,9 @@ def apply_phase_rework(github: GitHub, root: Path, issue_number: int, *,
             github, root, issue_number, "intent", INTENT_SCHEMA, intent,
             auth["owner_id"], namespace="phase-rework",
         )
-        before_labels, *_ = _live(github, root, issue_number, adc, auth, auth["labels_before"])
+        before_labels = _current_subject(github, root, issue_number, adc, auth, auth["labels_before"])
         if before_labels.get("body") != initial_issue["body"]:
             raise PhaseReworkLifecycleError("Phase rework Issue body changed before label update")
-        _verify_pr(github, issue_number, auth)
         _attempt(root, issue_number, "labels", _sha(_json({
             "intent_id": intent_id, "intent_sha256": intent_sha,
             "labels_after": auth["labels_after"],
@@ -300,10 +308,9 @@ def apply_phase_rework(github: GitHub, root: Path, issue_number: int, *,
             github.replace_issue_labels(issue_number, auth["labels_after"])
         except GitHubError as exc:
             raise PhaseReworkLifecycleError("Phase rework label PUT is ambiguous; never retry") from exc
-        before_applied, *_ = _live(github, root, issue_number, adc, auth, auth["labels_after"])
+        before_applied = _current_subject(github, root, issue_number, adc, auth, auth["labels_after"])
         if before_applied.get("body") != initial_issue["body"]:
             raise PhaseReworkLifecycleError("Phase rework Issue body changed before Applied")
-        _verify_pr(github, issue_number, auth)
         applied = {
             **{k: v for k, v in intent.items() if k != "created_at"},
             "schema": APPLIED_SCHEMA,

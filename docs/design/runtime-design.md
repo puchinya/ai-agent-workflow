@@ -650,7 +650,11 @@ Sharing at the request boundary was chosen over passing verified epochs between 
 
 `verification_reads.py` owns the pass. The code moves from `phase_evidence.py`, which keeps importing it. The pass stores GitHub GETs by endpoint and remote branch SHAs by root, remote, and ref. `shared_remote_branch_sha` returns the pass value, or calls `remote_branch_sha` in `git.py` when no pass is active. The closing read covers both kinds.
 
-A read-only verifier enters a pass through the `verified_reads` decorator. A verifier called inside another pass joins it. Functions that write are never decorated; they contain separate passes between their writes. Owner Decision publication has two passes: the live subject with plan reconstruction, and the last complete check before the POST. The second pass never receives a response from the first.
+A read-only verifier enters a pass through the `verified_reads` decorator. A verifier called inside another pass joins it. Functions that write are never decorated; they contain separate passes between their writes. A local plan file is written only after its pass has closed. The final pull request read after a merge stays outside a pass, because that write cannot be repeated or undone. Owner Decision publication has two passes: the live subject with plan reconstruction, and the last complete check before the POST. The second pass never receives a response from the first.
+
+A check that evaluates its evidence twice, such as Readiness, User Review, and Final Delivery, calls `renew_verification_reads` between the two evaluations. The call reads every live result again, compares it, and serves the second evaluation from these fresh values. The same call runs before a local result is saved. A change between the evaluations therefore blocks, as it did when both evaluations read separately.
+
+User Review and Final Delivery require `ReadOnlyGitHub`, whose instance must stay unmodified. `shared_read_client` first verifies that client. It then returns a separate client for the pass, whose REST and GraphQL reads still go through the GET-only client. Checks that demand the GET-only type receive the original client. A client whose methods were replaced keeps its own unshared reads.
 
 Sharing at the request boundary leaves each domain verifier and its rules unchanged. Per-operation caches were rejected because each would need its own invalidation rule. `git.py` and `github.py` remain unchanged.
 
@@ -660,7 +664,9 @@ Sharing at the request boundary leaves each domain verifier and its rules unchan
 <a id="des-perf-008-read-name-hints"></a>
 ### 12.12 DES-PERF-008 Read-name hints
 
-`cli.py` opens one name scope per command. `verification_reads.py` keeps one set of names for each decorated function and prefetches the set when that function starts a new outer pass. At command exit it writes the union to one JSON file for each operation and Issue under `.p_ases/state/`, with the repository name, through an atomic replace. The loader accepts only bounded, well-formed names inside the same repository prefix. A prefetch failure discards that value, so the real check performs its own read and reports its own error.
+`cli.py` opens one name scope per command. `verification_reads.py` keeps one set of names for each check that starts an outer pass. A check without its own set starts from the names of the other checks of the same Issue, so a plan also prepares its approval and apply commands. Only a pass that closed successfully replaces its set. At command exit the sets are written to `.p_ases/state/read-names/issue-<number>.json`, with the repository name, through an atomic replace. The file is written only when the checkout already has `.p_ases/state/`. The loader accepts only bounded, well-formed names inside the same repository prefix and rejects a name that contains a commit SHA. A failed hint is discarded, and any failure other than 404 stops the remaining hints. The real check then performs its own read and reports its own error.
+
+An early read could otherwise hide a change that happens before its check runs. Every hinted mutable result therefore takes part in the closing read, also after a single use.
 
 Saving responses was rejected, because a local file could then stand in for an Owner approval.
 

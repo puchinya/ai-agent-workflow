@@ -922,7 +922,7 @@ Requirement: [REQ-PERF-007](../specs/runtime-spec.md#req-perf-007). Design: [DES
 <a id="ora-perf-007-sharing-keeps-changes-detectable"></a>
 #### 5.7.1 ORA-PERF-007 Sharing keeps changes detectable
 
-Each identical read inside a pass runs once, plus one closing read when a mutable result was used more than once. Every listed change blocks with zero later writes. A write inside a pass never reaches the transport. The check before the first write returns current values and never an earlier response. Verdicts, subjects, record bytes, and the kind, number, and order of writes equal those of the unoptimized fixture.
+Each identical read inside a pass runs once, plus one closing read when a mutable result was used more than once. Every listed change blocks with zero later writes. A write inside a pass never reaches the transport. The check before the first write returns current values and never an earlier response. After a merge, only the recomputed mergeability fields and update time of the merged pull request may differ. A renewed pass serves fresh values and blocks a change on either side of the renewal. The GET-only client stays verified and unmodified during and after a pass, and its restrictions apply to the shared reads. Verdicts, subjects, record bytes, and the kind, number, and order of writes equal those of the unoptimized fixture.
 
 <a id="tst-perf-008"></a>
 <a id="tst-perf-008-read-name-hints"></a>
@@ -936,7 +936,7 @@ Requirement: [REQ-PERF-008](../specs/runtime-spec.md#req-perf-008). Design: [DES
 <a id="ora-perf-008-names-never-become-evidence"></a>
 #### 5.8.1 ORA-PERF-008 Names never become evidence
 
-A valid file only changes the order and concurrency of reads. At most eight reads run at once. Every invalid file is ignored. No case changes the verdict, the error of a real check, or the write count. The saved bytes contain names, the schema, and the repository only.
+A valid file only changes the order and concurrency of reads. At most eight reads run at once. A hinted mutable result that a check used is read again at close, so a change after the early read blocks. Every invalid file is ignored. No case changes the verdict, the error of a real check, or the write count. The saved bytes contain names, the schema, and the repository only.
 
 <a id="tst-perf-009"></a>
 <a id="tst-perf-009-operation-inventory-and-targets"></a>

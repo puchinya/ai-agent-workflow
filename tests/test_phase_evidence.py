@@ -1308,6 +1308,52 @@ class SavedReadNameTests(unittest.TestCase):
         self.assertEqual([self.ISSUE], names.hints("owner/repo", 7, "tests.check"))
         self.assertEqual([], names.hints("owner/repo", None, "tests.check"))
 
+    def test_get_only_client_stays_unmodified_while_a_check_shares_its_reads(self):
+        calls, seen = [], []
+
+        def run(argv, **kwargs):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, '{"number": 7}', "")
+
+        @verification_reads.verified_reads
+        def check(github, issue_number):
+            seen.append(github)
+            reader.verify_read_only_scope()
+            with self.assertRaisesRegex(GitHubError, "does not permit GitHub writes|permits GET requests only"):
+                github.request("POST", "repos/owner/repo/issues/7/comments", {"body": "x"})
+            with self.assertRaisesRegex(GitHubError, "query operations only"):
+                github._graphql("mutation { x }", {})
+            return [github.request("GET", "repos/owner/repo/issues/7") for _index in range(3)]
+
+        reader = ReadOnlyGitHub("owner/repo")
+        with patch("p_ases.github.subprocess.run", side_effect=run):
+            self.assertEqual([{"number": 7}] * 3, check(reader, 7))
+            self.assertEqual(2, len(calls))
+            self.assertIsNot(reader, seen[0])
+            reader.verify_read_only_scope()
+            reader.issue = lambda _number: None
+            check(reader, 7)
+        self.assertIs(reader, seen[1])
+
+    def test_renewed_reads_are_fresh_and_a_change_before_them_blocks(self):
+        def run(change_at):
+            self.transport.responses[self.PULL] = {"number": 9, "state": "open"}
+            with verification_reads.verification_read_pass(self.github):
+                self.github.request("GET", self.PULL)
+                if change_at == "before":
+                    self.transport.responses[self.PULL] = {"number": 9, "state": "closed"}
+                verification_reads.renew_verification_reads()
+                if change_at == "after":
+                    self.transport.responses[self.PULL] = {"number": 9, "state": "closed"}
+                return self.github.request("GET", self.PULL)["state"]
+
+        self.assertEqual("open", run(None))
+        for change_at in ("before", "after"):
+            with self.subTest(change_at=change_at), self.assertRaisesRegex(
+                    GitHubError, "changed during verification"):
+                run(change_at)
+        verification_reads.renew_verification_reads()
+
     def test_only_a_merged_pull_request_may_change_its_computed_fields(self):
         for merged, field, value, blocked in (
                 (True, "mergeable", None, False), (True, "mergeable_state", "unknown", False),
@@ -1362,7 +1408,7 @@ class VerifierBoundaryTests(unittest.TestCase):
                 if isinstance(node, ast.With) and any(
                         isinstance(item.context_expr, ast.Call)
                         and getattr(item.context_expr.func, "id", "") in {
-                            "verification_read_pass", "shared_read_pass"} for item in node.items):
+                            "verification_read_pass", "shared_read_pass", "get_only_read_pass"} for item in node.items):
                     self.assertIsNone(self.WRITES.search(ast.get_source_segment(source, node)), path.name)
         self.assertIn("owner_recovery.validate_exception_details", found)
         self.assertIn("current_epoch.read_current_epoch", found)

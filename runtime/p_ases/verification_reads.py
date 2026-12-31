@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import copy
+import dataclasses
 import functools
 import inspect
 import json
@@ -25,7 +26,7 @@ from typing import Any, Iterable, Iterator, NamedTuple
 
 from . import git
 from .git import GitError
-from .github import GitHub, GitHubError
+from .github import GitHub, GitHubError, ReadOnlyGitHub
 from .operation_metrics import current_metrics
 from .path_safety import path_has_symlink
 
@@ -98,6 +99,8 @@ class VerificationReads:
         self._responses: dict[str | BranchRead, Any] = {}
         self._uses: Counter[str | BranchRead] = Counter()
         self._hinted: set[str | BranchRead] = set()
+        self._earlier: set[str | BranchRead] = set()
+        self.get_only_repo: str | None = None
 
     def _read(self, name: str | BranchRead) -> Any:
         if isinstance(name, BranchRead):
@@ -183,13 +186,74 @@ class VerificationReads:
             if comparable_response(latest) != comparable_response(self._responses[name]):
                 raise VerificationReadError(f"GitHub evidence changed during verification: {name}")
 
+    def renew(self) -> None:
+        """Start the last complete check of this pass from fresh reads.
+
+        Every live result used so far is read again and compared. The fresh
+        results serve the rest of the pass, and each one used there is read
+        again at close.
+        """
+        live = {name for name in self._uses if not _is_git_object(name)}
+        fresh = self._read_all(live)
+        _count("closing_reads", len(fresh))
+        for name, latest in fresh:
+            if comparable_response(latest) != comparable_response(self._responses[name]):
+                raise VerificationReadError(f"GitHub evidence changed during verification: {name}")
+        with self._lock:
+            self._earlier |= live
+            self._responses = {name: value for name, value in self._responses.items() if _is_git_object(name)}
+            self._responses.update(fresh)
+            self._hinted = live
+            self._uses.clear()
+
     def live_names(self) -> set[str | BranchRead]:
-        return {name for name in self._uses if not _is_git_object(name)}
+        return self._earlier | {name for name in self._uses if not _is_git_object(name)}
 
 
 def _shareable(github: Any) -> bool:
     """Only the exact transport shares reads; its subclasses restrict theirs."""
     return type(github) is GitHub
+
+
+def _get_only(github: Any) -> bool:
+    """A GET-only client with replaced methods keeps its own unshared reads."""
+    return (type(github) is ReadOnlyGitHub
+            and set(vars(github)) <= {item.name for item in dataclasses.fields(github)})
+
+
+def shared_read_client(github: Any) -> Any:
+    """Return the client one read-only check uses inside a pass.
+
+    ReadOnlyGitHub must stay unmodified, so a check that receives one gets a
+    separate client. Every REST and GraphQL read of that client still goes
+    through a GET-only client and its restrictions. It joins the active pass
+    only when that pass also reads through a GET-only client of the repository.
+    """
+    if not _get_only(github):
+        return github
+    github.verify_read_only_scope()
+    active = _ACTIVE.get()
+    client = GitHub(github.repo)
+    client.request = (active.request if active is not None and active.get_only_repo == github.repo
+                      else github.request)
+    client._graphql = github._graphql
+    return client
+
+
+@contextlib.contextmanager
+def get_only_read_pass(github: Any, *, check: str, issue_number: int | None) -> Iterator[Any]:
+    """Run one pass over a GET-only client and yield the client that shares its reads."""
+    client = shared_read_client(github)
+    with verification_read_pass(client, check=check, issue_number=issue_number,
+                                get_only=client is not github):
+        yield client
+
+
+def renew_verification_reads() -> None:
+    """Begin the last complete check of the active pass, if there is one."""
+    active = _ACTIVE.get()
+    if active is not None:
+        active.renew()
 
 
 _ACTIVE: contextvars.ContextVar[VerificationReads | None] = contextvars.ContextVar(
@@ -198,7 +262,8 @@ _ACTIVE: contextvars.ContextVar[VerificationReads | None] = contextvars.ContextV
 
 @contextlib.contextmanager
 def verification_read_pass(github: GitHub, known_reads: set[str] | None = None, *,
-                           check: str | None = None, issue_number: int | None = None) -> Iterator[None]:
+                           check: str | None = None, issue_number: int | None = None,
+                           get_only: bool = False) -> Iterator[None]:
     """Share identical reads in one read-only pass and read them again before it ends.
 
     ``known_reads`` carries endpoint names only, never responses, from an earlier
@@ -214,6 +279,7 @@ def verification_read_pass(github: GitHub, known_reads: set[str] | None = None, 
     had_override = "request" in vars(github)
     previous = vars(github).get("request")
     reads = VerificationReads(github.request)
+    reads.get_only_repo = github.repo if get_only else None
     try:
         reads.prefetch(set(known_reads or ()))
         if names is not None:
@@ -250,7 +316,8 @@ def _subject_issue(arguments: dict[str, Any]) -> int | None:
     facts = details.get("facts") if isinstance(details, dict) else None
     for value in (arguments.get("issue_number"),
                   plan.get("target_issue_number") if isinstance(plan, dict) else None,
-                  facts.get("issue_number") if isinstance(facts, dict) else None):
+                  facts.get("issue_number") if isinstance(facts, dict) else None,
+                  getattr(arguments.get("args"), "issue", None)):
         if type(value) is int and value > 0:
             return value
     return None
@@ -262,11 +329,16 @@ def verified_reads(function: Any) -> Any:
 
     @functools.wraps(function)
     def wrapped(*args: Any, **kwargs: Any) -> Any:
-        arguments = signature.bind_partial(*args, **kwargs).arguments
+        bound = signature.bind(*args, **kwargs)
+        arguments = bound.arguments
+        original = arguments.get("github")
+        if original is not None:
+            arguments["github"] = shared_read_client(original)
         with verification_read_pass(
                 arguments.get("github"), check=f"{function.__module__.rpartition('.')[2]}.{function.__name__}",
-                issue_number=_subject_issue(arguments)):
-            return function(*args, **kwargs)
+                issue_number=_subject_issue(arguments),
+                get_only=arguments.get("github") is not original):
+            return function(*bound.args, **bound.kwargs)
     return wrapped
 
 

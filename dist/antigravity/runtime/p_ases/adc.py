@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 
 from .github import GitHub, GitHubError
 from .path_safety import path_has_symlink
+from .verification_reads import verified_reads
 
 
 class ADCError(ValueError):
@@ -905,6 +906,7 @@ def _parse_pointer_repair_record_body(body: str) -> re.Match[str] | None:
     return ADC_POINTER_REPAIR_RECORD_FIELDS.fullmatch(body)
 
 
+@verified_reads
 def _pointer_repair_attempt_tail(
     github: GitHub, issue_number: int, *, observation: dict[str, Any],
     owner_decision_comment_id: int, plan_sha256: str, approval_scope_sha256: str,
@@ -2032,6 +2034,7 @@ def verify_adc(github: GitHub, issue_number: int) -> VerifiedADC:
     return VerifiedADC(contract, pointer)
 
 
+@verified_reads
 def inspect_adc_supersede_repair(
     github: GitHub, issue_number: int,
 ) -> tuple[ADCPointer, dict[str, Any]]:
@@ -2180,6 +2183,7 @@ def inspect_adc_supersede_repair(
     return pointer, observation
 
 
+@verified_reads
 def inspect_adc_pointer_repair(
     github: GitHub, issue_number: int, *, expected_observation: dict[str, Any] | None = None,
     allowed_owner_decision_comment_id: int | None = None,

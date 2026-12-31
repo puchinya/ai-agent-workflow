@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
+from .verification_reads import verified_reads
+
 USER_REVIEW_DECISION_SCHEMA = "PASES_USER_REVIEW_DECISION_V1"
 USER_REVIEW_DECISION_SCHEMA_V2 = "PASES_USER_REVIEW_DECISION_V2"
 USER_REVIEW_DECISION_SCHEMA_V3 = "PASES_USER_REVIEW_DECISION_V3"
@@ -429,6 +431,7 @@ def _user_review_carrier_rows(github: Any, rows: Any, owner_id: int) -> list[Any
     return selected
 
 
+@verified_reads
 def _read_user_review_history(github: Any, issue_number: int, owner_id: int) -> UserReviewDecisionHistory:
     first = _user_review_carrier_rows(github, github.issue_comments(issue_number), owner_id)
     ids = [_field(row, "id") for row in first]
