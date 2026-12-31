@@ -462,6 +462,26 @@ class NextConditionTests(unittest.TestCase):
         self.assertEqual(("UNKNOWN", "UNKNOWN"), (result["status"], rows["independent-review"]["status"]))
         self.assertEqual("WAITING", rows["merge"]["status"])
 
+    def test_a_cut_review_of_this_head_is_unknown_and_one_of_another_head_does_not_count(self):
+        whole = self.save("independent_review", "audits", "independent-1.json").read_bytes()
+        other = self.root / ".p_ases" / "audits" / "40" / "another-subject"
+        other.mkdir()
+        (other / "independent-3.json").write_bytes(whole[:20])
+        self.assertEqual("SATISFIED", self.evaluate()[1]["independent-review"]["status"])
+        first = self.save("independent_review", "audits", "independent-1.json")
+        cut = first.with_name("independent-2.json")
+        for raw in (b"", whole[:len(whole) // 2]):
+            for only in (False, True):
+                with self.subTest(length=len(raw), only=only):
+                    self.assertNotIn(HEAD.encode(), raw)
+                    first.unlink(missing_ok=True)
+                    if not only:
+                        first.write_bytes(whole)
+                    cut.write_bytes(raw)
+                    rows = self.evaluate()[1]
+                    self.assertEqual(("UNKNOWN", "WAITING"),
+                                     (rows["independent-review"]["status"], rows["merge"]["status"]))
+
     def test_a_binding_of_an_older_adc_is_missing(self):
         self.binding = replace(self.binding, adc_sha256="9" * 64)
         rows = self.evaluate()[1]

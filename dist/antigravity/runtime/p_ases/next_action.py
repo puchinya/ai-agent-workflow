@@ -225,13 +225,24 @@ def _closes(state: State) -> Outcome:
     return refused or Outcome(True, f"the merge closes only Issue #{state.issue_number}")
 
 
-def _newest(state: State, folder: str, pattern: str, reader: Callable[[Path], Any]) -> tuple[Path, Any] | None:
-    """Return the newest saved result for the exact pull request HEAD and ADC."""
+def _folder_names_head(folder: Path, head: bytes) -> bool:
+    """Tell whether a record in the folder names this HEAD. One folder holds the records of one exact subject."""
+    return any(head in path.read_bytes() for path in folder.glob("*.json"))
+
+
+def _newest(state: State, folder: str, pattern: str, reader: Callable[[Path], Any], *,
+            whole_folder: bool = False) -> tuple[Path, Any] | None:
+    """Return the newest saved result for the exact pull request HEAD and ADC.
+
+    With ``whole_folder``, a record that lost the HEAD is also read when its folder belongs to this HEAD,
+    so the reader refuses a cut record and an older record cannot decide in its place.
+    """
     pr, adc = state.values["pr"], state.values["adc"].contract.sha256
+    head = pr["head"]["sha"].encode("ascii")
     rows = []
     for path in (state.root / ".p_ases" / folder / str(state.issue_number)).glob(f"*/{pattern}"):
         # The record is read only when its bytes name this HEAD, so old records cost nothing.
-        if pr["head"]["sha"].encode("ascii") not in path.read_bytes():
+        if head not in path.read_bytes() and not (whole_folder and _folder_names_head(path.parent, head)):
             continue
         value = reader(path)
         subject = value.subject
@@ -260,8 +271,9 @@ def _review_refusal(review: Any) -> str:
 
 
 def _saved(state: State, name: str, folder: str, pattern: str, reader: Callable[[Path], Any],
-           next_step: str, refusal: Callable[[Any], str] = _status_refusal) -> Outcome:
-    found = _newest(state, folder, pattern, reader)
+           next_step: str, refusal: Callable[[Any], str] = _status_refusal, *,
+           whole_folder: bool = False) -> Outcome:
+    found = _newest(state, folder, pattern, reader, whole_folder=whole_folder)
     if found is None:
         return Outcome(False, "no result exists for the current pull request HEAD", next_step)
     path, value = found
@@ -303,7 +315,8 @@ def _independent_review(state: State) -> Outcome:
     return _saved(state, "independent_review", "audits", "independent-*.json", read_independent_review,
                   "if a review did not pass, first fix its findings in a new commit; "
                   "let a fresh subagent review the current HEAD, then "
-                  f"{CLI} audit independent {state.subject_arguments} PLAN INPUT --root .", _review_refusal)
+                  f"{CLI} audit independent {state.subject_arguments} PLAN INPUT --root .", _review_refusal,
+                  whole_folder=True)
 
 
 def _verification_phase(state: State) -> Outcome:
