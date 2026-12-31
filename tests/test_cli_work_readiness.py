@@ -19,8 +19,8 @@ sys.path.insert(0, str(ROOT / "runtime"))
 from p_ases import cli, next_action
 from p_ases.acceptance import AcceptanceObservation, AcceptanceResult, write_acceptance_result
 from p_ases.audits import (
-    AuditItem, IndependentReview, IndependentReviewV2, IndependentReviewV3, ReviewUnitResult, SelfAudit,
-    write_independent_review, write_self_audit,
+    AuditItem, IndependentReview, IndependentReviewV2, IndependentReviewV3, ReviewFindingV3,
+    ReviewUnitResult, SelfAudit, write_independent_review, write_self_audit,
 )
 from p_ases.checkpoint import PRBinding
 from p_ases.cli import _parser, main
@@ -436,9 +436,17 @@ class NextConditionTests(unittest.TestCase):
                     continue
                 self.assertEqual("MISSING", row["status"], row)
                 self.assertIn(reason, row["reason"])
-                self.assertIn("audit independent 40 64", row["next_step"])
+                self.assertRegex(row["next_step"], r"fix its findings in a new commit.*audit independent 40 64")
                 self.assertEqual("independent-review", result["next"])
                 self.assertEqual("WAITING", rows["phase-verification"]["status"])
+
+    def test_a_passing_review_with_a_non_blocking_finding_is_satisfied(self):
+        path = self.save("independent_review", "audits", "independent-1.json")
+        path.unlink()
+        finding = ReviewFindingV3("C-01", "C", False, "A later improvement", "note.json#sha256=" + "6" * 64, False)
+        write_independent_review(path, replace(self.record("independent_review", self.subject, "PASS"),
+                                               findings=(finding,)))
+        self.assertEqual("SATISFIED", self.evaluate()[1]["independent-review"]["status"])
 
     def test_the_newest_review_decides_and_a_damaged_one_is_unknown(self):
         for old, new, expected in (("CONCERNS", "PASS", "SATISFIED"), ("PASS", "CONCERNS", "MISSING")):
