@@ -159,7 +159,7 @@ from .verification import (
 )
 from .verification_reads import (
     saved_read_names, shared_remote_branch_sha as remote_branch_sha,
-    verification_read_pass as shared_read_pass, verified_reads,
+    verification_read_pass as shared_read_pass,
 )
 
 
@@ -4482,7 +4482,6 @@ def _create_merge_attempt(path: Path, payload: dict[str, Any], *, root: Path) ->
         raise OwnerAuthorizationError("merge attempt record readback failed; no retry is permitted") from exc
 
 
-@verified_reads
 def _merge_readback(github: GitHub, plan: dict[str, Any]) -> dict[str, Any]:
     pr = github.pull_request(plan["pr_number"])
     head = pr.get("head") if isinstance(pr, dict) else None

@@ -46,6 +46,9 @@ _REPOSITORY_COUNTERS = frozenset({
     "pushed_at", "updated_at", "size", "open_issues", "open_issues_count", "stargazers_count",
     "watchers", "watchers_count", "forks", "forks_count", "network_count", "subscribers_count",
 })
+# GitHub recomputes these after a merge. A merged pull request can no longer be
+# merged, so they decide nothing; its state, HEAD, base, and merge commit still do.
+_MERGED_PULL_COMPUTED = frozenset({"mergeable", "mergeable_state", "rebaseable", "updated_at"})
 _GIT_OBJECT_PATHS = ("/git/commits/", "/git/trees/", "/git/blobs/", "/contents/")
 
 
@@ -69,8 +72,10 @@ def comparable_response(value: Any) -> Any:
         return [comparable_response(row) for row in value]
     if isinstance(value, dict):
         repository = "full_name" in value and "default_branch" in value
+        merged = value.get("merged") is True and "merge_commit_sha" in value
         return {key: comparable_response(row) for key, row in value.items()
-                if not (repository and key in _REPOSITORY_COUNTERS)}
+                if not (repository and key in _REPOSITORY_COUNTERS)
+                and not (merged and key in _MERGED_PULL_COMPUTED)}
     return value
 
 

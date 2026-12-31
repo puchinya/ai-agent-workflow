@@ -1308,6 +1308,23 @@ class SavedReadNameTests(unittest.TestCase):
         self.assertEqual([self.ISSUE], names.hints("owner/repo", 7, "tests.check"))
         self.assertEqual([], names.hints("owner/repo", None, "tests.check"))
 
+    def test_only_a_merged_pull_request_may_change_its_computed_fields(self):
+        for merged, field, value, blocked in (
+                (True, "mergeable", None, False), (True, "mergeable_state", "unknown", False),
+                (True, "updated_at", "later", False), (True, "merge_commit_sha", "b" * 40, True),
+                (True, "state", "open", True), (False, "mergeable", None, True),
+                (False, "mergeable_state", "dirty", True), (False, "updated_at", "later", True)):
+            with self.subTest(merged=merged, field=field):
+                row = {"number": 9, "state": "closed", "merged": merged, "merge_commit_sha": "a" * 40,
+                       "mergeable": True, "mergeable_state": "clean", "updated_at": "now"}
+                self.transport.responses[self.PULL] = row
+                expected = (self.assertRaisesRegex(GitHubError, "changed during verification")
+                            if blocked else contextlib.nullcontext())
+                with expected, verification_reads.verification_read_pass(self.github):
+                    self.github.request("GET", self.PULL)
+                    self.github.request("GET", self.PULL)
+                    self.transport.responses[self.PULL] = {**row, field: value}
+
     def test_a_failed_pass_saves_nothing_new(self):
         self.transport.responses[self.PULL] = GitHubError("unavailable")
         with self.assertRaises(GitHubError):
