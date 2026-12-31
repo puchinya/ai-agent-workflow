@@ -970,13 +970,13 @@ Counters equal the calls seen by the transport. Every such operation has a measu
 
 Requirement: [REQ-PERF-010](../specs/runtime-spec.md#req-perf-010). Design: [DES-PERF-010](../design/runtime-design.md#des-perf-010).
 
-**Setup and action:** Serve the same synthetic state through a fake REST and a fake GraphQL transport. Include a bot author, a deleted user, a renamed file, merged, conflicting, and draft pull requests, unfinished check runs, an empty body, and more than 100 comments. Read fields that are not converted. Return errors, null objects, wrong counts, repeated or missing pages, unknown enum values, and a timeout.
+**Setup and action:** Serve the same synthetic state through a fake REST and a fake GraphQL transport. Include a bot author, a deleted user, a renamed file, merged, conflicting, and draft pull requests, unfinished check runs, an empty body, and more than 100 comments. Read fields that are not converted. Compute a digest and a copy of a converted row, and compare it with other rows in both directions. Return errors, null objects, wrong counts, repeated or missing pages, unknown enum values, and a timeout.
 
 <a id="ora-perf-010"></a>
 <a id="ora-perf-010-converted-values-equal-rest"></a>
 #### 5.10.1 ORA-PERF-010 Converted values equal REST
 
-Every converted value equals the value of the REST fixture, field by field and in the same order. An object that cannot be represented exactly is read through REST. A field that is not converted returns the REST value or fails; it is never reported as absent. No failure of a combined read becomes a success or a missing resource. Only read-only queries are sent, and refs appear only in variables.
+Every converted value equals the value of the REST fixture, field by field and in the same order. An object that cannot be represented exactly is read through REST. A field that is not converted returns the REST value or fails; it is never reported as absent. The digest and the copy equal those of the REST row. No failure of a combined read becomes a success or a missing resource. Only read-only queries are sent, and refs appear only in variables.
 
 <a id="tst-perf-011"></a>
 <a id="tst-perf-011-read-boundaries-around-writes"></a>
@@ -984,13 +984,13 @@ Every converted value equals the value of the REST fixture, field by field and i
 
 Requirement: [REQ-PERF-011](../specs/runtime-spec.md#req-perf-011). Design: [DES-PERF-011](../design/runtime-design.md#des-perf-011).
 
-**Setup and action:** Change an Issue, its labels, a comment, the ADC pointer, a branch, a HEAD, or a permission during a pass, between two passes, immediately before the closing read, and before and after a write. Delete a comment. Attempt a write that fails, and a push. Publish a comment and return a different direct or list response for it. Run the flows with the former and the new reads.
+**Setup and action:** Change an Issue, its labels, a comment, the ADC pointer, a branch, a HEAD, or a permission during a pass, between two passes, immediately before the closing read, and before and after a write. Delete a comment. Attempt a write that fails, and a push. Publish a comment and return a different direct or list response for it. Use a second GET-only client after the first client, and change the state between them. Run the flows with the former and the new reads.
 
 <a id="ora-perf-011"></a>
 <a id="ora-perf-011-no-stale-value-reaches-a-write"></a>
 #### 5.11.1 ORA-PERF-011 No stale value reaches a write
 
-Each change blocks before the next dependent write. No value from before an attempted write or push is used after it. Values that start a later pass are read again and compared before that pass ends. A comment that appears after a write is read directly through REST. Verdicts, subjects, record bytes, and the kind, number, and order of writes equal those of the former reads.
+Each change blocks before the next dependent write. No value from before an attempted write or push is used after it. Values that start a later pass are read again and compared before that pass ends. A comment that appears after a write is read directly through REST. The second client reads each live value itself before its pass ends, and a comparison with a branch name is a live value. Verdicts, subjects, record bytes, and the kind, number, and order of writes equal those of the former reads.
 
 <a id="tst-perf-012"></a>
 <a id="tst-perf-012-access-counts-and-targets"></a>

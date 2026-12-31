@@ -632,7 +632,7 @@ For each operation measured as slow before this change, the targets are at most 
 
 A verification pass of a CLI command reads live GitHub state with combined GraphQL queries instead of one REST request per resource. This covers the repository, branch heads, Issues and their labels and comments, pull requests with their files, commits, and reviews, and check runs. The queries are read-only and use the existing transport in `github.py`.
 
-A combined result is converted to the names, types, and values of the REST response, for the fields that the verifiers use. The converted value is equal to the REST value. A field that is not converted is never reported as absent: the runtime reads the REST resource, confirms that it agrees with the converted value, and returns its field, or the check fails.
+A combined result is converted to the names, types, and values of the REST response, for the fields that the verifiers use. The converted value is equal to the REST value. A field that is not converted is never reported as absent: the runtime reads the REST resource, confirms that it agrees with the converted value, and returns its field, or the check fails. A check that uses a converted row as a whole, for example for a digest or a copy, receives the complete REST row. Two rows are equal when their converted fields are equal.
 
 An error, a missing object, an author or commit that cannot be identified, a count that does not match, or an incomplete list makes that part of the result unusable. A list of comments with more than 100 entries is read to its end, and it is used only when every page reports the same count and the IDs are complete and in order. An unusable part is read through REST with the existing checks. A failed combined read is never treated as a missing resource and never as success.
 
@@ -646,7 +646,9 @@ A pass reads its state, verifies it, and then reads every mutable result that a 
 
 The values of a successful closing read may start the next pass of the same command, repository, and authentication configuration when no GitHub write and no push was attempted in between. The next pass reads and compares each value it uses again before it ends. An attempted write or push discards these values, whether it succeeds or not.
 
-One combined read replaces the comparison between the list and the direct response of an existing comment. A comment that first appears after a write of the same command is also read directly through REST, and the list and direct responses must agree. An edit, a deletion, or a new comment is detected by the closing read.
+Clients with the same authentication configuration may receive these values from each other. Each client then performs its own closing read, under its own restrictions. A Git object and the comparison of two full commit SHAs cannot change. They are read once and shared until the next attempted write or push.
+
+The checks before a write and the readback after it, including owner identity, owner decision, and Phase receipt checks, run inside passes. One combined read replaces the comparison between the list and the direct response of an existing comment. A comment that first appears after a write of the same command is also read directly through REST, and the list and direct responses must agree. An edit, a deletion, or a new comment is detected by the closing read.
 
 A completed Actions job is read once per command. Its identity, result, and times must equal those of its check run, and every later pass reads that check run again. A change that is reverted before the closing read stays outside this guarantee.
 
