@@ -45,7 +45,7 @@ _FRAGMENTS = {
     "M": "fragment M on IssueCommentConnection{totalCount pageInfo{hasNextPage endCursor} nodes{databaseId "
          "body url createdAt updatedAt authorAssociation author{...A}}}",
     "I": "fragment I on Issue{databaseId number state title body url createdAt updatedAt closedAt "
-         "author{...A} labels(first:100){totalCount nodes{name}} comments(first:100){...M}}",
+         "author{...A} labels(first:100,orderBy:{field:CREATED_AT,direction:ASC}){totalCount nodes{name}} comments(first:100){...M}}",
     "S": "fragment S on Commit{checkSuites(first:50){totalCount nodes{app{databaseId slug} "
          "checkRuns(first:100,filterBy:{checkType:ALL}){totalCount nodes{databaseId name status conclusion "
          "startedAt completedAt detailsUrl}}}}}",
@@ -309,7 +309,7 @@ def _issue(row: Any, repository: str) -> MappedRow:
         "created_at": _time(row["createdAt"]), "updated_at": _time(row["updatedAt"]),
         "closed_at": _time(row["closedAt"], missing=True), "user": _user(row["author"]),
         "comments": row["comments"]["totalCount"],
-        "labels": [MappedRow({"name": name}) for name in sorted(labels)],
+        "labels": [MappedRow({"name": name}) for name in labels],
     }, absent=("pull_request",))
 
 
