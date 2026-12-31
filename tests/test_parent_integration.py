@@ -412,7 +412,7 @@ class ParentIntegrationTests(unittest.TestCase):
                 self.replacements = []
 
             def issue(self, _number):
-                return {"number": 26, "state": "open",
+                return {"number": 26, "state": "open", "sub_issues_summary": {"total": 1},
                         "labels": [{"name": label} for label in self.labels]}
 
             def replace_issue_labels(self, _number, labels):
@@ -426,10 +426,24 @@ class ParentIntegrationTests(unittest.TestCase):
 
         with self.assertRaisesRegex(CLIError, "no longer in unblocked User Review"):
             _require_parent_user_review_phase({"number": 26, "state": "open",
+                                               "sub_issues_summary": {"total": 1},
                                                "labels": [{"name": "kind:parent"},
                                                           {"name": "phase:integration"}]}, 26)
         _advance_parent_to_user_review(github, 26)
         self.assertEqual(len(github.replacements), 1)
+
+        # The Sub-issues make the parent, with or without a kind label.
+        unlabeled = LabelGitHub(["phase:integration"])
+        _advance_parent_to_user_review(unlabeled, 26)
+        self.assertEqual([["phase:user-review"]], unlabeled.replacements)
+        childless = {"number": 26, "state": "open", "sub_issues_summary": {"total": 0},
+                     "labels": [{"name": "phase:user-review"}]}
+        with self.assertRaisesRegex(CLIError, "kind changed during User Review"):
+            _require_parent_user_review_phase(childless, 26)
+        with patch.object(unlabeled, "issue", return_value=childless), \
+                self.assertRaisesRegex(CLIError, "kind is not parent"):
+            _advance_parent_to_user_review(unlabeled, 26)
+        self.assertEqual(1, len(unlabeled.replacements))
 
         waiting = LabelGitHub(["kind:parent", "phase:integration", "attention:waiting-dependency"])
         with self.assertRaisesRegex(CLIError, "clear parent waiting/blocked attention"):
@@ -560,6 +574,7 @@ class ParentIntegrationTests(unittest.TestCase):
         }
         parent_issue = {"number": 26, "state": "open", "pull_request": None,
                         "repository_url": "https://api.github.com/repos/octo/repo", "body": "parent",
+                        "sub_issues_summary": {"total": 1},
                         "labels": [{"name": "kind:parent"}, {"name": "phase:user-review"}]}
 
         class ParentGitHub:

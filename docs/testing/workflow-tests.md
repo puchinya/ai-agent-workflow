@@ -32,6 +32,15 @@
 - [3 Issue #85 isolated consumer workflow tests](#3-issue-85-isolated-consumer-workflow-tests)
   - [3.1 TST-E2E-001 Two-Issue consumer acceptance](#31-tst-e2e-001-two-issue-consumer-acceptance)
     - [3.1.1 ORA-E2E-001 Two pairs and host provenance](#311-ora-e2e-001-two-pairs-and-host-provenance)
+- [4 Issues without labels](#4-issues-without-labels)
+  - [4.1 TST-KIND-001 Issue kind from native relations](#41-tst-kind-001-issue-kind-from-native-relations)
+    - [4.1.1 ORA-KIND-001 Relations decide the kind](#411-ora-kind-001-relations-decide-the-kind)
+  - [4.2 TST-KIND-002 Optional kind labels](#42-tst-kind-002-optional-kind-labels)
+    - [4.2.1 ORA-KIND-002 A label can only confirm](#421-ora-kind-002-a-label-can-only-confirm)
+  - [4.3 TST-KIND-003 Missing phase label](#43-tst-kind-003-missing-phase-label)
+    - [4.3.1 ORA-KIND-003 Only a new Issue starts at requirements](#431-ora-kind-003-only-a-new-issue-starts-at-requirements)
+  - [4.4 TST-KIND-004 Approval without labels](#44-tst-kind-004-approval-without-labels)
+    - [4.4.1 ORA-KIND-004 No label removes an approval](#441-ora-kind-004-no-label-removes-an-approval)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -58,6 +67,14 @@
 - [ORA-F01-202](#ora-f01-202) — 2.10.1 ORA-F01-202 Expected result
 - [TST-E2E-001](#tst-e2e-001) — 3.1 TST-E2E-001 Two-Issue consumer acceptance
 - [ORA-E2E-001](#ora-e2e-001) — 3.1.1 ORA-E2E-001 Two pairs and host provenance
+- [TST-KIND-001](#tst-kind-001) — 4.1 TST-KIND-001 Issue kind from native relations
+- [ORA-KIND-001](#ora-kind-001) — 4.1.1 ORA-KIND-001 Relations decide the kind
+- [TST-KIND-002](#tst-kind-002) — 4.2 TST-KIND-002 Optional kind labels
+- [ORA-KIND-002](#ora-kind-002) — 4.2.1 ORA-KIND-002 A label can only confirm
+- [TST-KIND-003](#tst-kind-003) — 4.3 TST-KIND-003 Missing phase label
+- [ORA-KIND-003](#ora-kind-003) — 4.3.1 ORA-KIND-003 Only a new Issue starts at requirements
+- [TST-KIND-004](#tst-kind-004) — 4.4 TST-KIND-004 Approval without labels
+- [ORA-KIND-004](#ora-kind-004) — 4.4.1 ORA-KIND-004 No label removes an approval
 <!-- heading-map:end -->
 
 
@@ -175,7 +192,7 @@ Paths cannot escape the repo, credentials are not printed, and no network/servic
 <a id="ora-wf-009-expected-result"></a>
 #### 2.9.1 ORA-WF-009 Expected result
 
-Only a canonical receipt matching the current approved ADC generation, authenticated author, actual Issue kind, dedicated branch binding, current branch commit, and stage-appropriate committed artifact set can authorize a specification/design/ready label transition. Each downstream receipt must read back exactly one valid predecessor for the same ADC generation and preserve the predecessor's completed artifact hashes. A changed specification or design blocks the next stage until a newly approved ADC generation receives a new requirements-to-specification receipt. Ready requires real canonical links and anchors in the same committed tree, approved artifact paths (or explicit unchanged decisions), and every executable source link. Every ordinary single/child phase change also verifies the current Activation/Gate Selection and approved ADC; ready-to-execution requires the current ready receipt and binding. Two complete direct/list/direct snapshots must have identical stable comment identity and URLs tied to the exact repository, Issue, and comment. Missing, edited, deleted, duplicated, stale, non-canonical, or mismatched evidence leaves the full Issue label set unchanged. A lost label-write response succeeds only after exact complete-state readback. New children receive verified `kind:child` and `phase:requirements`; reused children retain their existing phase.
+Only a canonical receipt matching the current approved ADC generation, authenticated author, actual Issue kind, dedicated branch binding, current branch commit, and stage-appropriate committed artifact set can authorize a specification/design/ready label transition. Each downstream receipt must read back exactly one valid predecessor for the same ADC generation and preserve the predecessor's completed artifact hashes. A changed specification or design blocks the next stage until a newly approved ADC generation receives a new requirements-to-specification receipt. Ready requires real canonical links and anchors in the same committed tree, approved artifact paths (or explicit unchanged decisions), and every executable source link. Every ordinary single/child phase change also verifies the current Activation/Gate Selection and approved ADC; ready-to-execution requires the current ready receipt and binding. Two complete direct/list/direct snapshots must have identical stable comment identity and URLs tied to the exact repository, Issue, and comment. Missing, edited, deleted, duplicated, stale, non-canonical, or mismatched evidence leaves the full Issue label set unchanged. A lost label-write response succeeds only after exact complete-state readback. New children receive a verified `phase:requirements` and no kind label; reused children retain their existing phase.
 <a id="tst-f01-202"></a>
 <a id="tst-f01-202-successor-adc-phase-receipt-reissue"></a>
 ### 2.10 TST-F01-202 Successor ADC Phase receipt reissue
@@ -214,3 +231,54 @@ Two distinct Issue/PR subjects and all requested lifecycle outcomes are present 
 Exercise the isolated V3 solo-owner selection with an exact owner decision before merge, missing or late decisions, a changed subject, a non-owner author, requested changes, unresolved threads and failed trusted checks. Verify the default independent review gate still blocks without approval. Exercise Ruleset access failure with no skip, an explicit skip, a changed checkpoint, and an unrelated blocker. Check HTTP 403 write rejection with both unchanged and changed plan readback. Verify that V3 records the skip without a Ruleset ID or policy digest, rejects unmerged PRs and untrusted or failed checks, and retains V1/V2 history. Use `tests/test_consumer_activation.py` for the executable boundary cases.
 
 For an ordinary consumer Issue, use tests/test_user_review_cli.py. Accept the owner identity only with a verified `solo_owner` Activation and profile. Reject a missing Activation, another repository, a non-user owner, another PR author, a different profile mode and HEAD drift. Reject changed production repository or owner IDs. Verify that merge readback accepts only the closed Issue in the plan's repository, including an Issue number reserved for production.
+
+<a id="issue-61-issues-without-labels-tests"></a>
+## 4 Issues without labels
+
+<a id="tst-kind-001"></a>
+### 4.1 TST-KIND-001 Issue kind from native relations
+
+Requirement: [REQ-KIND-001](../specs/workflow-spec.md#req-kind-001). Design: [DES-KIND-001](../design/workflow-design.md#des-kind-001).
+
+**Setup and action:** Resolve Issue rows without labels and with each combination of parent and Sub-issues. Use the recorded relation fields of the public Issues #26, #27, and #61. Remove the summary, use a wrong type or a negative count, use a malformed parent URL, and use a parent in another repository. Use a split child before and after its parent link, and put its marker inside a code fence. Convert the same Issues from the combined read. Split a parent into children.
+
+<a id="ora-kind-001"></a>
+#### 4.1.1 ORA-KIND-001 Relations decide the kind
+
+The four combinations give `single`, `parent`, `child`, and an error. Each defective row gives an error and never `single`. The unlinked split child gives an error that names `issue split`; a marker in a code fence has no effect. The combined read gives the same two fields as REST and needs no REST read for them. New children have no kind label.
+
+<a id="tst-kind-002"></a>
+### 4.2 TST-KIND-002 Optional kind labels
+
+Requirement: [REQ-KIND-002](../specs/workflow-spec.md#req-kind-002). Design: [DES-KIND-002](../design/workflow-design.md#des-kind-002).
+
+**Setup and action:** Run the phase transitions, restart, rework, epoch reset, verification rework, main integration, recovery, and User Review for an Issue without a kind label and with a matching one. Repeat with a contradicting label, two labels, and an unknown label. Omit `--kind`, and give a matching and a wrong value. Change the relations directly before the write and before the readback. Read records that contain a kind label.
+
+<a id="ora-kind-002"></a>
+#### 4.2.1 ORA-KIND-002 A label can only confirm
+
+The results with and without the matching label are equal, and the label set changes only in `phase:*` and `attention:*`. Every contradiction stops before a write, and the message names the labels. A relation that changes before the write gives 0 writes. A change before the readback gives a blocked result. Existing records keep their digests.
+
+<a id="tst-kind-003"></a>
+### 4.3 TST-KIND-003 Missing phase label
+
+Requirement: [REQ-KIND-003](../specs/workflow-spec.md#req-kind-003). Design: [DES-KIND-003](../design/workflow-design.md#des-kind-003).
+
+**Setup and action:** Start an Issue without labels and advance it through its phases. Then remove the label in each later phase, with the records that exist at that time, and run `issue advance`, `issue phase-evidence`, and `delivery next`. Repeat with an Issue that goes from `requirements` directly to `ready`, before and after its first implementation commit. Include owner decisions about the ADC and about a merge. Include a phase restart record. Use two phase labels and an unknown one. Count the GitHub reads and writes.
+
+<a id="ora-kind-003"></a>
+#### 4.3.1 ORA-KIND-003 Only a new Issue starts at requirements
+
+The first transition writes one label, the phase that it enters. The only labels that P-ASES adds are `phase:*` labels. An Issue with a later record stops with 0 writes, and the message asks for the label of the current phase. The number of reads is equal with and without labels.
+
+<a id="tst-kind-004"></a>
+### 4.4 TST-KIND-004 Approval without labels
+
+Requirement: [REQ-KIND-004](../specs/workflow-spec.md#req-kind-004). Design: [DES-KIND-004](../design/workflow-design.md#des-kind-004).
+
+**Setup and action:** Publish an approved ADC for an Issue without labels with and without its exact owner decision. Repeat with missing relation data, with a parent and Sub-issues, and with a contradicting label. Create the owner plan and read the owner decision for an Issue without labels.
+
+<a id="ora-kind-004"></a>
+#### 4.4.1 ORA-KIND-004 No label removes an approval
+
+Without the decision the publication stops with 0 writes. With the decision it is published. An undecided kind stops the plan and the publication with 0 writes.

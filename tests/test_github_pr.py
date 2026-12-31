@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / "runtime"))
 from p_ases import github_snapshot
 from p_ases.github import GitHub, GitHubError, ReadOnlyGitHub
 from p_ases.github_snapshot import MappedRow, Unit, bound, combined_read, unit_of
+from p_ases.phases import PhaseError, resolve_issue_kind
 from p_ases.verification_reads import same_evidence
 
 
@@ -64,9 +65,9 @@ class GitHubServer:
         self.calls, self.before, self.graphql_result, self.direct_change = [], None, None, {}
         self.unchanged, self.protection, self.rules = 0, None, []
 
-    def issue(self, number, *, state="open", labels=()):
+    def issue(self, number, *, state="open", labels=(), parent=None, children=0):
         return {"number": number, "state": state, "title": f"Issue {number}", "body": f"body {number}\r\n",
-                "labels": list(labels), "user": self.owner, "updated": 1}
+                "labels": list(labels), "user": self.owner, "updated": 1, "parent": parent, "children": children}
 
     @staticmethod
     def label_order(names):
@@ -111,7 +112,10 @@ class GitHubServer:
                 "closed_at": self.TIME.format(9) if row["state"] == "closed" else None, "user": row["user"],
                 "comments": len(self.comments[number]), "labels": [{"name": name, "color": "fff"}
                                                                    for name in self.label_order(row["labels"])],
-                "state_reason": "completed" if row["state"] == "closed" else None}
+                "state_reason": "completed" if row["state"] == "closed" else None,
+                "sub_issues_summary": {"total": row["children"], "completed": 0, "percent_completed": 0},
+                **({"parent_issue_url": f"https://api.github.com/repos/{row['parent'][0]}/issues/{row['parent'][1]}"}
+                   if row["parent"] else {})}
 
     def rest_comment(self, number, row):
         return {"id": row["id"], "body": row["body"], "html_url": f"{self.WEB}/issues/{number}#issuecomment-{row['id']}",
@@ -240,6 +244,8 @@ class GitHubServer:
                 "createdAt": self.TIME.format(0), "updatedAt": self.TIME.format(row["updated"]),
                 "closedAt": self.TIME.format(9) if row["state"] == "closed" else None,
                 "author": self.actor(row["user"]),
+                "parent": {"number": row["parent"][1], "repository": {"nameWithOwner": row["parent"][0]}}
+                if row["parent"] else None, "subIssuesSummary": {"total": row["children"]},
                 "labels": self.connection([{"name": name} for name in (
                     self.label_order(row["labels"]) if self.ordered else reversed(self.label_order(row["labels"])))]),
                 "comments": self.graph_comments(number, cursor)}
@@ -593,6 +599,46 @@ class CombinedReadTests(unittest.TestCase):
         # A pull request number is not converted as an Issue.
         self.assertNotIn(f"{self.PREFIX}/issues/9", found.values)
         self.assertIn(f"{self.PREFIX}/issues/9/comments?page=1&per_page=100", found.values)
+
+    def test_the_parent_and_the_sub_issue_count_equal_their_rest_values(self):
+        name = f"{self.PREFIX}/issues/7"
+        for parent, children in ((None, 0), (None, 6), (("owner/repo", 3), 0), (("other/repo", 3), 0),
+                                 (("owner/repo", 3), 2)):
+            with self.subTest(parent=parent, children=children):
+                self.server.issues[7] = self.server.issue(7, labels=["phase:design"], parent=parent, children=children)
+                found, rest = self.read(Unit("issue", (7,))).values[name], self.server.rest(name)
+                self.exact(found, rest)
+                self.assertEqual(children, found["sub_issues_summary"]["total"])
+                self.assertEqual(rest.get("parent_issue_url"), found.get("parent_issue_url"))
+                self.assertEqual("parent_issue_url" in rest, "parent_issue_url" in found)
+                kinds = []
+                for row in (found, rest):
+                    try:
+                        kinds.append(resolve_issue_kind(row))
+                    except PhaseError as exc:
+                        kinds.append(str(exc))
+                self.assertEqual(kinds[0], kinds[1])
+        # A detail that the query does not carry is never read as a value.
+        with self.assertRaises(GitHubError):
+            found["sub_issues_summary"].get("completed")
+
+    def test_an_invalid_sub_issue_count_or_parent_is_left_to_rest(self):
+        name = f"{self.PREFIX}/issues/7"
+        for change in ({"subIssuesSummary": {"total": None}}, {"subIssuesSummary": {"total": -1}},
+                       {"subIssuesSummary": {"total": "0"}}, {"subIssuesSummary": {"total": True}},
+                       {"subIssuesSummary": None}, {"parent": {"number": 0, "repository": {"nameWithOwner": "owner/repo"}}},
+                       {"parent": {"number": 3, "repository": None}}, {"parent": {"number": 3}}, {"parent": []}):
+            def answer(result, change=change):
+                for row in result["data"]["repository"].values():
+                    if isinstance(row, dict) and row.get("__typename") == "Issue":
+                        row.update(change)
+                return result
+
+            self.server.graphql_result = answer
+            with self.subTest(change=change):
+                self.assertNotIn(name, self.read(Unit("issue", (7,))).values)
+        self.server.graphql_result = None
+        self.assertIn(name, self.read(Unit("issue", (7,))).values)
 
     def test_labels_keep_the_rest_order_of_their_creation(self):
         self.server.issues[7]["labels"] = ["kind:single", "enhancement", "phase:requirements"]

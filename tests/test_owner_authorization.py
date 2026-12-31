@@ -141,7 +141,7 @@ class FakeGitHub:
     def issue(self, number: int):
         return {"number": number, "state": self.issue_states.get(number, "open"), "pull_request": None,
                 "repository_url": f"https://api.github.com/repos/{REPOSITORY}",
-                "labels": ([{"name": "kind:single"}] if number not in {57, 63} else [])}
+                "sub_issues_summary": {"total": 0}, "labels": ([{"name": "kind:single"}] if number not in {57, 63} else [])}
 
     def authenticated_user(self):
         return {"id": self.actor_id, "login": "puchinya", "type": "User"}
@@ -2145,7 +2145,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
                 reads.append(number)
                 return {"number": issue_number, "state": "open", "pull_request": None,
                         "repository_url": f"https://api.github.com/repos/{REPOSITORY}",
-                        "labels": [{"name": "kind:single"}, {"name": "phase:user-review"}]}
+                        "sub_issues_summary": {"total": 0}, "labels": [{"name": "phase:user-review"}]}
             reader.issue = issue
             reader.pull_request = lambda number: {
                 "number": pr_number, "state": "open", "draft": False, "merged": False,
@@ -2190,7 +2190,13 @@ class OwnerAuthorizationTests(unittest.TestCase):
                         pr_head_sha40=PLAN_HEAD,
                         details={**details, "verifier_user_id": 9999},
                     )
-            self.assertEqual(reads, [issue_number, issue_number])
+                reader.issue = lambda number: {**issue(number), "sub_issues_summary": None}
+                with self.assertRaisesRegex(OwnerAuthorizationError, "kind is undecided"):
+                    owner_module._validate_user_review_subject(
+                        reader, root, issue_number=issue_number, pr_number=pr_number,
+                        pr_head_sha40=PLAN_HEAD, details=details,
+                    )
+            self.assertEqual(reads, [issue_number] * 3)
 
     def test_issue71_v3_confirmation_publishes_only_to_issue71(self):
         plan = issue71_user_review_plan()
@@ -2366,7 +2372,7 @@ class OwnerDecisionPublicationReadTests(unittest.TestCase):
             return {"id": REPOSITORY_ID, "full_name": REPOSITORY,
                     "owner": {"id": self.state["owner"], "type": "User"}}
         if endpoint == self.ISSUE:
-            return {"number": 71, "state": "open", "body": self.state["body"],
+            return {"number": 71, "state": "open", "body": self.state["body"], "sub_issues_summary": {"total": 0},
                     "labels": [{"name": name} for name in self.state["labels"]]}
         if endpoint == self.PULL:
             return {"number": 75, "state": "open", "head": {"sha": self.state["head"]}}

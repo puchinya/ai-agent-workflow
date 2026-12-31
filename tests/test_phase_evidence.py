@@ -1560,6 +1560,8 @@ class CombinedPassTests(unittest.TestCase):
         "Issue body": lambda server: server.issues[7].update(body="changed"),
         "Issue state": lambda server: server.issues[7].update(state="closed"),
         "label": lambda server: server.issues[7].update(labels=["kind:single", "phase:ready"]),
+        "parent added": lambda server: server.issues[7].update(parent=("owner/repo", 8)),
+        "Sub-issue added": lambda server: server.issues[7].update(children=1),
         "comment edited": lambda server: server.comments[7][0].update(body="changed", updated=8),
         "comment deleted": lambda server: server.comments[7].pop(0),
         "comment added": lambda server: server.comments[7].append(server.comment(150, "new pointer")),

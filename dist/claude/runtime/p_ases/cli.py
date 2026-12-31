@@ -135,6 +135,7 @@ from .phase_evidence import (
     publish_phase_evidence,
     reissue_phase_receipts,
     refresh_ready_phase_evidence,
+    require_unstarted_issue,
     verification_read_pass,
     verify_ordinary_issue_context,
     verify_ready_preparation,
@@ -157,7 +158,10 @@ from .oracle_trace import (
     OracleDefinition, OracleTraceError, TestDefinition, validate_plan_oracles,
     validate_plan_tests,
 )
-from .phases import Attention, IssueKind, Phase, PhaseError, PhaseState, advance, parse_attention_labels, parse_phase_labels
+from .phases import (
+    Attention, IssueKind, Phase, PhaseError, PhaseState, advance, current_phase, has_phase_label,
+    issue_label_names, parse_attention_labels, parse_phase_labels, resolve_issue_kind,
+)
 from .verification import (
     GateResult, RequiredCheckPolicy, VerificationError, VerificationResult,
     build_verification_result, evaluate_required_checks, read_verification_result,
@@ -198,9 +202,8 @@ def _validate_issue_advance_readback(issue: Any, *, original_issue: dict[str, An
     if names.count(f"phase:{target.value}") != 1 or any(
             name.startswith("phase:") and name != f"phase:{target.value}" for name in names):
         raise CLIError("post-write Issue phase label does not match the requested transition")
-    actual_kinds = [name for name in names if name.startswith("kind:")]
-    if ordinary and actual_kinds != [f"kind:{kind.value}"]:
-        raise CLIError("post-write Issue kind label changed during the phase transition")
+    if ordinary and resolve_issue_kind(issue) is not kind:
+        raise CLIError("post-write Issue kind changed during the phase transition")
     actual_attention = {name for name in names if name.startswith("attention:")}
     expected_attention = {f"attention:{item.value}" for item in attention}
     if actual_attention != expected_attention:
@@ -1534,6 +1537,10 @@ def _work_command(args: argparse.Namespace, repository: str, root: Path, github:
     return _work_json(result, args.issue, repository)
 
 
+def _checkout_head(root: Path | str | None) -> str | None:
+    return None if root is None else head_sha40(_repo_root(str(root)).resolve())
+
+
 def _advance_issue_with_adc_session(
     args: argparse.Namespace, repository: str, github: GitHub,
 ) -> int:
@@ -1546,17 +1553,22 @@ def _advance_issue_with_adc_session(
     labels = [item.get("name") for item in label_rows]
     if any(not isinstance(label, str) for label in labels):
         raise CLIError("Issue label readback contains an invalid name")
-    phase = parse_phase_labels(labels)
-    attention = parse_attention_labels(labels)
-    skip_reasons = _phase_skip_reasons(args.skip_phase)
-    kind = IssueKind(args.kind)
     bootstrap = (repository.casefold() == BOOTSTRAP_REPOSITORY.casefold()
                  and args.issue in PHASE_EVIDENCE_BOOTSTRAP_ISSUES)
-    kind_labels = [label.removeprefix("kind:") for label in labels if label.startswith("kind:")]
-    if not bootstrap and (len(kind_labels) != 1 or kind_labels[0] != kind.value):
-        raise CLIError("--kind must match the Issue's unique verified kind:* label")
-    if bootstrap and kind_labels and (len(kind_labels) != 1 or kind_labels[0] != kind.value):
-        raise CLIError("Bootstrap Issue kind label conflicts with --kind")
+    phase = parse_phase_labels(labels) if bootstrap else current_phase(labels)
+    attention = parse_attention_labels(labels)
+    skip_reasons = _phase_skip_reasons(args.skip_phase)
+    if bootstrap:
+        if args.kind is None:
+            raise CLIError("a Bootstrap Issue requires --kind")
+        kind = IssueKind(args.kind)
+        kind_labels = [label.removeprefix("kind:") for label in labels if label.startswith("kind:")]
+        if kind_labels and (len(kind_labels) != 1 or kind_labels[0] != kind.value):
+            raise CLIError("Bootstrap Issue kind label conflicts with --kind")
+    else:
+        kind = resolve_issue_kind(issue)
+        if args.kind is not None and IssueKind(args.kind) is not kind:
+            raise CLIError(f"--kind {args.kind} differs from the Issue kind {kind.value}")
     target = Phase(args.target)
     evidence_required = (not bootstrap and kind in {IssueKind.SINGLE, IssueKind.CHILD}
                          and target in {Phase.SPECIFICATION, Phase.DESIGN, Phase.READY})
@@ -1566,6 +1578,8 @@ def _advance_issue_with_adc_session(
     ordinary_context = None
     known_reads: set[str] = set()
     with verification_read_pass(github, known_reads, check="cli.issue_advance", issue_number=args.issue):
+        if not has_phase_label(labels):
+            require_unstarted_issue(github, args.issue, _checkout_head(args.root))
         if ordinary_issue:
             if args.root is None:
                 raise CLIError("ordinary Issue phase transitions require --root for Activation and ADC verification")
@@ -1611,6 +1625,8 @@ def _advance_issue_with_adc_session(
     kept.extend(f"attention:{item.value}" for item in sorted(next_state.attention, key=lambda x: x.value))
     # Every read is repeated here; only endpoint names come from the first pass.
     with verification_read_pass(github, known_reads):
+        if not has_phase_label(labels):
+            require_unstarted_issue(github, args.issue, _checkout_head(args.root))
         if ordinary_issue and root is not None:
             latest_context = verify_ordinary_issue_context(
                 github, root, args.issue, kind,
@@ -1642,6 +1658,8 @@ def _advance_issue_with_adc_session(
             or latest.get("body") != issue.get("body")
             or latest.get("repository_url") != issue.get("repository_url")):
         raise CLIError("Issue state changed before the phase label write")
+    if not bootstrap and resolve_issue_kind(latest) is not kind:
+        raise CLIError("Issue kind changed before the phase label write")
     write_error: GitHubError | None = None
     refresh_adc_forward_generation_session(github, args.issue)
     try:
@@ -2334,17 +2352,8 @@ def _delivery_bootstrap_check(args: argparse.Namespace, repository: str, root: P
     return 0 if result.status == "BOOTSTRAP_TECHNICAL_READY" else 2
 
 
-def _require_known_kind(issue: Any, issue_number: int) -> None:
-    """Stop when a wrong label would hide that an approved ADC needs an owner decision."""
-    rows = issue.get("labels") if isinstance(issue, dict) else None
-    names = [row.get("name") for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
-    kinds = [name for name in names if isinstance(name, str) and name.startswith("kind:")]
-    if len(kinds) != 1 or kinds[0] not in {f"kind:{kind.value}" for kind in IssueKind}:
-        raise CLIError(f"approved ADC publication requires exactly one valid kind:* label on Issue #{issue_number}")
-
-
 def _issue_kind_phase(issue: Any, issue_number: int) -> tuple[IssueKind, Phase, frozenset[Attention]]:
-    """Read the unique kind, phase, and attention state for lifecycle gates."""
+    """Read the kind, phase, and attention state for lifecycle gates."""
     if (not isinstance(issue, dict) or issue.get("number") != issue_number
             or issue.get("state") != "open" or issue.get("pull_request") is not None):
         raise CLIError("workflow phase check requires the same open non-PR Issue")
@@ -2354,12 +2363,9 @@ def _issue_kind_phase(issue: Any, issue_number: int) -> tuple[IssueKind, Phase, 
     labels = [row.get("name") for row in rows]
     if any(not isinstance(label, str) for label in labels):
         raise CLIError("Issue workflow labels contain a malformed name")
-    kind_values = [label.removeprefix("kind:") for label in labels if label.startswith("kind:")]
-    if len(kind_values) != 1:
-        raise CLIError("an open Issue must have exactly one kind:* label")
     try:
-        kind = IssueKind(kind_values[0])
-        phase = parse_phase_labels(labels)
+        kind = resolve_issue_kind(issue)
+        phase = current_phase(labels)
         attention = parse_attention_labels(labels)
     except PhaseError as exc:
         raise CLIError(str(exc)) from exc
@@ -5341,15 +5347,11 @@ def _solo_owner_identity(github: ReadOnlyGitHub, repository: str, issue_number: 
     if not production or issue_number != 63:
         from .phase_evidence import BOOTSTRAP_ISSUES
         issue = github.issue(issue_number)
-        labels = issue.get("labels") if isinstance(issue, dict) else None
-        kinds = ([row.get("name") for row in labels if isinstance(row, dict)
-                  and isinstance(row.get("name"), str) and row["name"].startswith("kind:")]
-                 if isinstance(labels, list) else [])
         if (production and issue_number in BOOTSTRAP_ISSUES
                 or not isinstance(issue, dict) or issue.get("number") != issue_number
                 or issue.get("state") != "open" or issue.get("pull_request") is not None
                 or issue.get("repository_url") != f"https://api.github.com/repos/{repository}"
-                or len(kinds) != 1 or kinds[0] not in {"kind:single", "kind:child"}):
+                or resolve_issue_kind(issue) not in {IssueKind.SINGLE, IssueKind.CHILD}):
             raise CLIError("solo_owner User Review requires an open ordinary single or child Issue")
     metadata = github.repository_metadata()
     owner = metadata.get("owner") if isinstance(metadata, dict) else None
@@ -5398,10 +5400,11 @@ def _solo_owner_identity(github: ReadOnlyGitHub, repository: str, issue_number: 
                 or not isinstance(labels, list) or not names
                 or any(not isinstance(item, str) for item in names)
                 or len(names) != len(set(names))
-                or len([item for item in names if item.startswith("kind:")]) != 1
                 or len([item for item in names if item.startswith("phase:")]) != 1
                 or not any(item in {"phase:verification", "phase:user-review"} for item in names)):
             raise CLIError("solo_owner Issue identity or review phase is invalid")
+        if resolve_issue_kind(issue) not in {IssueKind.SINGLE, IssueKind.CHILD}:
+            raise CLIError("solo_owner Issue kind changed during the identity check")
         base = pr.get("base") if isinstance(pr, dict) else None
         head_repo = head.get("repo")
         base_repo = base.get("repo") if isinstance(base, dict) else None
@@ -5884,7 +5887,7 @@ def _user_review_evaluation(
     issue_kind, issue_phase, issue_attention = _issue_kind_phase(issue_row, args.issue)
     requested_kind = getattr(args, "kind", None)
     if requested_kind is not None and issue_kind is not IssueKind(requested_kind):
-        raise CLIError("User Review --kind differs from the Issue's unique kind:* label")
+        raise CLIError("User Review --kind differs from the Issue kind")
     if issue_kind not in {IssueKind.SINGLE, IssueKind.CHILD}:
         raise CLIError("ordinary User Review requires a single or child Issue")
     if issue_attention:
@@ -6068,9 +6071,16 @@ def _user_review_record(args: argparse.Namespace) -> int:
 def _delivery_next(args: argparse.Namespace, repository: str, root: Path, github: GitHub) -> int:
     """List the missing conditions before the merge. This command writes nothing."""
     shared = shared_read_client(_read_only_github(github))
+
+    def issue_state(row: Any) -> tuple[IssueKind, Phase, frozenset[Attention]]:
+        state = _issue_kind_phase(row, args.issue)
+        if not has_phase_label(issue_label_names(row)):
+            require_unstarted_issue(shared, args.issue, head_sha40(root))
+        return state
+
     with shared_read_pass(shared, get_only=True):
         result = next_conditions(NextState(shared, root, args.issue, NextReaders(
-            issue_state=lambda row: _issue_kind_phase(row, args.issue),
+            issue_state=issue_state,
             approved_adc=lambda: _approved_issue_adc(shared, args.issue, repository)[1],
             execution_identity=lambda adc: _read_execution_identity(shared, root, repository, args.issue, adc),
             path_scope=lambda adc, identity: approved_path_scope(root, adc, identity, shared),
@@ -6965,7 +6975,7 @@ def _require_parent_user_review_phase(issue: dict[str, Any], issue_number: int) 
     labels = [row.get("name") for row in rows]
     if any(not isinstance(label, str) for label in labels):
         raise CLIError("parent Issue phase label is malformed")
-    if "kind:parent" not in labels:
+    if resolve_issue_kind(issue) is not IssueKind.PARENT:
         raise CLIError("parent Issue kind changed during User Review")
     if parse_phase_labels(labels) is not Phase.USER_REVIEW or parse_attention_labels(labels):
         raise CLIError("parent Issue is no longer in unblocked User Review")
@@ -6981,7 +6991,7 @@ def _advance_parent_to_user_review(github: GitHub, issue_number: int) -> None:
     labels = [row.get("name") for row in rows]
     if any(not isinstance(label, str) for label in labels):
         raise CLIError("parent Issue phase label is malformed")
-    if "kind:parent" not in labels:
+    if resolve_issue_kind(issue) is not IssueKind.PARENT:
         raise CLIError("parent Issue kind is not parent")
     phase, attention = parse_phase_labels(labels), parse_attention_labels(labels)
     if attention:
@@ -7256,7 +7266,8 @@ def _parser() -> argparse.ArgumentParser:
     advance_issue.add_argument("issue", type=_positive_number)
     advance_issue.add_argument("target", choices=CLI_ADVANCE_TARGETS)
     advance_issue.add_argument("--repo", help="repository owner/name; defaults to origin")
-    advance_issue.add_argument("--kind", choices=tuple(kind.value for kind in IssueKind), required=True)
+    advance_issue.add_argument("--kind", choices=tuple(kind.value for kind in IssueKind), default=None,
+                               help="assert the Issue kind; it is decided from the native GitHub relations")
     advance_issue.add_argument("--skip-phase", action="append", default=[], metavar="PHASE=REASON")
     advance_issue.add_argument("--root", type=Path,
                                help="repository root; required for ordinary Issue phase transitions")
@@ -7654,7 +7665,7 @@ def _parser() -> argparse.ArgumentParser:
         command.add_argument("readiness", type=Path)
         command.add_argument(
             "--kind", choices=tuple(kind.value for kind in IssueKind), default=None,
-            help="assert the Issue kind; when omitted, use its unique verified kind:* label",
+            help="assert the Issue kind; it is decided from the native GitHub relations",
         )
         if verb == "sync":
             command.add_argument("--new-scope", action="store_true",
@@ -8300,10 +8311,6 @@ def _run(args: argparse.Namespace) -> int:
                 target = github.issue(args.issue) if args.state == "approved" and not args.supersede else None
                 requires_owner_decision = args.state == "approved" and (
                     args.supersede or is_ordinary_issue_target(target, args.issue, repository=repository))
-                special_issue = (repository.casefold() == BOOTSTRAP_REPOSITORY.casefold()
-                                 and args.issue in {57, 63} | PHASE_EVIDENCE_BOOTSTRAP_ISSUES)
-                if target is not None and not requires_owner_decision and not special_issue:
-                    _require_known_kind(target, args.issue)
                 if requires_owner_decision:
                     if args.supersede and args.approval_comment_id is None:
                         _json({"status": "PENDING_APPROVAL", "issue": args.issue,

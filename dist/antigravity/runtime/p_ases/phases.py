@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 from enum import Enum
-from typing import Mapping
+from typing import Any, Mapping
 
 
 class PhaseError(ValueError):
@@ -41,6 +42,87 @@ class PhaseState:
     kind: IssueKind
     phase: Phase
     attention: frozenset[Attention] = frozenset()
+
+
+def outside_fence_lines(text: str) -> tuple[str, ...]:
+    """Return Markdown lines outside fenced code blocks."""
+    result: list[str] = []
+    fence: tuple[str, int] | None = None
+    for line in text.splitlines():
+        if fence is not None:
+            marker, length = fence
+            if re.match(rf"^ {{0,3}}{re.escape(marker)}{{{length},}}[ \t]*$", line):
+                fence = None
+            continue
+        match = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+        if match and (match.group(1)[0] == "~" or "`" not in match.group(2)):
+            fence = (match.group(1)[0], len(match.group(1)))
+            continue
+        result.append(line)
+    return tuple(result)
+
+
+def _native_kind(issue: dict[str, Any]) -> IssueKind:
+    """Classify an Issue from the parent and Sub-issue fields of its REST response."""
+    number, repository_url = issue.get("number"), issue.get("repository_url")
+    summary, parent = issue.get("sub_issues_summary"), issue.get("parent_issue_url")
+    total = summary.get("total") if isinstance(summary, dict) else None
+    # GitHub always sends the summary, but it omits the parent of an Issue that has none.
+    if type(total) is not int or total < 0:
+        raise PhaseError(f"Issue #{number} kind is undecided: GitHub sent no valid Sub-issue count")
+    if parent is not None:
+        prefix, _separator, parent_number = parent.rpartition("/issues/") if isinstance(parent, str) else ("", "", "")
+        if not re.fullmatch(r"[1-9][0-9]*", parent_number) or not isinstance(repository_url, str):
+            raise PhaseError(f"Issue #{number} kind is undecided: its parent URL is invalid")
+        if prefix.casefold() != repository_url.casefold():
+            raise PhaseError(f"Issue #{number} kind is undecided: its parent is in another repository")
+        if total:
+            raise PhaseError(f"Issue #{number} has a parent and Sub-issues; P-ASES supports only one level")
+        return IssueKind.CHILD
+    if total:
+        return IssueKind.PARENT
+    body = issue.get("body")
+    if isinstance(body, str) and any(line.startswith("<!-- PASES_CHILD_V1 ") for line in outside_fence_lines(body)):
+        raise PhaseError(f"Issue #{number} is a split child without its parent link; run issue split again")
+    return IssueKind.SINGLE
+
+
+def issue_label_names(issue: Any) -> list[str]:
+    rows = issue.get("labels") if isinstance(issue, dict) else None
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        raise PhaseError("Issue labels are unavailable or malformed")
+    names = [row.get("name") for row in rows]
+    if any(not isinstance(name, str) for name in names):
+        raise PhaseError("Issue labels contain a malformed name")
+    return names
+
+
+def resolve_issue_kind(issue: Any) -> IssueKind:
+    """Decide the kind from native relations. A kind:* label can only confirm it."""
+    labels = [name for name in issue_label_names(issue) if name.startswith("kind:")]
+    kind = _native_kind(issue)
+    if labels and labels != [f"kind:{kind.value}"]:
+        raise PhaseError(f"Issue #{issue.get('number')} is {kind.value} by its GitHub relations; "
+                         f"remove the contradicting or duplicate labels: {', '.join(sorted(labels))}")
+    return kind
+
+
+def valid_ordinary_kind_labels(labels: list[str] | tuple[str, ...]) -> bool:
+    """Accept a recorded label set with no kind label or with one ordinary kind label."""
+    kinds = [label for label in labels if label.startswith("kind:")]
+    return not kinds or kinds in (["kind:single"], ["kind:child"])
+
+
+def has_phase_label(labels: list[str] | tuple[str, ...]) -> bool:
+    return any(label.startswith("phase:") for label in labels)
+
+
+def current_phase(labels: list[str] | tuple[str, ...]) -> Phase:
+    """Read the phase of an open Issue; without a phase:* label it is at requirements."""
+    if isinstance(labels, (list, tuple)) and all(isinstance(label, str) for label in labels):
+        if not has_phase_label(labels):
+            return Phase.REQUIREMENTS
+    return parse_phase_labels(labels)
 
 
 def parse_phase_labels(labels: list[str] | tuple[str, ...]) -> Phase:

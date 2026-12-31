@@ -28,7 +28,7 @@ class FakeGitHub:
             "id": 9876, "number": 128, "state": "open", "pull_request": None,
             "body": "Immutable Issue body",
             "repository_url": f"https://api.github.com/repos/{self.repo}",
-            "labels": [{"name": "kind:single"}, {"name": "phase:verification"}],
+            "sub_issues_summary": {"total": 0}, "labels": [{"name": "kind:single"}, {"name": "phase:verification"}],
         }
         # Origin Applied pre-exists every valid V3 rework Intent.
         self.records = {500: {"id": 500, "body": "immutable epoch origin"}}
@@ -294,6 +294,27 @@ class GenericPhaseReworkTests(unittest.TestCase):
                     phase.PhaseReworkLifecycleError, "invalid exact labels"):
                 self._run(root, github, verified(authorization))
             self.assertEqual((github.post_count, github.label_writes), (0, 0))
+
+    def test_an_issue_without_a_kind_label_uses_the_same_record_format(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root, github = Path(temporary), FakeGitHub()
+            record = auth()
+            record["labels_before"], record["labels_after"] = ["phase:verification"], ["phase:requirements"]
+            github.issue_row["labels"] = [{"name": "phase:verification"}]
+            github.issue_row["sub_issues_summary"] = None
+            with self.assertRaisesRegex(phase.PhaseReworkLifecycleError, "kind is undecided"):
+                self._run(root, github, verified(record))
+            self.assertEqual((github.post_count, github.label_writes), (0, 0))
+            github.issue_row["sub_issues_summary"] = {"total": 0}
+            self.assertEqual("APPLIED", self._run(root, github, verified(record))["status"])
+            self.assertEqual([{"name": "phase:requirements"}], github.issue_row["labels"])
+        for before in (["kind:epic", "phase:verification"], ["kind:child", "kind:single", "phase:verification"]):
+            with self.subTest(before=before), tempfile.TemporaryDirectory() as temporary:
+                record, github = auth(), FakeGitHub()
+                record["labels_before"], record["labels_after"] = before, [*before[:-1], "phase:requirements"]
+                with self.assertRaisesRegex(phase.PhaseReworkLifecycleError, "invalid exact label"):
+                    self._run(Path(temporary), github, verified(record))
+                self.assertEqual((github.post_count, github.label_writes), (0, 0))
 
     def test_ambiguous_label_update_never_retries(self):
         with tempfile.TemporaryDirectory() as temporary:

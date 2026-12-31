@@ -534,12 +534,12 @@ def read_verified_owner_decision(
         )
         if decision.schema == SCHEMA_V4 and repository.casefold() == "puchinya/ai-agent-workflow":
             from .phase_evidence import BOOTSTRAP_ISSUES
-            labels = issue.get("labels") if isinstance(issue, dict) else None
-            kinds = ([row.get("name") for row in labels if isinstance(row, dict)
-                      and isinstance(row.get("name"), str) and row["name"].startswith("kind:")]
-                     if isinstance(labels, list) else [])
-            if (issue_number in BOOTSTRAP_ISSUES or len(kinds) != 1
-                    or kinds[0] not in {"kind:single", "kind:child"}):
+            from .phases import IssueKind, PhaseError, resolve_issue_kind
+            try:
+                kind = resolve_issue_kind(issue)
+            except PhaseError as exc:
+                raise OwnerDecisionError(str(exc)) from exc
+            if issue_number in BOOTSTRAP_ISSUES or kind not in {IssueKind.SINGLE, IssueKind.CHILD}:
                 raise OwnerDecisionError("V4 owner decision is not on an ordinary single or child Issue")
         if (decision.pr_number != expected_pr_number
                 or decision.pr_head_sha40 != expected_pr_head_sha40):

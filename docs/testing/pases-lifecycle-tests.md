@@ -750,7 +750,7 @@ Attention present at a gate or malformed attention state blocks new Readiness PA
 <a id="ora-ur-010-expected-result"></a>
 #### 2.25.1 ORA-UR-010 Expected result
 
-When `--kind` is omitted, the unique verified GitHub Issue `kind:*` label controls the User Review kind. Both `single` and `child` start as PENDING with exit code 2, create the exact session and feedback evidence, and update the actual phase label once; sync reuses the session and performs zero further label PUTs. An explicit mismatched `--kind`, an unknown kind value, or malformed/duplicate GitHub kind labels block before session, snapshot, result, or label writes. The verified Issue kind is passed to the phase-transition validator. Parent Issues remain outside ordinary User Review.
+When `--kind` is omitted, the native relations of the GitHub Issue control the User Review kind. Both `single` and `child` start as PENDING with exit code 2, create the exact session and feedback evidence, and update the actual phase label once; sync reuses the session and performs zero further label PUTs. An explicit mismatched `--kind`, an unknown kind value, or malformed/duplicate GitHub kind labels block before session, snapshot, result, or label writes. The verified Issue kind is passed to the phase-transition validator. Parent Issues remain outside ordinary User Review.
 
 <a id="tst-f01-016"></a>
 ### 2.26 TST-F01-016 One-time adopted execution and ordered handoff
@@ -1599,7 +1599,7 @@ Only an exact Recovery Applied pair rooted in the active epoch selects the new s
 
 Requirement: [REQ-F01-197](../specs/workflow-spec.md#req-f01-197). Design: [DES-F01-127](../design/runtime-design.md#des-f01-127).
 
-**Setup and action:** Use `tests/test_adc_intake.py`, `tests/test_owner_authorization.py`, and `tests/test_p_ases_cli.py`. Exercise Issue #128 body-mismatch and missing-comment repair through inspection, canonical plan generation, exact observation revalidation, and publication; retain the same successful contract for Issue #71. Reject bootstrap Issues, #57/#63, missing/multiple/unsupported kind labels, unhealthy pointer records, duplicate/competing comments, incomplete snapshots, wrong owners, and observation/candidate/plan/scope drift. Count comment POSTs and label writes for every failure and require zero.
+**Setup and action:** Use `tests/test_adc_intake.py`, `tests/test_owner_authorization.py`, and `tests/test_p_ases_cli.py`. Exercise Issue #128 body-mismatch and missing-comment repair through inspection, canonical plan generation, exact observation revalidation, and publication; retain the same successful contract for Issue #71. Reject bootstrap Issues, #57/#63, multiple/contradicting kind labels, undecided kinds, unhealthy pointer records, duplicate/competing comments, incomplete snapshots, wrong owners, and observation/candidate/plan/scope drift. Count comment POSTs and label writes for every failure and require zero.
 
 <a id="ora-f01-129"></a>
 #### 4.21.1 ORA-F01-129 Expected result

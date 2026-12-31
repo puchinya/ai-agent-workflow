@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -122,7 +123,7 @@ class FakePullRequest:
 
     def issue(self, _number):
         return self._read("issue", {"number": 40, "state": "open", "pull_request": None,
-                                    "labels": [{"name": "kind:single"}, {"name": "phase:verification"}]})
+                                    "sub_issues_summary": {"total": 0}, "labels": [{"name": "kind:single"}, {"name": "phase:verification"}]})
 
     def pull_request(self, _number):
         return self._read("pull_request", self.pr)
@@ -229,6 +230,10 @@ class ReadinessMergeCheckTests(unittest.TestCase):
         self.assertFalse({"commits", "closing", "references"} & set(github.calls))
 
 
+def no_combined_read(*_arguments):
+    raise GitHubError("offline")
+
+
 class NextConditionTests(unittest.TestCase):
     """`delivery next` names every condition and hides none (REQ-GRD-004)."""
 
@@ -248,7 +253,7 @@ class NextConditionTests(unittest.TestCase):
         self.scope = {"status": "PASS", "blockers": []}
         self.published = {"verification", "acceptance"}
         self.review = "APPROVED"
-        self.fail = {}
+        self.unreadable = {}
         self.results = {}
         for name, folder, file in (("verification", "verification", "1.json"), ("acceptance", "acceptance", "1.json"),
                                    ("self_audit", "audits", "self-1.json"),
@@ -271,8 +276,8 @@ class NextConditionTests(unittest.TestCase):
 
     def evaluate(self):
         def read(name, value):
-            if name in self.fail:
-                raise self.fail[name]
+            if name in self.unreadable:
+                raise self.unreadable[name]
             return value() if callable(value) else value
 
         def state(_row):
@@ -318,15 +323,15 @@ class NextConditionTests(unittest.TestCase):
         stale = {"status": "INSTALLED", "snapshots": [{"issue": 40, "status": "CURRENT", "adc_sha256": "9" * 64}]}
         cases = {
             "issue": attribute("attention", frozenset({"x"})),
-            "adc": lambda: self.fail.update(adc=ValueError("no approved ADC")),
-            "binding": lambda: self.fail.update(identity=WorkError("no binding")),
+            "adc": lambda: self.unreadable.update(adc=ValueError("no approved ADC")),
+            "binding": lambda: self.unreadable.update(identity=WorkError("no binding")),
             "phase-execution": attribute("phase", Phase.READY),
             "git-hooks": attribute("guard", {**self.guard, "status": "NOT_INSTALLED"}),
             "scope-snapshot": attribute("guard", stale),
             "traceability-and-scope": attribute("scope", {"status": "BLOCKED", "blockers": ["outside: x"]}),
             "pull-request": attribute("rows", []),
-            "pr-binding": lambda: self.fail.update(pr_binding=FileNotFoundError("missing")),
-            "closes": lambda: self.fail.update(merge=OwnerAuthorizationError("closes another Issue")),
+            "pr-binding": lambda: self.unreadable.update(pr_binding=FileNotFoundError("missing")),
+            "closes": lambda: self.unreadable.update(merge=OwnerAuthorizationError("closes another Issue")),
             "verification": lambda: self.published.discard("verification"),
             "acceptance": lambda: self.published.discard("acceptance"),
             "self-audit": lambda: self.save("self_audit", "audits", "self-1.json", status="FAIL"),
@@ -357,7 +362,7 @@ class NextConditionTests(unittest.TestCase):
                  "review": ("user-review", OSError("denied")), "identity": ("binding", KeyError("changed"))}
         for reader, (name, error) in cases.items():
             with self.subTest(name=name):
-                self.fail = {reader: error}
+                self.unreadable = {reader: error}
                 result, rows = self.evaluate()
                 self.assertEqual(("UNKNOWN", "UNKNOWN"), (result["status"], rows[name]["status"]))
                 self.assertEqual(len(next_action.CONDITIONS), len(rows))
@@ -366,7 +371,7 @@ class NextConditionTests(unittest.TestCase):
     def test_a_wrapped_transport_error_is_not_reported_as_a_missing_condition(self):
         error = OwnerAuthorizationError("metadata is unavailable")
         error.__cause__ = GitHubError("offline")
-        self.fail = {"merge": error}
+        self.unreadable = {"merge": error}
         _result, rows = self.evaluate()
         self.assertEqual("UNKNOWN", rows["closes"]["status"])
 
@@ -414,6 +419,41 @@ class NextConditionTests(unittest.TestCase):
         self.rows = [{"number": 64, "state": "closed", "merged_at": "2026-10-11T00:00:00Z", "head": {"sha": HEAD}}]
         self.assertEqual("MERGED", self.evaluate()[0]["status"])
 
+    def test_an_issue_without_labels_gets_the_same_list_with_the_same_reads(self):
+        subprocess.run(["git", "init", "-q", "-b", "issues/40"], cwd=self.root, check=True)
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q",
+                        "--allow-empty", "-m", "Start"], cwd=self.root, check=True)
+        results = {}
+        for labels in ((), ("phase:requirements",), ("kind:single", "phase:requirements")):
+            requests = []
+
+            def run(_client, method, endpoint, payload=None):
+                requests.append((method, endpoint))
+                if endpoint.endswith("/issues/40"):
+                    return {"number": 40, "state": "open", "pull_request": None, "body": "Text", "comments": 1,
+                            "repository_url": f"https://api.github.com/repos/{REPOSITORY}",
+                            "sub_issues_summary": {"total": 0}, "labels": [{"name": name} for name in labels]}
+                if "/issues/40/comments" in endpoint:
+                    return [{"id": 1, "body": "Text", "user": {"id": 1}, "created_at": "2026-12-30T00:00:00Z",
+                             "updated_at": "2026-12-30T00:00:00Z",
+                             "issue_url": f"https://api.github.com/repos/{REPOSITORY}/issues/40"}]
+                raise GitHubError("offline")
+
+            output = io.StringIO()
+            with patch("p_ases.github.GitHub.request", run), \
+                    patch("p_ases.github.GitHub._graphql", no_combined_read), contextlib.redirect_stdout(output):
+                main(["delivery", "next", "40", "--repo", REPOSITORY, "--root", str(self.root)])
+            results[labels] = json.loads(output.getvalue())["conditions"], sorted(requests)
+        conditions, requests = results[()]
+        self.assertEqual([name for name, _needs, _function in next_action.CONDITIONS],
+                         [row["condition"] for row in conditions])
+        self.assertEqual(("SATISFIED", "kind single, phase requirements"),
+                         (conditions[0]["status"], conditions[0]["reason"]), conditions[0])
+        self.assertEqual({"GET"}, {method for method, _endpoint in requests})
+        for labels, result in results.items():
+            with self.subTest(labels=labels):
+                self.assertEqual((conditions, requests), result)
+
     def test_the_command_reports_unknown_as_a_failure_and_never_writes(self):
         requests = []
 
@@ -423,7 +463,8 @@ class NextConditionTests(unittest.TestCase):
 
         before = sorted(self.root.rglob("*"))
         output = io.StringIO()
-        with patch("p_ases.github.GitHub.request", run), contextlib.redirect_stdout(output):
+        with patch("p_ases.github.GitHub.request", run), patch("p_ases.github.GitHub._graphql", no_combined_read), \
+                contextlib.redirect_stdout(output):
             code = main(["delivery", "next", "40", "--repo", REPOSITORY, "--root", str(self.root)])
         self.assertEqual((2, "UNKNOWN"), (code, json.loads(output.getvalue())["status"]))
         self.assertEqual({"GET"}, set(requests))

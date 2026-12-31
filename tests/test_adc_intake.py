@@ -102,7 +102,7 @@ class FakeGitHub:
             "state": "open",
             "body": "# Parent issue\nKeep this text.\n",
             "pull_request": None,
-            "labels": [{"name": "kind:single"}],
+            "sub_issues_summary": {"total": 0}, "labels": [{"name": "kind:single"}],
         }
         self.comments: dict[int, dict[str, object]] = {}
         self.next_comment_id = 2001
@@ -1054,16 +1054,17 @@ class ADCPublicationTests(unittest.TestCase):
                 with self.assertRaisesRegex(ADCError, "ordinary single or child"):
                     inspect_adc_supersede_repair(github, issue_number)
                 self.assertEqual(github.issue_comments_calls, 0)
-        invalid_labels = (
-            [],
-            [{"name": "kind:single"}, {"name": "kind:child"}],
-            [{"name": "kind:epic"}],
-        )
-        for labels in invalid_labels:
-            with self.subTest(labels=labels):
+        parent = "https://api.github.com/repos/puchinya/ai-agent-workflow/issues/9"
+        for change, reason in (
+                ({"sub_issues_summary": {"total": 2}, "labels": []}, "ordinary single or child"),
+                ({"labels": [{"name": "kind:single"}, {"name": "kind:child"}]}, "remove the contradicting"),
+                ({"labels": [{"name": "kind:epic"}]}, "remove the contradicting"),
+                ({"sub_issues_summary": None, "labels": []}, "kind is undecided"),
+                ({"sub_issues_summary": {"total": 1}, "parent_issue_url": parent, "labels": []}, "only one level")):
+            with self.subTest(change=change):
                 github = FakeGitHub("puchinya/ai-agent-workflow", 128)
-                github.issue_data["labels"] = labels
-                with self.assertRaisesRegex(ADCError, "ordinary single or child"):
+                github.issue_data.update(change)
+                with self.assertRaisesRegex(ADCError, reason):
                     inspect_adc_supersede_repair(github, 128)
                 self.assertEqual(github.issue_comments_calls, 0)
 

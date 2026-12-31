@@ -11,7 +11,9 @@ from typing import Any, Iterable
 
 from .adc import ADCError, parse_adc, parse_pointer, publish_adc, verify_adc
 from .github import GitHub, GitHubError
-from .phases import IssueKind, Phase, PhaseError, parse_attention_labels, parse_phase_labels
+from .phases import (
+    IssueKind, Phase, PhaseError, current_phase, outside_fence_lines, parse_attention_labels, resolve_issue_kind,
+)
 
 
 class IssueGraphError(ValueError):
@@ -271,26 +273,8 @@ def _child_marker(key: str, parent_issue: int, parent_sha: str, child_sha: str) 
             f"parent_adc_sha256={parent_sha} child_adc_sha256={child_sha} -->")
 
 
-def _outside_fence_lines(text: str) -> tuple[str, ...]:
-    """Return Markdown lines outside fenced code blocks."""
-    result: list[str] = []
-    fence: tuple[str, int] | None = None
-    for line in text.splitlines():
-        if fence is not None:
-            marker, length = fence
-            if re.match(rf"^ {{0,3}}{re.escape(marker)}{{{length},}}[ \t]*$", line):
-                fence = None
-            continue
-        match = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
-        if match and (match.group(1)[0] == "~" or "`" not in match.group(2)):
-            fence = (match.group(1)[0], len(match.group(1)))
-            continue
-        result.append(line)
-    return tuple(result)
-
-
 def _has_marker(body: str, marker: str) -> bool:
-    return sum(line == marker for line in _outside_fence_lines(body)) == 1
+    return sum(line == marker for line in outside_fence_lines(body)) == 1
 
 
 def find_existing_child(issues: Iterable[dict[str, Any]], key: str, parent_issue: int,
@@ -305,7 +289,7 @@ def find_existing_child(issues: Iterable[dict[str, Any]], key: str, parent_issue
         body = issue.get("body")
         if not isinstance(body, str):
             continue
-        markers = [line for line in _outside_fence_lines(body) if line.startswith(prefix) and line.endswith(" -->")]
+        markers = [line for line in outside_fence_lines(body) if line.startswith(prefix) and line.endswith(" -->")]
         exact_count = markers.count(exact)
         if exact_count > 1:
             raise IssueGraphError(f"child key {key} has duplicate idempotency markers")
@@ -343,7 +327,6 @@ def _child_issue_body(parent_issue: int, parent_sha: str, child: ChildPlan) -> s
 
 
 CHILD_LABELS = {
-    "kind:child": ("c5def5", "P-ASES Issue kind: child"),
     "phase:requirements": ("0e8a16", "Workflow phase: requirements"),
 }
 LEGACY_BOOTSTRAP_CHILDREN = frozenset({27, 28, 29, 30, 31, 32})
@@ -407,10 +390,10 @@ def _verify_child_labels(issue: dict[str, Any], *, created_now: bool = False) ->
     if any(not isinstance(label, str) for label in labels) or len(labels) != len(set(labels)):
         raise IssueGraphError("existing child Issue labels are malformed or duplicated")
     kinds = [label.removeprefix("kind:") for label in labels if label.startswith("kind:")]
-    if kinds != [IssueKind.CHILD.value]:
-        raise IssueGraphError("existing child Issue must have exactly one kind:child label")
+    if kinds not in ([], [IssueKind.CHILD.value]):
+        raise IssueGraphError("existing child Issue has a contradicting kind:* label")
     try:
-        phase = parse_phase_labels(labels)
+        phase = current_phase(labels)
         parse_attention_labels(labels)
     except PhaseError as exc:
         raise IssueGraphError(str(exc)) from exc
@@ -419,6 +402,19 @@ def _verify_child_labels(issue: dict[str, Any], *, created_now: bool = False) ->
     if created_now and ("enhancement" not in labels or phase is not Phase.REQUIREMENTS):
         raise IssueGraphError("new child Issue did not retain enhancement and initial requirements labels")
     return tuple(sorted(labels))
+
+
+def _require_possible_parent(issue: dict[str, Any]) -> None:
+    """Stop before the first write when the Issue cannot become a parent through its Sub-issues."""
+    summary = issue.get("sub_issues_summary")
+    try:
+        # The present relations must be clear, also for a child that is not linked yet.
+        resolve_issue_kind({**issue, "labels": []})
+        if isinstance(summary, dict) and summary.get("total") == 0:
+            issue = {**issue, "sub_issues_summary": {**summary, "total": 1}}
+        resolve_issue_kind(issue)
+    except PhaseError as exc:
+        raise IssueGraphError(f"Issue cannot be split: {exc}") from exc
 
 
 def split_issue(github: GitHub, parent_issue: int, parent_adc_sha256: str,
@@ -447,6 +443,7 @@ def split_issue(github: GitHub, parent_issue: int, parent_adc_sha256: str,
             raise IssueGraphError("parent ADC must be approved before creating executable child ADCs")
         if parent.get("state") != "open":
             raise IssueGraphError("parent Issue must remain open while its children are created")
+        _require_possible_parent(parent)
         existing_issues = github.issues()
     except (ADCError, GitHubError) as exc:
         raise IssueGraphError(str(exc)) from exc
@@ -464,7 +461,7 @@ def split_issue(github: GitHub, parent_issue: int, parent_adc_sha256: str,
             try:
                 created = github.create_issue(
                     child.title, _child_issue_body(parent_issue, parent_adc_sha256, child),
-                    ["enhancement", "kind:child", "phase:requirements"]
+                    ["enhancement", "phase:requirements"]
                 )
                 number = created["number"]
                 issue_record = github.issue(number)
@@ -547,13 +544,16 @@ def split_issue(github: GitHub, parent_issue: int, parent_adc_sha256: str,
             expected = {resolved[dependency].issue_id for dependency in child.dependencies}
             if actual != expected:
                 raise IssueGraphError(f"native dependency readback differs from {key}'s declared dependencies")
-    except GitHubError as exc:
+        for item in subissues:
+            if resolve_issue_kind(item) is not IssueKind.CHILD:
+                raise IssueGraphError(f"Issue #{item.get('number')} is not a child after its parent link")
+    except (GitHubError, PhaseError) as exc:
         raise IssueGraphError(f"native Issue relation write/readback failed: {exc}") from exc
     return tuple(resolved[key] for key in order)
 
 
 def _issue_bullet(body: str, name: str) -> str:
-    outside_fence = "\n".join(_outside_fence_lines(body))
+    outside_fence = "\n".join(outside_fence_lines(body))
     matches = re.findall(rf"(?m)^- {re.escape(name)}:[ \t]*(.*?)[ \t]*$", outside_fence)
     if len(matches) != 1:
         raise IssueGraphError(f"child Issue must contain exactly one {name} metadata line")
@@ -614,7 +614,7 @@ def validate_native_issue_graph(github: GitHub, parent_issue: int) -> tuple[str,
             marker = _child_marker(key, parent_issue, parent_sha, child_sha)
             if not _has_marker(body, marker) or child_adc.contract.child_key != key:
                 raise IssueGraphError(f"child Issue #{number} identity marker does not match its ADC")
-            outside_fence = "\n".join(_outside_fence_lines(body))
+            outside_fence = "\n".join(outside_fence_lines(body))
             acceptance_match = re.search(
                 r"(?ms)^## Acceptance[ \t]*\n(.*?)(?=^##[ \t]+|\Z)", outside_fence
             )

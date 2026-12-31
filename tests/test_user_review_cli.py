@@ -267,6 +267,9 @@ class UserReviewCliRegressionTests(unittest.TestCase):
             return {
                 "number": self.issue_number, "state": "open", "pull_request": None,
                 "repository_url": f"https://api.github.com/repos/{self.repository}", "labels": labels,
+                "sub_issues_summary": {"total": 0},
+                **({"parent_issue_url": f"https://api.github.com/repos/{self.repository}/issues/1"}
+                   if "kind:child" in self.kind_labels else {}),
             }
 
         def replace_issue_labels(self, _number, labels):
@@ -538,7 +541,7 @@ class UserReviewCliRegressionTests(unittest.TestCase):
             branch_ref = "pases/issue-128-user-review"
             reader = ReadOnlyGitHub("puchinya/ai-agent-workflow")
             reader.verify_read_only_scope()
-            issue_numbers = []
+            issue_numbers, children = [], 0
             reader.repository_metadata = lambda: {
                 "id": 1401910271, "full_name": "puchinya/ai-agent-workflow",
                 "owner": {"id": 3744776, "login": "puchinya", "type": "User"},
@@ -552,8 +555,8 @@ class UserReviewCliRegressionTests(unittest.TestCase):
                     "number": 128, "id": 128001, "state": "open", "pull_request": None,
                     "repository_url": "https://api.github.com/repos/puchinya/ai-agent-workflow",
                     "body": issue_body,
-                    "labels": [{"name": label} for label in
-                               ("enhancement", "kind:single", "phase:user-review")],
+                    "sub_issues_summary": {"total": children},
+                    "labels": [{"name": label} for label in ("enhancement", "phase:user-review")],
                 }
 
             reader.issue = read_issue
@@ -582,6 +585,23 @@ class UserReviewCliRegressionTests(unittest.TestCase):
                     _solo_owner_identity(reader, "puchinya/ai-agent-workflow", 128, 129, HEAD, root=root),
                     (3744776, 3744776, 9881),
                 )
+                for children, reason in ((2, "ordinary single or child Issue"), (None, "kind is undecided")):
+                    with self.subTest(children=children), self.assertRaisesRegex((CLIError, ValueError), reason):
+                        _solo_owner_identity(reader, "puchinya/ai-agent-workflow", 128, 129, HEAD, root=root)
+                children = 0
+                read, position = reader.issue, len(issue_numbers)
+                _solo_owner_identity(reader, "puchinya/ai-agent-workflow", 128, 129, HEAD, root=root)
+                last = len(issue_numbers) - position
+
+                def becomes_parent(number):
+                    nonlocal children
+                    children = 1 if len(issue_numbers) - position == last - 1 else 0
+                    return read(number)
+
+                position, reader.issue = len(issue_numbers), becomes_parent
+                with self.assertRaisesRegex(CLIError, "kind changed during the identity check"):
+                    _solo_owner_identity(reader, "puchinya/ai-agent-workflow", 128, 129, HEAD, root=root)
+                reader.issue, children = read, 0
                 for invalid_profile in (
                         profile_bytes.replace(b"\n", b"\r", 1),
                         b"{malformed-json"):
@@ -617,7 +637,7 @@ class UserReviewCliRegressionTests(unittest.TestCase):
             reader.issue = lambda number: {
                 "number": number, "id": 1, "state": "open", "pull_request": None, "body": "body",
                 "repository_url": f"https://api.github.com/repos/{repository}",
-                "labels": [{"name": "kind:single"}, {"name": "phase:verification"}],
+                "sub_issues_summary": {"total": 0}, "labels": [{"name": "kind:single"}, {"name": "phase:verification"}],
             }
             verified = SimpleNamespace(pointer=SimpleNamespace(state="approved"))
             pinned = SimpleNamespace(activation_issue_number=1, activation_comment_id=70)
@@ -707,7 +727,7 @@ class UserReviewCliRegressionTests(unittest.TestCase):
         reader.issue = lambda number: {
             "number": number, "id": 1, "state": "open", "pull_request": None,
             "repository_url": f"https://api.github.com/repos/{repository}",
-            "labels": [{"name": "kind:single"}, {"name": "phase:verification"}],
+            "sub_issues_summary": {"total": 0}, "labels": [{"name": "kind:single"}, {"name": "phase:verification"}],
         }
         reader.issue_comments = lambda _number: rows
         reader.issue_comment = lambda _issue, _comment: rows[0]
@@ -935,6 +955,8 @@ class UserReviewCliRegressionTests(unittest.TestCase):
 
             def issue(self, _number):
                 return {"number": 31, "state": "open", "pull_request": None,
+                        "repository_url": "https://api.github.com/repos/octo/repo", "sub_issues_summary": {"total": 0},
+                        "parent_issue_url": "https://api.github.com/repos/octo/repo/issues/1",
                         "labels": [{"name": "kind:child"}, {"name": f"phase:{self.phase}"}]}
 
             def replace_issue_labels(self, _number, labels):

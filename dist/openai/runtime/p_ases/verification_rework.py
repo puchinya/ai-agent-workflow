@@ -24,7 +24,7 @@ from .path_safety import path_has_symlink
 from .phase_restart import (
     PhaseRestartError, _live_subject, _validated_current_journal, _active_generation_before,
 )
-from .phases import Phase, PhaseError, parse_phase_labels, parse_attention_labels
+from .phases import Phase, PhaseError, parse_phase_labels, parse_attention_labels, valid_ordinary_kind_labels
 from .user_review import UserReviewError, read_review_session
 from .user_review_relay import (
     UserReviewRelayError, has_user_review_decision_marker,
@@ -157,7 +157,7 @@ def _parse_record(row: dict[str, Any], repo: str, issue: int) -> ReworkRecord:
             or before.count("phase:verification") != 1
             or any(x.startswith("phase:") and x != "phase:verification" for x in before)
             or any(x.startswith("attention:") for x in before)
-            or sum(x in {"kind:single", "kind:child"} for x in before) != 1
+            or not valid_ordinary_kind_labels(before)
             or after != sorted([x for x in before if x != "phase:verification"] + ["phase:execution"])):
         raise VerificationReworkError("rework labels are not an exact verification-to-execution replacement")
     prev_id, prev_sha = value.get("predecessor_comment_id"), value.get("predecessor_sha256")

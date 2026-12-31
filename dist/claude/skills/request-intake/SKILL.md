@@ -14,7 +14,8 @@ Owner: runtime/p_ases/intake.py. Accept the user's direct request, an explicitly
 2. Read repository guidance and the relevant product specification before classifying implementation work.
 3. Confirm the target Issue and current approved ADC before treating an Issue as executable. Do not infer approval from a label, comment title, branch, or draft file.
 4. For an existing Issue, use the read-only context route below. If the ADC pointer, bytes, or repository identity cannot be verified, stop the execution path and report the exact unavailable state.
-5. Ask a short clarification only when scope or authority is ambiguous and independent safe inspection cannot resolve it.
+5. Accept an Issue that a person created in the GitHub web interface without labels. Do not ask for a `kind:*` or `phase:*` label and do not add a `kind:*` label. The runtime reads the kind from the native parent and Sub-issue relations and starts a new Issue at `requirements`. When a command reports contradicting labels or a lost `phase:*` label, report its exact correction to the user.
+6. Ask a short clarification only when scope or authority is ambiguous and independent safe inspection cannot resolve it.
 
 ## CLI
 

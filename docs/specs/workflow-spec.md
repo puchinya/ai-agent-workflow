@@ -191,6 +191,11 @@
 - [12 Issue #85 Isolated consumer acceptance and documentation](#12-issue-85-isolated-consumer-acceptance-and-documentation)
   - [12.1 REQ-E2E-001 Isolated two-Issue consumer acceptance](#121-req-e2e-001-isolated-two-issue-consumer-acceptance)
   - [12.2 Issue #85 documentation acceptance](#122-issue-85-documentation-acceptance)
+- [13 Issues without labels](#13-issues-without-labels)
+  - [13.1 REQ-KIND-001 Issue kind from native relations](#131-req-kind-001-issue-kind-from-native-relations)
+  - [13.2 REQ-KIND-002 Optional kind labels](#132-req-kind-002-optional-kind-labels)
+  - [13.3 REQ-KIND-003 First phase without a label](#133-req-kind-003-first-phase-without-a-label)
+  - [13.4 REQ-KIND-004 Approval without labels](#134-req-kind-004-approval-without-labels)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -366,6 +371,10 @@
 - [REQ-OAC-011](#req-oac-011) — 11.11 REQ-OAC-011 Exact Owner Recovery approval
 - [REQ-OAC-012](#req-oac-012) — 11.12 REQ-OAC-012 Recovery authority remains limited
 - [REQ-E2E-001](#req-e2e-001) — 12.1 REQ-E2E-001 Isolated two-Issue consumer acceptance
+- [REQ-KIND-001](#req-kind-001) — 13.1 REQ-KIND-001 Issue kind from native relations
+- [REQ-KIND-002](#req-kind-002) — 13.2 REQ-KIND-002 Optional kind labels
+- [REQ-KIND-003](#req-kind-003) — 13.3 REQ-KIND-003 First phase without a label
+- [REQ-KIND-004](#req-kind-004) — 13.4 REQ-KIND-004 Approval without labels
 <!-- heading-map:end -->
 
 
@@ -392,7 +401,7 @@ Legacy note: the historical procedures retained in Section 3 are reference mater
 
 Single and child Issues use `requirements -> [specification] -> [design] -> ready -> execution -> verification -> user-review -> closed`. Specification is required when observable product behavior is being decided or changed; design is required when a material technical decision is being made. Each omitted phase has its own explicit reason. The only skip edges are `requirements -> design`, `specification -> ready`, and `requirements -> ready` (the last requires separate specification and design reasons). The parent lifecycle is separate: `requirements -> ready -> execution -> integration -> user-review -> closed`. An ordinary single/child Issue may also perform the one ADC-authorized `execution -> requirements` recovery edge defined by REQ-F01-031–037; it creates a new active Phase evidence generation and does not rewrite prior receipts.
 
-The current `kind:*` Issue label is the source of Issue kind, and each open Issue has exactly one `phase:*` label and at most one `attention:*` label. A new child Issue is created with `kind:child` and `phase:requirements`. A backward phase transition is allowed only through the exact typed authorization in the current approved ADC and the append-only recovery procedure in REQ-F01-031–037; ordinary phase advancement remains forward-only. Parent #26 and fixed Bootstrap Issues #27–#32 retain their migration treatment and are not rewritten by the normal lifecycle gate. `closed` describes the actual closed GitHub Issue after separately authorized merge; it is not a GitHub `phase:closed` label.
+The native GitHub Issue relations are the source of Issue kind ([REQ-KIND-001](#req-kind-001)), and a `kind:*` label is optional ([REQ-KIND-002](#req-kind-002)). Each open Issue has at most one `phase:*` label and at most one `attention:*` label. An open Issue without a `phase:*` label is in `requirements` until P-ASES records its first transition ([REQ-KIND-003](#req-kind-003)). A new child Issue is created with `phase:requirements` and without a `kind:*` label. A backward phase transition is allowed only through the exact typed authorization in the current approved ADC and the append-only recovery procedure in REQ-F01-031–037; ordinary phase advancement remains forward-only. Parent #26 and fixed Bootstrap Issues #27–#32 retain their migration treatment and are not rewritten by the normal lifecycle gate. `closed` describes the actual closed GitHub Issue after separately authorized merge; it is not a GitHub `phase:closed` label.
 
 An Issue is the authority for a work item. Repository-changing work begins from an owning Issue, one dedicated feature branch, its frozen work binding, and its current approved ADC. The ADC scopes the work; it does not replace product specifications, design, or independent tests. The approved ADC is the approval authority for the decisions recorded in it. A phase decision comment is only a technical receipt bound to that ADC generation, the actual Issue kind, frozen base/branch/worktree, branch commit, document bytes, and any independent skip reasons.
 
@@ -557,7 +566,7 @@ Bootstrap reports `BOOTSTRAP_TECHNICAL_READY` or `BOOTSTRAP_BLOCKED` for the fix
 <a id="req-wf-009-exact-subject-user-review"></a>
 ### 8.1 REQ-WF-009 Exact-subject User Review
 
-For ordinary single/child Issues, new Review Readiness PASS may be produced only while the Issue is `phase:verification`. During `phase:user-review`, Readiness may be recomputed only when the immutable session for the exact same subject and Readiness SHA already exists; other phases cannot produce PASS. The current GitHub Issue's unique valid `kind:*` label is the authority for Issue kind. `user-review start`, `sync`, and `status` use that value when `--kind` is omitted; an explicit `--kind` is only an assertion and must match. Missing, malformed, unknown, or duplicate `kind:*` labels fail closed. Before Readiness PASS or the first User Review session/snapshot/result write, the runtime reads exactly one valid `kind:*`, one valid `phase:*`, and zero `attention:*` labels. An attention state observed at a gate blocks Readiness PASS and any subsequent User Review evidence writes; malformed or multiple attention labels also fail closed. If attention appears after session creation, retain that immutable session but stop before writing a snapshot/result or changing labels. Clearing attention remains the responsibility of the existing attention workflow. `user-review start` validates the exact kind, phase, attention state, exact subject, Readiness PASS, and allowed phase transition before writing a session or feedback snapshot: `phase:verification` may create one session, while `phase:user-review` may only resume its matching existing session. A `sync` with an existing session in `phase:verification` recovers an interruption after session creation but before the Phase update, preserves `started_at`, and completes the normal `issue advance` readback. The phase transition re-reads the complete kind/phase/attention state immediately before its label update. If the write response is lost, exact Issue-label readback determines whether it applied; a confirmed transition is not written a second time. Missing, malformed, or unrelated sessions are never overwritten. `PENDING` is the normal waiting result and retains exit code 2; the host reports `WAITING_USER_REVIEW_DECISION` only after it reads back the immutable session, feedback snapshot, and `phase:user-review`. A blocking finding is fixed in `execution` with a fresh review at the new HEAD. After entering `verification`, code changes have no automatic backward Phase edge: the exact-HEAD `issue verification-rework` command is the only bounded pre-User-Review correction path; if its evidence/subject is unavailable it returns `BLOCKED_PHASE_REWORK_DECISION_REQUIRED`. The generic `issue advance` does not directly allow this edge.
+For ordinary single/child Issues, new Review Readiness PASS may be produced only while the Issue is `phase:verification`. During `phase:user-review`, Readiness may be recomputed only when the immutable session for the exact same subject and Readiness SHA already exists; other phases cannot produce PASS. The current GitHub Issue's native relations are the authority for Issue kind ([REQ-KIND-001](#req-kind-001)). `user-review start`, `sync`, and `status` use that value when `--kind` is omitted; an explicit `--kind` is only an assertion and must match. Missing, malformed, unknown, or duplicate `kind:*` labels fail closed. Before Readiness PASS or the first User Review session/snapshot/result write, the runtime reads exactly one valid `kind:*`, one valid `phase:*`, and zero `attention:*` labels. An attention state observed at a gate blocks Readiness PASS and any subsequent User Review evidence writes; malformed or multiple attention labels also fail closed. If attention appears after session creation, retain that immutable session but stop before writing a snapshot/result or changing labels. Clearing attention remains the responsibility of the existing attention workflow. `user-review start` validates the exact kind, phase, attention state, exact subject, Readiness PASS, and allowed phase transition before writing a session or feedback snapshot: `phase:verification` may create one session, while `phase:user-review` may only resume its matching existing session. A `sync` with an existing session in `phase:verification` recovers an interruption after session creation but before the Phase update, preserves `started_at`, and completes the normal `issue advance` readback. The phase transition re-reads the complete kind/phase/attention state immediately before its label update. If the write response is lost, exact Issue-label readback determines whether it applied; a confirmed transition is not written a second time. Missing, malformed, or unrelated sessions are never overwritten. `PENDING` is the normal waiting result and retains exit code 2; the host reports `WAITING_USER_REVIEW_DECISION` only after it reads back the immutable session, feedback snapshot, and `phase:user-review`. A blocking finding is fixed in `execution` with a fresh review at the new HEAD. After entering `verification`, code changes have no automatic backward Phase edge: the exact-HEAD `issue verification-rework` command is the only bounded pre-User-Review correction path; if its evidence/subject is unavailable it returns `BLOCKED_PHASE_REWORK_DECISION_REQUIRED`. The generic `issue advance` does not directly allow this edge.
 
 Final human User Review begins only after Review Readiness is PASS for the same repository, Issue, PR, approved ADC digest, exact PR HEAD, and Readiness digest. After all current gates pass, the host automatically starts `user-review start`; no extra confirmation is needed to start, while the final explicit user decision remains required. An immutable session start time is created for that exact subject; a prior approval or change request cannot satisfy a newly started session. The runtime reads every page of Issue comments, PR conversation comments, formal PR reviews, and inline diff comments. It records numeric actor identity and type, object ID, creation/update times, body digest, formal review state, target commit, permalink, and deletion/resolution observations. Snapshot history is immutable so removed or edited feedback makes earlier approval evidence stale.
 
@@ -736,7 +745,7 @@ The current approved ADC may contain one strict marker block `<!-- PASES_PHASE_R
 <a id="req-f01-032"></a>
 ### 9.16 REQ-F01-032 Eligible Issue and Binding
 
-The generic restart accepts only an open non-PR ordinary Issue with exactly one kind label in `{kind:single, kind:child}`, exactly one `phase:execution`, and a fully verified current ExecutionBinding. Repository/Issue IDs, current approved ADC pointer/SHA, frozen base, dedicated branch, worktree, initial HEAD, and Binding generation must all match. Read every live label and directly referenced current operation record before a write; do not traverse historical ADC or full Binding/Phase generations as a fallback. Missing, stale, edited, duplicate, mismatched, incomplete, 401/403/404, 429, or 5xx reads block with zero GitHub writes. The former Issue #63-specific `phase_rebaseline.py` writer is retired; sealed V1 adoption compatibility and immutable #63 history are preserved.
+The generic restart accepts only an open non-PR ordinary Issue of kind single or child by [REQ-KIND-001](#req-kind-001), exactly one `phase:execution`, and a fully verified current ExecutionBinding. Repository/Issue IDs, current approved ADC pointer/SHA, frozen base, dedicated branch, worktree, initial HEAD, and Binding generation must all match. Read every live label and directly referenced current operation record before a write; do not traverse historical ADC or full Binding/Phase generations as a fallback. Missing, stale, edited, duplicate, mismatched, incomplete, 401/403/404, 429, or 5xx reads block with zero GitHub writes. The former Issue #63-specific `phase_rebaseline.py` writer is retired; sealed V1 adoption compatibility and immutable #63 history are preserved.
 
 <a id="req-f01-033"></a>
 ### 9.17 REQ-F01-033 Append-only Phase restart records
@@ -1202,7 +1211,7 @@ Only the current operation's authorized base, branch, exact start/HEAD, sole-par
 <a id="req-f01-170"></a>
 ### 9.108 REQ-F01-170 Accept every valid post-rework phase label
 
-A completed active phase-rework generation is read-only valid across ordinary recognized lifecycle phase labels, including verification. Require exactly one `kind:*` and one `phase:*` label; duplicate, unknown and conflicting labels fail closed. An `attention:*` label blocks new phase mutation. A successful read does not itself authorize changing labels.
+A completed active phase-rework generation is read-only valid across ordinary recognized lifecycle phase labels, including verification. Require exactly one `phase:*` label and at most one `kind:*` label, which must match the Issue kind; duplicate, unknown and conflicting labels fail closed. An `attention:*` label blocks new phase mutation. A successful read does not itself authorize changing labels.
 
 <a id="req-f01-171"></a>
 ### 9.109 REQ-F01-171 Batch current ADC pointer snapshots without weakening validation
@@ -1404,7 +1413,7 @@ Tests cover live gate failure, active epoch and deferred-close association, miss
 <a id="req-f01-197"></a>
 ### 10.25 9.135 REQ-F01-197 Repair ADC predecessors for ordinary Issues
 
-ADC_SUPERSEDE predecessor repair is available to every canonical ordinary Issue: an open same-repository non-PR Issue with exactly one supported `kind:single` or `kind:child` label, excluding bootstrap Issues and the special #57/#63 routes. The read-only repair observation and exact successor bytes, plan digest, and approval-scope digest remain bound through Owner Decision and publication. Missing or mismatched predecessor comments are repairable only when the current approved pointer record is valid and owner-authored, and direct/list/direct observations agree. Malformed, duplicated, competing, incomplete, changed, or unauthorized subjects fail before any write.
+ADC_SUPERSEDE predecessor repair is available to every canonical ordinary Issue: an open same-repository non-PR Issue of kind single or child by [REQ-KIND-001](#req-kind-001), excluding bootstrap Issues and the special #57/#63 routes. The read-only repair observation and exact successor bytes, plan digest, and approval-scope digest remain bound through Owner Decision and publication. Missing or mismatched predecessor comments are repairable only when the current approved pointer record is valid and owner-authored, and direct/list/direct observations agree. Malformed, duplicated, competing, incomplete, changed, or unauthorized subjects fail before any write.
 
 <a id="req-f01-198"></a>
 ### 10.26 9.136 REQ-F01-198 Separate historical and current integration scopes
@@ -1555,3 +1564,47 @@ An ordinary consumer Issue may use `solo_owner` User Review and ordinary Deliver
 ### 12.2 Issue #85 documentation acceptance
 
 This acceptance extends [REQ-DOC-001](documentation-tooling-spec.md#req-doc-001) for this contract. Keep the normative specification, design ownership, independent Oracles, executable tests, runtime/workflow Skills, Issue status, and all three generated host packages aligned with the approved ADC. Cross-document traceability resolves each Issue #85 requirement to its design, Oracle, test, and evidence source. Runtime-generated comment IDs, counts, and digests are read from canonical records rather than manually transcribed. Generate `dist/**` and root marketplace JSON only with `python tools/build_dist.py`; keep OpenAI, Claude Code, and Antigravity packages independent and never edit generated outputs by hand.
+
+<a id="issue-61-issues-without-labels"></a>
+## 13 Issues without labels
+
+A person can create an Issue on the GitHub page and start it without knowing the P-ASES labels. The labels `phase:*` and `attention:*` stay as a visible state that P-ASES maintains. The fixed routes for Issues #26 to #32, #57, and #63 and their records do not change.
+
+<a id="req-kind-001"></a>
+### 13.1 REQ-KIND-001 Issue kind from native relations
+
+Only the native parent and Sub-issue relations of GitHub decide the kind of an Issue. An Issue without a parent and without Sub-issues is `single`. An Issue with Sub-issues and without a parent is `parent`. An Issue with a parent and without Sub-issues is `child`.
+
+The runtime stops, and never assumes `single`, in these cases:
+
+- The Issue has a parent and Sub-issues.
+- The parent is in another repository.
+- The relation data is missing or malformed.
+- The Issue body contains the marker of a child from `issue split`, but the parent is not linked yet. The message names `issue split` as the step that completes the link.
+
+The decision uses the Issue response that a command already reads. It does not add a GitHub request.
+
+<a id="req-kind-002"></a>
+### 13.2 REQ-KIND-002 Optional kind labels
+
+Every procedure of a single, child, or parent Issue works without a `kind:*` label. P-ASES never adds such a label and never removes one.
+
+One existing `kind:*` label is accepted when it matches the kind from [REQ-KIND-001](#req-kind-001). A label that does not match, more than one label, or an unknown label stops the command before a GitHub write. The message names the labels to remove. `issue split` also stops before its first write when the Issue has a parent or a label that contradicts the kind `parent`.
+
+`--kind` is optional for `issue advance` and `user-review`. A given value is only a check and must match. Records that contain a `kind:*` label stay valid, and their schemas and bytes do not change.
+
+<a id="req-kind-003"></a>
+### 13.3 REQ-KIND-003 First phase without a label
+
+An open Issue without a `phase:*` label is in `requirements`. The first `issue advance` adds the label of the phase that it enters. No write exists only to add `phase:requirements`. More than one `phase:*` label or an unknown one stops the command.
+
+The label can also be missing because someone removed it from an Issue in progress. Before a command treats a missing label as `requirements`, it reads the records of the Issue. The records from before the first transition are the ADC publication, the Gate Selection, the owner decisions about the ADC, and the receipts that leave `requirements`. A receipt from `requirements` to `ready` counts as such a record only while it names the current branch HEAD, because the later work has no receipt. Any other P-ASES record shows that the Issue already left `requirements`. Then `issue advance`, `issue phase-evidence`, and `delivery next` stop, and the message asks for the label of the current phase. The runtime does not guess that phase and does not restore the label.
+
+A parent Issue has no phase receipts. Without a `phase:*` label it is in `requirements`, and its first transition validates the Issue graph again.
+
+Commands that apply only to a later phase, such as a phase restart, a rework, a main integration, or a recovery, still need the `phase:*` label. The fixed Bootstrap Issues also still need it.
+
+<a id="req-kind-004"></a>
+### 13.4 REQ-KIND-004 Approval without labels
+
+A missing label never removes the owner approval, the Gate Selection, or a check. The publication of an approved ADC for a single or child Issue needs the exact owner decision, with or without labels. When the kind cannot be decided, the publication stops before a GitHub write.

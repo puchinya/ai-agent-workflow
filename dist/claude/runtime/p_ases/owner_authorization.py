@@ -21,7 +21,8 @@ from .git import (
     head_sha40, is_ancestor, worktree_clean,
 )
 from .github import GitHubError, ReadOnlyGitHub
-from .adc import is_ordinary_issue_target
+from .adc import ADCError, is_ordinary_issue_target
+from .phases import PhaseError, resolve_issue_kind
 from .approval_order import APPROVAL_PHRASES, normalized_reply
 from .owner_consent import (
     END, FIELDS_V2, FIELDS_V3, FIELDS_V4, OPERATIONS, OWNER_ID, REPOSITORY_ID,
@@ -306,8 +307,12 @@ def _check_identity(github: Any, issue_number: int, target_issue_number: int | N
                 or target.get("state") != "open" or target.get("pull_request") is not None
                 or target.get("repository_url") != repo_url):
             raise OwnerAuthorizationError("operation target is not the configured open repository Issue")
-        if (not activation_skip and (not _legacy_issue(target_issue_number))
-                and not is_ordinary_issue_target(target, target_issue_number, repository=github.repo)):
+        try:
+            ordinary = (activation_skip or _legacy_issue(target_issue_number)
+                        or is_ordinary_issue_target(target, target_issue_number, repository=github.repo))
+        except ADCError as exc:
+            raise OwnerAuthorizationError(str(exc)) from exc
+        if not ordinary:
             raise OwnerAuthorizationError("V4 operation target must be an ordinary single or child Issue")
     if (pr_number is None) != (pr_head_sha40 is None):
         raise OwnerAuthorizationError("PR authorization requires both the exact number and HEAD")
@@ -402,9 +407,12 @@ def _validate_user_review_subject(
             or issue.get("repository_url") != f"https://api.github.com/repos/{owner_identity().repository}"
             or not isinstance(labels, list) or any(not isinstance(x, str) for x in names)
             or len(names) != len(set(names))
-            or sum(x.startswith("kind:") for x in names) != 1
             or [x for x in names if x.startswith("phase:")] != ["phase:user-review"]):
         raise OwnerAuthorizationError("User Review Issue identity or phase changed")
+    try:
+        resolve_issue_kind(issue)
+    except PhaseError as exc:
+        raise OwnerAuthorizationError(str(exc)) from exc
     pull = github.pull_request(pr_number)
     head = pull.get("head") if isinstance(pull, dict) else None
     base = pull.get("base") if isinstance(pull, dict) else None

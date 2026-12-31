@@ -87,6 +87,7 @@ class FakeGitHub:
             "pull_request": None,
             "repository_url": f"https://api.github.com/repos/{repository}",
             "body": "Issue body stays fixed",
+            "sub_issues_summary": {"total": 0},
             "labels": [{"name": label} for label in labels],
         }
         self.comments: list[dict[str, object]] = []
@@ -432,10 +433,18 @@ class PhaseRestartTests(unittest.TestCase):
         self.assertEqual(generation.comment_id, result["applied_comment_id"])
         self.assertEqual(generation.sha256, result["phase_generation_sha256"])
 
+    def test_valid_restart_accepts_an_issue_without_a_kind_label(self):
+        self.github.issue_row["labels"] = [{"name": "enhancement"}, {"name": "phase:execution"}]
+        self.assertEqual("APPLIED", self.run_restart()["status"])
+        self.assertEqual({"enhancement", "phase:requirements"}, {row["name"] for row in self.github.issue_row["labels"]})
+        with patch("p_ases.phase_restart.verify_adc", return_value=self.verified):
+            self.assertIsNotNone(current_phase_generation(self.github, self.root, self.issue_number, self.verified))
+
     def test_valid_restart_accepts_kind_child(self):
         self.github.issue_row["labels"] = [
             {"name": "enhancement"}, {"name": "kind:child"}, {"name": "phase:execution"},
         ]
+        self.github.issue_row["parent_issue_url"] = f"{self.github.issue_row['repository_url']}/issues/9"
         result = self.run_restart()
         self.assertEqual(result["status"], "APPLIED")
         self.assertEqual(self.github.label_writes, 1)
@@ -988,9 +997,17 @@ class PhaseRestartTests(unittest.TestCase):
             self.run_restart()
         self.assertEqual(self.github.label_writes, 0)
         self.github.issue_row["labels"] = [{"name": "kind:parent"}, {"name": "phase:execution"}]
-        with self.assertRaisesRegex(PhaseRestartError, "kind:single or kind:child"):
+        with self.assertRaisesRegex(PhaseRestartError, "remove the contradicting"):
             self.run_restart()
         self.assertEqual(self.github.label_writes, 0)
+        self.github.issue_row["sub_issues_summary"] = {"total": 2}
+        with self.assertRaisesRegex(PhaseRestartError, "requires a single or child Issue"):
+            self.run_restart()
+        self.github.issue_row["sub_issues_summary"] = None
+        with self.assertRaisesRegex(PhaseRestartError, "kind is undecided"):
+            self.run_restart()
+        self.assertEqual(self.github.label_writes, 0)
+        self.github.issue_row["sub_issues_summary"] = {"total": 0}
         self.github.issue_row["labels"] = [{"name": "kind:single"}]
         with self.assertRaisesRegex(PhaseRestartError, "exactly one phase"):
             self.run_restart()
@@ -1029,7 +1046,7 @@ class PhaseRestartTests(unittest.TestCase):
         history = _read_history(self.github, self.issue_number)
         subject = SimpleNamespace(
             repository=self.github.repo, issue_number=self.issue_number,
-            labels=("kind:single",), branch_ref=self.binding.branch_ref,
+            labels=("kind:single",), issue=self.github.issue_row, branch_ref=self.binding.branch_ref,
             head_sha40=self.head, binding_sha256=binding_digest(self.binding),
             verified_adc=self.verified,
         )
@@ -1041,6 +1058,12 @@ class PhaseRestartTests(unittest.TestCase):
             )
 
         self.assertIs(reached, Phase.SPECIFICATION)
+        child = {**self.github.issue_row, "labels": [],
+                 "parent_issue_url": f"{self.github.issue_row['repository_url']}/issues/9"}
+        with patch("p_ases.phase_restart.is_ancestor", return_value=True), \
+                self.assertRaisesRegex(PhaseRestartError, "does not match the current Applied"):
+            phase_restart._verified_phase_after_restart(
+                self.github, SimpleNamespace(**{**vars(subject), "issue": child}), applied, history, self.root)
         verify.assert_called_once()
         self.assertEqual(verify.call_args.kwargs["comment_id"], created["id"])
         self.assertEqual(verify.call_args.kwargs["phase_generation"], generation)

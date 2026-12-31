@@ -15,7 +15,7 @@ from .adc import ADCPointer, ADCError, VerifiedADC, verify_adc
 from .execution import ExecutionBinding, ExecutionError, binding_digest, read_binding_history
 from .github import GitHub, GitHubError
 from .git import GitError, current_branch, head_sha40, is_ancestor
-from .phases import IssueKind, Phase, PhaseError, parse_phase_labels
+from .phases import IssueKind, Phase, PhaseError, parse_phase_labels, resolve_issue_kind, valid_ordinary_kind_labels
 from .phase_evidence import (
     PhaseDecision,
     PhaseEvidenceError,
@@ -258,8 +258,7 @@ def _validate_record_payload(payload: dict[str, Any], schema: str) -> None:
         raise PhaseRestartError("Phase restart label snapshots must be sorted, unique complete label sets")
     if (before.count("phase:execution") != 1
             or any(label.startswith("phase:") and label != "phase:execution" for label in before)
-            or sum(label in {"kind:single", "kind:child"} for label in before) != 1
-            or any(label.startswith("kind:") and label not in {"kind:single", "kind:child"} for label in before)):
+            or not valid_ordinary_kind_labels(before)):
         raise PhaseRestartError("Phase restart before-labels do not identify one eligible ordinary execution Issue")
     expected_after = sorted([label for label in before if label != "phase:execution"] + ["phase:requirements"])
     if after != expected_after:
@@ -580,9 +579,8 @@ def _live_subject(github: GitHub, root: Path, issue_number: int, *, require_exec
         if any(not isinstance(label, str) or not label for label in labels) or len(labels) != len(set(labels)):
             raise PhaseRestartError("Issue label set is malformed or duplicated")
         stable_labels = tuple(sorted(labels))
-        kind_labels = [label for label in stable_labels if label.startswith("kind:")]
-        if len(kind_labels) != 1 or kind_labels[0] not in {"kind:single", "kind:child"}:
-            raise PhaseRestartError("restart requires exactly one kind:single or kind:child label")
+        if resolve_issue_kind(issue) not in {IssueKind.SINGLE, IssueKind.CHILD}:
+            raise PhaseRestartError("restart requires a single or child Issue")
         phase = parse_phase_labels(stable_labels)
         if require_execution_phase and phase is not Phase.EXECUTION:
             raise PhaseRestartError("restart applies only from the exact phase:execution state")
@@ -862,9 +860,7 @@ def _verified_phase_after_restart(github: GitHub, subject: _LiveSubject, applied
                 or payload.get("adc_sha256") != applied.payload["adc_sha256"]
                 or payload.get("repository", "").casefold() != subject.repository.casefold()
                 or payload.get("issue_number") != subject.issue_number
-                or payload.get("issue_kind") != next(
-                    label.removeprefix("kind:") for label in subject.labels if label.startswith("kind:")
-                )
+                or payload.get("issue_kind") != resolve_issue_kind(subject.issue).value
                 or payload.get("branch_ref") != subject.branch_ref):
             raise PhaseRestartError("Phase Decision does not match the current Applied ADC/Binding generation")
         if (schema == DECISION_V3_SCHEMA
@@ -882,10 +878,9 @@ def _verified_phase_after_restart(github: GitHub, subject: _LiveSubject, applied
         except GitError as exc:
             raise PhaseRestartError(f"Phase Decision commit ancestry cannot be verified: {exc}") from exc
         try:
-            kind_label = next(label for label in subject.labels if label.startswith("kind:"))
             verify_historical_phase_decision(
                 github, root, subject.issue_number, decision,
-                verified_adc=subject.verified_adc, issue_kind=IssueKind(kind_label.removeprefix("kind:")),
+                verified_adc=subject.verified_adc, issue_kind=resolve_issue_kind(subject.issue),
                 branch_ref=subject.branch_ref, current_sha40=subject.head_sha40,
                 phase_generation=(applied.comment_id, applied.body_sha256), comment_id=comment_id,
             )
@@ -908,8 +903,7 @@ def _verify_ready_before_execution(github: GitHub, root: Path, subject: _LiveSub
         ready_labels = list(_labels_for_phase(labels, Phase.READY))
         ready_issue = dict(subject.issue)
         ready_issue["labels"] = [{"name": label} for label in ready_labels]
-        kind_label = next(label for label in ready_labels if label.startswith("kind:"))
-        kind = IssueKind(kind_label.removeprefix("kind:"))
+        kind = resolve_issue_kind(subject.issue)
         context = VerifiedOrdinaryIssueContext(
             ready_issue, subject.verified_adc, kind, subject.branch_ref,
             subject.head_sha40, True,
