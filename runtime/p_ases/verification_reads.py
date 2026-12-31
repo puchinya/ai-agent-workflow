@@ -54,6 +54,7 @@ _REPOSITORY_COUNTERS = frozenset({
 # merged, so they decide nothing; its state, HEAD, base, and merge commit still do.
 _MERGED_PULL_COMPUTED = frozenset({"mergeable", "mergeable_state", "rebaseable", "updated_at"})
 _GIT_OBJECT_PATHS = ("/git/commits/", "/git/trees/", "/git/blobs/", "/contents/")
+_COMMIT_COMPARISON = re.compile(r"/compare/[0-9a-f]{40}\.\.\.[0-9a-f]{40}\Z")
 _JOB_PATH = "/actions/jobs/"
 _QUERY_TEXT = re.compile(r"\s*query(?:\s|\(|\{)")
 
@@ -123,7 +124,9 @@ def _ordered(key: str, value: Any) -> Any:
 
 
 def _is_git_object(name: ReadName) -> bool:
-    return isinstance(name, str) and any(part in name for part in _GIT_OBJECT_PATHS)
+    """Two full commit SHAs fix their comparison in the same way as one object SHA."""
+    return isinstance(name, str) and (any(part in name for part in _GIT_OBJECT_PATHS)
+                                      or _COMMIT_COMPARISON.search(name) is not None)
 
 
 def _count(name: str, amount: int = 1) -> None:
@@ -146,6 +149,7 @@ class CommandReads:
         self.objects: dict[Any, dict[ReadName, Any]] = {}
         self.rest_only = False
         self.rest_names: set[str] = set()
+        self.readers: dict[tuple[str, Any], Any] = {}
 
     def observe(self, access: str) -> None:
         """Discard every live value before a write or a push starts, whatever its result."""
@@ -174,6 +178,22 @@ def command_reads(command: str) -> Iterator[CommandReads]:
         _COMMAND.reset(token)
 
 
+def command_reader(repository: str, create: Any = ReadOnlyGitHub) -> Any:
+    """Return the one GET-only client of this command, so that its conditional reads can match.
+
+    The caller still verifies the scope of the client on each use.
+    """
+    command = _COMMAND.get()
+    if command is None:
+        return create(repository)
+    key = (repository, create)
+    reader = command.readers.get(key)
+    if reader is None or type(reader) is ReadOnlyGitHub and not _get_only(reader):
+        # An operation that is still running has replaced a method of the former client.
+        reader = command.readers[key] = create(repository)
+    return reader
+
+
 def _transport(github: Any, name: str) -> Any:
     """Return the object that performs one kind of read, or None if it is unknown."""
     if name not in vars(github):
@@ -195,8 +215,7 @@ class VerificationReads:
         self._graphql = graphql
         self._repository = repository
         self._command = command if graphql is not None else None
-        self._key = key
-        self._authentication = key[:2] if key is not None else None
+        self._authentication = key
         self._lock = threading.Lock()
         self._combined_lock = threading.RLock()
         self._responses: dict[ReadName, Any] = {}
@@ -207,7 +226,7 @@ class VerificationReads:
         self.get_only_repo: str | None = None
         if self._command is not None:
             self._responses.update(self._command.objects.get(self._authentication, {}))
-            self._responses.update(self._command.carried.pop(key, {}))
+            self._responses.update(self._command.carried.pop(self._authentication, {}))
             _count("carried_reads", len(self._responses))
 
     @property
@@ -437,7 +456,7 @@ class VerificationReads:
             self._command.confirmed.update(self._direct & shared)
             self._command.objects.setdefault(self._authentication, {}).update(
                 (name, value) for name, value in self._responses.items() if _is_git_object(name))
-            self._command.carried[self._key] = fresh
+            self._command.carried[self._authentication] = fresh
 
     def renew(self) -> None:
         """Start the last complete check of this pass from fresh reads.
@@ -535,7 +554,7 @@ def verification_read_pass(github: GitHub, known_reads: set[str] | None = None, 
     reads = VerificationReads(
         github.request, graphql=github._graphql if command is not None else None, repository=github.repo,
         command=command,
-        key=(github.repo.casefold(), github._admin_config_dir, get_only) if command is not None else None)
+        key=(github.repo.casefold(), github._admin_config_dir) if command is not None else None)
     reads.get_only_repo = github.repo if get_only else None
     saved_check = check if command is None or check is None else f"{command.command}:{check}"
     try:

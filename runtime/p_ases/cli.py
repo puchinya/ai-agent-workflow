@@ -159,6 +159,7 @@ from .verification import (
     required_check_fork_status, verification_result_path, write_verification_result,
 )
 from .verification_reads import (
+    command_reader,
     command_reads, saved_read_names, shared_remote_branch_sha as remote_branch_sha,
     get_only_read_pass, renew_verification_reads, shared_read_client,
     verification_read_pass as shared_read_pass, verified_reads,
@@ -278,7 +279,7 @@ def _read_only_github(github: GitHub | ReadOnlyGitHub) -> ReadOnlyGitHub:
         return github
     if type(github) is not GitHub:
         raise CLIError("read-only GitHub verifier route cannot be positively verified")
-    reader = ReadOnlyGitHub(github.repo)
+    reader = command_reader(github.repo)
     reader.verify_read_only_scope()
     if reader is github:
         raise CLIError("read-only GitHub verifier must be a separate client instance")

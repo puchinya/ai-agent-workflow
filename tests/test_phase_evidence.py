@@ -1745,33 +1745,77 @@ class CombinedPassTests(unittest.TestCase):
 
         self.in_command(body)
 
-    def test_clients_with_one_authentication_share_only_results_that_cannot_change(self):
+    def test_clients_with_one_authentication_share_fixed_results_and_confirm_live_ones(self):
         tree = f"{self.REPO}/git/trees/{'c' * 40}"
+        comparison = f"{self.REPO}/compare/{'a' * 40}...{'b' * 40}"
+        fixed = {tree: {"sha": "c" * 40, "tree": []}, comparison: {"status": "ahead"}}
         rest = self.server.rest
-        self.server.rest = lambda name: {"sha": "c" * 40, "tree": []} if name == tree else rest(name)
+        self.server.rest = lambda name: fixed[name] if name in fixed else rest(name)
 
         def check(shared):
             shared.workflow_job(509)
             shared.request("GET", tree)
+            shared.compare_commits("a" * 40, "b" * 40)
             shared.issue(7)
 
         def body(github, state):
             with self.shared(github):
                 check(github)
             for _index in range(2):
+                queries = self.server.count("QUERY")
                 with verification_reads.get_only_read_pass(
                         ReadOnlyGitHub("owner/repo"), check="tests.reader", issue_number=7) as shared:
                     check(shared)
+                    self.assertEqual(queries, self.server.count("QUERY"))
+                # Each client reads the live Issue itself before its own pass ends.
+                self.assertEqual(queries + 1, self.server.count("QUERY"))
             names = [name for kind, name in self.server.calls if kind == "GET"]
-            self.assertEqual([1, 1], [names.count(tree), sum("/actions/jobs/" in name for name in names)])
-            # Each client reads the Issue itself.
-            self.assertEqual(2, len(state.carried))
+            self.assertEqual([1, 1, 1], [names.count(tree), names.count(comparison),
+                                         sum("/actions/jobs/" in name for name in names)])
+            self.assertEqual(1, len(state.carried))
             other = GitHub("owner/repo")
             other._admin_config_dir = str(self.root)
             with patch.object(GitHub, "_child_environment", return_value={}), self.shared(other):
                 check(other)
             names = [name for kind, name in self.server.calls if kind == "GET"]
             self.assertEqual([2, 2], [names.count(tree), sum("/actions/jobs/" in name for name in names)])
+
+        self.in_command(body)
+
+    def test_a_comparison_of_a_branch_name_is_a_live_result(self):
+        self.assertTrue(verification_reads._is_git_object(f"{self.REPO}/compare/{'a' * 40}...{'b' * 40}"))
+        for value in (f"main...{'b' * 40}", f"{'a' * 40}...main", f"{'a' * 40}...{'b' * 39}",
+                      f"{'a' * 40}...{'b' * 40}?page=2"):
+            self.assertFalse(verification_reads._is_git_object(f"{self.REPO}/compare/{value}"), value)
+
+    def test_a_get_only_client_blocks_on_a_change_after_the_values_it_received(self):
+        for name, change in self.CHANGES.items():
+            with self.subTest(name):
+                self.setUp()
+
+                def body(github, _state, change=change):
+                    self.pass_once(github)
+                    change(self.server)
+                    with verification_reads.get_only_read_pass(
+                            ReadOnlyGitHub("owner/repo"), check="tests.reader", issue_number=7) as shared:
+                        self.verify(shared)
+
+                with self.assertRaises((GitHubError, AssertionError)):
+                    self.in_command(body)
+
+    def test_a_command_uses_one_get_only_client(self):
+        self.assertIsNot(verification_reads.command_reader("owner/repo"),
+                         verification_reads.command_reader("owner/repo"))
+
+        def body(_github, _state):
+            reader = verification_reads.command_reader("owner/repo")
+            reader.verify_read_only_scope()
+            self.assertIs(reader, verification_reads.command_reader("owner/repo"))
+            self.assertIsNot(reader, verification_reads.command_reader("owner/other"))
+            reader.request = lambda *_arguments: None
+            fresh = verification_reads.command_reader("owner/repo")
+            self.assertIsNot(reader, fresh)
+            fresh.verify_read_only_scope()
 
         self.in_command(body)
 
@@ -1893,8 +1937,8 @@ class CombinedPassTests(unittest.TestCase):
         with self.assertRaisesRegex(GitHubError, "changed during verification"):
             self.in_command(lambda github, state: body(github, state, True))
 
-    def test_get_only_client_keeps_its_restrictions_and_its_own_values(self):
-        def body(github, state):
+    def test_get_only_client_keeps_its_restrictions(self):
+        def body(github, _state):
             self.pass_once(github)
             reader = ReadOnlyGitHub("owner/repo")
             self.server.calls.clear()
@@ -1905,7 +1949,6 @@ class CombinedPassTests(unittest.TestCase):
                     with self.assertRaises(GitHubError):
                         shared.create_issue_comment(7, "x")
             reader.verify_read_only_scope()
-            self.assertEqual(2, len(state.carried))
 
         self.in_command(body)
         self.assertEqual({"QUERY", "GET"}, {kind for kind, _name in self.server.calls})
