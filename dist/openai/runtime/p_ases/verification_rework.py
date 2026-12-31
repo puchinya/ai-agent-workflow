@@ -33,6 +33,7 @@ from .user_review_relay import (
 from .verification import VerificationError, VerificationResult
 from .work import WorkError, parse_issue_association
 from .verification_plan import PlanError, read_plan
+from .verification_reads import verified_reads
 
 INTENT_SCHEMA = "PASES_VERIFICATION_REWORK_INTENT_V1"
 APPLIED_SCHEMA = "PASES_VERIFICATION_REWORK_APPLIED_V1"
@@ -215,6 +216,7 @@ def _trusted_rework_comment(row: dict[str, Any], owner_id: int) -> bool:
             or association == "COLLABORATOR")
 
 
+@verified_reads
 def read_rework_history(github: GitHub, issue_number: int) -> tuple[ReworkRecord, ...]:
     """Two full list snapshots with direct reads for trusted journal carriers."""
     owner_id: int | None = None

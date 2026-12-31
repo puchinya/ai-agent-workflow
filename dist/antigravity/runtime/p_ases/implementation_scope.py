@@ -37,6 +37,7 @@ from .git import (
     GitError, changed_paths_between, head_sha40, is_ancestor, run_git, worktree_clean,
 )
 from .work import execution_binding_path
+from .verification_reads import verified_reads
 
 
 class ScopeRecordError(ValueError):
@@ -488,6 +489,7 @@ class ScopeRecordHistory:
     pending_plan: tuple[int, dict[str, Any]] | None = None
 
 
+@verified_reads
 def verified_epoch_for_adc(github: GitHub, root: Path, issue_number: int,
                            verified_adc: VerifiedADC) -> ExecutionIdentity:
     """Project a verified live epoch onto an authenticated successor-chain generation."""
@@ -719,6 +721,7 @@ def verify_generated_distribution(root: Path) -> None:
         raise ScopeRecordError("generated distribution differs from python tools/build_dist.py output")
 
 
+@verified_reads
 @scoped_reads
 def verify_scope_record_history(github: GitHub, root: Path, verified_adc: VerifiedADC,
                                 binding: ExecutionIdentity, *, allow_pending: bool = False) -> ScopeRecordHistory:

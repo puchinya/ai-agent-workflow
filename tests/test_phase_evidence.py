@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import ast
 import base64
 import contextlib
 import copy
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -20,11 +22,12 @@ from urllib.parse import unquote
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
 
-from p_ases import phase_evidence as module  # noqa: E402
+from p_ases import phase_evidence as module, verification_reads  # noqa: E402
 from p_ases.github import GitHub, GitHubError, ReadOnlyGitHub, conditional_reads  # noqa: E402
 from p_ases.immutable_object_reads import (  # noqa: E402
     operation_client, read_operation, use_local_objects,
 )
+from p_ases.operation_metrics import command_metrics  # noqa: E402
 from p_ases.phase_evidence import (  # noqa: E402
     PhaseEvidenceError, _publish_phase_evidence, verification_read_pass,
 )
@@ -1129,6 +1132,223 @@ class VerificationReadPassTests(unittest.TestCase):
             _publish_phase_evidence(self.github, Path("."), 7, Phase.REQUIREMENTS, Phase.SPECIFICATION)
         self.assertEqual(2, len(passes))
         self.assertEqual({"GET"}, {method for method, _endpoint in self.transport.calls})
+
+
+class SavedReadNameTests(unittest.TestCase):
+    """Saved names change only when reads happen, never what a check decides."""
+
+    REPO = "repos/owner/repo"
+    ISSUE = f"{REPO}/issues/7"
+    PULL = f"{REPO}/pulls/9"
+    SECRET = "ghp_" + "Z" * 36
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        (self.root / ".p_ases" / "state").mkdir(parents=True)
+        self.path = self.root / ".p_ases" / "state" / "read-names" / "issue-7.json"
+        self.transport = _RecordedTransport({
+            self.ISSUE: {"number": 7, "state": "open", "body": f"approved {self.SECRET}"},
+            self.PULL: {"number": 9, "head": {"sha": HEAD}},
+            f"{self.REPO}/git/commits/{HEAD}": {"sha": HEAD},
+            f"{self.REPO}/commits/{HEAD}/check-runs?per_page=100": {"total_count": 0},
+            "user": {"id": 1, "login": "owner"},
+        })
+        self.github = self.transport.client()
+        self.branch_calls = []
+        patcher = patch("p_ases.git.remote_branch_sha", side_effect=self.branch)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def branch(self, _root, ref, remote="origin"):
+        self.branch_calls.append((remote, ref))
+        return HEAD
+
+    def check(self, github, issue_number):
+        """One verifier: the Issue must be open and the PR must keep its HEAD."""
+        if github.request("GET", f"{self.REPO}/issues/{issue_number}")["state"] != "open":
+            return "BLOCKED"
+        pull = github.request("GET", self.PULL)
+        github.request("GET", f"{self.REPO}/git/commits/{HEAD}")
+        github.request("GET", f"{self.REPO}/commits/{HEAD}/check-runs?per_page=100")
+        github.request("GET", "user")
+        same = pull["head"]["sha"] == verification_reads.shared_remote_branch_sha(self.root, "work")
+        return "PASS" if same else "BLOCKED"
+
+    def run_command(self):
+        self.transport.calls.clear()
+        self.branch_calls.clear()
+        with verification_reads.saved_read_names(self.root), \
+                verification_reads.verification_read_pass(self.github, check="tests.check", issue_number=7):
+            return self.check(self.github, 7)
+
+    def document(self, **changes):
+        value = {"schema": verification_reads.NAMES_SCHEMA, "repository": "owner/repo", "issue_number": 7,
+                 "checks": {"tests.check": [self.ISSUE, self.PULL, "branch:work"]}}
+        return {**value, **changes}
+
+    def store(self, raw):
+        self.path.parent.mkdir(exist_ok=True)
+        self.path.write_bytes(raw if isinstance(raw, bytes) else json.dumps(raw).encode())
+
+    def test_file_contains_names_only(self):
+        self.assertEqual("PASS", self.run_command())
+        raw = self.path.read_text(encoding="utf-8")
+        self.assertEqual(self.document(checks={"tests.check": sorted([self.ISSUE, self.PULL, "branch:work"])}),
+                         json.loads(raw))
+        for value in (self.SECRET, HEAD, "approved", "open", "PASS"):
+            self.assertNotIn(value, raw)
+
+    def test_names_are_read_in_parallel_and_read_again_before_the_pass_ends(self):
+        self.run_command()
+        self.transport.delay = 0.01
+        self.assertEqual("PASS", self.run_command())
+        endpoints = [endpoint for _method, endpoint in self.transport.calls]
+        self.assertEqual(2, endpoints.count(self.ISSUE))
+        self.assertEqual(2, endpoints.count(self.PULL))
+        self.assertEqual([("origin", "work")] * 2, self.branch_calls)
+        self.assertGreater(self.transport.peak, 1)
+
+    def test_parallel_reads_have_one_upper_bound(self):
+        names = [f"{self.REPO}/issues/{number}" for number in range(100, 140)]
+        self.transport.responses.update({name: {"state": "open"} for name in names})
+        self.transport.delay = 0.005
+        self.store(self.document(checks={"tests.check": names}))
+        self.assertEqual("PASS", self.run_command())
+        self.assertLessEqual(self.transport.peak, 8)
+
+    def test_a_change_after_an_early_read_is_still_detected(self):
+        self.run_command()
+        original = self.check
+
+        def change_then_check(github, issue_number):
+            self.transport.responses[self.ISSUE] = {"number": 7, "state": "closed", "body": ""}
+            return original(github, issue_number)
+
+        self.check = change_then_check
+        with self.assertRaisesRegex(GitHubError, "changed during verification"):
+            self.run_command()
+
+    def test_invalid_files_are_ignored(self):
+        target = self.root / "elsewhere.json"
+        target.write_text(json.dumps(self.document()), encoding="utf-8")
+        other = "repos/other/repo/issues/7"
+        cases = {
+            "malformed": b"{",
+            "not text": b"\xff\xfe",
+            "deep nesting": b"[" * 100_000,
+            "wrong shape": [],
+            "extra field": self.document(verdict="PASS"),
+            "other schema": self.document(schema="X"),
+            "other repository": self.document(repository="owner/other"),
+            "other issue": self.document(issue_number=8),
+            "outside prefix": self.document(checks={"tests.check": [other]}),
+            "prefix trick": self.document(checks={"tests.check": ["repos/owner/repository/issues/7"]}),
+            "option": self.document(checks={"tests.check": ["--hostname=example.test"]}),
+            "parent path": self.document(checks={"tests.check": [f"{self.REPO}/../../user"]}),
+            "sha": self.document(checks={"tests.check": [f"{self.REPO}/commits/{HEAD}"]}),
+            "branch option": self.document(checks={"tests.check": ["branch:--upload-pack=x"]}),
+            "too many": self.document(checks={"tests.check": [f"{self.REPO}/issues/{n}" for n in range(513)]}),
+            "oversized": json.dumps(self.document()).encode() + b" " * (256 * 1024),
+        }
+        for name, raw in cases.items():
+            with self.subTest(name):
+                self.store(raw)
+                names = verification_reads.ReadNames(self.root)
+                self.assertEqual([], names.hints("owner/repo", 7, "tests.check"))
+                self.assertEqual("PASS", self.run_command())
+                self.assertTrue(all(endpoint == "user" or endpoint.startswith(f"{self.REPO}/")
+                                    for _method, endpoint in self.transport.calls))
+        for link in ("file", "directory"):
+            with self.subTest(symlink=link):
+                if self.path.exists() or self.path.is_symlink():
+                    self.path.unlink()
+                if link == "file":
+                    self.path.symlink_to(target)
+                else:
+                    self.path.parent.rmdir()
+                    (self.root / "linked").mkdir()
+                    (self.root / "linked" / self.path.name).write_bytes(target.read_bytes())
+                    self.path.parent.symlink_to(self.root / "linked", target_is_directory=True)
+                self.assertEqual([], verification_reads.ReadNames(self.root).hints("owner/repo", 7, "tests.check"))
+                before = target.read_bytes()
+                self.assertEqual("PASS", self.run_command())
+                self.assertEqual(before, target.read_bytes())
+
+    def test_obsolete_and_failing_names_do_not_change_the_verdict(self):
+        gone = f"{self.REPO}/issues/404"
+        self.transport.responses[gone] = GitHubError("GitHub API GET failed", status_code=404)
+        self.store(self.document(checks={"tests.check": [gone, self.ISSUE, self.PULL, "branch:work"]}))
+        self.assertEqual("PASS", self.run_command())
+        self.assertNotIn(gone, self.path.read_text(encoding="utf-8"))
+        for failure in (GitHubError("limit", status_code=403), GitHubError("network")):
+            with self.subTest(str(failure)):
+                self.store(self.document())
+                good = self.transport.responses[self.PULL]
+                self.transport.responses[self.PULL] = failure
+                with self.assertRaises(GitHubError) as raised:
+                    self.run_command()
+                self.assertIs(failure, raised.exception)
+                self.transport.responses[self.PULL] = good
+                self.assertEqual("PASS", self.run_command())
+
+    def test_unwritable_or_absent_state_does_not_change_the_result(self):
+        with patch("p_ases.verification_reads.tempfile.mkstemp", side_effect=OSError("read-only")):
+            self.assertEqual("PASS", self.run_command())
+        self.assertFalse(self.path.exists())
+        self.path.parent.rmdir()
+        (self.root / ".p_ases" / "state").rmdir()
+        self.assertEqual("PASS", self.run_command())
+        self.assertEqual([], list((self.root / ".p_ases").iterdir()))
+
+    def test_a_check_without_names_starts_from_the_other_checks_of_the_issue(self):
+        self.store(self.document(checks={"tests.other": [self.ISSUE]}))
+        names = verification_reads.ReadNames(self.root)
+        self.assertEqual([self.ISSUE], names.hints("owner/repo", 7, "tests.check"))
+        self.assertEqual([], names.hints("owner/repo", None, "tests.check"))
+
+    def test_a_failed_pass_saves_nothing_new(self):
+        self.transport.responses[self.PULL] = GitHubError("unavailable")
+        with self.assertRaises(GitHubError):
+            self.run_command()
+        self.assertFalse(self.path.exists())
+
+    def test_diagnostics_count_the_calls_seen_by_the_transport(self):
+        self.run_command()
+        with command_metrics() as metrics:
+            self.run_command()
+        counts = metrics.report()["counts"]
+        self.assertEqual(3, counts["prefetched_reads"])
+        self.assertEqual(3, counts["closing_reads"])
+        self.assertEqual(len(self.branch_calls), counts["remote_branch_reads"])
+        self.assertEqual(3, counts["shared_reads"])
+
+
+class VerifierBoundaryTests(unittest.TestCase):
+    """Only read-only functions may run as one shared pass."""
+
+    WRITES = re.compile(
+        r"\bgithub\.(?:create_|replace_|merge_pull|close_issue|update_|delete_|add_|remove_)"
+        r"|\bpush_branch|\b_post(?:_exception)?_once\(|\bpublish_adc\(")
+
+    def test_no_decorated_verifier_writes_to_github_or_pushes(self):
+        found = []
+        for path in sorted((ROOT / "runtime" / "p_ases").glob("*.py")):
+            source = path.read_text(encoding="utf-8")
+            for node in ast.walk(ast.parse(source)):
+                if isinstance(node, ast.FunctionDef) and any(
+                        isinstance(item, ast.Name) and item.id == "verified_reads"
+                        for item in node.decorator_list):
+                    found.append(f"{path.stem}.{node.name}")
+                    self.assertIsNone(self.WRITES.search(ast.get_source_segment(source, node)), found[-1])
+                if isinstance(node, ast.With) and any(
+                        isinstance(item.context_expr, ast.Call)
+                        and getattr(item.context_expr.func, "id", "") in {
+                            "verification_read_pass", "shared_read_pass"} for item in node.items):
+                    self.assertIsNone(self.WRITES.search(ast.get_source_segment(source, node)), path.name)
+        self.assertIn("owner_recovery.validate_exception_details", found)
+        self.assertIn("current_epoch.read_current_epoch", found)
 
 
 class ConditionalReadTests(unittest.TestCase):

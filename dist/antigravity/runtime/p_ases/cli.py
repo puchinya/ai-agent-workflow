@@ -57,8 +57,7 @@ from .ruleset_management import (
     read_plan as read_ruleset_plan, read_verified_managed_policy, write_plan as write_ruleset_plan,
 )
 from .git import (
-    GitError, current_branch, discover_repository, head_sha40, remote_branch_sha,
-    worktree_clean, push_bootstrap_commit_exact,
+    GitError, current_branch, discover_repository, head_sha40,     worktree_clean, push_bootstrap_commit_exact,
 )
 from .document_format import DocumentFormatError, format_tree
 from .documents import DocumentError, validate_documents
@@ -157,6 +156,10 @@ from .verification import (
     GateResult, RequiredCheckPolicy, VerificationError, VerificationResult,
     build_verification_result, evaluate_required_checks, read_verification_result,
     required_check_fork_status, verification_result_path, write_verification_result,
+)
+from .verification_reads import (
+    saved_read_names, shared_remote_branch_sha as remote_branch_sha,
+    verification_read_pass as shared_read_pass, verified_reads,
 )
 
 
@@ -1486,7 +1489,7 @@ def _advance_issue_with_adc_session(
     approved_adc = None
     ordinary_context = None
     known_reads: set[str] = set()
-    with verification_read_pass(github, known_reads):
+    with verification_read_pass(github, known_reads, check="cli.issue_advance", issue_number=args.issue):
         if ordinary_issue:
             if args.root is None:
                 raise CLIError("ordinary Issue phase transitions require --root for Activation and ADC verification")
@@ -1582,7 +1585,8 @@ def _advance_issue_with_adc_session(
             ordinary=ordinary_issue,
         )
         if ordinary_issue and root is not None:
-            with verification_read_pass(github):
+            with verification_read_pass(github, check="cli.issue_advance_readback",
+                                        issue_number=args.issue):
                 final_context = verify_ordinary_issue_context(
                     github, root, args.issue, kind,
                     require_binding=target in {Phase.EXECUTION, Phase.VERIFICATION},
@@ -3654,8 +3658,9 @@ def _require_current_user_review_authority(
         raise OwnerAuthorizationError("current approved ADC pointer differs from the exact User Review session")
 
 
-def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
-                                     root: Path, github: GitHub) -> int:
+def _build_owner_authorization_plan(
+    args: argparse.Namespace, repository: str, root: Path, github: GitHub,
+) -> tuple[dict[str, Any], dict[str, Any] | None, str, int | None, int | None, str | None]:
     operation = args.operation
     details: dict[str, Any] = {}
     target_issue: int | None = None
@@ -3888,6 +3893,16 @@ def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
     if (adc_scope_preflight is not None
             and plan["source_head_sha40"] != adc_scope_preflight["source_head_sha40"]):
         raise OwnerAuthorizationError("source HEAD changed while creating the exact ADC preflight plan")
+    return plan, adc_scope_preflight, subject_sha256, target_issue, pr_number, pr_head
+
+
+def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
+                                     root: Path, github: GitHub) -> int:
+    operation = args.operation
+    with shared_read_pass(github, check=f"cli.owner_authorize_plan.{operation}",
+                          issue_number=args.target_issue):
+        plan, adc_scope_preflight, subject_sha256, target_issue, pr_number, pr_head = (
+            _build_owner_authorization_plan(args, repository, root, github))
     write_authorization_plan(args.output, plan)
     _json({"status": "PLANNED", "operation": operation, "output": str(args.output),
            "subject_sha256": subject_sha256, "plan_sha256": plan["plan_sha256"],
@@ -4467,6 +4482,7 @@ def _create_merge_attempt(path: Path, payload: dict[str, Any], *, root: Path) ->
         raise OwnerAuthorizationError("merge attempt record readback failed; no retry is permitted") from exc
 
 
+@verified_reads
 def _merge_readback(github: GitHub, plan: dict[str, Any]) -> dict[str, Any]:
     pr = github.pull_request(plan["pr_number"])
     head = pr.get("head") if isinstance(pr, dict) else None
@@ -4725,57 +4741,58 @@ def _perform_authorized_merge(args: argparse.Namespace, root: Path, github: GitH
                                          if legacy_target and plan["target_issue_number"] == 63 else "MERGED_READBACK"), **merged,
                 "merge_request_repeated": False, "recovered_from_intent": True}
 
-    if (legacy_target and plan["target_issue_number"] == 57
-            and activation_pr_requires_admin(github, plan["pr_number"])):
-        try:
-            with temporary_admin_client(github.repo) as policy_github:
-                gates = _owner_merge_gate(args, root, github, plan, policy_github=policy_github)
-        except AdminAuthError as exc:
-            raise OwnerAuthorizationError(
-                f"Setup PR merge requires isolated device Admin policy read: {exc}"
-            ) from exc
-    else:
-        gates = _owner_merge_gate(args, root, github, plan)
-    if not legacy_target and not exception_merge and not activation_skip:
-        if (gates["final_delivery_sha256"] != plan["details"]["final_delivery_sha256"]
-                or hashlib.sha256(_canonical(gates["subject"])).hexdigest()
-                   != plan["details"]["final_delivery_subject_sha256"]):
-            raise OwnerAuthorizationError("Final Delivery changed after explicit merge-plan approval")
-    if not legacy_target or plan["target_issue_number"] != 57:
-        target = plan["target_issue_number"]
-        if activation_skip:
-            from .consumer_activation import skipped_setup_merge_details
-            live_details = skipped_setup_merge_details(
-                github, issue_number=target, pr_number=plan["pr_number"], pr_head_sha40=plan["pr_head_sha40"],
-                solo_owner_review=plan["details"].get("review_authority") == "EXACT_OWNER_PR_MERGE_V1",
-            )
-        elif exception_merge:
-            from .owner_recovery import exception_merge_details
-            live_details = exception_merge_details(
-                github, issue_number=target, pr_number=plan["pr_number"],
-                pr_head_sha40=plan["pr_head_sha40"],
-                completion_comment_id=plan["details"].get("exception_applied_comment_id"),
-            )
+    with shared_read_pass(github, check="cli.merge_gate", issue_number=plan["target_issue_number"]):
+        if (legacy_target and plan["target_issue_number"] == 57
+                and activation_pr_requires_admin(github, plan["pr_number"])):
+            try:
+                with temporary_admin_client(github.repo) as policy_github:
+                    gates = _owner_merge_gate(args, root, github, plan, policy_github=policy_github)
+            except AdminAuthError as exc:
+                raise OwnerAuthorizationError(
+                    f"Setup PR merge requires isolated device Admin policy read: {exc}"
+                ) from exc
         else:
-            live_details = (issue63_deferred_merge_details(
-            github, pr_number=plan["pr_number"], pr_head_sha40=plan["pr_head_sha40"])
-            if legacy_target and target == 63 else ordinary_merge_details(
-                github, issue_number=target, pr_number=plan["pr_number"],
-                pr_head_sha40=plan["pr_head_sha40"],
-                final_delivery_sha256=plan["details"]["final_delivery_sha256"],
-                final_delivery_subject_sha256=plan["details"]["final_delivery_subject_sha256"]))
-        if live_details != plan["details"]:
-            raise OwnerAuthorizationError("PR association or metadata changed before merge")
-    current = github.pull_request(plan["pr_number"])
-    head = current.get("head") if isinstance(current, dict) else None
-    base = current.get("base") if isinstance(current, dict) else None
-    if (current.get("state") != "open" or current.get("merged") is True
-            or not isinstance(head, dict) or head.get("sha") != plan["pr_head_sha40"]
-            or (not legacy_target
-                and (not isinstance(base, dict)
-                     or base.get("ref") != plan["details"]["pr_base_ref"]
-                     or base.get("sha") != plan["details"]["pr_base_sha40"]))):
-        raise OwnerAuthorizationError("PR HEAD or target base changed before the one permitted merge request")
+            gates = _owner_merge_gate(args, root, github, plan)
+        if not legacy_target and not exception_merge and not activation_skip:
+            if (gates["final_delivery_sha256"] != plan["details"]["final_delivery_sha256"]
+                    or hashlib.sha256(_canonical(gates["subject"])).hexdigest()
+                       != plan["details"]["final_delivery_subject_sha256"]):
+                raise OwnerAuthorizationError("Final Delivery changed after explicit merge-plan approval")
+        if not legacy_target or plan["target_issue_number"] != 57:
+            target = plan["target_issue_number"]
+            if activation_skip:
+                from .consumer_activation import skipped_setup_merge_details
+                live_details = skipped_setup_merge_details(
+                    github, issue_number=target, pr_number=plan["pr_number"], pr_head_sha40=plan["pr_head_sha40"],
+                    solo_owner_review=plan["details"].get("review_authority") == "EXACT_OWNER_PR_MERGE_V1",
+                )
+            elif exception_merge:
+                from .owner_recovery import exception_merge_details
+                live_details = exception_merge_details(
+                    github, issue_number=target, pr_number=plan["pr_number"],
+                    pr_head_sha40=plan["pr_head_sha40"],
+                    completion_comment_id=plan["details"].get("exception_applied_comment_id"),
+                )
+            else:
+                live_details = (issue63_deferred_merge_details(
+                github, pr_number=plan["pr_number"], pr_head_sha40=plan["pr_head_sha40"])
+                if legacy_target and target == 63 else ordinary_merge_details(
+                    github, issue_number=target, pr_number=plan["pr_number"],
+                    pr_head_sha40=plan["pr_head_sha40"],
+                    final_delivery_sha256=plan["details"]["final_delivery_sha256"],
+                    final_delivery_subject_sha256=plan["details"]["final_delivery_subject_sha256"]))
+            if live_details != plan["details"]:
+                raise OwnerAuthorizationError("PR association or metadata changed before merge")
+        current = github.pull_request(plan["pr_number"])
+        head = current.get("head") if isinstance(current, dict) else None
+        base = current.get("base") if isinstance(current, dict) else None
+        if (current.get("state") != "open" or current.get("merged") is True
+                or not isinstance(head, dict) or head.get("sha") != plan["pr_head_sha40"]
+                or (not legacy_target
+                    and (not isinstance(base, dict)
+                         or base.get("ref") != plan["details"]["pr_base_ref"]
+                         or base.get("sha") != plan["details"]["pr_base_sha40"]))):
+            raise OwnerAuthorizationError("PR HEAD or target base changed before the one permitted merge request")
     intent = {
         "schema": "PASES_PR_MERGE_ATTEMPT_V1", "plan_sha256": plan["plan_sha256"],
         "owner_decision_comment_id": decision.get("owner_decision_comment_id"),
@@ -7494,7 +7511,13 @@ def main(argv: list[str] | None = None) -> int:
 
 def _main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
-    use_local_objects(Path(getattr(args, "root", None) or "."))
+    checkout = Path(getattr(args, "root", None) or ".")
+    use_local_objects(checkout)
+    with saved_read_names(checkout):
+        return _run(args)
+
+
+def _run(args: argparse.Namespace) -> int:
     try:
         if args.namespace == "project":
             return _project_status(_runtime_root(args))

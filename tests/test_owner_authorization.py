@@ -30,7 +30,7 @@ from p_ases.owner_authorization import (
 from p_ases import owner_authorization as owner_module
 from p_ases.owner_consent import SCHEMA_V4, parse_owner_decision
 from p_ases.admin_auth import AdminAuthError
-from p_ases.github import GitHubError
+from p_ases.github import GitHub, GitHubError
 from p_ases.adc import ADCPointer, ADCError
 from p_ases.cli import (
     _create_merge_attempt, _merge_readback, _perform_authorized_merge,
@@ -39,6 +39,8 @@ from p_ases.cli import (
 )
 from p_ases.consumer_activation import ConsumerActivationError, verify_setup_pr_ready_to_merge
 from p_ases.ruleset_management import RulesetManagementError
+from p_ases.verification_reads import shared_remote_branch_sha
+from test_owner_recovery import shared_client
 
 
 REPOSITORY = "puchinya/ai-agent-workflow"
@@ -2238,10 +2240,6 @@ class OwnerAuthorizationTests(unittest.TestCase):
                 with self.assertRaisesRegex(OwnerAuthorizationError, "owner-local V2 is disabled"):
                     authorize_plan(FakeGitHub(), Path(temporary), path)
 
-
-if __name__ == "__main__":
-    unittest.main()
-
 class ReviewPlanPreflightTests(unittest.TestCase):
     def test_ordinary_review_requires_explicit_target_before_publication(self):
         with self.assertRaisesRegex(OwnerAuthorizationError, "exact target Issue"):
@@ -2278,3 +2276,184 @@ class ReviewPlanPreflightTests(unittest.TestCase):
                 patch("p_ases.cli.write_authorization_plan"):
             _owner_authorization_plan_command(args, REPOSITORY, ROOT, FakeGitHub())
         self.assertEqual(gate.call_args.args[3]["repository"], REPOSITORY)
+
+
+class _SharedReads:
+    def setUp(self):
+        super().setUp()
+        targets = [(f"{__name__}.{name}", shared_client(globals()[name]))
+                   for name in ("FakeGitHub", "FakeMergeGitHub")]
+        targets.append(("p_ases.verification_reads._shareable", lambda github: hasattr(github, "raw_calls")))
+        for target, value in targets:
+            patcher = patch(target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+
+class SharedReadOwnerAuthorizationTests(_SharedReads, OwnerAuthorizationTests):
+    """Every authorization keeps its verdict and writes when its reads are shared."""
+
+
+class SharedReadReviewPlanPreflightTests(_SharedReads, ReviewPlanPreflightTests):
+    pass
+
+
+class OwnerDecisionPublicationReadTests(unittest.TestCase):
+    """Publication runs over an exact client whose transport counts every call."""
+
+    BASE = f"repos/{REPOSITORY}"
+    ISSUE = f"{BASE}/issues/71"
+    PULL = f"{BASE}/pulls/75"
+    COMMENTS = f"{ISSUE}/comments?per_page=100&page=1"
+    ROUNDS = 6
+
+    def setUp(self):
+        self.plan = owner_recovery_plan()
+        self.fake = FakeGitHub()
+        self.calls: list[tuple[str, str]] = []
+        self.before_call = lambda index, endpoint: None
+        self.state = {"labels": ["kind:single"], "head": PLAN_HEAD, "owner": OWNER_ID,
+                      "actor": OWNER_ID, "body": "contract", "branch": "1" * 40}
+        self.expected = dict(self.state)
+        self.github = GitHub(REPOSITORY)
+        self.github.request = self.request
+        patches = [
+            patch.object(owner_module, "worktree_clean", return_value=True),
+            patch.object(owner_module, "head_sha40", return_value="2" * 40),
+            patch.object(owner_module, "create_authorization_plan", side_effect=self.recreate),
+            patch.object(owner_module, "_read_history", return_value=()),
+            patch.object(owner_module, "_read_back_decision", side_effect=self.read_back),
+            patch("p_ases.git.remote_branch_sha", side_effect=self.branch),
+        ]
+        for item in patches:
+            item.start()
+            self.addCleanup(item.stop)
+
+    def request(self, method, endpoint, payload=None):
+        self.before_call(len(self.calls), endpoint)
+        self.calls.append((method, endpoint))
+        if method == "POST":
+            return self.fake.create_issue_comment(71, payload["body"])
+        if endpoint == "user":
+            return {"id": self.state["actor"], "login": "puchinya", "type": "User"}
+        if endpoint == self.BASE:
+            return {"id": REPOSITORY_ID, "full_name": REPOSITORY,
+                    "owner": {"id": self.state["owner"], "type": "User"}}
+        if endpoint == self.ISSUE:
+            return {"number": 71, "state": "open", "body": self.state["body"],
+                    "labels": [{"name": name} for name in self.state["labels"]]}
+        if endpoint == self.PULL:
+            return {"number": 75, "state": "open", "head": {"sha": self.state["head"]}}
+        raise AssertionError(endpoint)
+
+    def branch(self, _root, ref, _remote="origin"):
+        self.before_call(len(self.calls), ref)
+        self.calls.append(("LS-REMOTE", ref))
+        return self.state["branch"]
+
+    def subject(self):
+        """Read one subject as several independent verifiers do."""
+        observed = {}
+        for _round in range(self.ROUNDS):
+            issue = self.github.request("GET", self.ISSUE)
+            observed.update(
+                body=issue["body"], labels=[row["name"] for row in issue["labels"]],
+                owner=self.github.request("GET", self.BASE)["owner"]["id"],
+                head=self.github.request("GET", self.PULL)["head"]["sha"],
+                branch=shared_remote_branch_sha(ROOT, "work"),
+            )
+        return observed
+
+    def source(self):
+        observed = self.subject()
+        if any(observed[key] != self.expected[key] for key in observed):
+            raise OwnerAuthorizationError("live subject changed")
+        return self.plan["details"]
+
+    def recreate(self, *_args, **_kwargs):
+        self.source()
+        return self.plan
+
+    def read_back(self, _github, **_expected):
+        body = self.fake.writes[-1][1]
+        return SimpleNamespace(comment_id=100, decision=parse_owner_decision(body))
+
+    def publish(self):
+        return owner_module.authorize_operator_reported_plan(
+            self.github, ROOT, self.plan, source_validator=self.source)
+
+    def run_unshared(self, action):
+        with patch.object(owner_module, "verification_read_pass",
+                          lambda *_args, **_kwargs: contextlib.nullcontext()):
+            return action()
+
+    def test_shared_reads_keep_the_decision_and_halve_the_requests(self):
+        shared = self.publish()
+        shared_calls, shared_body = list(self.calls), self.fake.writes[-1][1]
+        self.calls.clear()
+        self.fake.__init__()
+        unshared = self.run_unshared(self.publish)
+        self.assertEqual(unshared, shared)
+        self.assertEqual(self.fake.writes[-1][1], shared_body)
+        writes = [call for call in self.calls if call[0] == "POST"]
+        self.assertEqual(writes, [call for call in shared_calls if call[0] == "POST"])
+        self.assertLessEqual(len(shared_calls) * 2, len(self.calls))
+        self.assertLess(sum(call[0] == "LS-REMOTE" for call in shared_calls),
+                        sum(call[0] == "LS-REMOTE" for call in self.calls))
+
+    def test_every_change_before_the_last_closing_read_prevents_the_post(self):
+        self.publish()
+        post = next(index for index, call in enumerate(self.calls) if call[0] == "POST")
+        clean = [endpoint for _method, endpoint in self.calls[:post]]
+        changes = {"labels": (self.ISSUE, ["kind:single", "x"]), "body": (self.ISSUE, "other"),
+                   "owner": (self.BASE, 5), "head": (self.PULL, "9" * 40), "branch": ("work", "8" * 40)}
+        for name, (changed_endpoint, value) in changes.items():
+            # Closing reads run in parallel, so a change is tied to one read of
+            # its own endpoint and not to a position among all reads.
+            for nth in range(1, clean.count(changed_endpoint) + 1):
+                with self.subTest(change=name, before_read=nth):
+                    self.calls.clear()
+                    self.fake.__init__()
+                    self.state = dict(self.expected)
+
+                    def change(_index, endpoint, name=name, value=value, nth=nth,
+                               changed_endpoint=changed_endpoint):
+                        previous = sum(call[1] == changed_endpoint for call in self.calls)
+                        if endpoint == changed_endpoint and previous == nth - 1:
+                            self.state[name] = value
+
+                    self.before_call = change
+                    with self.assertRaises((OwnerAuthorizationError, GitHubError)):
+                        self.publish()
+                    self.assertEqual([], self.fake.writes)
+                    self.assertNotIn("POST", {method for method, _endpoint in self.calls})
+
+    def test_a_write_or_failed_closing_read_inside_the_last_pass_never_posts(self):
+        self.source_original = self.source
+
+        def writing_source():
+            self.github.create_issue_comment(71, "unexpected")
+
+        self.source = writing_source
+        with self.assertRaisesRegex(GitHubError, "does not permit GitHub writes"):
+            self.publish()
+        self.assertEqual([], self.fake.writes)
+        self.source = self.source_original
+        self.calls.clear()
+        self.publish()
+        total = sum(call[1] == self.PULL for call in self.calls)
+        self.calls.clear()
+        self.fake.__init__()
+
+        def fail_last(_index, endpoint):
+            if endpoint == self.PULL and sum(call[1] == self.PULL for call in self.calls) == total - 1:
+                raise GitHubError("GitHub API GET failed", status_code=502)
+
+        self.before_call = fail_last
+        with self.assertRaisesRegex(GitHubError, "cannot be re-read"):
+            self.publish()
+        self.assertEqual([], self.fake.writes)
+
+
+if __name__ == "__main__":
+    unittest.main()

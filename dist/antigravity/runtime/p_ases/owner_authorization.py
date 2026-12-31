@@ -31,6 +31,7 @@ from .owner_consent import (
 )
 from .profile import ProfileError, canonical_project_profile_sha256, load_profile
 from .work import WorkError, closing_issue_references, parse_issue_association
+from .verification_reads import VerificationReadError, verification_read_pass, verified_reads
 
 REPOSITORY = "puchinya/ai-agent-workflow"
 ISSUE_NUMBER = 63
@@ -565,6 +566,7 @@ def _ordinary_merge_autoclose_scope(github: Any, *, issue_number: int,
     return hashlib.sha256(_canonical(rows)).hexdigest()
 
 
+@verified_reads
 @verified_exception_owner
 def ordinary_merge_details(github: Any, *, issue_number: int,
                            pr_number: int, pr_head_sha40: str,
@@ -641,6 +643,7 @@ def ordinary_merge_details(github: Any, *, issue_number: int,
             "final_delivery_subject_sha256": final_delivery_subject_sha256}
 
 
+@verified_reads
 @verified_exception_owner
 def create_authorization_plan(
     github: Any, root: Path, *, operation: str, subject_sha256: str,
@@ -1392,6 +1395,13 @@ def read_authorization_plan(path: Path) -> dict[str, Any]:
     return plan
 
 
+@verified_reads
+def _read_back_decision(github: Any, *, issue_number: int, **expected: Any) -> Any:
+    """Run the complete decision verifier after a POST, in a pass of its own."""
+    return read_verified_owner_decision(github, issue_number=issue_number, **expected)
+
+
+@verified_reads
 @verified_exception_owner
 def _read_history(
     github: Any, issue_number: int = ISSUE_NUMBER, *, reject_foreign_markers: bool = False,
@@ -2098,51 +2108,56 @@ def authorize_operator_reported_plan(
                    != checked["details"].get("original_plan_sha256")):
             raise OwnerAuthorizationError("validated recovery context differs from the approved plan")
 
-    if operation in {"ADC_APPROVE", "ADC_SUPERSEDE", "ADC_POINTER_REPAIR"}:
-        if operation == "ADC_POINTER_REPAIR" and source_validator is None:
-            raise OwnerAuthorizationError("ADC_POINTER_REPAIR requires a live exact-scope source validator")
-        _validate_ordinary_adc_authorization_subject(github, checked, subject_bytes)
-    if source_validator is not None:
-        context = source_validator()
-    if operation in {"USER_REVIEW", "USER_REVIEW_REWORK", "USER_REVIEW_REWORK_RECOVERY"}:
-        if source_validator is None:
-            raise OwnerAuthorizationError(f"{operation} requires a live source validator before authorization")
+    with verification_read_pass(github, check=f"owner_authorization.{operation}.plan",
+                                issue_number=issue_number):
+        if operation in {"ADC_APPROVE", "ADC_SUPERSEDE", "ADC_POINTER_REPAIR"}:
+            if operation == "ADC_POINTER_REPAIR" and source_validator is None:
+                raise OwnerAuthorizationError("ADC_POINTER_REPAIR requires a live exact-scope source validator")
+            _validate_ordinary_adc_authorization_subject(github, checked, subject_bytes)
+        if source_validator is not None:
+            context = source_validator()
+        if operation in {"USER_REVIEW", "USER_REVIEW_REWORK", "USER_REVIEW_REWORK_RECOVERY"}:
+            if source_validator is None:
+                raise OwnerAuthorizationError(f"{operation} requires a live source validator before authorization")
+            if operation == "USER_REVIEW":
+                validate_user_review_context(context)
+            elif operation == "USER_REVIEW_REWORK":
+                validate_user_review_rework_context(context)
+            else:
+                validate_user_review_rework_recovery_context(context)
+        if operation in {"OWNER_RECOVERY", "OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE", "ISSUE_CLOSE"} and (
+                source_validator is None or context != checked["details"]):
+            raise OwnerAuthorizationError(f"{operation} requires a live exact-scope source validator")
+
+        refreshed = create_authorization_plan(
+            github, root, operation=operation, subject_sha256=checked["subject_sha256"],
+            issue_number=issue_number, target_issue_number=issue_number,
+            pr_number=checked["pr_number"], pr_head_sha40=checked["pr_head_sha40"],
+            details=checked["details"],
+        )
+        if refreshed != checked:
+            raise OwnerAuthorizationError("live repository, Issue, PR, source, or plan changed after approval")
+    # Revalidate the operation-specific inputs and authenticated actor at the
+    # last possible point before the first GitHub mutation.
+    # No response from the first pass reaches this one.
+    with verification_read_pass(github, check=f"owner_authorization.{operation}.last",
+                                issue_number=issue_number):
+        if operation in {"ADC_APPROVE", "ADC_SUPERSEDE", "ADC_POINTER_REPAIR"}:
+            _validate_ordinary_adc_authorization_subject(github, checked, subject_bytes)
+        if source_validator is not None:
+            context = source_validator()
         if operation == "USER_REVIEW":
             validate_user_review_context(context)
         elif operation == "USER_REVIEW_REWORK":
             validate_user_review_rework_context(context)
-        else:
+        elif operation == "USER_REVIEW_REWORK_RECOVERY":
             validate_user_review_rework_recovery_context(context)
-    if operation in {"OWNER_RECOVERY", "OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE", "ISSUE_CLOSE"} and (
-            source_validator is None or context != checked["details"]):
-        raise OwnerAuthorizationError(f"{operation} requires a live exact-scope source validator")
-
-    refreshed = create_authorization_plan(
-        github, root, operation=operation, subject_sha256=checked["subject_sha256"],
-        issue_number=issue_number, target_issue_number=issue_number,
-        pr_number=checked["pr_number"], pr_head_sha40=checked["pr_head_sha40"],
-        details=checked["details"],
-    )
-    if refreshed != checked:
-        raise OwnerAuthorizationError("live repository, Issue, PR, source, or plan changed after approval")
-    # Revalidate the operation-specific inputs and authenticated actor at the
-    # last possible point before the first GitHub mutation.
-    if operation in {"ADC_APPROVE", "ADC_SUPERSEDE", "ADC_POINTER_REPAIR"}:
-        _validate_ordinary_adc_authorization_subject(github, checked, subject_bytes)
-    if source_validator is not None:
-        context = source_validator()
-    if operation == "USER_REVIEW":
-        validate_user_review_context(context)
-    elif operation == "USER_REVIEW_REWORK":
-        validate_user_review_rework_context(context)
-    elif operation == "USER_REVIEW_REWORK_RECOVERY":
-        validate_user_review_rework_recovery_context(context)
-    elif operation in {"OWNER_RECOVERY", "OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE", "ISSUE_CLOSE"} \
-            and context != checked["details"]:
-        raise OwnerAuthorizationError("live owner-operation scope changed before authorization")
-    identity = github.authenticated_user()
-    if identity.get("type") != "User" or identity.get("id") != owner_identity().owner_id:
-        raise OwnerAuthorizationError("authenticated GitHub actor changed before authorization")
+        elif operation in {"OWNER_RECOVERY", "OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE", "ISSUE_CLOSE"} \
+                and context != checked["details"]:
+            raise OwnerAuthorizationError("live owner-operation scope changed before authorization")
+        identity = github.authenticated_user()
+        if identity.get("type") != "User" or identity.get("id") != owner_identity().owner_id:
+            raise OwnerAuthorizationError("authenticated GitHub actor changed before authorization")
 
     if operation == "USER_REVIEW":
         if not isinstance(context, dict):
@@ -2228,7 +2243,7 @@ def authorize_operator_reported_plan(
         except GitHubError as exc:
             # A lost POST response is reconciled by exact reads only.
             try:
-                verified = read_verified_owner_decision(
+                verified = _read_back_decision(
                     github, issue_number=issue_number, owner_id=owner_identity().owner_id,
                     operation=operation, subject_sha256=checked["subject_sha256"],
                     expected_pr_number=checked["pr_number"],
@@ -2237,13 +2252,13 @@ def authorize_operator_reported_plan(
                     expected_approval_scope_sha256=checked["approval_scope_sha256"],
                     expected_schema=SCHEMA_V4,
                 )
-            except OwnerDecisionError as verify_error:
+            except (OwnerDecisionError, VerificationReadError) as verify_error:
                 raise OwnerAuthorizationError("V4 decision POST is ambiguous; no retry was attempted") from verify_error
             record, comment_id = verified.decision, verified.comment_id
             if record.evidence_channel != "operator_reported_cli_v1":
                 raise OwnerAuthorizationError("V4 readback has an incompatible evidence channel") from exc
         else:
-            verified = read_verified_owner_decision(
+            verified = _read_back_decision(
                 github, issue_number=issue_number, owner_id=owner_identity().owner_id,
                 operation=operation, subject_sha256=checked["subject_sha256"],
                 expected_pr_number=checked["pr_number"], expected_pr_head_sha40=checked["pr_head_sha40"],

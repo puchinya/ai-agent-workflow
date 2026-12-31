@@ -28,7 +28,7 @@ from .execution import (
 from .execution import execution_identity_digest
 from .git import (
     GitError, current_branch, discover_repository, head_sha40, is_ancestor,
-    remote_branch_sha, verify_remote_repository, worktree_clean,
+    verify_remote_repository, worktree_clean,
 )
 from .github import GitHubError
 from .issue_association import IssueAssociationError, parse_issue_association
@@ -44,6 +44,7 @@ from .work import (
     WorkError, _checkpoint_files, execution_binding_path, latest_checkpoint, read_pr_binding_history,
     _pr_binding_version_path,
 )
+from .verification_reads import shared_remote_branch_sha as remote_branch_sha, verified_reads
 
 REPOSITORY = "puchinya/ai-agent-workflow"
 ISSUE_NUMBER = 63
@@ -396,6 +397,7 @@ def _validate_local_adoption_artifacts(root: Path, plan: dict[str, Any], *, allo
             raise ExecutionAdoptionError("existing checkpoint differs from the approved adopted epoch")
 
 
+@verified_reads
 def build_adoption_plan(github: Any, root: Path) -> dict[str, Any]:
     """Build a read-only exact-scope plan bound to current clean PR HEAD and CI."""
     plan = _candidate(github, root)
