@@ -970,13 +970,13 @@ Counters equal the calls seen by the transport. Every such operation has a measu
 
 Requirement: [REQ-PERF-010](../specs/runtime-spec.md#req-perf-010). Design: [DES-PERF-010](../design/runtime-design.md#des-perf-010).
 
-**Setup and action:** Serve the same synthetic state through a fake REST and a fake GraphQL transport. Include a bot author, a deleted user, a renamed file, merged, conflicting, and draft pull requests, unfinished check runs, an empty body, and more than 100 comments. Read fields that are not converted. Compute a digest and a copy of a converted row, and compare it with other rows in both directions. Return errors, null objects, wrong counts, repeated or missing pages, unknown enum values, and a timeout.
+**Setup and action:** Serve the same synthetic state through a fake REST and a fake GraphQL transport. Include bot authors whose REST login has a `[bot]` suffix or a different name, a deleted user, a renamed file, merged, conflicting, and draft pull requests, unfinished check runs, an empty body, and more than 100 comments. Read fields that are not converted. Compute a digest and a copy of a converted row, and compare it with other rows in both directions. Return errors, null objects, wrong counts, repeated or missing pages, unknown enum values, and a timeout.
 
 <a id="ora-perf-010"></a>
 <a id="ora-perf-010-converted-values-equal-rest"></a>
 #### 5.10.1 ORA-PERF-010 Converted values equal REST
 
-Every converted value equals the value of the REST fixture, field by field and in the same order. An object that cannot be represented exactly is read through REST. A field that is not converted returns the REST value or fails; it is never reported as absent. The digest and the copy equal those of the REST row. No failure of a combined read becomes a success or a missing resource. Only read-only queries are sent, and refs appear only in variables.
+Every converted value equals the value of the REST fixture, field by field and in the same order. An object that cannot be represented exactly is read through REST. A field that is not converted returns the REST value or fails; it is never reported as absent. The login of a bot always comes from REST. The digest and the copy equal those of the REST row. No failure of a combined read becomes a success or a missing resource. Only read-only queries are sent, and refs appear only in variables.
 
 <a id="tst-perf-011"></a>
 <a id="tst-perf-011-read-boundaries-around-writes"></a>

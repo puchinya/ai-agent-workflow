@@ -204,8 +204,10 @@ class GitHubServer:
 
     @staticmethod
     def actor(user):
-        return None if user is None else {"__typename": user["type"], "login": user["login"].removesuffix("[bot]"),
-                                          "databaseId": user["id"]}
+        if user is None:
+            return None
+        login = {"Copilot": "copilot-swe-agent"}.get(user["login"], user["login"].removesuffix("[bot]"))
+        return {"__typename": user["type"], "login": login, "databaseId": user["id"]}
 
     @staticmethod
     def connection(rows, cursor=None, size=100):
@@ -585,6 +587,17 @@ class CombinedReadTests(unittest.TestCase):
         self.assertNotIn(f"{self.PREFIX}/issues/9", found.values)
         self.assertIn(f"{self.PREFIX}/issues/9/comments?page=1&per_page=100", found.values)
 
+    def test_a_bot_login_is_left_to_rest(self):
+        page = f"{self.PREFIX}/issues/7/comments?page=1&per_page=100"
+        for login in ("helper[bot]", "Copilot"):
+            with self.subTest(login):
+                self.server.comments[7][1]["user"] = {**self.server.bot, "login": login}
+                rows = self.read(Unit("issue", (7,))).values[page]
+                self.exact(rows, self.server.rest(page))
+                self.assertEqual({"id": 2, "type": "Bot"}, dict(dict.items(rows[1]["user"])))
+                with self.assertRaises(GitHubError):
+                    rows[1]["user"].get("login")
+
     def test_a_full_last_page_is_followed_by_an_empty_page_as_in_rest(self):
         self.server.comments[8] = [self.server.comment(1000 + index, "text") for index in range(200)]
         found = self.read(Unit("issue", (8,))).values
@@ -606,7 +619,6 @@ class CombinedReadTests(unittest.TestCase):
             "empty comment body": (lambda: server.comments[7][0].update(body=""), {comments}),
             "empty pull request body": (lambda: server.pulls[9].update(body=""), {pull}),
             "empty review body": (lambda: server.pulls[9]["reviews"][0].update(body=""), {reviews}),
-            "unusual bot": (lambda: server.comments[7][1].update(user={**server.bot, "login": "Helper"}), {comments}),
             "unknown actor type": (lambda: server.comments[7][0].update(
                 user={**server.owner, "type": "Mannequin"}), {comments}),
             "conflict without a merge commit": (lambda: server.pulls[9].update(

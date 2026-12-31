@@ -1907,6 +1907,39 @@ class CombinedPassTests(unittest.TestCase):
                 self.server.issues[7].update(body="body", state="open")
                 self.in_command(lambda github, state, options=options: body(github, state, **options))
 
+    def test_a_bot_login_comes_from_rest_and_does_not_block_a_rest_closing_read(self):
+        for login in ("helper[bot]", "Copilot"):
+            for failing in (False, True):
+                with self.subTest(login=login, failing=failing):
+                    self.server.comments[7][1]["user"] = {**self.server.bot, "login": login}
+
+                    def body(github, _state, failing=failing):
+                        with self.shared(github):
+                            user = github.issue_comments(7)[1]["user"]
+                            before = self.server.count("GET")
+                            self.assertEqual((2, "Bot"), (user["id"], user["type"]))
+                            self.assertEqual(before, self.server.count("GET"))
+                            if failing:
+                                self.server.graphql_result = lambda _value: {"errors": [{"message": "failed"}]}
+                            else:
+                                self.assertEqual(login, user.get("login"))
+                                self.assertEqual(before + 1, self.server.count("GET"))
+
+                    self.addCleanup(setattr, self.server, "graphql_result", None)
+                    self.in_command(body)
+                    self.server.graphql_result = None
+
+    def test_a_row_from_before_two_renewals_fails_as_a_github_error(self):
+        def body(github, _state):
+            with self.shared(github):
+                issue = github.issue(7)
+                for _renewal in range(2):
+                    verification_reads.renew_verification_reads()
+                with self.assertRaisesRegex(GitHubError, "replaced by a later read"):
+                    issue.get("state_reason")
+
+        self.in_command(body)
+
     def test_a_missing_resource_stays_a_rest_404(self):
         def body(github, _state):
             with self.shared(github), self.assertRaises(GitHubError) as raised:
