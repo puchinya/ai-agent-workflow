@@ -61,6 +61,11 @@
   - [19.6 REQ-JRN-001 Write-once recovery journals](#196-req-jrn-001-write-once-recovery-journals)
   - [19.7 REQ-INT-001 Successive Base Advance continuation](#197-req-int-001-successive-base-advance-continuation)
 - [20 REQ-URR-001 Review reconfirmation](#20-req-urr-001-review-reconfirmation)
+- [21 Issue #101 Process guards](#21-issue-101-process-guards)
+  - [21.1 REQ-GRD-001 Recorded approval order](#211-req-grd-001-recorded-approval-order)
+  - [21.2 REQ-GRD-002 Scope check before commit and push](#212-req-grd-002-scope-check-before-commit-and-push)
+  - [21.3 REQ-GRD-003 Early merge and Acceptance checks](#213-req-grd-003-early-merge-and-acceptance-checks)
+  - [21.4 REQ-GRD-004 List of missing conditions](#214-req-grd-004-list-of-missing-conditions)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -102,6 +107,10 @@
 - [REQ-JRN-001](#req-jrn-001) — 19.6 REQ-JRN-001 Write-once recovery journals
 - [REQ-INT-001](#req-int-001) — 19.7 REQ-INT-001 Successive Base Advance continuation
 - [REQ-URR-001](#req-urr-001) — 20 REQ-URR-001 Review reconfirmation
+- [REQ-GRD-001](#req-grd-001) — 21.1 REQ-GRD-001 Recorded approval order
+- [REQ-GRD-002](#req-grd-002) — 21.2 REQ-GRD-002 Scope check before commit and push
+- [REQ-GRD-003](#req-grd-003) — 21.3 REQ-GRD-003 Early merge and Acceptance checks
+- [REQ-GRD-004](#req-grd-004) — 21.4 REQ-GRD-004 List of missing conditions
 <!-- heading-map:end -->
 
 
@@ -113,7 +122,7 @@ Define observable behavior for the Python 3.10+ P-ASES runtime, invoked as `pyth
 <a id="scope"></a>
 ## 2 Scope
 
-The public CLI namespaces are `project`, `context`, `adc`, `issue`, `docs`, `work`, `pr`, `verification`, `acceptance`, `audit`, `user-review`, `delivery`, and `recovery`. Their verbs are defined by `python -m p_ases --help` and the canonical Skills. The route set includes `project status`, `context show`, ADC validate/publish/verify/restore, Issue validate-split/split/advance/integration-check/execution-epoch-restart inspect/apply/phase-epoch-rebaseline/phase-rework/verification-rework, docs validate/format, work base/branch/bind/recover, PR ensure, verification plan/collect/validate/final/published, acceptance prepare/validate/publish/verify, audit self/independent, user-review start/sync/record/status, `recovery plan/apply`, and delivery readiness/final/finalize/parent/gate-policy/bootstrap-check/parent-evidence/parent-migrate-labels/consumer-activation-setup/consumer-activation-verify/consumer-activation-preflight/consumer-activation-ruleset-plan/consumer-activation-ruleset-apply/consumer-activation-admin-plan/consumer-activation-admin-apply/owner-authorize-plan/owner-authorize-commit/owner-authorize-push/owner-authorize-resume.
+The public CLI namespaces are `project`, `context`, `adc`, `issue`, `docs`, `work`, `pr`, `verification`, `acceptance`, `audit`, `user-review`, `delivery`, and `recovery`. Their verbs are defined by `python -m p_ases --help` and the canonical Skills. The route set includes `project status`, `project guard install/status/uninstall`, `context show`, ADC validate/publish/verify/restore, Issue validate-split/split/advance/integration-check/execution-epoch-restart inspect/apply/phase-epoch-rebaseline/phase-rework/verification-rework, docs validate/format, work base/branch/bind/recover, PR ensure, verification plan/collect/validate/final/published, acceptance prepare/validate/publish/verify, audit self/independent, user-review start/sync/record/status, `recovery plan/apply`, and delivery readiness/final/finalize/parent/gate-policy/bootstrap-check/parent-evidence/parent-migrate-labels/consumer-activation-setup/consumer-activation-verify/consumer-activation-preflight/consumer-activation-ruleset-plan/consumer-activation-ruleset-apply/consumer-activation-admin-plan/consumer-activation-admin-apply/owner-authorize-plan/owner-authorize-confirm/owner-authorize-commit/owner-authorize-push/owner-authorize-resume/next.
 
 The detailed command semantics retained in Sections 3.3–7 below are the explicitly legacy `agent-workflow` runtime specification. They preserve historical requirement identifiers for traceability; their retired command names, profile schema, and data contracts do not define the current P-ASES interface.
 
@@ -497,7 +506,7 @@ If that exact V5 was already posted but the Phase write did not occur because th
 
 `delivery owner-authorize-plan OPERATION --output PATH` remains read-only and creates one canonical, create-only exact plan. For ordinary Issue plans, `ADC_APPROVE` binds the exact ADC bytes and requires no current pointer; `ADC_SUPERSEDE` binds the exact approved predecessor pointer and successor bytes. `USER_REVIEW` binds its exact session, readiness, ADC, PR HEAD, and prior complete feedback snapshot. `PR_MERGE` binds the exact PR HEAD, base, Final Delivery subject, and current Verification, Acceptance, Self-Audit, Independent Review, Required CI, and User Review evidence. An operation-specific preview presents the complete approval scope before the agent asks the user.
 
-After and only after the direct same-conversation approval described in REQ-OAC-001, `delivery owner-authorize-commit --plan PATH` consumes that plan and the same regular operation subject files used to build it. It accepts no consent flag, confirmation text, approval file, stdin consent, or claimed host/role/conversation fields. The CLI cannot determine whether the agent actually observed the required chat message; the evidence channel therefore says `operator_reported_cli_v1` and makes no host-attestation claim.
+After and only after the direct same-conversation approval described in REQ-OAC-001, `delivery owner-authorize-commit --plan PATH` consumes that plan and the same regular operation subject files used to build it. It requires the local approval record defined by [REQ-GRD-001](#req-grd-001). It accepts no consent flag, confirmation text, approval file, stdin consent, or claimed host/role/conversation fields. The local record comes from host events or the owner's terminal and is not host attestation; the evidence channel therefore says `operator_reported_cli_v1` and makes no host-attestation claim.
 
 For ordinary Issues, the Owner-decision record is a canonical `PASES_OWNER_DECISION_V4` comment on the target Issue. Its closed payload binds the repository and Issue, operation and exact subject digest, exact plan and operation-plan digests, approval-scope digest, optional PR/HEAD, configured owner ID, `operator_reported_cli_v1`, and predecessor comment ID. User Review approval writes a separate canonical `PASES_USER_REVIEW_DECISION_V4` carrier on the target Issue, binding the exact review session, readiness, ADC, PR HEAD, feedback digest, plan, approval scope, owner ID, channel, and predecessor. `USER_REVIEW_REWORK` writes the dedicated V5 `CHANGES_REQUESTED` carrier with those historical session fields plus the current ADC pointer, source HEAD, remediation targets, and scope digest. The fixed Issue #81 recovery writes `PASES_USER_REVIEW_REWORK_RECOVERY_V1` with `RECOVERY_AUTHORIZED`, binding the exact original V5 body digest and owner/timestamps, original plan and scope, corrected source, current ADC, old session/Readiness/feedback, and recovery-plan/scope digests. Neither V5 nor the recovery carrier can satisfy User Review approval or merge checks. V4/V5/recovery schemas are additive to V1/V2/V3 and do not reinterpret or rewrite those histories. #57 Ruleset/Activation and #63 legacy paths retain their existing carriers.
 
@@ -741,3 +750,52 @@ Current change requests and unresolved threads from verified repository particip
 Exclude verified nonparticipants from reserved User Review carrier histories before parsing. Apply this boundary to approval, rework and recovery readers and publishers. Malformed eligible records and owner identity mismatches remain blocking.
 
 For V3 skipped Ruleset setup, bind the existing separate PR_MERGE decision to the exact repository owner, Activation Issue, setup PR HEAD, base and PR content. The setup PR must leave the Activation Issue open. Verify trusted checks and an independent approval on the exact HEAD before merge. This path supports the verified consumer repository identity without changing the pinned V2 history.
+
+<a id="issue-101-process-guards"></a>
+## 21 Issue #101 Process guards
+
+These requirements stop procedural mistakes before they reach GitHub. They add to the existing approval, audit, and review gates and replace none of them.
+
+<a id="req-grd-001"></a>
+<a id="req-grd-001-recorded-approval-order"></a>
+### 21.1 REQ-GRD-001 Recorded approval order
+
+For an ordinary Issue, an owner decision is written only when the local records show this order: the plan was created, the exact plan was presented, and the owner's next message approved it. `delivery owner-authorize-plan` and the recovery plan commands register the plan and return a presentation text made from the plan. It names the repository, the Issue, the operation, the subject, the plan SHA, the approval-scope SHA, the effects, and the accepted replies.
+
+The host reports two events. When the agent finishes an answer, the answer counts as a presentation if it contains both the plan SHA and the approval-scope SHA of exactly one registered plan. When the owner sends the next message in the same session, it counts as an approval if the whole message equals one of the existing approval phrases. A scheduled prompt or a subagent report can also arrive as a message, so no part of a longer text is accepted. The runtime does not read the conversation file and does not store message text. It stores the SHAs, a digest of the session identifier, digests of the two messages, and the times.
+
+`delivery owner-authorize-commit` stops before any GitHub access when the record is missing, is incomplete, belongs to another plan, or cannot be verified. It also stops when an approval came before the presentation, after another answer, or after an answer with more than one plan. The error names the reason and the next step. No option or environment variable skips this check.
+
+While a presented plan waits for a reply, an answer that does not present it is held back once, and the agent is told to present the plan again. This wait ends when the owner approves the plan, sends a rejection phrase, the source HEAD changes, or a newer plan for the same Issue and operation is registered.
+
+When hooks are not available, the owner runs `delivery owner-authorize-confirm --plan PATH` in their own terminal. It shows the presentation, reads the reply, and records the approval. It refuses to run without an interactive terminal.
+
+For an ordinary Issue, `adc publish --state approved` requires the matching owner decision for the exact ADC bytes. The schema and bytes of GitHub records do not change. These local records prevent procedural mistakes. They are not host attestation and do not stop deliberate falsification.
+
+<a id="req-grd-002"></a>
+<a id="req-grd-002-scope-check-before-commit-and-push"></a>
+### 21.2 REQ-GRD-002 Scope check before commit and push
+
+On a branch that is bound to a P-ASES Issue, a commit and a push stop when they contain a path outside the approved edit scope. Before a commit, every staged path is checked. Before a push, every path that differs between the start commit of the work and the pushed commit is checked. Both sides of a rename count. The check uses the same scope rules as the final scope audit.
+
+The check reads only Git and a local scope snapshot. It does not read GitHub. The runtime writes the snapshot after `work bind`, `issue scope-record prepare`, `issue scope-record finalize`, and a successful `adc preflight --current-worktree`. The snapshot names the ADC SHA and the digest of the work binding. A missing, damaged, or outdated snapshot stops the commit and the push. The message lists the paths outside the scope, or the reason, and names the command that registers scope or refreshes the snapshot.
+
+`project guard install`, `status`, and `uninstall` manage the two Git hooks. Installation never replaces a hook that P-ASES did not write, and it does not change a repository that uses `core.hooksPath`. Removal deletes only P-ASES hooks. A branch without a binding is not checked. When the runtime that the hook names no longer exists, a bound branch stops and an unbound branch continues.
+
+A local hook can be skipped with `--no-verify`. The push check then finds the commit, and the existing scope audits in Verification and Readiness remain the last check.
+
+<a id="req-grd-003"></a>
+<a id="req-grd-003-early-merge-and-acceptance-checks"></a>
+### 21.3 REQ-GRD-003 Early merge and Acceptance checks
+
+`delivery readiness` does not pass when an ordinary merge plan could not be created for the same pull request. It uses the same function as the plan and checks the pull request body, title, base, commit messages, and the Issues that GitHub will close. For a pull request that closes its Issue later, the existing rule stays unchanged. The result schema does not change.
+
+`acceptance prepare` fills the observations from stored evidence for the exact subject. For each required kind it writes the kind, the observed commit, the outcome, the reference, and the digest of the newest evidence. When no evidence exists, or when the newest evidence is ambiguous, the kind stays empty and is reported as missing. `acceptance validate` still checks every value.
+
+<a id="req-grd-004"></a>
+<a id="req-grd-004-list-of-missing-conditions"></a>
+### 21.4 REQ-GRD-004 List of missing conditions
+
+`delivery next ISSUE` lists the conditions between the current state and the merge of an ordinary Issue in the required order. It covers the Issue labels and phase, the ADC, the work binding, the Git hooks and the scope snapshot, traceability, the pull request and its binding, the `Closes` line, Verification, Acceptance, Self-Audit, Independent Review, Readiness, User Review, and the merge. Results count only for the current pull request HEAD.
+
+Each condition is `SATISFIED`, `MISSING`, `WAITING`, or `UNKNOWN`, and it has a reason. A missing condition names the command or action that satisfies it. `WAITING` means that an earlier condition must be satisfied first. A state that cannot be read is `UNKNOWN` and never counts as satisfied. A step that needs the owner's approval is marked, and the command does not run it. The command writes nothing to GitHub or to the worktree. Its list is advice and does not replace any gate.

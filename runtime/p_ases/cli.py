@@ -20,7 +20,7 @@ from typing import Any
 
 from .adc import (
     ADCError, adc_forward_generation_session, inspect_adc_pointer_repair,
-    inspect_adc_supersede_repair, parse_adc, publish_adc,
+    inspect_adc_supersede_repair, is_ordinary_issue_target, parse_adc, publish_adc,
     refresh_adc_forward_generation_session, restore_adc, validate_approval_ready_adc,
     verify_adc, verify_adc_generation, verify_adc_forward_generations,
     ADCPointer, POINTER_RECORD_SENTINEL, PUBLISH_TXN_FIELDS, PUBLISH_TXN_SENTINEL,
@@ -28,6 +28,9 @@ from .adc import (
 )
 from .adc_preflight import (
     ADCPreflightError, approved_path_scope, candidate_preflight,
+)
+from .approval_order import (
+    confirm_in_terminal, hooks_observed, presentation_text, register_plan, require_recorded_approval,
 )
 from .admin_auth import AdminAuthError, temporary_admin_client
 from .local_execution import (
@@ -43,7 +46,7 @@ from .owner_authorization import (
     resume_authorization, write_authorization_plan,
     _validate_ordinary_adc_authorization_subject, recovery_scope_sha256,
     recovery_subject_sha256, rework_scope_sha256, validate_bootstrap_rework_source,
-    _read_history as _verified_owner_history,
+    _check_owner_local_tty, _read_history as _verified_owner_history,
 )
 from .owner_authorization import capture_direct_chat_confirmation
 from .consumer_activation import (
@@ -3955,6 +3958,24 @@ def _build_owner_authorization_plan(
     return plan, adc_scope_preflight, subject_sha256, target_issue, pr_number, pr_head
 
 
+def _approval_request(root: Path, plan: dict[str, Any]) -> dict[str, Any]:
+    """Register the plan and return the text that the agent must present."""
+    register_plan(root, plan)
+    return {"approval_scope_sha256": plan["approval_scope_sha256"], "presentation": presentation_text(plan),
+            "approval_hooks_observed": hooks_observed(root)}
+
+
+def _owner_authorization_confirm_command(args: argparse.Namespace, root: Path) -> int:
+    """Record the approval that the owner types in an interactive terminal."""
+    plan = read_authorization_plan(args.plan)
+    _check_owner_local_tty(None)
+    confirmed = confirm_in_terminal(root, plan, stdin=sys.stdin, stdout=sys.stdout)
+    _json({"status": "CONFIRMED" if confirmed else "NOT_CONFIRMED", "operation": plan["operation"],
+           "issue": plan["issue_number"], "plan_sha256": plan["plan_sha256"],
+           "approval_scope_sha256": plan["approval_scope_sha256"]})
+    return 0 if confirmed else 2
+
+
 def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
                                      root: Path, github: GitHub) -> int:
     operation = args.operation
@@ -3964,6 +3985,7 @@ def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
             _build_owner_authorization_plan(args, repository, root, github))
     write_authorization_plan(args.output, plan)
     _json({"status": "PLANNED", "operation": operation, "output": str(args.output),
+           **_approval_request(root, plan),
            "subject_sha256": subject_sha256, "plan_sha256": plan["plan_sha256"],
            "repository": repository, "issue": plan["issue_number"], "target_issue": target_issue,
            "preflight_report_sha256": (None if adc_scope_preflight is None
@@ -4153,6 +4175,8 @@ def _owner_authorization_commit_command(args: argparse.Namespace, repository: st
         raise OwnerAuthorizationError(
             "standard-host authorization is limited to ordinary Issue ADC, User Review/rework, and PR merge plans"
         )
+    # The writer repeats this check, but it first reads the owner identity of a consumer repository.
+    require_recorded_approval(root, plan)
     source_validator = lambda: _validate_owner_authorization_source(args, plan, repository, github)
     subject_bytes = None
     if operation in {"ADC_APPROVE", "ADC_SUPERSEDE", "ADC_POINTER_REPAIR"}:
@@ -4161,7 +4185,8 @@ def _owner_authorization_commit_command(args: argparse.Namespace, repository: st
             raise OwnerAuthorizationError("ADC authorization commit requires the same regular --subject-file")
         subject_bytes = args.subject_file.read_bytes()
     result = authorize_operator_reported_plan(
-        github, root, plan, source_validator=source_validator, subject_bytes=subject_bytes,
+        github, root, plan, approval_check=lambda checked: require_recorded_approval(root, checked),
+        source_validator=source_validator, subject_bytes=subject_bytes,
     )
     if operation in {"ADC_APPROVE", "ADC_SUPERSEDE", "ADC_POINTER_REPAIR"}:
         result = _publish_owner_approved_ordinary_adc(
@@ -7375,6 +7400,11 @@ def _parser() -> argparse.ArgumentParser:
     owner_plan.add_argument("--output", required=True, type=Path, help="create-only canonical plan path")
     owner_plan.add_argument("--repo", help="repository owner/name; defaults to origin")
     owner_plan.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
+    owner_confirm = delivery_commands.add_parser(
+        "owner-authorize-confirm", help="record the owner's approval of one exact plan in an interactive terminal")
+    owner_confirm.add_argument("--plan", required=True, type=Path, help="exact canonical owner authorization plan")
+    owner_confirm.add_argument("--repo", help="repository owner/name; defaults to origin")
+    owner_confirm.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
     owner_commit = delivery_commands.add_parser(
         "owner-authorize-commit", help="commit one exact ordinary-Issue plan after standard-host owner approval")
     owner_commit.add_argument("--plan", required=True, type=Path, help="exact canonical owner authorization plan")
@@ -7672,7 +7702,7 @@ def _run(args: argparse.Namespace) -> int:
                            "repository": repository, "issue": args.issue, "pr": args.pr,
                            "head": plan["pr_head_sha40"], "plan_sha256": plan["plan_sha256"],
                            "subject_sha256": plan["subject_sha256"],
-                           "approval_scope_sha256": plan["approval_scope_sha256"],
+                           **_approval_request(root, plan),
                            "target_phase": details["target_phase"], "gates": details["gates"],
                            "allowed_paths": details["allowed_paths"],
                            "residual_risks": details["residual_risks"],
@@ -7710,7 +7740,7 @@ def _run(args: argparse.Namespace) -> int:
                            "issue": args.issue, "pr": args.pr,
                            "head": plan["pr_head_sha40"], "plan_sha256": plan["plan_sha256"],
                            "subject_sha256": plan["subject_sha256"],
-                           "approval_scope_sha256": plan["approval_scope_sha256"],
+                           **_approval_request(root, plan),
                            "target_phase": details["target_phase"],
                            "allowed_paths": details["allowed_paths"],
                            "blockers": details["blockers"],
@@ -7737,6 +7767,8 @@ def _run(args: argparse.Namespace) -> int:
                 return _audit_independent(args, repository, root, github)
             if args.namespace == "delivery" and args.verb == "owner-authorize-plan":
                 return _owner_authorization_plan_command(args, repository, root, github)
+            if args.namespace == "delivery" and args.verb == "owner-authorize-confirm":
+                return _owner_authorization_confirm_command(args, root)
             if args.namespace == "delivery" and args.verb == "owner-authorize-commit":
                 return _owner_authorization_commit_command(args, repository, root, github)
             if args.namespace == "delivery" and args.verb == "owner-authorize-push":
@@ -8131,11 +8163,14 @@ def _run(args: argparse.Namespace) -> int:
                         _json(report)
                         return 2
                 expected_current = None
-                requires_owner_decision = args.state == "approved" and args.supersede
+                operation = "ADC_SUPERSEDE" if args.supersede else "ADC_APPROVE"
+                requires_owner_decision = args.state == "approved" and (
+                    args.supersede or is_ordinary_issue_target(
+                        github.issue(args.issue), args.issue, repository=repository))
                 if requires_owner_decision:
-                    if args.approval_comment_id is None:
+                    if args.supersede and args.approval_comment_id is None:
                         _json({"status": "PENDING_APPROVAL", "issue": args.issue,
-                               "operation": "ADC_SUPERSEDE",
+                               "operation": operation,
                                "reasons": ["an exact ADC_SUPERSEDE decision comment ID is required"]})
                         return 2
                     contract = parse_adc(data, repository, args.issue)
@@ -8148,11 +8183,12 @@ def _run(args: argparse.Namespace) -> int:
                         if (type(owner_id) is not int or owner_id < 1 or owner.get("type") != "User"
                                 or type(repository_id) is not int or repository_id < 1
                                 or metadata.get("full_name", "").casefold() != repository.casefold()):
-                            raise CLIError("ADC supersession requires a verified user-owned repository")
+                            raise CLIError(("ADC supersession" if args.supersede else "approved ADC publication")
+                                           + " requires a verified user-owned repository")
                         try:
                             decision = read_verified_owner_decision(
                                 github, issue_number=args.issue, owner_id=owner_id,
-                                operation="ADC_SUPERSEDE", subject_sha256=contract.sha256,
+                                operation=operation, subject_sha256=contract.sha256,
                                 repository_id=repository_id,
                             )
                         except OwnerDecisionError as exc:
@@ -8160,18 +8196,18 @@ def _run(args: argparse.Namespace) -> int:
                                 raise CLIError(str(exc)) from exc
                             missing_decision = str(exc)
                         else:
-                            if decision.comment_id != args.approval_comment_id:
-                                raise CLIError("ADC_SUPERSEDE comment ID differs from the exact verified decision")
-                            expected_current = verify_adc(github, args.issue).pointer
-                            if expected_current.state != "approved":
-                                raise CLIError("ADC supersession requires the exact current approved predecessor")
+                            if (args.approval_comment_id is not None or args.supersede) \
+                                    and decision.comment_id != args.approval_comment_id:
+                                raise CLIError(f"{operation} comment ID differs from the exact verified decision")
+                            if args.supersede:
+                                expected_current = verify_adc(github, args.issue).pointer
+                                if expected_current.state != "approved":
+                                    raise CLIError("ADC supersession requires the exact current approved predecessor")
                     if decision is None:
                         _json({"status": "PENDING_APPROVAL", "issue": args.issue,
-                               "operation": "ADC_SUPERSEDE", "adc_sha256": contract.sha256,
+                               "operation": operation, "adc_sha256": contract.sha256,
                                "reasons": [missing_decision]})
                         return 2
-                    if not args.supersede:
-                        raise CLIError("ADC_SUPERSEDE requires --supersede")
                 pointer = publish_adc(github, args.issue, data,
                                       state=args.state,
                                       explicitly_approved=(args.state == "approved"),

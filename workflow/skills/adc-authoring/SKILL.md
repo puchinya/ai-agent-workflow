@@ -28,7 +28,7 @@ python -m p_ases adc publish 32 path/to/contract.md --state draft --repo OWNER/R
 python -m p_ases adc publish 32 path/to/contract.md --state approved --repo OWNER/REPO
 ~~~
 
-Approved publication requires an exact user approval and a passing approval-ready preflight tied to the live approved predecessor. The preflight is separate from structural `adc validate`; a draft publication remains unchanged. Use supersede only for a final candidate whose declared predecessor matches the exact current approved pointer.
+Approved publication requires an exact user approval and a passing approval-ready preflight tied to the live approved predecessor. For an ordinary Issue, `adc publish --state approved` stops with `PENDING_APPROVAL` until the owner decision for these exact bytes exists; `delivery owner-authorize-commit` normally writes the decision and publishes in one step. The preflight is separate from structural `adc validate`; a draft publication remains unchanged. Use supersede only for a final candidate whose declared predecessor matches the exact current approved pointer.
 
 ## Failure handling and output
 

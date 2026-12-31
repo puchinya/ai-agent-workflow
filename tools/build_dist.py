@@ -70,6 +70,9 @@ def expected_files() -> dict[str, bytes]:
             result[".claude-plugin/marketplace.json"] = (json.dumps(marketplace, ensure_ascii=False, indent=2) + "\n").encode()
         else:
             result[f"{prefix}/plugin.json"] = _read(adapter / "plugin.json")
+        if host in ("openai", "claude"):
+            _json(adapter / "hooks.json")
+            result[f"{prefix}/hooks/hooks.json"] = _read(adapter / "hooks.json")
         result[f"{prefix}/README.md"] = _read(adapter / "README.md")
         result[f"{prefix}/LICENSE"] = _read(ROOT / "LICENSE")
         result[f"{prefix}/pyproject.toml"] = _read(ROOT / "pyproject.toml")

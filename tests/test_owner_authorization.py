@@ -27,6 +27,8 @@ from p_ases.owner_authorization import (
     recovery_subject_sha256, rework_scope_sha256,
     write_authorization_plan,
 )
+from p_ases import approval_order
+from p_ases.approval_order import ApprovalOrderError
 from p_ases import owner_authorization as owner_module
 from p_ases.owner_consent import SCHEMA_V4, parse_owner_decision
 from p_ases.admin_auth import AdminAuthError
@@ -48,6 +50,11 @@ REPOSITORY_ID = 1401910271
 OWNER_ID = 3744776
 SUBJECT_SHA = "a" * 64
 PLAN_HEAD = "b" * 40
+OWNER_PLAN_COMMANDS = {
+    "ADC_APPROVE", "ADC_SUPERSEDE", "ADC_POINTER_REPAIR", "RULESET_PLAN_APPLY", "USER_REVIEW",
+    "USER_REVIEW_REWORK", "USER_REVIEW_REWORK_RECOVERY", "PR_MERGE", "ISSUE_CLOSE", "OWNER_RECOVERY",
+    "OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE", "EXECUTION_ADOPTION",
+}
 
 
 def issue71_user_review_plan() -> dict[str, object]:
@@ -431,7 +438,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
                     patch("p_ases.user_review_relay.publish_operator_reported_user_review_rework_recovery",
                           return_value=decision) as publish:
                 result = authorize_operator_reported_plan(
-                    github, root, plan, source_validator=lambda: context,
+                    github, root, plan, approval_check=lambda _plan: None, source_validator=lambda: context,
                 )
 
             self.assertEqual(result["status"], "RECOVERY_AUTHORIZED")
@@ -610,7 +617,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
                  patch("p_ases.owner_authorization.head_sha40", return_value=plan["source_head_sha40"]), \
                  patch("p_ases.owner_authorization.create_authorization_plan", return_value=plan):
                 result = authorize_operator_reported_plan(
-                    github, root, plan, source_validator=lambda: plan["details"],
+                    github, root, plan, approval_check=lambda _plan: None, source_validator=lambda: plan["details"],
                 )
             self.assertEqual(result["operation"], "OWNER_RECOVERY")
             self.assertEqual(result["evidence_type"], SCHEMA_V4)
@@ -795,7 +802,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
                 write_authorization_plan(path, plan)
                 source_checks = []
                 result = authorize_operator_reported_plan(
-                    github, root, plan,
+                    github, root, plan, approval_check=lambda _plan: None,
                     source_validator=lambda: source_checks.append("checked"),
                     subject_bytes=b"exact approval-ready adc bytes",
                 )
@@ -834,7 +841,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
 
                 with self.assertRaisesRegex(OwnerAuthorizationError, "not the configured owner"):
                     authorize_operator_reported_plan(
-                        github, root, plan, source_validator=lambda: None,
+                        github, root, plan, approval_check=lambda _plan: None, source_validator=lambda: None,
                         subject_bytes=b"exact approval-ready adc bytes",
                     )
 
@@ -990,7 +997,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
 
                 with self.assertRaisesRegex(OwnerAuthorizationError, "source changed"):
                     authorize_operator_reported_plan(
-                        github, root, plan, source_validator=stale_second_read,
+                        github, root, plan, approval_check=lambda _plan: None, source_validator=stale_second_read,
                         subject_bytes=b"exact approval-ready adc bytes",
                     )
             self.assertEqual(github.writes, [])
@@ -1569,6 +1576,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
             root = Path(temporary)
             source = root / "successor.md"
             source.write_bytes(b"exact successor source bytes")
+            (root / ".gitignore").write_text(".p_ases/\n", encoding="utf-8")
             for command in (
                 ["git", "init", "-b", "issues/71"],
                 ["git", "add", "."],
@@ -2260,8 +2268,10 @@ class ReviewPlanPreflightTests(unittest.TestCase):
                 patch("p_ases.cli._user_review_owner_context", return_value=context), \
                 patch("p_ases.cli.create_authorization_plan", return_value={"issue_number": 82,
                       "plan_sha256": "2" * 64}) as create, \
+                patch("p_ases.cli._approval_request", return_value={"presentation": "text"}) as request, \
                 patch("p_ases.cli.write_authorization_plan"):
             _owner_authorization_plan_command(args, REPOSITORY, ROOT, FakeGitHub())
+        request.assert_called_once()
         self.assertEqual(create.call_args.kwargs["target_issue_number"], 82)
 
     def test_cli_merge_preflight_receives_repository(self):
@@ -2273,8 +2283,10 @@ class ReviewPlanPreflightTests(unittest.TestCase):
                 patch("p_ases.cli.ordinary_merge_details", return_value={}), \
                 patch("p_ases.cli.create_authorization_plan", return_value={
                     "issue_number": 82, "plan_sha256": "2" * 64}), \
+                patch("p_ases.cli._approval_request", return_value={"presentation": "text"}) as request, \
                 patch("p_ases.cli.write_authorization_plan"):
             _owner_authorization_plan_command(args, REPOSITORY, ROOT, FakeGitHub())
+        request.assert_called_once()
         self.assertEqual(gate.call_args.args[3]["repository"], REPOSITORY)
 
 
@@ -2392,7 +2404,7 @@ class OwnerDecisionPublicationReadTests(unittest.TestCase):
 
     def publish(self):
         return owner_module.authorize_operator_reported_plan(
-            self.github, ROOT, self.plan, source_validator=self.source)
+            self.github, ROOT, self.plan, approval_check=lambda _plan: None, source_validator=self.source)
 
     def run_unshared(self, action):
         with patch.object(owner_module, "verification_read_pass",
@@ -2465,6 +2477,301 @@ class OwnerDecisionPublicationReadTests(unittest.TestCase):
         with self.assertRaisesRegex(GitHubError, "cannot be re-read"):
             self.publish()
         self.assertEqual([], self.fake.writes)
+
+
+class ApprovalOrderTests(unittest.TestCase):
+    """REQ-GRD-001: only the order plan, presentation, approval permits a write."""
+
+    APPROVE = "この計画を承認する"
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        head = patch("p_ases.approval_order.head_sha40", return_value="2" * 40)
+        self.head = head.start()
+        self.addCleanup(head.stop)
+
+    def plan(self, seed: str = "a", *, operation: str = "ADC_APPROVE", issue: int = 101, register: bool = True):
+        plan = {
+            "repository": REPOSITORY, "issue_number": issue, "operation": operation,
+            "subject_sha256": "1" * 64, "source_head_sha40": "2" * 40, "pr_number": None, "pr_head_sha40": None,
+            "plan_sha256": hashlib.sha256(f"plan {seed}".encode()).hexdigest(),
+            "approval_scope_sha256": hashlib.sha256(f"scope {seed}".encode()).hexdigest(),
+        }
+        if register:
+            approval_order.register_plan(self.root, plan)
+        return plan
+
+    def event(self, name: str, *, session: str = "one", cwd: Path | None = None, **fields):
+        return approval_order.handle_event({
+            "session_id": session, "cwd": str(cwd or self.root), "hook_event_name": name, **fields})
+
+    def answer(self, text: str, **fields):
+        return self.event("Stop", last_assistant_message=text, **{"stop_hook_active": False, **fields})
+
+    def present(self, plan, **fields):
+        return self.answer("計画です。\n" + approval_order.presentation_text(plan), **fields)
+
+    def reply(self, text: str, **fields):
+        return self.event("UserPromptSubmit", prompt=text, **fields)
+
+    def files(self) -> str:
+        return "\n".join(path.read_text(encoding="utf-8")
+                         for path in sorted(self.root.rglob("*")) if path.is_file())
+
+    def approved(self, plan) -> bool:
+        try:
+            approval_order.require_recorded_approval(self.root, plan)
+        except ApprovalOrderError as exc:
+            self.assertRegex(str(exc), "APPROVAL_ORDER_(MISSING|INVALID|ENDED)|damaged")
+            return False
+        return True
+
+    def test_the_presentation_names_the_complete_scope(self):
+        plan = {**self.plan(), "operation": "PR_MERGE", "pr_number": 7, "pr_head_sha40": "3" * 40}
+        text = approval_order.presentation_text(plan)
+        for value in (REPOSITORY, "#101", "PR_MERGE", "#7", "3" * 40, plan["subject_sha256"],
+                      plan["source_head_sha40"], plan["plan_sha256"], plan["approval_scope_sha256"],
+                      "merge します", self.APPROVE, "差し戻す"):
+            self.assertIn(value, text)
+        self.assertLessEqual(OWNER_PLAN_COMMANDS, set(approval_order.EFFECTS))
+
+    def test_the_correct_order_is_accepted_and_stores_no_message_text(self):
+        plan = self.plan()
+        self.assertFalse(self.approved(plan))
+        self.assertIsNone(self.present(plan))
+        self.assertFalse(self.approved(plan))
+        self.assertIsNone(self.reply(f"  {self.APPROVE}\n"))
+        self.assertTrue(self.approved(plan))
+        self.assertTrue(approval_order.hooks_observed(self.root))
+        stored = self.files()
+        self.assertNotIn("計画です", stored)
+        self.assertNotIn(self.APPROVE, json.loads(json.dumps(stored)))
+        self.assertNotIn('"one"', stored)
+        # The next answers and messages do not withdraw an approval.
+        self.answer("公開しました。")
+        self.reply("ありがとう")
+        self.assertTrue(self.approved(plan))
+
+    def test_every_other_order_is_rejected(self):
+        def other_answer(plan):
+            self.present(plan), self.answer("別の話です。", stop_hook_active=True), self.reply(self.APPROVE)
+
+        cases = {
+            "reply before the presentation": lambda plan: (self.reply(self.APPROVE), self.present(plan)),
+            "no presentation": lambda plan: (self.answer("承認しますか？"), self.reply(self.APPROVE)),
+            "another answer in between": other_answer,
+            "another message in between": lambda plan: (
+                self.present(plan), self.reply("質問があります"), self.reply(self.APPROVE)),
+            "subagent report": lambda plan: (
+                self.present(plan), self.reply(f"<task-notification>{self.APPROVE}</task-notification>")),
+            "longer text": lambda plan: (self.present(plan), self.reply(f"たぶん{self.APPROVE}")),
+            "pasted text": lambda plan: (self.present(plan), self.reply(f"{self.APPROVE}\n{self.APPROVE}")),
+            "question": lambda plan: (self.present(plan), self.reply("続けて")),
+            "empty reply": lambda plan: (self.present(plan), self.reply("")),
+            "missing reply": lambda plan: (self.present(plan), self.event("UserPromptSubmit")),
+            "plan SHA only": lambda plan: (self.answer(plan["plan_sha256"]), self.reply(self.APPROVE)),
+            "scope SHA only": lambda plan: (self.answer(plan["approval_scope_sha256"]), self.reply(self.APPROVE)),
+            "missing answer text": lambda plan: (self.event("Stop"), self.reply(self.APPROVE)),
+            "another session": lambda plan: (self.present(plan), self.reply(self.APPROVE, session="two")),
+            "another plan": lambda plan: (
+                self.present(self.plan("other", issue=102)), self.reply(self.APPROVE)),
+            "two plans in one answer": lambda plan: (
+                self.answer(approval_order.presentation_text(plan)
+                            + approval_order.presentation_text(self.plan("other", issue=102))),
+                self.reply(self.APPROVE)),
+            "rejection, then approval": lambda plan: (
+                self.present(plan), self.reply("差し戻す"), self.reply(self.APPROVE)),
+            "approval, then rejection": lambda plan: (
+                self.present(plan), self.reply(self.APPROVE), self.reply("差し戻す")),
+            "approval, answer, then rejection": lambda plan: (
+                self.present(plan), self.reply(self.APPROVE), self.answer("実行します。"), self.reply("却下")),
+            "rejected plan presented again": lambda plan: (
+                self.present(plan), self.reply("差し戻す"), self.present(plan), self.reply(self.APPROVE)),
+            "replaced by a newer plan": lambda plan: (
+                self.present(plan), self.reply(self.APPROVE), self.plan("newer")),
+        }
+        for index, (name, action) in enumerate(cases.items()):
+            with self.subTest(name):
+                self.root = self.root / str(index)
+                self.root.mkdir()
+                plan = self.plan(name)
+                action(plan)
+                self.assertFalse(self.approved(plan))
+
+    def test_an_interrupted_presentation_is_requested_once(self):
+        plan = self.plan()
+        self.assertIsNone(self.answer("まだ示していません。"))
+        self.present(plan)
+        self.reply("subagent report")
+        blocked = self.answer("報告を確認しました。")
+        self.assertEqual("block", blocked["decision"])
+        self.assertIn(plan["plan_sha256"], blocked["reason"])
+        self.assertIn(plan["approval_scope_sha256"], blocked["reason"])
+        self.assertNotIn(approval_order.normalized_reply(blocked["reason"]), approval_order.APPROVAL_PHRASES)
+        self.assertIsNone(self.answer("報告を確認しました。", stop_hook_active=True))
+        self.assertIsNone(self.present(plan, stop_hook_active=True))
+        self.reply(self.APPROVE)
+        self.assertTrue(self.approved(plan))
+        self.assertIsNone(self.answer("実行しました。"))
+
+    def test_two_plans_in_one_answer_are_returned_to_the_agent(self):
+        first, second = self.plan("first"), self.plan("second", issue=102)
+        both = approval_order.presentation_text(first) + approval_order.presentation_text(second)
+        self.assertIn("exactly one plan", self.answer(both)["reason"])
+
+    def test_a_plan_stops_waiting_when_it_cannot_be_used(self):
+        for name, action in {
+            "rejected": lambda: self.reply("差し戻す"),
+            "replaced": lambda: self.plan("newer"),
+            "source changed": lambda: setattr(self.head, "return_value", "9" * 40),
+            "approved": lambda: self.reply(self.APPROVE),
+        }.items():
+            with self.subTest(name):
+                self.head.return_value = "2" * 40
+                self.root = self.root / name
+                self.root.mkdir()
+                self.present(self.plan(name))
+                action()
+                self.assertIsNone(self.answer("次の作業をします。"))
+
+    def test_damaged_or_foreign_records_never_approve(self):
+        def change(path, **values):
+            record = json.loads(path.read_text(encoding="utf-8"))
+            record.update(values)
+            path.write_text(json.dumps(record), encoding="utf-8")
+
+        def resign(path, **values):
+            record = json.loads(path.read_text(encoding="utf-8"))
+            record.update(values)
+            record["record_sha256"] = approval_order._record_digest(record)
+            path.write_text(json.dumps(record), encoding="utf-8")
+
+        cases = {
+            "damaged JSON": lambda path: path.write_text("{", encoding="utf-8"),
+            "changed value": lambda path: change(path, approved_at="2020-01-01T00:00:00.000000Z"),
+            "unknown field": lambda path: resign(path, extra=1),
+            "wrong time order": lambda path: resign(path, approved_at="2020-01-01T00:00:00.000000Z"),
+            "invalid time": lambda path: resign(path, approved_at="now"),
+            "unknown channel": lambda path: resign(path, channel="file"),
+            "missing session": lambda path: resign(path, session_sha256=None),
+            "other scope": lambda path: resign(path, approval_scope_sha256="0" * 64),
+            "other Issue": lambda path: resign(path, issue_number=7),
+            "deleted": lambda path: path.unlink(),
+        }
+        for name, action in cases.items():
+            with self.subTest(name):
+                self.root = self.root / name.replace(" ", "-")
+                self.root.mkdir()
+                plan = self.plan(name)
+                self.present(plan)
+                self.reply(self.APPROVE)
+                self.assertTrue(self.approved(plan))
+                action(next(self.root.rglob(f"approval-{plan['plan_sha256']}.json")))
+                with self.assertRaises(ApprovalOrderError):
+                    approval_order.require_recorded_approval(self.root, plan)
+        with self.subTest("damaged plan registration"):
+            self.root = self.root / "registration"
+            self.root.mkdir()
+            plan = self.plan("registration")
+            path = next(self.root.rglob("plan-*.json"))
+            path.write_text("{}", encoding="utf-8")
+            self.present(plan)
+            self.reply(self.APPROVE)
+            self.assertFalse(self.approved(plan))
+        with self.subTest("damaged session"):
+            self.root = self.root / "session"
+            self.root.mkdir()
+            plan = self.plan("session")
+            self.present(plan)
+            next(self.root.rglob("session-*.json")).write_text("{}", encoding="utf-8")
+            self.reply(self.APPROVE)
+            self.assertFalse(self.approved(plan))
+
+    def test_registering_an_ended_plan_again_needs_a_new_approval(self):
+        plan = self.plan()
+        self.present(plan)
+        self.reply(self.APPROVE)
+        approval_order.register_plan(self.root, plan)
+        self.assertTrue(self.approved(plan))
+        self.reply("差し戻す")
+        approval_order.register_plan(self.root, plan)
+        self.assertFalse(self.approved(plan))
+        self.present(plan)
+        self.reply(self.APPROVE)
+        self.assertTrue(self.approved(plan))
+
+    def test_events_without_a_registered_plan_write_nothing(self):
+        for cwd in (self.root, self.root / "missing", Path("relative")):
+            self.assertIsNone(self.event("Stop", cwd=cwd, last_assistant_message="x", stop_hook_active=False))
+            self.assertIsNone(self.event("UserPromptSubmit", cwd=cwd, prompt=self.APPROVE))
+        self.assertEqual([], list(self.root.rglob("*")))
+
+    def test_events_find_the_checkout_from_a_subfolder_but_not_from_another_checkout(self):
+        plan = self.plan()
+        inner, other = self.root / "docs" / "deep", self.root / "other"
+        inner.mkdir(parents=True)
+        (other / ".git").mkdir(parents=True)
+        self.present(plan, cwd=other)
+        self.reply(self.APPROVE, cwd=other)
+        self.assertFalse(self.approved(plan))
+        self.present(plan, cwd=inner)
+        self.reply(self.APPROVE, cwd=inner)
+        self.assertTrue(self.approved(plan))
+
+    def test_the_hook_program_reports_a_failure_without_blocking(self):
+        plan = self.plan()
+        program = ("import sys; sys.path.insert(0, sys.argv.pop(1)); "
+                   "from p_ases.approval_order import hook_main; raise SystemExit(hook_main())")
+
+        def run(data: bytes):
+            return subprocess.run([sys.executable, "-I", "-c", program, str(ROOT / "runtime")], input=data,
+                                  cwd=self.root, capture_output=True, check=False)
+
+        def event(name, **fields):
+            return run(json.dumps({"session_id": "one", "cwd": str(self.root), "hook_event_name": name,
+                                   **fields}, ensure_ascii=False).encode("utf-8"))
+
+        for data in (b"", b"[]", b"{", b"\xff"):
+            result = run(data)
+            self.assertEqual((1, b""), (result.returncode, result.stdout))
+            self.assertIn(b"was not recorded", result.stderr)
+        self.assertEqual(1, event("PreToolUse").returncode)
+        shown = event("Stop", stop_hook_active=False, last_assistant_message=approval_order.presentation_text(plan))
+        self.assertEqual((0, b""), (shown.returncode, shown.stdout), shown.stderr)
+        replied = event("UserPromptSubmit", prompt=self.APPROVE)
+        self.assertEqual((0, b""), (replied.returncode, replied.stdout), replied.stderr)
+        self.assertTrue(self.approved(plan))
+
+    def test_the_terminal_records_only_a_typed_approval(self):
+        import io
+        plan = self.plan()
+        for typed, expected in (("\n", False), ("", False), ("差し戻す\n", False), (self.APPROVE + "\n", True)):
+            screen = io.StringIO()
+            self.assertIs(expected, approval_order.confirm_in_terminal(
+                self.root, plan, stdin=io.StringIO(typed), stdout=screen))
+            self.assertIn(plan["plan_sha256"], screen.getvalue())
+            self.assertIs(expected, self.approved(plan))
+        with self.assertRaisesRegex(ApprovalOrderError, "not registered"):
+            approval_order.confirm_in_terminal(self.root, self.plan("unknown", register=False),
+                                               stdin=io.StringIO(self.APPROVE), stdout=io.StringIO())
+        self.plan("newer")
+        with self.assertRaisesRegex(ApprovalOrderError, "replaced"):
+            approval_order.confirm_in_terminal(self.root, plan, stdin=io.StringIO(self.APPROVE),
+                                               stdout=io.StringIO())
+
+    def test_the_writer_checks_the_order_before_any_github_access(self):
+        plan = {"repository": REPOSITORY, "operation": "USER_REVIEW", "target_issue_number": 101,
+                "issue_number": 101}
+        github = SimpleNamespace(repo=REPOSITORY)
+        with patch("p_ases.owner_authorization._validate_plan", return_value=plan), \
+                patch("p_ases.owner_authorization.worktree_clean", side_effect=AssertionError("too late")):
+            with self.assertRaisesRegex(ApprovalOrderError, "stopped"):
+                authorize_operator_reported_plan(
+                    github, ROOT, plan, approval_check=Mock(side_effect=ApprovalOrderError("stopped")))
+            with self.assertRaises(TypeError):
+                authorize_operator_reported_plan(github, ROOT, plan)
 
 
 if __name__ == "__main__":

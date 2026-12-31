@@ -15,6 +15,12 @@ Independent Review requires a dedicated fresh child actually spawned and joined 
 
 For the already adopted Issue #63 / PR #64 epoch, a later approved ADC stays a forward continuation: preserve the epoch and adoption journal, wait for that ADC generation's V2 Phase Applied record, then run only `work adoption-refresh 63 --repo puchinya/ai-agent-workflow --root .`. The host verifies the exact current ADC/HEAD PRBinding V3 and V2 checkpoint readback. `work recover` remains read-only, same-generation `pr ensure` cannot bridge an ADC generation, and no new adoption approval or adoption journal is created.
 
+### Approval order and Git hooks
+
+This package has no host hooks, because the Antigravity hook contract is unverified. `delivery owner-authorize-commit` stops for an ordinary Issue unless the approval order is recorded. The owner runs `python -m p_ases delivery owner-authorize-confirm --plan PLAN_PATH` in their own terminal.
+
+`python -m p_ases project guard install --root .` adds two Git hooks that stop a commit or push with a path outside the approved edit scope. Run it only when the user agreed. `project guard status` shows the state and `project guard uninstall` removes only P-ASES hooks.
+
 ### Issue #71 live Admin boundary
 
 Issue #71 live Admin and Activation V2 operations are limited to an owner-controlled local interactive Codex or Claude Code session, or an owner-controlled local VM. Antigravity sessions are not admitted for live Admin work by this contract. The runtime uses `isolated-gh-device` with a fresh private mode-0700 `GH_CONFIG_DIR`, removes ambient GitHub token variables from Admin children, and requires authenticated owner identity plus complete current Admin policy readback. Hosted, Cloud, CI, remote, noninteractive, or unconfirmed contexts fail closed. A `403` or incomplete read is `UNAVAILABLE/BLOCKED`, never proof that protection is absent. The local-host confirmation is an operational trust assumption, not cryptographic host attestation. Ruleset apply, Setup PR merge, Activation, Issue #63 closure, and implementation PR merge retain separate authorization gates.

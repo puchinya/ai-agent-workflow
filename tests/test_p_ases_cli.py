@@ -17,6 +17,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
 
 from p_ases.adc import publish_adc
+from p_ases.approval_order import (
+    ApprovalOrderError, presentation_text, record_answer, record_reply, register_plan, require_recorded_approval,
+)
 from p_ases.cli import (
     CLI_ADVANCE_TARGETS, CLIError, OwnerAuthorizationError, _activation_v2_proof,
     _audit_independent, _delivery_final, _exception_merge_gate, _owner_merge_gate, _parser, _work_command, main,
@@ -330,6 +333,7 @@ class PasesCLITests(unittest.TestCase):
                                 "quality_status": "NOT_RUN",
                                 "prohibited_operations": ["merge", "issue-close"]},
                 }) as plan_write, \
+                patch("p_ases.cli._approval_request", return_value={"presentation": "text"}) as request, \
                 contextlib.redirect_stdout(output):
             status = main([
                 "recovery", "plan", "71", "75", "requirements",
@@ -339,6 +343,8 @@ class PasesCLITests(unittest.TestCase):
                 "--repo", "puchinya/ai-agent-workflow", "--root", str(ROOT),
             ])
         plan_write.assert_called_once()
+        request.assert_called_once()
+        self.assertEqual("text", json.loads(output.getvalue())["presentation"])
         self.assertEqual(status, 0)
         self.assertIn('"quality_status": "NOT_RUN"', output.getvalue())
 
@@ -1212,6 +1218,7 @@ class PasesCLITests(unittest.TestCase):
     def test_owner_authorize_commit_dispatches_ordinary_adc_via_v4_path(self):
         plan = {
             "operation": "ADC_APPROVE", "issue_number": 82, "target_issue_number": 82,
+            "repository": "puchinya/ai-agent-workflow", "source_head_sha40": "d" * 40, "pr_number": None,
             "subject_sha256": "a" * 64, "plan_sha256": "b" * 64,
             "approval_scope_sha256": "c" * 64,
         }
@@ -1235,11 +1242,21 @@ class PasesCLITests(unittest.TestCase):
                     patch("p_ases.cli.authorize_operator_reported_plan", return_value=decision) as authorize, \
                     patch("p_ases.cli._publish_owner_approved_ordinary_adc", return_value=published) as publish, \
                     contextlib.redirect_stdout(output):
-                status = main([
+                command = [
                     "delivery", "owner-authorize-commit", "--plan", str(plan_path),
                     "--subject-file", str(subject), "--repo", "puchinya/ai-agent-workflow",
                     "--root", temp_dir,
-                ])
+                ]
+                register_plan(Path(temp_dir), plan)
+                record_reply(Path(temp_dir), "session", "承認する")
+                record_answer(Path(temp_dir), "session", presentation_text(plan))
+                self.assertEqual(2, main(command))
+                self.assertIn("APPROVAL_ORDER_MISSING", output.getvalue())
+                authorize.assert_not_called()
+                output.truncate(0)
+                output.seek(0)
+                record_reply(Path(temp_dir), "session", "承認する")
+                status = main(command)
         self.assertEqual(status, 0)
         self.assertEqual(json.loads(output.getvalue()), published)
         authorize.assert_called_once()
@@ -1270,6 +1287,7 @@ class PasesCLITests(unittest.TestCase):
 
         with patch("p_ases.cli.read_authorization_plan", return_value=plan), \
                 patch("p_ases.cli._validate_owner_authorization_source", return_value={}) as validate, \
+                patch("p_ases.cli.require_recorded_approval") as order, \
                 patch("p_ases.cli.authorize_operator_reported_plan",
                       side_effect=authorize_after_preflight) as authorize, \
                 contextlib.redirect_stdout(output):
@@ -1280,6 +1298,10 @@ class PasesCLITests(unittest.TestCase):
         self.assertEqual(json.loads(output.getvalue()), decision)
         validate.assert_called_once()
         self.assertTrue(callable(authorize.call_args.kwargs["source_validator"]))
+        order.assert_called_once_with(ROOT, plan)
+        with patch("p_ases.cli.require_recorded_approval") as repeated:
+            authorize.call_args.kwargs["approval_check"](plan)
+        repeated.assert_called_once_with(ROOT, plan)
 
     def test_owner_recovery_commit_uses_the_standard_host_v4_route(self):
         plan = {
@@ -1299,6 +1321,7 @@ class PasesCLITests(unittest.TestCase):
         with (
             patch("p_ases.cli.read_authorization_plan", return_value=plan),
             patch("p_ases.cli._validate_owner_authorization_source", return_value={"live": True}) as validate,
+            patch("p_ases.cli.require_recorded_approval") as order,
             patch("p_ases.cli.authorize_operator_reported_plan",
                   side_effect=authorize_after_preflight) as authorize,
             contextlib.redirect_stdout(output),
@@ -1784,6 +1807,69 @@ class PasesCLITests(unittest.TestCase):
         preflight.assert_called_once()
         self.assertEqual(authorization.call_args.kwargs["issue_number"], issue_number)
         self.assertEqual(publisher.call_args.args[1], issue_number)
+
+    def test_an_approved_adc_of_an_ordinary_issue_needs_its_owner_decision(self):
+        github = SimpleNamespace(
+            repo="puchinya/ai-agent-workflow",
+            issue=lambda _number: {"labels": [{"name": f"kind:{kind}"}]},
+            repository_metadata=lambda: {
+                "id": 1401910271, "full_name": "puchinya/ai-agent-workflow",
+                "owner": {"id": 3744776, "type": "User"},
+            },
+        )
+        pointer = SimpleNamespace(comment_id=200, sha256="a" * 64, byte_length=7, state="approved")
+        missing = OwnerDecisionError("missing exact owner operation/subject")
+        found = SimpleNamespace(comment_id=1234)
+        for kind, state, extra, decision, status, published in (
+                ("single", "approved", [], missing, 2, False),
+                ("child", "approved", [], missing, 2, False),
+                ("single", "approved", ["--approval-comment-id", "9"], found, 2, False),
+                ("single", "approved", ["--approval-comment-id", "1234"], found, 0, True),
+                ("single", "approved", [], found, 0, True),
+                ("single", "draft", [], missing, 0, True),
+                ("parent", "approved", [], missing, 0, True)):
+            with self.subTest(kind=kind, state=state, extra=extra, status=status), \
+                    patch("p_ases.cli.GitHub", return_value=github), \
+                    patch("p_ases.cli.candidate_preflight", return_value={"status": "PASS"}), \
+                    patch("p_ases.cli.parse_adc", return_value=SimpleNamespace(sha256="a" * 64)), \
+                    patch("p_ases.cli.read_verified_owner_decision", side_effect=[decision]) as read, \
+                    patch("p_ases.cli.publish_adc", return_value=pointer) as publisher, \
+                    contextlib.redirect_stdout(io.StringIO()) as output, \
+                    contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(status, main([
+                    "adc", "publish", "128", str(Path(__file__)), "--repo", "puchinya/ai-agent-workflow",
+                    "--state", state, *extra]))
+                self.assertEqual(published, publisher.called)
+                if decision is missing and not published:
+                    self.assertEqual("PENDING_APPROVAL", json.loads(output.getvalue())["status"])
+                if read.called:
+                    self.assertEqual(("ADC_APPROVE", "a" * 64), (
+                        read.call_args.kwargs["operation"], read.call_args.kwargs["subject_sha256"]))
+                    self.assertIsNone(publisher.call_args and publisher.call_args.kwargs["expected_current"])
+
+    def test_owner_authorize_confirm_needs_an_interactive_terminal(self):
+        plan = {"operation": "ADC_APPROVE", "issue_number": 82, "repository": "puchinya/ai-agent-workflow",
+                "source_head_sha40": "d" * 40, "pr_number": None, "subject_sha256": "a" * 64,
+                "plan_sha256": "b" * 64, "approval_scope_sha256": "c" * 64}
+        for terminal, typed, status in ((False, "承認する\n", 2), (True, "いいえ\n", 2), (True, "承認する\n", 0)):
+            stdin = io.StringIO(typed)
+            stdin.isatty = lambda terminal=terminal: terminal
+            with self.subTest(terminal=terminal, typed=typed), tempfile.TemporaryDirectory() as temp_dir, \
+                    patch.dict("os.environ", {}, clear=True), \
+                    patch("p_ases.cli._runtime_root", return_value=Path(temp_dir)), \
+                    patch("p_ases.cli.GitHub", return_value=SimpleNamespace(repo="puchinya/ai-agent-workflow")), \
+                    patch("p_ases.cli.read_authorization_plan", return_value=plan), \
+                    patch("sys.stdin", stdin), contextlib.redirect_stdout(io.StringIO()) as output:
+                register_plan(Path(temp_dir), plan)
+                self.assertEqual(status, main([
+                    "delivery", "owner-authorize-confirm", "--plan", "plan.json",
+                    "--repo", "puchinya/ai-agent-workflow", "--root", temp_dir]))
+                self.assertEqual(terminal, "承認の計画" in output.getvalue())
+                if status:
+                    with self.assertRaises(ApprovalOrderError):
+                        require_recorded_approval(Path(temp_dir), plan)
+                else:
+                    self.assertEqual("owner_terminal", require_recorded_approval(Path(temp_dir), plan)["channel"])
 
     def test_issue_63_approved_adc_without_exact_supersede_is_pending_and_never_publishes(self):
         github = SimpleNamespace(repo="puchinya/ai-agent-workflow")
