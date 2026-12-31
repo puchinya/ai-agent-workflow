@@ -20,6 +20,7 @@ from .adc import (
     _require_current_publisher,
 )
 from .adc_preflight import (
+    TRACEABILITY_PATH, UnlinkedPathError,
     ARTIFACT_ROLES, ADCPreflightError, PROTECTED_RECORD_PATHS,
     _extract_inline_paths, _matches_family, _parse_implementation_boundaries, _parse_tables,
     _validate_traceability, effective_requirement_scope,
@@ -417,16 +418,39 @@ def _validate_effective_entries_at_commit(github: GitHub, root: Path, contract: 
         raise ScopeRecordError(f"scope-record entry does not resolve through effective traceability: {exc}") from exc
 
 
+def _require_completable_plan(planned_entries: Any, failure: ScopeRecordError) -> None:
+    """Refuse a plan whose missing trace link its own evidence commit cannot add.
+
+    Finalize needs the complete map, but it accepts changes of the planned paths
+    only. A link that is missing at the basis must therefore be in the plan.
+    """
+    edits = {entry["path"] for entry in planned_entries if entry["classification"] == "edit"}
+    unlinked = isinstance(failure.__cause__, UnlinkedPathError)
+    if (TRACEABILITY_PATH in edits if unlinked else any(path.startswith("docs/") for path in edits)):
+        return
+    source = TRACEABILITY_PATH if unlinked else "the mapped specification, design, or test document"
+    raise ScopeRecordError(
+        f"finalize could never complete this scope-record plan: {failure}. "
+        f"First commit and push the missing link in {source}, then prepare the plan at that commit"
+    ) from failure
+
+
 def _validate_plan_entries_at_basis(github: GitHub, root: Path, contract: Any,
                                     completed_entries: Any, planned_entries: Any,
-                                    basis_sha40: str) -> None:
-    """Validate completed history and any planned additions already represented at the basis."""
+                                    basis_sha40: str, *, new_plan: bool = False) -> None:
+    """Validate completed history and any planned additions already represented at the basis.
+
+    ``new_plan`` also refuses a plan that no evidence commit could complete.
+    Published plans keep the former rule, so valid chains stay valid.
+    """
     try:
         _validate_effective_entries_at_commit(
             github, root, contract, [*completed_entries, *planned_entries], basis_sha40,
             allow_missing_edit_modules=True, allow_missing_edit_paths=True,
         )
-    except ScopeRecordError:
+    except ScopeRecordError as exc:
+        if new_plan:
+            _require_completable_plan(planned_entries, exc)
         # New core links may be supplied by the planned evidence commit. Keep the
         # earlier completed map valid at the basis, then require the full map at evidence.
         _validate_effective_entries_at_commit(
@@ -856,7 +880,7 @@ def prepare_scope_record(github: GitHub, root: Path, issue_number: int,
             )
             _validate_plan_entries_at_basis(
                 github, root, context.verified_adc.contract,
-                history.entries, entries, basis,
+                history.entries, entries, basis, new_plan=True,
             )
             if history.pending_plan is not None:
                 existing_id, existing = history.pending_plan

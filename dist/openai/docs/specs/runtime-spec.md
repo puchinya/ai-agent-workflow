@@ -784,6 +784,8 @@ The check reads only Git and a local scope snapshot. It does not read GitHub. Th
 
 A local hook can be skipped with `--no-verify`. The push check then finds the commit, and the existing scope audits in Verification and Readiness remain the last check.
 
+`issue scope-record prepare` refuses a plan that `finalize` could never complete. A planned specification, design, test specification, or test source needs a link in `docs/testing/traceability.md`. A planned runtime module needs an entry in the mapped design section. When the basis commit lacks this link and the plan does not edit the document that can supply it, `prepare` stops before the first write to GitHub and names the document to commit first. The checks of existing plans and applied records do not change.
+
 <a id="req-grd-003"></a>
 <a id="req-grd-003-early-merge-and-acceptance-checks"></a>
 ### 21.3 REQ-GRD-003 Early merge and Acceptance checks

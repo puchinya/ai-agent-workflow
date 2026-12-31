@@ -2681,6 +2681,55 @@ class ScopeRecordCurrentHeadTests(unittest.TestCase):
             self.assertEqual(verified_result["status"], "VERIFIED")
             self.assertEqual(verified_result["edit_paths"], [source_path])
 
+    def test_a_scope_plan_that_finalize_could_never_complete_is_refused_before_a_write(self):
+        from contextlib import nullcontext
+        from p_ases import implementation_scope
+        from p_ases.implementation_scope import INPUT_SCHEMA, ScopeRecordError, prepare_scope_record
+
+        def entry(role, path):
+            return {"requirement": "REQ-01", "artifact_role": role, "path": path, "classification": "edit",
+                    "reason": "Add a planned path."}
+
+        module = entry("runtime-module", "runtime/p_ases/unmapped.py")
+        source = entry("test-source", "tests/test_feature_extra.py")
+        specification = entry("specification", "docs/specs/unlinked.md")
+        matrix = entry("test-oracle", "docs/testing/traceability.md")
+        design = entry("design", "docs/design/linked.md")
+        for name, entries, refused in (
+            ("module without its design entry", [module], "document"),
+            ("test source without a link", [source], "docs/testing/traceability.md"),
+            ("specification without a link", [specification], "docs/testing/traceability.md"),
+            ("another document cannot add the link", [source, design], "docs/testing/traceability.md"),
+            ("the plan edits the matrix itself", [source, matrix], None),
+        ):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                github, verified, binding, binding_sha256, initial = self._new_context(root)
+                subject = {
+                    "repository": "octo/repo", "repository_id": 55, "issue_number": 1,
+                    "issue_id": 1001, "adc_comment_id": verified.pointer.comment_id,
+                    "adc_sha256": verified.contract.sha256, "binding_generation": 1,
+                    "binding_sha256": binding_sha256, "branch_ref": binding.branch_ref,
+                }
+                plan_path = root / "plan.json"
+                plan_path.write_text(implementation_scope._canonical({
+                    "schema": INPUT_SCHEMA, "basis_head_sha40": initial, "entries": entries,
+                }), encoding="utf-8")
+                context = SimpleNamespace(
+                    verified_adc=verified, commit_sha40=initial, branch_ref=binding.branch_ref,
+                    issue={"labels": [{"name": "phase:execution"}], "body": ""},
+                )
+                with patch.object(implementation_scope, "adc_forward_generation_session",
+                                  return_value=nullcontext()), \
+                        patch.object(implementation_scope, "_current_subject",
+                                     return_value=(subject, binding, context)):
+                    if refused is None:
+                        self.assertEqual(1, prepare_scope_record(github, root, 1, plan_path)["writes_performed"])
+                    else:
+                        with self.assertRaisesRegex(ScopeRecordError, "could never complete.*First commit.*" + refused):
+                            prepare_scope_record(github, root, 1, plan_path)
+                self.assertEqual(0 if refused else 1, len(github.comments))
+
     def test_scope_record_core_mapping_is_checked_at_evidence_before_applied_write(self):
         from contextlib import nullcontext
         from p_ases import implementation_scope
@@ -2719,7 +2768,9 @@ class ScopeRecordCurrentHeadTests(unittest.TestCase):
                                   return_value=nullcontext()), \
                         patch.object(implementation_scope, "_current_subject",
                                      return_value=(subject, binding, context)):
-                    prepared = prepare_scope_record(github, root, 1, plan_path)
+                    # An older runtime could publish this plan; finalize still refuses it.
+                    with patch.object(implementation_scope, "_require_completable_plan"):
+                        prepared = prepare_scope_record(github, root, 1, plan_path)
                     self.assertEqual(prepared["writes_performed"], 1)
                     destination = root / entry["path"]
                     destination.parent.mkdir(parents=True, exist_ok=True)

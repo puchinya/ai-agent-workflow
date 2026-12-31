@@ -20,6 +20,10 @@ class ADCPreflightError(ValueError):
     pass
 
 
+class UnlinkedPathError(ADCPreflightError):
+    """The traceability matrix has no link to a path that the scope needs."""
+
+
 SHA40 = re.compile(r"^[0-9a-f]{40}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 REQ = re.compile(r"^REQ-(?:[0-9]+|[A-Z][A-Z0-9]*-[0-9]{3})$")
@@ -46,6 +50,7 @@ PROTECTED_RECORD_PATHS = frozenset({
     "runtime/p_ases/github.py", "runtime/p_ases/git.py", "runtime/p_ases/parent_gate.py",
 })
 RECORD_CLASSIFICATIONS = frozenset({"edit", "read-only"})
+TRACEABILITY_PATH = "docs/testing/traceability.md"
 ARTIFACT_ROLES = frozenset({
     "specification", "design", "test-oracle", "test-source", "runtime-module",
     "workflow-guidance", "distribution", "documentation", "status", "adapter", "tool",
@@ -469,7 +474,7 @@ def _repo_bytes(root: Path, path: str, content_reader: Callable[[str], bytes] | 
 def _traceability_rows(root: Path, requirement: str,
                        content_reader: Callable[[str], bytes] | None = None) -> list[list[str]]:
     try:
-        text = _repo_bytes(root, "docs/testing/traceability.md", content_reader).decode("utf-8", errors="strict")
+        text = _repo_bytes(root, TRACEABILITY_PATH, content_reader).decode("utf-8", errors="strict")
     except UnicodeError as exc:
         raise ADCPreflightError("canonical traceability matrix is not valid UTF-8") from exc
     rows: list[list[str]] = []
@@ -826,11 +831,11 @@ def effective_requirement_scope(
         if artifact_role == "test-oracle":
             resolved_roles = {role: targets for role, targets in resolved_roles.items() if targets}
             if not resolved_roles:
-                raise ADCPreflightError(
+                raise UnlinkedPathError(
                     f"scope-record test-oracle path is not linked by the matching traceability rows: {path}"
                 )
         elif any(not targets for targets in resolved_roles.values()):
-            raise ADCPreflightError(
+            raise UnlinkedPathError(
                 f"scope-record {artifact_role} path is not linked by the matching traceability rows: {path}"
             )
         for map_role, additions in resolved_roles.items():
