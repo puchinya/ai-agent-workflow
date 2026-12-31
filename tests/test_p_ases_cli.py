@@ -726,13 +726,18 @@ class PasesCLITests(unittest.TestCase):
                 return status
 
         for severity in ("C", "D"):
-            for description in ("A small problem", reason, f"A small problem. {reason}   ", "Cannot be fixed"):
+            for description in (
+                    "A small problem", reason, f"A small problem. {reason}   ", "Cannot be fixed", f"{reason}.",
+                    f"{reason}\u200b", f"{reason}<reason>", f"The text `{reason}` is missing in the Skill",
+                    f"The Skill says {reason}a limit"):
                 with self.subTest(severity=severity, description=description):
                     message = record((severity, False, description))
                     self.assertIn("unresolved findings without a reason: F-1;", message)
                     self.assertIn("review the new HEAD", message)
                     self.assertIn(reason + "<reason>", message)
-            self.assertEqual(0, record((severity, False, f"A small problem. {reason}the owner must decide")))
+            for description in (f"A small problem. {reason}the owner must decide", f"{reason}a limit",
+                                f"A small problem\n{reason}`x` is missing", f"小さな問題。{reason}所有者が決める"):
+                self.assertEqual(0, record((severity, False, description)))
             self.assertEqual(0, record((severity, True, "A small problem")))
         message = record(("D", False, "One"), ("A", True, "Two"), ("D", False, f"{reason}a limit"), ("C", False, "Four"))
         self.assertIn("without a reason: F-1, F-4;", message)

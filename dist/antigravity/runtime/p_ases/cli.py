@@ -5886,24 +5886,31 @@ def _user_review_run(args: argparse.Namespace, repository: str, root: Path, gith
         return 0 if result.status in {"APPROVED", "CHANGES_REQUESTED"} else 2
     except (ADCError, PlanError, OracleTraceError, EvidenceError, ReadinessError, UserReviewError,
             UserReviewRelayError, OwnerDecisionError, ProfileError,
-            PhaseError, GitHubError, CLIError, OSError, ValueError) as exc:
-        started = args.verb == "start" and _user_review_session_saved(args, repository, root)
-        return _blocked_result((str(exc),), comment_notice=COMMENT_NOTICE if started else None)
+            PhaseError, GitError, GitHubError, WorkError, CLIError, OSError, ValueError) as exc:
+        return _user_review_blocked(args, repository, exc)
 
 
-def _user_review_session_saved(args: argparse.Namespace, repository: str, root: Path) -> bool:
+def _user_review_blocked(args: argparse.Namespace, repository: str | None, exc: Exception) -> int:
+    """Report a stopped command, with the comment notice when a start stopped after its review began."""
+    started = args.verb == "start" and _user_review_session_saved(args, repository)
+    return _blocked_result((str(exc),), comment_notice=COMMENT_NOTICE if started else None)
+
+
+def _user_review_session_saved(args: argparse.Namespace, repository: str | None) -> bool:
     """Tell from local files alone whether the review of the requested Readiness has begun.
 
-    A start can stop at any point, also before it reaches a session that an earlier start saved.
+    A start can stop at any point, also before it reaches a session that an earlier start saved, and before
+    it knows the repository (``None``). The Readiness then names the repository.
     """
     try:
+        root = _runtime_root(args)
         readiness = read_readiness(args.readiness)
         subject = readiness.subject
         if ((subject.repository, subject.issue_number, subject.pr_number, subject.pr_head_sha40)
-                != (repository, args.issue, args.pr, args.head)):
+                != (repository or subject.repository, args.issue, args.pr, args.head)):
             return False
         return review_session_path(root, UserReviewSubject(subject, readiness.sha256)).is_file()
-    except (ReadinessError, EvidenceError, UserReviewError, OSError, ValueError):
+    except (ReadinessError, EvidenceError, UserReviewError, CLIError, OSError, ValueError):
         return False
 
 
@@ -8573,6 +8580,8 @@ def _run(args: argparse.Namespace) -> int:
             IntegrationError, IssueGraphError, OracleTraceError, PhaseError, PlanError, ProfileError,
             PhaseEvidenceError, ReadinessError, UserReviewError, VerificationError,
             PhaseRestartError, WorkError, CLIError, OSError, UnicodeError, ValueError) as exc:
+        if args.namespace == "user-review":
+            return _user_review_blocked(args, args.repo, exc)
         if args.namespace in {"verification", "acceptance", "work", "pr", "audit", "delivery", "user-review", "recovery"}:
             return _blocked_result((str(exc),))
         print(f"p-ases: {exc}", file=sys.stderr)

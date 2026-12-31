@@ -698,7 +698,7 @@ Only the exact direct current ADC comment, direct predecessor pointer, immutable
 <a id="232-tst-rt-032-bounded-and-sanitized-github-api-child-timeout"></a>
 ### 2.33 2.32 TST-RT-032 Bounded and sanitized GitHub API child timeout
 
-**Setup and action:** Mock both `GitHub.request()` and `GitHub._graphql()` `subprocess.run` calls to capture the timeout and raise `TimeoutExpired` containing synthetic token, query, variables, payload, stdout, and stderr text. Verify both children receive exactly the configured finite timeout; REST errors name only the HTTP method, validated endpoint, and timeout, while GraphQL errors name the operation and timeout. Ensure messages and chained exception output exclude all synthetic private text. Assert neither path retries. Exercise a real helper process in a bounded subprocess test to confirm standard-library timeout handling terminates and reaps the child and returns promptly. The test observes the process from the parent, so its result does not depend on how fast the child starts.
+**Setup and action:** Mock both `GitHub.request()` and `GitHub._graphql()` `subprocess.run` calls to capture the timeout and raise `TimeoutExpired` containing synthetic token, query, variables, payload, stdout, and stderr text. Verify both children receive exactly the configured finite timeout; REST errors name only the HTTP method, validated endpoint, and timeout, while GraphQL errors name the operation and timeout. Ensure messages and chained exception output exclude all synthetic private text. Assert neither path retries. Exercise a real helper process in a bounded subprocess test to confirm standard-library timeout handling terminates and reaps the child and returns promptly. The test observes the process from the parent, so its result does not depend on how fast the child starts. A child that ends by itself makes the test fail.
 
 <a id="ora-rt-032"></a>
 <a id="2321-ora-rt-032-expected-result"></a>
@@ -1226,7 +1226,7 @@ All missing conditions appear in the required order with the command or action t
 
 Requirement: [REQ-GRD-005](../specs/runtime-spec.md#req-grd-005). Design: [DES-GRD-005](../design/runtime-design.md#des-grd-005).
 
-**Setup and action:** Start a User Review, resume it, synchronize it, read its status, start one in a wrong phase, stop a start before and after it saves the session, stop a repeated start at each of its reads, and let the session write fail. Use a Readiness file of another HEAD and one that cannot be read. Read the saved records and count the GitHub requests. Evaluate `delivery next` with a missing session, a pending User Review, and an open merge. Read the three Skills in the source and in each host package.
+**Setup and action:** Start a User Review, resume it, synchronize it, read its status, start one in a wrong phase, stop a start before and after it saves the session, stop a repeated start at each of its reads, and let the session write fail. Stop a start with each error type that the CLI handles, through the command entry point, and without a known repository. Use a Readiness file of another HEAD, a damaged one, and one that cannot be read. Read the saved records and count the GitHub requests. Evaluate `delivery next` with a missing session, a pending User Review, and an open merge. Read the three Skills in the source and in each host package.
 
 <a id="ora-grd-005"></a>
 <a id="ora-grd-005-the-notice-appears-before-and-during-the-review"></a>
@@ -1254,10 +1254,10 @@ The contract without the matrix is `BLOCKED`, and the message names `docs/testin
 
 Requirement: [REQ-GRD-007](../specs/runtime-spec.md#req-grd-007). Design: [DES-GRD-007](../design/runtime-design.md#des-grd-007).
 
-**Setup and action:** Give `audit independent` a `PASS` result with one unresolved finding of each severity that may stay unresolved. Use a description without a reason, with an empty reason, and with a reason. Repeat it with a resolved finding, with several findings, and with a verdict other than `PASS`. Read a saved review that has an unresolved D finding without a reason. Read the four Skills in the source and in each host package.
+**Setup and action:** Give `audit independent` a `PASS` result with one unresolved finding of each severity that may stay unresolved. Use a description without a reason, with an empty reason, with a description that only quotes the text, with the placeholder, and with a reason. Repeat it with a resolved finding, with several findings, and with a verdict other than `PASS`. Read a saved review that has an unresolved D finding without a reason. Read the four Skills in the source and in each host package.
 
 <a id="ora-grd-007"></a>
 <a id="ora-grd-007-a-finding-without-a-reason-is-not-recorded"></a>
 #### 8.7.1 ORA-GRD-007 A finding without a reason is not recorded
 
-A `PASS` result with an unresolved finding that has no reason or an empty one is refused. The message names every such finding and both ways to continue, and no file is written. A result with a reason, and a result with resolved findings only, is recorded in the same format as before. A verdict other than `PASS` keeps its earlier result. The saved review stays readable. The Skills tell the agent to fix every fixable problem before User Review, and the three packages have the same text.
+A `PASS` result with an unresolved finding that has no reason, an empty one, a quotation, or the placeholder is refused. The message names every such finding and both ways to continue, and no file is written. A result with a reason, and a result with resolved findings only, is recorded in the same format as before. A verdict other than `PASS` keeps its earlier result. The saved review stays readable. The Skills tell the agent to fix every fixable problem before User Review, and the three packages have the same text.

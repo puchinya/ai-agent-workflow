@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "runtime"))
 
 from p_ases.delivery import ReadinessResult
 from p_ases.evidence_store import VerificationSubject
+from p_ases.git import GitError
 from p_ases.github import GitHub, GitHubError, ReadOnlyGitHub
 from p_ases.owner_authorization import OwnerAuthorizationError
 from p_ases.phase_evidence import PhaseEvidenceError
@@ -34,7 +35,9 @@ from p_ases.cli import (
     CLIError, _latest_review_snapshot, _merge_readback, _parser, _read_only_github,
     _readiness_phase_blocker, _review_participant_ids, _review_payload_from_github, _review_phase_transition, _review_repository_owner_id, _solo_owner_identity,
     _user_review_owner_context, _user_review_rework_recovery_run, _user_review_run, _user_review_session_saved,
+    PhaseRestartError, main,
 )
+from p_ases.work import WorkError
 
 
 HEAD = "a" * 40
@@ -975,9 +978,11 @@ class UserReviewCliRegressionTests(unittest.TestCase):
     def test_a_start_without_a_saved_session_shows_no_notice(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            with patch("p_ases.cli.write_review_session", side_effect=OSError("disk full")):
+            with patch("p_ases.user_review.os.link", side_effect=OSError("disk full")):
                 _status, result, _transition = self._run_review(root, self.FakeGitHub(phase="verification"), "start")
-            self.assertEqual(["disk full"], result["reasons"])
+            self.assertEqual(["could not atomically store User Review session"], result["reasons"])
+            # The write made the folder of the session, but no session.
+            self.assertTrue(review_session_path(root, USER_SUBJECT).parent.is_dir())
             self.assertNotIn("comment_notice", result)
             self.assertFalse(any(root.rglob("session.json")))
             github = self.FakeGitHub(phase="verification")
@@ -989,18 +994,52 @@ class UserReviewCliRegressionTests(unittest.TestCase):
             with patch("p_ases.cli.read_readiness", return_value=READINESS):
                 same = {"issue": 31, "pr": 37, "head": HEAD}
                 self.assertTrue(_user_review_session_saved(
-                    SimpleNamespace(readiness=root / "readiness.json", **same), "octo/repo", root))
+                    SimpleNamespace(root=root, readiness=root / "readiness.json", **same), "octo/repo"))
                 # The saved session belongs to another HEAD, pull request, Issue, or repository.
                 for other, repository in (({"head": "9" * 40}, "octo/repo"), ({"pr": 38}, "octo/repo"),
                                           ({"issue": 32}, "octo/repo"), ({}, "octo/other")):
                     with self.subTest(other=other, repository=repository):
-                        args = SimpleNamespace(readiness=root / "readiness.json", **(same | other))
-                        self.assertFalse(_user_review_session_saved(args, repository, root))
+                        args = SimpleNamespace(root=root, readiness=root / "readiness.json", **(same | other))
+                        self.assertFalse(_user_review_session_saved(args, repository))
             with patch("p_ases.cli._user_review_evaluation", side_effect=CLIError("stopped")):
                 _status, result, _transition = self._run_review(root, github, "start")
                 self.assertIn("comment_notice", result)
-                args = SimpleNamespace(readiness=root / "missing.json", issue=31, pr=37, head=HEAD)
-                self.assertFalse(_user_review_session_saved(args, "octo/repo", root))
+                args = SimpleNamespace(root=root, readiness=root / "missing.json", issue=31, pr=37, head=HEAD)
+                self.assertFalse(_user_review_session_saved(args, "octo/repo"))
+
+    def test_the_command_shows_the_notice_for_every_error_that_stops_a_start(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _status, result, _transition = self._run_review(root, self.FakeGitHub(phase="verification"), "start")
+            self.assertEqual("PENDING", result["status"])
+            readiness = root / "readiness.json"
+            readiness.write_bytes(READINESS.to_bytes())
+
+            def run(verb, *options, head=HEAD):
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    status = main(["user-review", verb, "31", "37", head, str(root / "plan.json"), str(readiness),
+                                   "--root", str(root), *options])
+                self.assertEqual(2, status)
+                result = json.loads(output.getvalue())
+                self.assertEqual("BLOCKED", result["status"])
+                return "comment_notice" in result
+
+            for error in (WorkError, GitError, GitHubError, CLIError, OSError, ValueError, PhaseRestartError):
+                with self.subTest(error=error.__name__), \
+                        patch("p_ases.cli._user_review_evaluation", side_effect=error("stopped")):
+                    self.assertTrue(run("start", "--repo", "octo/repo"))
+                    self.assertFalse(run("start", "--repo", "octo/repo", head="9" * 40))
+                    self.assertFalse(run("start", "--repo", "octo/other"))
+                    self.assertFalse(run("sync", "--repo", "octo/repo"))
+                    self.assertFalse(run("status", "--repo", "octo/repo"))
+            with patch("p_ases.cli.discover_repository", side_effect=GitError("no origin")):
+                self.assertTrue(run("start"))
+                self.assertFalse(run("start", head="9" * 40))
+                self.assertFalse(run("sync"))
+            readiness.write_bytes(b"{}")
+            with patch("p_ases.cli.discover_repository", side_effect=GitError("no origin")):
+                self.assertFalse(run("start"))
 
     def test_the_notice_adds_no_github_request(self):
         requests = []

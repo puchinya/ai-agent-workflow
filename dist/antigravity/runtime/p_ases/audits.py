@@ -467,12 +467,14 @@ class ReviewFindingV3:
 
 
 UNFIXABLE_REASON = "Cannot be fixed in this work: "
+# The text starts the description, a line, or a sentence, so a description that only quotes it gives no reason.
+_REASON = re.compile(r"(?:\A|\n|[.!?]\s|。)\s*" + re.escape(UNFIXABLE_REASON) + r"(?!\s*<reason>)[\W_]*[^\W_]")
 
 
 def unexplained_findings(findings: Iterable[ReviewFindingV3]) -> tuple[str, ...]:
     """Return the unresolved findings, of any severity, that give no reason why they stay."""
     return tuple(item.finding_id for item in findings if not item.resolved
-                 and not item.description.partition(UNFIXABLE_REASON)[2].strip())
+                 and not _REASON.search(item.description))
 
 
 @dataclass(frozen=True)

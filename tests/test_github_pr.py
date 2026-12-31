@@ -401,7 +401,8 @@ class GitHubPRAdapterTests(unittest.TestCase):
             subprocess.run([sys.executable, "-c", "import time; time.sleep(30)"],
                            check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=0.5)
         self.assertEqual(1, len(started))
-        self.assertIsNotNone(started[0].returncode)
+        # A child that ends by itself has the return code 0.
+        self.assertNotIn(started[0].returncode, (None, 0))
         if os.name == "posix":
             with self.assertRaises(ProcessLookupError):
                 os.kill(started[0].pid, 0)

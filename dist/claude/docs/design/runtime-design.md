@@ -908,11 +908,11 @@ Verification, Acceptance, Self-Audit, and Readiness records have a `status`. Ind
 <a id="des-grd-005-no-comment-edits-during-user-review"></a>
 ### 15.5 DES-GRD-005 No comment edits during User Review
 
-`user_review.py` holds the text of the notice, because it owns the rule that refuses an edited comment. `cli.py` adds the text as `comment_notice` to the output of `user-review start` after the evaluation succeeds. When a start stops, `cli.py` computes the session path from the local Readiness file and looks for the session. The place where the start stopped does not matter. A Readiness file that cannot be read, or that belongs to another repository, Issue, pull request, or HEAD, counts as no session. This step reads no GitHub data. Without a session, the blocked output has no notice. The saved result, the feedback snapshot, and their digests do not contain the field.
+`user_review.py` holds the text of the notice, because it owns the rule that refuses an edited comment. `cli.py` adds the text as `comment_notice` to the output of `user-review start` after the evaluation succeeds. When a start stops, `cli.py` computes the session path from the local Readiness file and looks for the session. The place where the start stopped does not matter: the handler of the command and the last handler of the CLI use the same function. When the command stopped before it knew the repository, the Readiness file names it. `read_readiness` in `delivery.py` reports a damaged file, also one with a value of a wrong type or with too many nested levels, as a `ReadinessError`. A Readiness file that cannot be read, or that belongs to another repository, Issue, pull request, or HEAD, counts as no session. This step reads no GitHub data. Without a session, the blocked output has no notice. The saved result, the feedback snapshot, and their digests do not contain the field.
 
 `next_action.py` puts the same text in the `next_step` of the missing session, and in the `reason` of the pending User Review and the open merge. The names, the order, and the fields of the conditions stay the same. The Skills give the procedure in their own words, because an agent reads them before it runs a command.
 
-- Implementation modules for REQ-GRD-005: `runtime/p_ases/user_review.py`; `runtime/p_ases/next_action.py`; `runtime/p_ases/cli.py`.
+- Implementation modules for REQ-GRD-005: `runtime/p_ases/user_review.py`; `runtime/p_ases/next_action.py`; `runtime/p_ases/cli.py`; `runtime/p_ases/delivery.py`.
 
 <a id="des-grd-006"></a>
 <a id="des-grd-006-traceability-in-the-contract-before-approval"></a>
@@ -930,7 +930,7 @@ The approval plan, the check before its write, and an approved publication alrea
 <a id="des-grd-007-no-fixable-problem-is-left-behind"></a>
 ### 15.7 DES-GRD-007 No fixable problem is left behind
 
-`audits.py` holds the text that introduces a reason and the function that finds unresolved findings without one. The text must be followed by something other than spaces. The function looks at all severities.
+`audits.py` holds the text that introduces a reason and the function that finds unresolved findings without one. The text must start the description, a line, or a sentence. A letter or a digit must follow it, and the placeholder `<reason>` does not count. The function looks at all severities.
 
 `audit independent` in `cli.py` calls the function for the verdict `PASS`. It calls it after the existing checks and before the first write, so the existing errors and their order stay the same, and a refused result leaves no file. The function that reads a saved review and the Readiness evaluation do not call it, because an older record has no reason and must stay readable.
 
