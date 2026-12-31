@@ -49,6 +49,7 @@ from .owner_authorization import (
     _check_owner_local_tty, _read_history as _verified_owner_history,
 )
 from .owner_authorization import capture_direct_chat_confirmation
+from .next_action import Readers as NextReaders, State as NextState, next_conditions
 from .consumer_activation import (
     ConsumerActivationError, activation_checkpoint_path, activation_setup_requires_admin, activation_skip_requires_admin,
     activation_pr_requires_admin, activation_setting_inventory, read_activation_checkpoint,
@@ -832,33 +833,65 @@ def _acceptance_template(args: argparse.Namespace, repository: str, root: Path, 
     plan, _required, _oracles, _tests = _load_plan(root, repository, args.issue, args.plan, verified_adc)
     subject = _subject(repository, args.issue, args.pr, args.head, verified_adc, plan)
     pr_readback = _readback_current_pr(github, subject)
-    required_kinds = {
-        "spec_change": ("acceptance_criteria",),
-        "design_change": ("acceptance_criteria",),
-        "bug_fix": ("red_before", "green_after"),
-        "documentation_only": ("link_validation", "acceptance_criteria"),
-        "formatting_only": ("link_validation", "semantic_unchanged"),
-        "test_improvement": ("oracle_validation",),
-        "feature_gui": ("gui_verification",),
-        "feature_e2e": ("e2e_verification",),
-        "feature_manual": ("manual_verification",),
-    }[args.artifact_type]
-    template = {
-        "artifact_type": args.artifact_type,
-        "baseline_sha40": None,
-        "observations": [],
-        "policy_version": ACCEPTANCE_POLICY_VERSION,
-        "required_observation_kinds": list(required_kinds),
-        "schema": "PASES_ACCEPTANCE_INPUT_V1",
-        "subject": subject.as_dict(),
-    }
+    try:
+        identity = _read_execution_identity(github, root, repository, args.issue, verified_adc)
+        baseline = execution_identity_base(identity)[1]
+    except (CLIError, ExecutionError, OSError):
+        baseline = None
+    observations, missing = _observations_from_evidence(
+        root, subject, _acceptance_kinds(args.artifact_type), baseline)
+    template = _acceptance_template_value(
+        args.artifact_type, subject, [row.as_dict() for row in observations],
+        baseline if args.artifact_type == "bug_fix" else None)
     data = _canonical(template) + b"\n"
     _write_immutable(args.output, data, root=root)
     _require_same_pr_readback(github, subject, pr_readback)
     _json({"status": "PREPARED", "subject": subject.as_dict(), "subject_sha256": subject.sha256,
            "artifact_type": args.artifact_type, "policy_version": ACCEPTANCE_POLICY_VERSION,
-           "evidence_refs": [str(args.output)], "reasons": []})
+           "missing_observations": missing, "evidence_refs": [str(args.output)], "reasons": []})
     return 0
+
+
+def _observations_from_evidence(root: Path, subject: VerificationSubject, kinds: list[str],
+                                baseline_sha40: str | None
+                                ) -> tuple[list[AcceptanceObservation], list[dict[str, str]]]:
+    """Select one clear stored observation for each kind; report every other kind.
+
+    The newest record counts for each Plan entry, as in Verification. Entries
+    that disagree about one kind are ambiguous, so no outcome is preferred.
+    """
+    evidence_root = (root / ".p_ases" / "evidence").absolute()
+    records = read_evidence_set(evidence_root, subject)
+    observations: list[AcceptanceObservation] = []
+    missing: list[dict[str, str]] = []
+
+    def observed(record: EvidenceRecord) -> datetime:
+        return datetime.fromisoformat(record.observed_at.replace("Z", "+00:00"))
+
+    for kind in kinds:
+        entries: dict[str, list[EvidenceRecord]] = {}
+        for record in records:
+            if record.evidence_type == kind:
+                entries.setdefault(record.entry_key, []).append(record)
+        latest = [record for rows in entries.values() for record in rows
+                  if observed(record) == max(observed(row) for row in rows)]
+        revision = baseline_sha40 if kind == "red_before" else subject.pr_head_sha40
+        if not latest:
+            reason = "no stored evidence for the exact subject"
+        elif len(latest) != len(entries) or len({record.outcome for record in latest}) != 1:
+            reason = "the newest evidence is ambiguous"
+        elif latest[0].outcome not in {"PASS", "FAIL", "BLOCKED"}:
+            reason = f"the newest evidence is {latest[0].outcome}"
+        elif revision is None:
+            reason = "the start commit of the work is unavailable"
+        else:
+            record = max(sorted(latest, key=lambda row: row.entry_key), key=observed)
+            observations.append(AcceptanceObservation(
+                kind, subject, revision, record.outcome, record.evidence_sha256,
+                evidence_path(evidence_root, record).relative_to(root.absolute()).as_posix()))
+            continue
+        missing.append({"kind": kind, "reason": reason})
+    return observations, missing
 
 
 def _acceptance_kinds(artifact_type: str) -> list[str]:
@@ -2555,6 +2588,7 @@ def _delivery_readiness(args: argparse.Namespace, repository: str, root: Path, g
     except (ProfileError, VerificationError) as exc:
         blockers.append(f"Required Check policy cannot be trusted: {exc}")
 
+    merge_details = None
     if subject is not None and verified_adc is not None:
         # Earlier read-only checks may share immutable ADC history within this
         # command. Start the final gate with a fresh journal read before using
@@ -2583,6 +2617,14 @@ def _delivery_readiness(args: argparse.Namespace, repository: str, root: Path, g
                 blockers.append("PR identity/base/head changed before Review Readiness persistence")
         except (GitHubError, CLIError, ReadinessError) as exc:
             blockers.append(f"PR final readback failed before Readiness persistence: {exc}")
+        if pr_readback is not None and pr_readback.close_on_merge:
+            # The merge plan repeats this check, so a wrong PR is found before User Review.
+            try:
+                merge_details = ordinary_merge_details(
+                    github, issue_number=args.issue, pr_number=args.pr, pr_head_sha40=subject.pr_head_sha40,
+                )
+            except (OwnerAuthorizationError, OwnerDecisionError, GitHubError, OSError, ValueError) as exc:
+                blockers.append(f"a merge plan could not be created for this PR: {exc}")
         if current_base_evidence is not None and binding is not None and pr_binding is not None:
             try:
                 final_pr_binding = read_pr_binding(pr_binding_path(root, args.issue, github=github))
@@ -2689,6 +2731,7 @@ def _delivery_readiness(args: argparse.Namespace, repository: str, root: Path, g
                           if isinstance(current_base_evidence, MainIntegrationEvidence) else None),
         initial_base_proof=(current_base_evidence
                             if isinstance(current_base_evidence, InitialPRBaseProof) else None),
+        merge_details=merge_details,
     )
     if issue_kind is not None and issue_phase is not None:
         phase_blocker = _readiness_phase_blocker(
@@ -2707,6 +2750,7 @@ def _delivery_readiness(args: argparse.Namespace, repository: str, root: Path, g
                                   if isinstance(current_base_evidence, MainIntegrationEvidence) else None),
                 initial_base_proof=(current_base_evidence
                                     if isinstance(current_base_evidence, InitialPRBaseProof) else None),
+                merge_details=merge_details,
             )
     # The local result is saved only after the last reads were confirmed.
     renew_verification_reads()
@@ -6007,6 +6051,26 @@ def _user_review_record(args: argparse.Namespace) -> int:
     return 2
 
 
+def _delivery_next(args: argparse.Namespace, repository: str, root: Path, github: GitHub) -> int:
+    """List the missing conditions before the merge. This command writes nothing."""
+    shared = shared_read_client(_read_only_github(github))
+    with shared_read_pass(shared, get_only=True):
+        result = next_conditions(NextState(shared, root, args.issue, NextReaders(
+            issue_state=lambda row: _issue_kind_phase(row, args.issue),
+            approved_adc=lambda: _approved_issue_adc(shared, args.issue, repository)[1],
+            execution_identity=lambda adc: _read_execution_identity(shared, root, repository, args.issue, adc),
+            path_scope=lambda adc, identity: approved_path_scope(root, adc, identity, shared),
+            pr_binding=lambda: read_pr_binding(pr_binding_path(root, args.issue, github=shared)),
+            merge_details=lambda pr, head: ordinary_merge_details(
+                shared, issue_number=args.issue, pr_number=pr, pr_head_sha40=head),
+            published=lambda kind, value: _exact_published(
+                shared, args.issue, _result_comment(kind, value)) is not None,
+            review_record=_read_review_record,
+        )))
+    _json(result)
+    return 2 if result["status"] == "UNKNOWN" else 0
+
+
 def _delivery_final(args: argparse.Namespace, repository: str, root: Path, github: GitHub) -> int:
     try:
         return _delivery_final_pass(args, repository, root, _read_only_github(github))
@@ -7355,6 +7419,11 @@ def _parser() -> argparse.ArgumentParser:
 
     delivery = namespaces.add_parser("delivery", help="aggregate exact-subject Review Readiness")
     delivery_commands = delivery.add_subparsers(dest="verb", required=True)
+    next_step = delivery_commands.add_parser(
+        "next", help="list every missing condition before the merge, in order, without a write")
+    next_step.add_argument("issue", type=_positive_number)
+    next_step.add_argument("--repo", help="repository owner/name; defaults to origin")
+    next_step.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
     readiness = delivery_commands.add_parser("readiness", help="re-read every delivery gate and persist its result")
     readiness.add_argument("issue", type=_positive_number)
     readiness.add_argument("pr", type=_positive_number)
@@ -8066,6 +8135,8 @@ def _run(args: argparse.Namespace) -> int:
                     return _blocked_result((str(exc),))
             if args.verb == "bootstrap-check":
                 return _delivery_bootstrap_check(args, repository, root, github)
+            if args.verb == "next":
+                return _delivery_next(args, repository, root, github)
             if args.verb == "readiness":
                 with adc_forward_generation_session(github, args.issue):
                     return _delivery_readiness(args, repository, root, github)
