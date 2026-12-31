@@ -2252,6 +2252,7 @@ class ADCPreflightTests(unittest.TestCase):
                 edit_paths=(legacy_entry["path"],),
                 readonly_paths=tuple(sorted(entry["path"] for entry in entries)),
                 entries=tuple(all_entries),
+                pending_plan=None,
             )
             binding = SimpleNamespace(
                 repository="octo/repo", issue_number=1, adc_comment_id=100,
@@ -2566,8 +2567,18 @@ class ScopeRecordCurrentHeadTests(unittest.TestCase):
             with patch.object(implementation_scope, "adc_forward_generation_session",
                               return_value=nullcontext()), \
                     patch.object(implementation_scope, "_current_subject", side_effect=current_subject):
-                first = prepare_scope_record(github, root, 1, plan_path)
-                retry = prepare_scope_record(github, root, 1, plan_path)
+                observed = []
+
+                def observer(*values):
+                    observed.append(values)
+
+                first = prepare_scope_record(github, root, 1, plan_path, observer=observer)
+                retry = prepare_scope_record(github, root, 1, plan_path, observer=observer)
+                # Both results report the planned path, so its commit is possible.
+                for seen_adc, seen_binding, seen_history in observed:
+                    self.assertEqual((verified, binding), (seen_adc, seen_binding))
+                    self.assertEqual([entry], seen_history.pending_plan[1]["entries"])
+                self.assertEqual(2, len(observed))
                 self.assertEqual(first["writes_performed"], 1)
                 self.assertEqual(retry["writes_performed"], 0)
                 self.assertEqual(first["comment_id"], retry["comment_id"])
@@ -2590,12 +2601,15 @@ class ScopeRecordCurrentHeadTests(unittest.TestCase):
                     ["git", "rev-parse", "HEAD"], cwd=root, check=True,
                     capture_output=True, text=True,
                 ).stdout.strip()
+                observed.clear()
                 finalized = finalize_scope_record(
-                    github, root, 1, first["comment_id"],
+                    github, root, 1, first["comment_id"], observer=observer,
                 )
-                finalized_retry = finalize_scope_record(github, root, 1, first["comment_id"])
+                finalized_retry = finalize_scope_record(github, root, 1, first["comment_id"], observer=observer)
                 verified_result = verify_scope_records(github, root, 1)
 
+            self.assertEqual([((entry["path"],), None)] * 2,
+                             [(row[2].edit_paths, row[2].pending_plan) for row in observed])
             self.assertEqual(finalized["writes_performed"], 1)
             self.assertEqual(finalized["evidence_head_sha40"], current_head)
             self.assertEqual(finalized_retry["writes_performed"], 0)

@@ -79,6 +79,7 @@ from .execution_adoption import (
     read_execution_identity, refresh_adopted_pr_binding, verify_adopted_execution,
     read_adoption_plan, write_adoption_plan,
 )
+from .commit_guard import guard_status, install_guard, refresh_snapshot, uninstall_guard, write_snapshot
 from .checkpoint import CheckpointError, InitialPRBaseProof, PRBinding, read_pr_binding
 from .current_base import (
     CurrentBaseAdvanceEvidence, CurrentBaseError, current_base_advance_path,
@@ -1310,6 +1311,31 @@ def _require_current_adopted_generation(github: GitHub, root: Path, repository: 
         raise CLIError("current adopted PRBinding does not bridge the approved ADC and exact PR HEAD")
 
 
+class _ScopeSnapshot:
+    """Store the scope for the Git hooks after a command that verified it.
+
+    The command already succeeded, so a failure is reported and changes no
+    result. The hooks stop a bound branch that has no current snapshot.
+    """
+
+    def __init__(self, github: GitHub, root: Path) -> None:
+        self.github, self.root = github, root
+        self.output: dict[str, Any] = {"scope_snapshot": {"status": "NOT_WRITTEN"}}
+
+    def _write(self, writer: Any, *values: Any) -> None:
+        try:
+            writer(*values)
+            self.output = {"scope_snapshot": {"status": "WRITTEN"}}
+        except (ValueError, GitError, GitHubError, OSError) as exc:
+            self.output = {"scope_snapshot": {"status": "NOT_WRITTEN", "reason": str(exc)}}
+
+    def refresh(self, verified_adc: Any, binding: Any, history: Any = None) -> None:
+        self._write(refresh_snapshot, self.github, self.root, verified_adc, binding, history)
+
+    def store(self, verified_adc: Any, binding: Any, scope: Any) -> None:
+        self._write(write_snapshot, self.root, verified_adc, binding, scope)
+
+
 def _work_json(result: Any, issue_number: int, repository: str, *, extra: dict[str, Any] | None = None) -> int:
     binding = result.binding
     context = result.context
@@ -1460,7 +1486,10 @@ def _work_command(args: argparse.Namespace, repository: str, root: Path, github:
                            adc_comment_id=verified.pointer.comment_id, adc_sha256=verified.pointer.sha256,
                            base_ref=args.base_ref, branch_ref=args.branch_ref,
                            expected_base_sha40=args.base_sha)
-        return _work_json(result, args.issue, repository)
+        snapshot = _ScopeSnapshot(github, root)
+        if result.binding is not None:
+            snapshot.refresh(verified, result.binding)
+        return _work_json(result, args.issue, repository, extra=snapshot.output)
     result = recover_work(root, repository=repository, issue_number=args.issue,
                           adc_comment_id=verified.pointer.comment_id, adc_sha256=verified.pointer.sha256,
                           expected_branch_ref=args.branch_ref)
@@ -7021,6 +7050,13 @@ def _parser() -> argparse.ArgumentParser:
     project_commands = project.add_subparsers(dest="verb", required=True)
     project_status = project_commands.add_parser("status", help="read profile status without mutation")
     project_status.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
+    guard = project_commands.add_parser("guard", help="manage the Git hooks that check the approved edit scope")
+    guard_commands = guard.add_subparsers(dest="guard_verb", required=True)
+    for verb, description in (("install", "add the two hooks; an existing foreign hook is never replaced"),
+                              ("status", "read the hooks and the scope snapshot of the current branch"),
+                              ("uninstall", "remove only the hooks that P-ASES wrote")):
+        guard_verb = guard_commands.add_parser(verb, help=description)
+        guard_verb.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
 
     context = namespaces.add_parser("context", help="read Issue and frozen work-binding context")
     context_commands = context.add_subparsers(dest="verb", required=True)
@@ -7663,6 +7699,11 @@ def _main(argv: list[str] | None = None) -> int:
 def _run(args: argparse.Namespace) -> int:
     try:
         if args.namespace == "project":
+            if args.verb == "guard":
+                action = {"install": install_guard, "status": guard_status, "uninstall": uninstall_guard}
+                result = action[args.guard_verb](_runtime_root(args))
+                _json(result)
+                return 0 if args.guard_verb != "install" or result["status"] == "INSTALLED" else 2
             return _project_status(_runtime_root(args))
         if args.namespace == "context":
             root = _runtime_root(args)
@@ -8141,7 +8182,14 @@ def _run(args: argparse.Namespace) -> int:
                         identity = _read_execution_identity(
                             github, root, repository, args.issue, context.verified_adc,
                         )
-                        report = approved_path_scope(root, context.verified_adc, identity, github)
+                        snapshot = _ScopeSnapshot(github, root)
+                        report = approved_path_scope(
+                            root, context.verified_adc, identity, github,
+                            observer=lambda scope: snapshot.store(context.verified_adc, identity, scope),
+                        )
+                        # The report carries its own digest, so the local result stays outside it.
+                        if (reason := snapshot.output["scope_snapshot"].get("reason")) is not None:
+                            print(f"scope snapshot was not written: {reason}", file=sys.stderr)
                     except (ADCError, ADCPreflightError, ExecutionError, GitError, GitHubError,
                             PhaseEvidenceError, OSError, ValueError) as exc:
                         report = {
@@ -8244,13 +8292,16 @@ def _run(args: argparse.Namespace) -> int:
         if args.verb == "scope-record":
             root = _repo_root(str(args.root)).resolve()
             github = operation_client(GitHub(repository))
+            snapshot = _ScopeSnapshot(github, root)
             try:
                 if args.scope_record_verb == "prepare":
-                    result = prepare_scope_record(github, root, args.issue, args.plan)
+                    result = prepare_scope_record(github, root, args.issue, args.plan, observer=snapshot.refresh)
+                    result.update(snapshot.output)
                 elif args.scope_record_verb == "finalize":
                     result = finalize_scope_record(
-                        github, root, args.issue, args.plan_comment_id,
+                        github, root, args.issue, args.plan_comment_id, observer=snapshot.refresh,
                     )
+                    result.update(snapshot.output)
                 else:
                     result = verify_scope_records(github, root, args.issue)
                 _json(result)

@@ -12,7 +12,7 @@ from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from .adc import (
     ADCError, VerifiedADC, adc_forward_generation_session, _check_comment,
@@ -489,6 +489,9 @@ class ScopeRecordHistory:
     pending_plan: tuple[int, dict[str, Any]] | None = None
 
 
+ScopeObserver = Callable[[VerifiedADC, ExecutionIdentity, ScopeRecordHistory], None]
+
+
 @verified_reads
 def verified_epoch_for_adc(github: GitHub, root: Path, issue_number: int,
                            verified_adc: VerifiedADC) -> ExecutionIdentity:
@@ -834,7 +837,8 @@ def _prepare_payload(schema: str, subject: Mapping[str, Any], basis: str, entrie
 
 @scoped_reads
 def prepare_scope_record(github: GitHub, root: Path, issue_number: int,
-                         plan_path: Path) -> dict[str, Any]:
+                         plan_path: Path, *, observer: ScopeObserver | None = None) -> dict[str, Any]:
+    """Append one plan. ``observer`` receives the verified ADC, identity, and history."""
     root = Path(root).resolve()
     try:
         basis, raw_entries = _plan_input(plan_path)
@@ -861,6 +865,8 @@ def prepare_scope_record(github: GitHub, root: Path, issue_number: int,
                     plan_nonce=existing.get("plan_nonce"),
                 )
                 if existing == payload:
+                    if observer is not None:
+                        observer(context.verified_adc, binding, history)
                     return {"status": "PREPARED", "issue": issue_number, "comment_id": existing_id,
                             "plan_nonce": payload["plan_nonce"],
                             "scope_record_sha256": history.chain_sha256, "writes_performed": 0}
@@ -886,6 +892,8 @@ def prepare_scope_record(github: GitHub, root: Path, issue_number: int,
                 raise ScopeRecordError("Binding changed after scope-record plan append")
             if verified.pending_plan is None or verified.pending_plan[0] != comment_id:
                 raise ScopeRecordError("scope-record plan append did not become the unique pending record")
+            if observer is not None:
+                observer(after.verified_adc, after_binding, verified)
             return {"status": "PREPARED", "issue": issue_number, "comment_id": comment_id,
                     "plan_nonce": payload["plan_nonce"],
                     "scope_record_sha256": verified.chain_sha256, "writes_performed": 1}
@@ -897,7 +905,7 @@ def prepare_scope_record(github: GitHub, root: Path, issue_number: int,
 
 @scoped_reads
 def finalize_scope_record(github: GitHub, root: Path, issue_number: int,
-                          plan_comment_id: int) -> dict[str, Any]:
+                          plan_comment_id: int, *, observer: ScopeObserver | None = None) -> dict[str, Any]:
     root = Path(root).resolve()
     try:
         with adc_forward_generation_session(github, issue_number):
@@ -911,6 +919,8 @@ def finalize_scope_record(github: GitHub, root: Path, issue_number: int,
                            if row[1] in {APPLIED_SCHEMA, APPLIED_SCHEMA_V2}
                            and row[2].get("plan_comment_id") == plan_comment_id]
                 if len(applied) == 1:
+                    if observer is not None:
+                        observer(context.verified_adc, binding, history)
                     return {"status": "FINALIZED", "issue": issue_number,
                             "comment_id": applied[0][0], "scope_record_sha256": history.chain_sha256,
                             "writes_performed": 0}
@@ -973,6 +983,8 @@ def finalize_scope_record(github: GitHub, root: Path, issue_number: int,
                     or verified.applied_comment_ids[-1:] != (comment_id,)
                     or verified.chain_sha256 != next_chain):
                 raise ScopeRecordError("applied scope-record append failed full-chain verification")
+            if observer is not None:
+                observer(after.verified_adc, after_binding, verified)
             return {"status": "FINALIZED", "issue": issue_number, "comment_id": comment_id,
                     "evidence_head_sha40": evidence_head, "scope_record_sha256": next_chain,
                     "changed_paths": sorted(changed), "writes_performed": 1}

@@ -97,9 +97,9 @@ def _record_digest(value: dict[str, Any]) -> str:
     return _digest(json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=True))
 
 
-def _write(root: Path, path: Path, value: dict[str, Any]) -> None:
+def write_record(root: Path, path: Path, value: dict[str, Any]) -> None:
     if path_has_symlink(path, root=Path(os.path.abspath(root))):
-        raise ApprovalOrderError("approval-order records must not use symbolic links")
+        raise ApprovalOrderError("local records must not use symbolic links")
     data = json.dumps({**value, "record_sha256": _record_digest(value)}, sort_keys=True,
                       ensure_ascii=True, indent=1) + "\n"
     try:
@@ -114,27 +114,27 @@ def _write(root: Path, path: Path, value: dict[str, Any]) -> None:
         finally:
             Path(name).unlink(missing_ok=True)
     except OSError as exc:
-        raise ApprovalOrderError("approval-order record could not be written") from exc
+        raise ApprovalOrderError("local record could not be written") from exc
 
 
-def _read(root: Path, path: Path, schema: str, fields: set[str]) -> dict[str, Any] | None:
+def read_record(root: Path, path: Path, schema: str, fields: set[str]) -> dict[str, Any] | None:
     """Return a verified record, or None when it does not exist."""
     if path_has_symlink(path, root=Path(os.path.abspath(root))):
-        raise ApprovalOrderError("approval-order records must not use symbolic links")
+        raise ApprovalOrderError("local records must not use symbolic links")
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
     except (OSError, UnicodeError, ValueError) as exc:
-        raise ApprovalOrderError(f"approval-order record is damaged: {path.name}") from exc
+        raise ApprovalOrderError(f"local record is damaged: {path.name}") from exc
     if (not isinstance(value, dict) or set(value) != fields or value.get("schema") != schema
             or value["record_sha256"] != _record_digest(value)):
-        raise ApprovalOrderError(f"approval-order record is damaged: {path.name}")
+        raise ApprovalOrderError(f"local record is damaged: {path.name}")
     return value
 
 
 def _plan_record(root: Path, plan_sha256: str) -> dict[str, Any] | None:
-    record = _read(root, _path(root, "plan", plan_sha256), PLAN_SCHEMA, _PLAN_FIELDS)
+    record = read_record(root, _path(root, "plan", plan_sha256), PLAN_SCHEMA, _PLAN_FIELDS)
     if record is not None and record["plan_sha256"] != plan_sha256:
         raise ApprovalOrderError("registered plan identity differs from its file name")
     return record
@@ -177,7 +177,7 @@ def presentation_text(plan: dict[str, Any]) -> str:
 def _end_plan(root: Path, plan_sha256: str, reason: str) -> None:
     record = _plan_record(root, plan_sha256)
     if record is not None and record["ended"] is None:
-        _write(root, _path(root, "plan", plan_sha256), {**record, "ended": reason})
+        write_record(root, _path(root, "plan", plan_sha256), {**record, "ended": reason})
 
 
 def register_plan(root: Path, plan: dict[str, Any]) -> None:
@@ -199,7 +199,7 @@ def register_plan(root: Path, plan: dict[str, Any]) -> None:
     if current is not None and current["ended"] is None:
         return
     _path(root, "approval", plan_sha256).unlink(missing_ok=True)
-    _write(root, _path(root, "plan", plan_sha256), {
+    write_record(root, _path(root, "plan", plan_sha256), {
         "schema": PLAN_SCHEMA, "repository": plan["repository"], "issue_number": plan["issue_number"],
         "operation": plan["operation"], "plan_sha256": plan_sha256,
         "approval_scope_sha256": plan["approval_scope_sha256"],
@@ -211,7 +211,7 @@ def _session(root: Path, session_sha256: str) -> dict[str, Any]:
     empty = {"schema": SESSION_SCHEMA, "session_sha256": session_sha256,
              "presented": None, "waiting_plan_sha256": None, "approved_plan_sha256": None}
     try:
-        value = _read(root, _path(root, "session", session_sha256), SESSION_SCHEMA, _SESSION_FIELDS)
+        value = read_record(root, _path(root, "session", session_sha256), SESSION_SCHEMA, _SESSION_FIELDS)
     except ApprovalOrderError:
         return empty
     if value is None or value["session_sha256"] != session_sha256:
@@ -223,12 +223,12 @@ def _session(root: Path, session_sha256: str) -> dict[str, Any]:
 
 
 def _save_session(root: Path, state: dict[str, Any]) -> None:
-    _write(root, _path(root, "session", state["session_sha256"]), state)
+    write_record(root, _path(root, "session", state["session_sha256"]), state)
 
 
 def _approve(root: Path, plan: dict[str, Any], *, channel: str, session_sha256: str | None,
              presentation_sha256: str, presented_at: str, reply: str) -> None:
-    _write(root, _path(root, "approval", plan["plan_sha256"]), {
+    write_record(root, _path(root, "approval", plan["plan_sha256"]), {
         "schema": APPROVAL_SCHEMA, "repository": plan["repository"], "issue_number": plan["issue_number"],
         "operation": plan["operation"], "plan_sha256": plan["plan_sha256"],
         "approval_scope_sha256": plan["approval_scope_sha256"], "channel": channel,
@@ -343,7 +343,7 @@ def require_recorded_approval(root: Path, plan: dict[str, Any]) -> dict[str, Any
         raise ApprovalOrderError(f"APPROVAL_ORDER_MISSING: the plan is not registered in this checkout; {help_text}")
     if registered["ended"] is not None:
         raise ApprovalOrderError(f"APPROVAL_ORDER_ENDED: the plan was {registered['ended']}; create a new plan")
-    approval = _read(root, _path(root, "approval", plan_sha256), APPROVAL_SCHEMA, _APPROVAL_FIELDS)
+    approval = read_record(root, _path(root, "approval", plan_sha256), APPROVAL_SCHEMA, _APPROVAL_FIELDS)
     if approval is None:
         raise ApprovalOrderError("APPROVAL_ORDER_MISSING: no owner approval directly after the presentation of "
                                  f"plan {plan_sha256} is recorded; {help_text}")

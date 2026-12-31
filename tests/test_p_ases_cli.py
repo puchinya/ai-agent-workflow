@@ -1847,6 +1847,42 @@ class PasesCLITests(unittest.TestCase):
                         read.call_args.kwargs["operation"], read.call_args.kwargs["subject_sha256"]))
                     self.assertIsNone(publisher.call_args and publisher.call_args.kwargs["expected_current"])
 
+    def test_guard_commands_report_the_hooks_and_the_exit_status(self):
+        for verb, status, expected in (("install", "INSTALLED", 0), ("install", "INCOMPLETE", 2),
+                                       ("status", "NOT_INSTALLED", 0), ("uninstall", "NOT_INSTALLED", 0)):
+            with self.subTest(verb=verb, status=status), \
+                    patch(f"p_ases.cli.{'guard_status' if verb == 'status' else verb + '_guard'}",
+                          return_value={"status": status}) as action, \
+                    patch("p_ases.cli.GitHub", side_effect=AssertionError("GitHub is not used")), \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(expected, main(["project", "guard", verb, "--root", str(ROOT)]))
+                self.assertEqual({"status": status}, json.loads(output.getvalue()))
+                action.assert_called_once_with(ROOT)
+
+    def test_a_failed_scope_snapshot_is_reported_and_changes_no_result(self):
+        plan = ["issue", "scope-record", "prepare", "1", "--plan", "plan.json", "--root", str(ROOT),
+                "--repo", "octo/repo"]
+        done = ["issue", "scope-record", "finalize", "1", "--plan-comment-id", "9", "--root", str(ROOT),
+                "--repo", "octo/repo"]
+        for command, name, result in ((plan, "prepare_scope_record", "PREPARED"),
+                                      (done, "finalize_scope_record", "FINALIZED")):
+            for failure in (None, ValueError("no space")):
+                def writer(*_args, observer, **_kwargs):
+                    observer("adc", "binding", "history")
+                    return {"status": result}
+
+                with self.subTest(name, failure=failure), \
+                        patch(f"p_ases.cli.{name}", side_effect=writer), \
+                        patch("p_ases.cli.GitHub", return_value=SimpleNamespace(repo="octo/repo")), \
+                        patch("p_ases.cli.operation_client", side_effect=lambda client: client), \
+                        patch("p_ases.cli.refresh_snapshot", side_effect=[failure]) as refresh, \
+                        contextlib.redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(0, main(command))
+                    self.assertEqual(("adc", "binding", "history"), refresh.call_args.args[2:])
+                    snapshot = json.loads(output.getvalue())["scope_snapshot"]
+                    self.assertEqual({"status": "WRITTEN"} if failure is None else
+                                     {"status": "NOT_WRITTEN", "reason": "no space"}, snapshot)
+
     def test_owner_authorize_confirm_needs_an_interactive_terminal(self):
         plan = {"operation": "ADC_APPROVE", "issue_number": 82, "repository": "puchinya/ai-agent-workflow",
                 "source_head_sha40": "d" * 40, "pr_number": None, "subject_sha256": "a" * 64,
