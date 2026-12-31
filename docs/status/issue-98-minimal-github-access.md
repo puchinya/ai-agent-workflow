@@ -33,6 +33,7 @@ The values were taken on 2026-12-31 with the runtime at `6bc143c`, on the machin
 - **Stopped run:** The measurement script stopped at the exception merge because of a deadlock in the script itself. After its correction, the merge and closure operations ran from that point. The runtime was not involved.
 - **Replay:** The operations in [section 4](#other-operations) were counted on recorded responses, so they have no seconds.
 - **Counts:** "Counted" is the number of REST requests with a full response. The other REST requests are unchanged conditional requests, which do not use the REST limit. The measurement computed this from equal response bytes.
+- **GraphQL queries before:** The former runtime sent at most 1 query in the plan, approval, and apply operations of Recovery and the exceptions, 0 in `delivery readiness`, and 3 to 16 in the operations that check a pull request or its merge. `issue phase-reissue` sent 12. In [section 4](#other-operations), it sent 8 in `user-review sync`, 3 in `issue advance`, and 0 or 1 in the others. The requests before Issue #96 in the tables are REST only, so the share of before is not understated.
 - **GraphQL points:** GraphQL has its own limit of 5,000 points per hour. A combined query reports its points. An existing query of a verifier does not, and is included as one point, so the total can be slightly low.
 - **Privacy:** The recorded responses belong to a private repository and are not committed.
 
@@ -44,6 +45,7 @@ The targets for the operations listed in Issue #98 are at most 20 percent of the
 | Operation | GET before / after #96 | REST + GraphQL now | Share of before | Counted after #96 / now | GraphQL points | Seconds before / after #96 / now | Targets: share / counted |
 |---|---:|---:|---:|---:|---:|---:|---|
 | `issue phase-reissue`, up to its first write | 375 / 290 | 11 + 17 = 28 | 7.5% | 39 / 7 | – | 163 / 36 / – | met / met |
+| `issue phase-reissue`, complete with 3 writes | not measured / 717 (replay) | 34 + 46 = 80 | at most 21.3% | 46 (replay) / 12 | 62 | – / – / 41 | not proven / missed |
 | `recovery apply` | 320 / 226 | 10 + 30 = 40 | 12.5% | 35 / 8 | 40 | 170 / 42 / 45 | met / met |
 | Exception Issue closure: `owner-authorize-commit` | 133 / 91 | 10 + 16 = 26 | 19.5% | 34 / 7 | 21 | 66 / 15 / 15 | met / met |
 | Exception merge: `owner-authorize-commit` | 299 / 197 | 20 + 41 = 61 | 20.4% | 46 / 14 | 54 | 156 / 33 / 31 | missed / missed |
@@ -56,7 +58,6 @@ Issue #98 lists no share target for the following operations. `delivery readines
 
 | Operation | GET before / after #96 | REST + GraphQL now | Share of before | Counted after #96 / now | GraphQL points | Seconds before / after #96 / now |
 |---|---:|---:|---:|---:|---:|---:|
-| `issue phase-reissue`, all three writes | not measured | 34 + 46 = 80 | – | not measured / 12 | 62 | – / – / 41 |
 | `delivery readiness` | 125 / 43 | 6 + 5 = 11 | 8.8% | 27 / 2 | 6 | 69 / 8 / 11 |
 | `delivery final` | 527 / 171 | 25 + 49 = 74 | 14.0% | 48 / 12 | 64 | 307 / 28 / 37 |
 | `user-review status` | 365 / 72 | 17 + 15 = 32 | 8.8% | not recorded / 11 | 21 | 210 / 13 / 16 |
@@ -74,11 +75,14 @@ Issue #98 lists no share target for the following operations. `delivery readines
 
 | Operation | Miss | Counted requests that remain |
 |---|---|---|
+| `issue phase-reissue`, complete | 12 counted; the share is not proven | 4 Actions jobs, 1 Git object, the identity, 3 comment lists that are read directly after a write, and the 3 written comments |
 | Exception merge: `owner-authorize-commit` | 20.4 percent; 14 counted | 4 Actions jobs, 3 Git objects, 2 branch rule reads, the identity, the written decision, and the pull request, Issue, and check runs that are read directly around the merge |
 | User Review: `owner-authorize-commit` | 13 counted | 4 Actions jobs, 4 Git objects, the identity for each of 2 clients, the conflicting pull request, its review comments, and the written decision |
 | User Review: `owner-authorize-plan USER_REVIEW` | 12 counted | 4 Actions jobs, 5 Git objects, the identity, the conflicting pull request, and its review comments |
 
 GraphQL does not offer these resources in the form that the verifiers need, or the approved contract keeps them on REST. Each is a different resource. Removing one would remove a check. The pull request of the User Review input has a conflict, so GitHub reports no merge commit for it and the runtime reads it through REST. A mergeable pull request does not need this request.
+
+Before Issue #96, `issue phase-reissue` was measured only up to its first write, with 375 GETs. The 80 requests of the complete operation are 21.3 percent of that partial value. The runtime after Issue #96 needed 717 GETs for the complete operation in the replay.
 
 ### 3.2 Slow operations
 
