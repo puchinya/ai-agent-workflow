@@ -1172,13 +1172,13 @@ The correct order permits exactly one owner decision with unchanged bytes. Every
 
 Requirement: [REQ-GRD-002](../specs/runtime-spec.md#req-grd-002). Design: [DES-GRD-002](../design/runtime-design.md#des-grd-002).
 
-**Setup and action:** Create real temporary Git repositories. Commit added, changed, deleted, and renamed paths inside and outside the scope, generated files, and several commits. Skip the commit hook and push. Remove, damage, and outdate the snapshot, and rebind the work. Install over a foreign hook and with `core.hooksPath`, and remove the hooks. Remove the runtime. Work on an unbound branch.
+**Setup and action:** Create real temporary Git repositories. Commit added, changed, deleted, and renamed paths inside and outside the scope, generated files, and several commits. Skip the commit hook and push. Remove, damage, and outdate the snapshot, and rebind the work. Install over a foreign hook and with `core.hooksPath`, and remove the hooks. Remove the runtime. Work on an unbound branch. Prepare scope plans whose trace link exists at the basis, is supplied by the plan, or can never be supplied.
 
 <a id="ora-grd-002"></a>
 <a id="ora-grd-002-paths-outside-the-scope-do-not-leave-the-machine"></a>
 #### 8.2.1 ORA-GRD-002 Paths outside the scope do not leave the machine
 
-Every path outside the scope stops the commit, and stops the push when the commit hook was skipped. The remote stays unchanged. The snapshot check and the final audit give the same result for the same paths. A foreign hook stays byte-identical. An unbound branch is never stopped. No check reads GitHub.
+Every path outside the scope stops the commit, and stops the push when the commit hook was skipped. The remote stays unchanged. The snapshot check and the final audit give the same result for the same paths. A foreign hook stays byte-identical. An unbound branch is never stopped. No check before a commit or push reads GitHub. A scope plan that cannot be finalized writes nothing to GitHub. A plan that supplies its own link is accepted.
 
 <a id="tst-grd-003"></a>
 <a id="tst-grd-003-early-merge-and-acceptance-checks"></a>
