@@ -2133,6 +2133,7 @@ class ADCPreflightTests(unittest.TestCase):
                     except PhaseEvidenceError:
                         self.assertEqual("unreadable", name)
                         self.assertIn("Artifact impact", report["blockers"][0])
+                        self.assertIn("Testing (test-oracle) entry", report["blockers"][0])
                         continue
                     if name == "skipped":
                         self.assertIn("test-oracle", reasons)

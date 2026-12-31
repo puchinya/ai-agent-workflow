@@ -450,7 +450,8 @@ def contract_ready_findings(contract: Any) -> tuple[list[str], list[str]]:
     try:
         paths, reasons = _artifact_impacts(SimpleNamespace(contract=contract))
     except PhaseEvidenceError as exc:
-        return [f"Artifact impact cannot be used by the phase gates: {exc}"], []
+        return [f"Artifact impact cannot be used by the phase gates: {exc}; correct the Specification, Design, or "
+                "Testing (test-oracle) entry: name its documents, or write 'not applicable' with a reason and no path"], []
     if "test-oracle" in reasons:
         return [], [f"Testing is declared as skipped, so a single or child Issue cannot enter ready with this "
                     f"contract; such an Issue needs its test documents and {READY_MATRIX} in the Testing entry"]

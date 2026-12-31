@@ -905,7 +905,7 @@ Verification, Acceptance, Self-Audit, and Readiness records have a `status`. Ind
 <a id="des-grd-005-no-comment-edits-during-user-review"></a>
 ### 15.5 DES-GRD-005 No comment edits during User Review
 
-`user_review.py` holds the text of the notice, because it owns the rule that refuses an edited comment. `cli.py` adds the text as `comment_notice` to the output of `user-review start` after the evaluation succeeds. A blocked start has no session and shows no notice. The saved result, the feedback snapshot, and their digests do not contain the field.
+`user_review.py` holds the text of the notice, because it owns the rule that refuses an edited comment. `cli.py` adds the text as `comment_notice` to the output of `user-review start` after the evaluation succeeds. A start can also stop after it saved the session. The review has then begun, so the blocked output has the notice too. A start that stops before the session exists shows no notice. The saved result, the feedback snapshot, and their digests do not contain the field.
 
 `next_action.py` puts the same text in the `next_step` of the missing session, and in the `reason` of the pending User Review and the open merge. The names, the order, and the fields of the conditions stay the same. The Skills give the procedure in their own words, because an agent reads them before it runs a command.
 

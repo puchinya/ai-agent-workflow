@@ -1222,13 +1222,13 @@ All missing conditions appear in the required order with the command or action t
 
 Requirement: [REQ-GRD-005](../specs/runtime-spec.md#req-grd-005). Design: [DES-GRD-005](../design/runtime-design.md#des-grd-005).
 
-**Setup and action:** Start a User Review, resume it, synchronize it, read its status, and start one in a wrong phase. Read the saved records and count the GitHub requests. Evaluate `delivery next` with a missing session, a pending User Review, and an open merge. Read the three Skills in the source and in each host package.
+**Setup and action:** Start a User Review, resume it, synchronize it, read its status, start one in a wrong phase, and stop a start before and after it saves the session. Read the saved records and count the GitHub requests. Evaluate `delivery next` with a missing session, a pending User Review, and an open merge. Read the three Skills in the source and in each host package.
 
 <a id="ora-grd-005"></a>
 <a id="ora-grd-005-the-notice-appears-before-and-during-the-review"></a>
 #### 8.5.1 ORA-GRD-005 The notice appears before and during the review
 
-A successful start or resume shows that existing comments must not be edited or deleted before the merge. `sync`, `status`, and a blocked start keep their output fields. The saved records have no new field, and the requests are the same as before. All three conditions of `delivery next` show the notice, and their names, order, and fields do not change. Each Skill tells the agent to finish the reports before the start and not to edit or delete comments after it. The three packages have the same text.
+A successful start or resume shows that existing comments must not be edited or deleted before the merge. A start that stops after it saved the session shows this too. `sync`, `status`, and a start that stops before the session exists keep their output fields. The saved records have no new field, and the requests are the same as before. All three conditions of `delivery next` show the notice, and their names, order, and fields do not change. Each Skill tells the agent to finish the reports before the start and not to edit or delete comments after it. The three packages have the same text.
 
 <a id="tst-grd-006"></a>
 <a id="tst-grd-006-traceability-in-the-contract-before-approval"></a>

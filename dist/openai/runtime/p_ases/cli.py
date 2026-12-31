@@ -644,10 +644,12 @@ def _exact_published(github: GitHub, issue_number: int, body: str) -> int | None
         raise CLIError("published evidence comment changed during readback")
     return comment_id
 
-def _blocked_result(reasons: list[str] | tuple[str, ...], subject: VerificationSubject | None = None) -> int:
+def _blocked_result(reasons: list[str] | tuple[str, ...], subject: VerificationSubject | None = None,
+                    *, comment_notice: str | None = None) -> int:
     _json({"status": "BLOCKED", "subject": None if subject is None else subject.as_dict(),
            "subject_sha256": None if subject is None else subject.sha256,
-           "reasons": list(reasons) or ["required evidence is unavailable"], "evidence_refs": []})
+           "reasons": list(reasons) or ["required evidence is unavailable"],
+           **({} if comment_notice is None else {"comment_notice": comment_notice}), "evidence_refs": []})
     return 2
 
 
@@ -5830,14 +5832,14 @@ def _user_review_run(args: argparse.Namespace, repository: str, root: Path, gith
         return _user_review_rework_recovery_run(args, repository, root, github)
     if getattr(args, "rework_plan", None) is not None:
         return _user_review_rework_run(args, repository, root, github)
-    blockers: list[str] = []
+    session_paths: list[Path] = []
     try:
         broker = github
         reader = _read_only_github(github)
         # Every read ends, and is confirmed, before evidence is saved or a phase label changes.
         with get_only_read_pass(reader, check="cli.user_review_run", issue_number=args.issue) as shared:
             user_review_subject, session_path, snapshot, result, issue_kind = _user_review_evaluation(
-                args, repository, root, shared, reader,
+                args, repository, root, shared, reader, session_paths,
             )
         if args.verb != "status":
             snapshot_path = feedback_snapshot_path(root, snapshot)
@@ -5878,14 +5880,19 @@ def _user_review_run(args: argparse.Namespace, repository: str, root: Path, gith
     except (ADCError, PlanError, OracleTraceError, EvidenceError, ReadinessError, UserReviewError,
             UserReviewRelayError, OwnerDecisionError, ProfileError,
             PhaseError, GitHubError, CLIError, OSError, ValueError) as exc:
-        blockers.append(str(exc))
-        return _blocked_result(blockers)
+        # A start can stop after it saved the session: the review has begun, so the notice applies.
+        started = args.verb == "start" and any(path.is_file() for path in session_paths)
+        return _blocked_result((str(exc),), comment_notice=COMMENT_NOTICE if started else None)
 
 
 def _user_review_evaluation(
     args: argparse.Namespace, repository: str, root: Path, github: Any, reader: ReadOnlyGitHub,
+    session_paths: list[Path],
 ) -> tuple[UserReviewSubject, Path, FeedbackSnapshot, UserReviewResult, IssueKind]:
-    """Read and evaluate one exact User Review twice; ``reader`` is the required GET-only client."""
+    """Read and evaluate one exact User Review twice; ``reader`` is the required GET-only client.
+
+    ``session_paths`` receives the session path before it is used, so a caller also knows it after a failure.
+    """
     issue_row, verified_adc = _approved_issue_adc(github, args.issue, repository)
     issue_kind, issue_phase, issue_attention = _issue_kind_phase(issue_row, args.issue)
     requested_kind = getattr(args, "kind", None)
@@ -5946,6 +5953,7 @@ def _user_review_evaluation(
             Phase.USER_REVIEW, readiness_passed=True,
         )
     session_path = review_session_path(root, user_review_subject)
+    session_paths.append(session_path)
     if session_path.exists():
         session = read_review_session(session_path)
         if session.subject != user_review_subject:
@@ -8267,7 +8275,7 @@ def _run(args: argparse.Namespace) -> int:
                             "repository": repository, "issue": args.issue, "candidate_sha256": None,
                             "source_head_sha40": None, "requirements": [], "path_classes": [],
                             "edit_paths": [], "read_only_paths": [],
-                            "blockers": ["candidate ADC source must be a regular file"],
+                            "blockers": ["candidate ADC source must be a regular file"], "notices": [],
                             "writes_performed": 0,
                         }
                     else:

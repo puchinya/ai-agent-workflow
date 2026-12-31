@@ -814,7 +814,7 @@ The Independent Review condition uses the `verdict` of the newest record. It is 
 
 User Review stops when an existing comment is edited or deleted after the review started. The same pull request HEAD cannot start again. Therefore every report on the pull request and the Issue must be complete before `user-review start`. From that point until the merge, no existing comment on the pull request or the Issue may be edited or deleted. A new report is a new comment.
 
-The Skills `user-review`, `delivery-control`, and `independent-review` give this procedure. The output of `user-review start` contains this notice when the command creates or resumes a review. `delivery next` shows it for the User Review session that has not started, for the User Review that waits for a decision, and for the merge.
+The Skills `user-review`, `delivery-control`, and `independent-review` give this procedure. The output of `user-review start` contains this notice when the command creates or resumes a review, also when the command stops after it saved the review session. `delivery next` shows it for the User Review session that has not started, for the User Review that waits for a decision, and for the merge.
 
 The notice changes no gate, no saved record, and no GitHub request. P-ASES cannot prevent an edit that a person makes in GitHub. The existing checks still refuse an edited or deleted comment.
 
