@@ -130,6 +130,17 @@ def _validate_recovery_labels(before_value: Any, after_value: Any,
         raise CurrentEpochError("Owner Recovery Phase labels are malformed") from exc
 
 
+def _decision_comment_identity(row: Mapping[str, Any]) -> tuple[Any, ...]:
+    """Return the content and author identity that every read of one comment must share.
+
+    GitHub renders presentation fields such as ``avatar_url`` differently in direct
+    and list responses, so the whole user object is not comparable.
+    """
+    user = row.get("user")
+    author = tuple(user.get(key) for key in ("id", "login", "type")) if isinstance(user, dict) else None
+    return (*(row.get(key) for key in ("id", "body", "created_at", "updated_at")), author)
+
+
 def _verify_recovery_owner_decision(github: GitHub, issue_number: int,
                                     payload: Mapping[str, Any], owner_id: int) -> None:
     """Read the immutable V4 decision bound by a Recovery Intent, without requiring
@@ -149,9 +160,8 @@ def _verify_recovery_owner_decision(github: GitHub, issue_number: int,
             or len(listed) != before_issue["comments"]
             or after_issue.get("comments") != before_issue["comments"]
             or len(rows) != 1 or not isinstance(direct_before, dict) or not isinstance(direct_after, dict)
-            or any(row.get(key) != rows[0].get(key) or row.get(key) != direct_after.get(key)
-                   for row in (direct_before,)
-                   for key in ("id", "body", "created_at", "updated_at", "user"))):
+            or any(_decision_comment_identity(row) != _decision_comment_identity(direct_before)
+                   for row in (rows[0], direct_after))):
         raise CurrentEpochError("Owner Recovery decision changed during direct/list/direct readback")
     row = rows[0]
     user = row.get("user")
@@ -196,9 +206,8 @@ def _verify_exception_owner_decision(github: GitHub, issue_number: int,
             or len(listed) != before_issue["comments"]
             or after_issue.get("comments") != before_issue["comments"]
             or len(rows) != 1 or not isinstance(direct_before, dict) or not isinstance(direct_after, dict)
-            or any(row.get(key) != rows[0].get(key) or row.get(key) != direct_after.get(key)
-                   for row in (direct_before,)
-                   for key in ("id", "body", "created_at", "updated_at", "user"))):
+            or any(_decision_comment_identity(row) != _decision_comment_identity(direct_before)
+                   for row in (rows[0], direct_after))):
         raise CurrentEpochError("Owner Exception decision changed during direct/list/direct readback")
     row = rows[0]
     user = row.get("user")

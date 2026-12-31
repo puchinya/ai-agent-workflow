@@ -197,4 +197,8 @@ Full unit discovery: PASS (1,034 tests, 1 skipped). Documentation and distributi
 - `recovery exception-apply` は Intent [#8238099693](https://github.com/puchinya/pases-issue85-consumer-e2e/issues/8#issuecomment-8238099693) を公開した後、`owner exception event/publication time is outside 0..300 seconds` で BLOCKED となった。Applied は未公開である。label、PR #9、Issue の状態は変わっていない。
 - 原因は、Intent の `created_at` に計画の作成時刻を記録していたことである。計画から300秒を超えて適用すると必ず停止した。公開時刻を記録するように修正し、再開時は既存の Intent の時刻を維持する。
 - 既存の test は、record 本文の時刻を fake GitHub の投稿時刻に使っていたため、この不具合を検出できなかった。fake の時計を独立させると、修正前の実装では 3 件が同じ理由で失敗した。
-- Issue #8 の Intent は変更も削除もしない。Issue #8 の例外完了は BLOCKED のままとする。例外継続と例外完了の成功は、まだ実環境で確認していない。Issue #85 への適用は行っていない。
+- Issue #8 の Intent は変更も削除もしない。Issue #8 の例外完了は BLOCKED のままとする。例外完了の成功は、まだ実環境で確認していない。Issue #85 への適用は行っていない。
+- 隔離 consumer の Issue #7 で、直接承認された例外継続の計画 `0ade013e498d309c96bbec123dbb5ca7d6324291e9081da45c879e69a3310c10` を適用した。Owner Decision は [#8238429972](https://github.com/puchinya/pases-issue85-consumer-e2e/issues/7#issuecomment-8238429972)、Intent は [#8238481415](https://github.com/puchinya/pases-issue85-consumer-e2e/issues/7#issuecomment-8238481415) である。
+- 1回目の適用は Intent の公開後に `Owner Exception decision changed during direct/list/direct readback` で BLOCKED となった。GitHub は、同じ comment の `user.avatar_url` を個別取得と一覧取得で異なる表記で返す。Owner Exception と Owner Recovery の照合が `user` 全体を比べていたため、改変と誤判定した。comment の ID・本文・時刻と、author の ID・login・type だけを比べるように修正した。
+- fake GitHub に同じ表記差を加えると、修正前の実装では 2 件が同じ理由で失敗した。
+- 修正後、GitHub への書き込みを memory 上で模擬した実行で残りの手順を確認し、同じ計画と同じ Owner Decision の続きとして適用した。Applied [#8238748400](https://github.com/puchinya/pases-issue85-consumer-e2e/issues/7#issuecomment-8238748400) が公開され、label は `phase:requirements` から `phase:execution` へ変わった。結果は `EXCEPTION_CONTINUED`、quality は `NOT_RUN` で、前工程の記録は missing のままである。Owner Decision と Intent は各 1 件で、追加していない。

@@ -211,7 +211,11 @@ class LiveEpochGitHub:
     def issue_comment(self, number: int, comment_id: int) -> dict | None:
         assert number == ISSUE
         self.direct_comment_reads.append(comment_id)
-        return next((row for row in self.comments if row["id"] == comment_id), None)
+        row = next((row for row in self.comments if row["id"] == comment_id), None)
+        if row is None:
+            return None
+        # GitHub renders the author's avatar URL differently in direct and list responses.
+        return {**row, "user": {**row["user"], "avatar_url": "https://avatars.example/direct"}}
 
     def issue_comment_pages_newest(self, number: int, total_comments: int):
         assert number == ISSUE and total_comments == len(self.comments)
