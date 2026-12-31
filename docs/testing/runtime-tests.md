@@ -122,6 +122,12 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [5.8.1 ORA-PERF-008 Names never become evidence](#581-ora-perf-008-names-never-become-evidence)
   - [5.9 TST-PERF-009 Operation inventory and targets](#59-tst-perf-009-operation-inventory-and-targets)
     - [5.9.1 ORA-PERF-009 Inventory is complete and honest](#591-ora-perf-009-inventory-is-complete-and-honest)
+  - [5.10 TST-PERF-010 Combined reads](#510-tst-perf-010-combined-reads)
+    - [5.10.1 ORA-PERF-010 Converted values equal REST](#5101-ora-perf-010-converted-values-equal-rest)
+  - [5.11 TST-PERF-011 Read boundaries around writes](#511-tst-perf-011-read-boundaries-around-writes)
+    - [5.11.1 ORA-PERF-011 No stale value reaches a write](#5111-ora-perf-011-no-stale-value-reaches-a-write)
+  - [5.12 TST-PERF-012 Access counts and targets](#512-tst-perf-012-access-counts-and-targets)
+    - [5.12.1 ORA-PERF-012 Counts are exact and unused reads are absent](#5121-ora-perf-012-counts-are-exact-and-unused-reads-are-absent)
 - [6 Issue #85 Owner Exception and Recovery runtime tests](#6-issue-85-owner-exception-and-recovery-runtime-tests)
   - [6.1 TST-OEX-001 Action plan separation](#61-tst-oex-001-action-plan-separation)
     - [6.1.1 ORA-OEX-001 Distinct read-only plans](#611-ora-oex-001-distinct-read-only-plans)
@@ -247,6 +253,12 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
 - [ORA-PERF-008](#ora-perf-008) — 5.8.1 ORA-PERF-008 Names never become evidence
 - [TST-PERF-009](#tst-perf-009) — 5.9 TST-PERF-009 Operation inventory and targets
 - [ORA-PERF-009](#ora-perf-009) — 5.9.1 ORA-PERF-009 Inventory is complete and honest
+- [TST-PERF-010](#tst-perf-010) — 5.10 TST-PERF-010 Combined reads
+- [ORA-PERF-010](#ora-perf-010) — 5.10.1 ORA-PERF-010 Converted values equal REST
+- [TST-PERF-011](#tst-perf-011) — 5.11 TST-PERF-011 Read boundaries around writes
+- [ORA-PERF-011](#ora-perf-011) — 5.11.1 ORA-PERF-011 No stale value reaches a write
+- [TST-PERF-012](#tst-perf-012) — 5.12 TST-PERF-012 Access counts and targets
+- [ORA-PERF-012](#ora-perf-012) — 5.12.1 ORA-PERF-012 Counts are exact and unused reads are absent
 - [TST-OEX-001](#tst-oex-001) — 6.1 TST-OEX-001 Action plan separation
 - [ORA-OEX-001](#ora-oex-001) — 6.1.1 ORA-OEX-001 Distinct read-only plans
 - [TST-OEX-002](#tst-oex-002) — 6.2 TST-OEX-002 Exact one-time Owner Decision
@@ -951,6 +963,48 @@ Requirement: [REQ-PERF-009](../specs/runtime-spec.md#req-perf-009). Design: [DES
 #### 5.9.1 ORA-PERF-009 Inventory is complete and honest
 
 Counters equal the calls seen by the transport. Every such operation has a measurement or a reason. A missed target is listed with its breakdown. The GET count of the fixed Owner Decision fixture falls by at least 50 percent.
+
+<a id="tst-perf-010"></a>
+<a id="tst-perf-010-combined-reads"></a>
+### 5.10 TST-PERF-010 Combined reads
+
+Requirement: [REQ-PERF-010](../specs/runtime-spec.md#req-perf-010). Design: [DES-PERF-010](../design/runtime-design.md#des-perf-010).
+
+**Setup and action:** Serve the same synthetic state through a fake REST and a fake GraphQL transport. Include a bot author, a deleted user, a renamed file, merged, conflicting, and draft pull requests, unfinished check runs, an empty body, and more than 100 comments. Read fields that are not converted. Return errors, null objects, wrong counts, repeated or missing pages, unknown enum values, and a timeout.
+
+<a id="ora-perf-010"></a>
+<a id="ora-perf-010-converted-values-equal-rest"></a>
+#### 5.10.1 ORA-PERF-010 Converted values equal REST
+
+Every converted value equals the value of the REST fixture, field by field and in the same order. An object that cannot be represented exactly is read through REST. A field that is not converted returns the REST value or fails; it is never reported as absent. No failure of a combined read becomes a success or a missing resource. Only read-only queries are sent, and refs appear only in variables.
+
+<a id="tst-perf-011"></a>
+<a id="tst-perf-011-read-boundaries-around-writes"></a>
+### 5.11 TST-PERF-011 Read boundaries around writes
+
+Requirement: [REQ-PERF-011](../specs/runtime-spec.md#req-perf-011). Design: [DES-PERF-011](../design/runtime-design.md#des-perf-011).
+
+**Setup and action:** Change an Issue, its labels, a comment, the ADC pointer, a branch, a HEAD, or a permission during a pass, between two passes, immediately before the closing read, and before and after a write. Delete a comment. Attempt a write that fails, and a push. Publish a comment and return a different direct or list response for it. Run the flows with the former and the new reads.
+
+<a id="ora-perf-011"></a>
+<a id="ora-perf-011-no-stale-value-reaches-a-write"></a>
+#### 5.11.1 ORA-PERF-011 No stale value reaches a write
+
+Each change blocks before the next dependent write. No value from before an attempted write or push is used after it. Values that start a later pass are read again and compared before that pass ends. A comment that appears after a write is read directly through REST. Verdicts, subjects, record bytes, and the kind, number, and order of writes equal those of the former reads.
+
+<a id="tst-perf-012"></a>
+<a id="tst-perf-012-access-counts-and-targets"></a>
+### 5.12 TST-PERF-012 Access counts and targets
+
+Requirement: [REQ-PERF-012](../specs/runtime-spec.md#req-perf-012). Design: [DES-PERF-012](../design/runtime-design.md#des-perf-012).
+
+**Setup and action:** Replay fixed inputs and count REST and GraphQL requests at the transport. Run a check twice in one command and in two different commands. Compare the inventory with the operations of Issue #98.
+
+<a id="ora-perf-012"></a>
+<a id="ora-perf-012-counts-are-exact-and-unused-reads-are-absent"></a>
+#### 5.12.1 ORA-PERF-012 Counts are exact and unused reads are absent
+
+Reported counters equal the requests seen by the transport. A check never reads names saved by another check or command. Every operation of Issue #98 has values or a reason, and a missed target has a breakdown. No recorded response of a private repository is committed.
 
 <a id="issue-85-owner-exception-runtime-tests"></a>
 ## 6 Issue #85 Owner Exception and Recovery runtime tests

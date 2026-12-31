@@ -49,6 +49,9 @@
   - [18.7 REQ-PERF-007 Verification passes for every slow operation](#187-req-perf-007-verification-passes-for-every-slow-operation)
   - [18.8 REQ-PERF-008 Read-name hints](#188-req-perf-008-read-name-hints)
   - [18.9 REQ-PERF-009 Operation inventory and targets](#189-req-perf-009-operation-inventory-and-targets)
+  - [18.10 REQ-PERF-010 Combined reads of live GitHub state](#1810-req-perf-010-combined-reads-of-live-github-state)
+  - [18.11 REQ-PERF-011 Read boundaries around writes](#1811-req-perf-011-read-boundaries-around-writes)
+  - [18.12 REQ-PERF-012 Access counts and targets](#1812-req-perf-012-access-counts-and-targets)
 - [19 Issue #85 Owner Exception and Recovery](#19-issue-85-owner-exception-and-recovery)
   - [19.1 REQ-OEX-001 Separate action plans](#191-req-oex-001-separate-action-plans)
   - [19.2 REQ-OEX-002 Exact exception continuation](#192-req-oex-002-exact-exception-continuation)
@@ -88,6 +91,9 @@
 - [REQ-PERF-007](#req-perf-007) — 18.7 REQ-PERF-007 Verification passes for every slow operation
 - [REQ-PERF-008](#req-perf-008) — 18.8 REQ-PERF-008 Read-name hints
 - [REQ-PERF-009](#req-perf-009) — 18.9 REQ-PERF-009 Operation inventory and targets
+- [REQ-PERF-010](#req-perf-010) — 18.10 REQ-PERF-010 Combined reads of live GitHub state
+- [REQ-PERF-011](#req-perf-011) — 18.11 REQ-PERF-011 Read boundaries around writes
+- [REQ-PERF-012](#req-perf-012) — 18.12 REQ-PERF-012 Access counts and targets
 - [REQ-OEX-001](#req-oex-001) — 19.1 REQ-OEX-001 Separate action plans
 - [REQ-OEX-002](#req-oex-002) — 19.2 REQ-OEX-002 Exact exception continuation
 - [REQ-OEX-003](#req-oex-003) — 19.3 REQ-OEX-003 Separated exception completion
@@ -570,7 +576,7 @@ Each in-scope command operation shares one immutable-object read context across 
 <a id="req-perf-003-live-state-and-object-validation-guarantees"></a>
 ### 18.3 REQ-PERF-003 Live-state and object-validation guarantees
 
-Except for the sharing and local Git objects defined by [REQ-PERF-006](#req-perf-006) and [REQ-PERF-007](#req-perf-007), the optimization preserves every existing live read of mutable Issue, pull request, ADC pointer, comment history, permission, label, and branch HEAD state, including direct/list/direct comparison and readback around writes. It preserves rejection of symlinks at every path level, submodules, non-regular leaves, path-identity and digest mismatches, truncated or malformed trees, cross-repository objects, and subject drift. The exact commit/path contents response is independently checked against the resolved regular tree entry before a path is cached. Cache reuse is confined to the same client and authentication configuration. GitHub read concurrency has a fixed upper bound of eight or fewer, respects rate-limit and Retry-After responses, and fails closed with a reason on timeout, permission failure, or API failure. GitHub writes are not parallelized.
+Except for the sharing and local Git objects defined by [REQ-PERF-006](#req-perf-006) and [REQ-PERF-007](#req-perf-007), and the combined reads defined by [REQ-PERF-010](#req-perf-010) and [REQ-PERF-011](#req-perf-011), the optimization preserves every existing live read of mutable Issue, pull request, ADC pointer, comment history, permission, label, and branch HEAD state, including direct/list/direct comparison and readback around writes. It preserves rejection of symlinks at every path level, submodules, non-regular leaves, path-identity and digest mismatches, truncated or malformed trees, cross-repository objects, and subject drift. The exact commit/path contents response is independently checked against the resolved regular tree entry before a path is cached. Cache reuse is confined to the same client and authentication configuration. GitHub read concurrency has a fixed upper bound of eight or fewer, respects rate-limit and Retry-After responses, and fails closed with a reason on timeout, permission failure, or API failure. GitHub writes are not parallelized.
 
 <a id="req-perf-004"></a>
 <a id="req-perf-004-operation-diagnostics-and-progress"></a>
@@ -590,7 +596,7 @@ The implementation records before-and-after measurements from the same fixed #86
 
 Phase receipt collection and Issue Phase advance may share an identical REST GET inside one read-only verification pass. Every mutable response used more than once is fetched again after the last check of that pass and compared with the shared response. Any difference, missing response, rate limit, or API failure blocks the pass. Only repository counters and push timestamps that do not identify a repository are left out of the comparison. A change that is reverted before the closing read is not detectable and is outside this guarantee.
 
-A pass permits no GitHub write and never outlives its own evidence. The full check before a write and the readback after it are separate passes. A later pass may receive endpoint names from an earlier pass and fetch them again with at most eight parallel reads; it never receives a response. Verification rules, verdicts, receipt schemas, receipt bytes, and approval boundaries do not change.
+A pass permits no GitHub write and never outlives its own evidence. The full check before a write and the readback after it are separate passes. A later pass may receive endpoint names from an earlier pass and fetch them again with at most eight parallel reads. It receives no response, except as defined by [REQ-PERF-011](#req-perf-011). Verification rules, verdicts, receipt schemas, receipt bytes, and approval boundaries do not change.
 
 Within one CLI command, a repeated GET is still sent to GitHub, with the ETag of the body that the same client received for the same endpoint and authentication configuration. The client may return that body only when GitHub answers 304 to that request. Any other answer replaces or discards the held body. A failure, rate limit, missing header, or unrequested 304 never returns a held body. Bodies and ETags are kept in memory only and are not shared between clients or commands.
 
@@ -602,13 +608,13 @@ A command may read an exact commit, tree, or blob from its selected checkout ins
 
 Every read-only check of a slow CLI operation runs in a verification pass as defined by [REQ-PERF-006](#req-perf-006). This covers Owner exceptions, Recovery, Owner Decision publication, ADC publication, epoch transitions, rework, main integration, User Review, pull request merge, and Issue closure. Inside one pass, an identical GitHub GET and an identical remote branch read each run once and are shared.
 
-A shared mutable result that is used more than once is read again before the pass ends and compared. A remote branch SHA is mutable. After a merge, GitHub recomputes the mergeability and update time of the pull request. Only for a pull request that is already merged, these computed fields are left out of the comparison; its state, HEAD, base, and merge commit are compared. A difference, a missing result, or a failed read blocks the pass. A check that evaluates its evidence twice reads and compares every shared mutable result between the two evaluations. A check that requires the GET-only client keeps that client unmodified, and its shared reads still go through it. A pass permits no GitHub write and no push, and no result crosses a write. Each operation keeps its separate complete check before the first write and its readback after every write. Direct/list/direct order, write-once records, and the rule against retrying an ambiguous write do not change.
+A shared mutable result that is used more than once is read again before the pass ends and compared. A remote branch SHA is mutable. After a merge, GitHub recomputes the mergeability and update time of the pull request. Only for a pull request that is already merged, these computed fields are left out of the comparison; its state, HEAD, base, and merge commit are compared. A difference, a missing result, or a failed read blocks the pass. A check that evaluates its evidence twice reads and compares every shared mutable result between the two evaluations. A check that requires the GET-only client keeps that client unmodified, and its shared reads still go through it. A pass permits no GitHub write and no push, and no result crosses a write. Each operation keeps its separate complete check before the first write and its readback after every write. Write-once records and the rule against retrying an ambiguous write do not change. Direct/list/direct order applies as defined by [REQ-PERF-011](#req-perf-011).
 
 <a id="req-perf-008"></a>
 <a id="req-perf-008-read-name-hints"></a>
 ### 18.8 REQ-PERF-008 Read-name hints
 
-An operation may save the names of its reads in the ignored `.p_ases/state/` directory of the selected checkout. A name is a repository-scoped GET endpoint or a remote branch ref. The file contains no response, SHA, verdict, approval, comment text, or credential. A later pass for the same Issue may read these names first, with at most eight parallel reads. A mutable result that was read early is read again before the pass ends, even when only one check used it.
+An operation may save the names of its reads in the ignored `.p_ases/state/` directory of the selected checkout. A name is a repository-scoped GET endpoint or a remote branch ref. The file contains no response, SHA, verdict, approval, comment text, or credential. A later pass of the same check, in the same command and for the same Issue, may read these names first, with at most eight parallel REST reads. Names of other checks or commands are not used. A mutable result that was read early is read again before the pass ends, even when only one check used it.
 
 The file is never evidence and grants no authority. A missing, malformed, oversized, or symlinked file, or a file for another repository, is ignored, and the operation reads normally. A name that no check uses has no effect on the verdict, also when its read fails. Failure to save the file does not change the result of the operation.
 
@@ -619,6 +625,38 @@ The file is never evidence and grants no authority. A missing, malformed, oversi
 An inventory records every CLI operation that reads GitHub, with its wall time, GET count, repeated GET count, and the reason when it is not optimized. Measurements state the environment and whether writes were refused or simulated in memory.
 
 For each operation measured as slow before this change, the targets are at most 50 percent of the former GET count and at most 45 seconds. A missed target is reported with its breakdown and is not reported as met. Verdicts, subjects, record bytes, and the kind and order of writes remain equal for the same input.
+
+<a id="req-perf-010"></a>
+<a id="req-perf-010-combined-reads-of-live-github-state"></a>
+### 18.10 REQ-PERF-010 Combined reads of live GitHub state
+
+A verification pass of a CLI command reads live GitHub state with combined GraphQL queries instead of one REST request per resource. This covers the repository, branch heads, Issues and their labels and comments, pull requests with their files, commits, and reviews, and check runs. The queries are read-only and use the existing transport in `github.py`.
+
+A combined result is converted to the names, types, and values of the REST response, for the fields that the verifiers use. The converted value is equal to the REST value. A field that is not converted is never reported as absent: the runtime reads the REST resource, confirms that it agrees with the converted value, and returns its field, or the check fails.
+
+An error, a missing object, an author or commit that cannot be identified, a count that does not match, or an incomplete list makes that part of the result unusable. A list of comments with more than 100 entries is read to its end, and it is used only when every page reports the same count and the IDs are complete and in order. An unusable part is read through REST with the existing checks. A failed combined read is never treated as a missing resource and never as success.
+
+The authenticated identity, collaborator permissions, branch protection, Rulesets, Actions jobs, commit comparisons, and every other resource outside the list above are read through REST.
+
+<a id="req-perf-011"></a>
+<a id="req-perf-011-read-boundaries-around-writes"></a>
+### 18.11 REQ-PERF-011 Read boundaries around writes
+
+A pass reads its state, verifies it, and then reads every mutable result that a check used once more and compares it. A difference, a missing result, or a failed read blocks the pass, and no dependent write follows. This closing read comes immediately before a write that depends on the pass. State is read anew after a write.
+
+The values of a successful closing read may start the next pass of the same command, repository, and authentication configuration when no GitHub write and no push was attempted in between. The next pass reads and compares each value it uses again before it ends. An attempted write or push discards these values, whether it succeeds or not.
+
+One combined read replaces the comparison between the list and the direct response of an existing comment. A comment that first appears after a write of the same command is also read directly through REST, and the list and direct responses must agree. An edit, a deletion, or a new comment is detected by the closing read.
+
+A completed Actions job is read once per command. Its identity, result, and times must equal those of its check run, and every later pass reads that check run again. A change that is reverted before the closing read stays outside this guarantee.
+
+<a id="req-perf-012"></a>
+<a id="req-perf-012-access-counts-and-targets"></a>
+### 18.12 REQ-PERF-012 Access counts and targets
+
+A command can report its combined reads, their GraphQL cost, its REST GETs, and its reads that a combined result served. The status document records the REST GETs, the counted GETs, and the GraphQL requests and cost before and after the change for every operation listed in Issue #98, and for the other operations that read GitHub.
+
+For each operation listed in Issue #98, the targets are at most 20 percent of the requests before Issue #96, with REST and GraphQL requests added together, and at most ten counted GETs. `delivery readiness` uses at most nine counted GETs. A missed target is reported with its breakdown. Verdicts, subjects, record bytes, and the kind and order of writes remain equal for the same input.
 
 <a id="issue-85-owner-exception-and-recovery"></a>
 ## 19 Issue #85 Owner Exception and Recovery
