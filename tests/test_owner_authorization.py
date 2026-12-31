@@ -2294,6 +2294,18 @@ class SharedReadOwnerAuthorizationTests(_SharedReads, OwnerAuthorizationTests):
     """Every authorization keeps its verdict and writes when its reads are shared."""
 
 
+class CommandReadOwnerAuthorizationTests(SharedReadOwnerAuthorizationTests):
+    """The same authorizations inside one command keep their verdicts and writes."""
+
+    def setUp(self):
+        super().setUp()
+        from p_ases.verification_reads import command_reads
+
+        command = command_reads("tests")
+        command.__enter__()
+        self.addCleanup(command.__exit__, None, None, None)
+
+
 class SharedReadReviewPlanPreflightTests(_SharedReads, ReviewPlanPreflightTests):
     pass
 

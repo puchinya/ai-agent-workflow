@@ -267,6 +267,9 @@ def shared_client(fake: type) -> type:
     def request(self, method, endpoint, payload=None):
         name, args, kwargs = self.raw_calls[endpoint]
         self.raw_log.append((method, endpoint))
+        if method != "GET":
+            # The real transport starts a process, and that start is what a command observes.
+            sys.audit("subprocess.Popen", "gh", ["gh", "api", "--method", method, "synthetic"], None, None)
         value = getattr(fake, name)(self, *args, **kwargs)
         return copy.deepcopy(list(value) if inspect.isgenerator(value) else value)
 
@@ -274,9 +277,14 @@ def shared_client(fake: type) -> type:
         self.raw_calls, self.raw_log = {}, []
         fake.__init__(self, *args, **kwargs)
 
+    def _graphql(self, _query, _variables):
+        raise GitHubError("the synthetic methods have no GraphQL form")
+
     methods = {name: route(name) for name, value in vars(fake).items()
                if inspect.isfunction(value) and not name.startswith("_")}
-    return type(f"Shared{fake.__name__}", (fake,), {**methods, "request": request, "__init__": __init__})
+    return type(f"Shared{fake.__name__}", (fake,), {**methods, "request": request, "__init__": __init__,
+                                                   "_graphql": getattr(fake, "_graphql", _graphql),
+                                                   "_admin_config_dir": None})
 
 
 def install_live_epoch(root: Path, github: LiveEpochGitHub) -> SimpleNamespace:
@@ -1521,6 +1529,33 @@ class SharedReadOwnerRecoveryTests(OwnerRecoveryTests):
         patcher = patch("p_ases.verification_reads._shareable", lambda github: hasattr(github, "raw_calls"))
         patcher.start()
         self.addCleanup(patcher.stop)
+
+
+class CommandReadOwnerRecoveryTests(SharedReadOwnerRecoveryTests):
+    """The same operations inside one command, where a confirmed value may start the next check."""
+
+    # It changes the pull request between two commands. Inside one command this is
+    # a change by another writer, which blocks; CombinedPassTests covers that case.
+    test_exception_applied_is_the_new_active_epoch_without_quality_pass = None
+
+    def setUp(self):
+        super().setUp()
+        from p_ases.verification_reads import command_reads
+
+        command = command_reads("tests")
+        command.__enter__()
+        self.addCleanup(command.__exit__, None, None, None)
+
+    def test_an_exception_checks_each_segment_once_and_keeps_every_write(self):
+        """Without a label write, one check stands between the Intent and the Applied record."""
+        from p_ases import owner_recovery
+
+        source = inspect.getsource(owner_recovery._apply_exception_unlocked)
+        segment = source[source.index('check="owner_recovery.exception_labels"'):source.index("applied_payload = {")]
+        without_write = segment[segment.index('_set_stage(state_path, state, "labels-readback"'):]
+        without_write = without_write[without_write.index("elif after_labels:"):]
+        self.assertNotIn("_exception_snapshot_matches(", without_write)
+        self.assertEqual(2, segment.count("_exception_snapshot_matches("))
 
 
 class AmbiguousRecordWriteTests(unittest.TestCase):

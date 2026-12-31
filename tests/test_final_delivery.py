@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import sys
@@ -7,6 +8,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
@@ -88,6 +90,44 @@ class FinalDeliveryTests(unittest.TestCase):
             check["app"]["id"] = 7
             self.assertEqual(exception_merge_policy(github, plan)["status"], "GITHUB_MERGE_POLICY_PASS")
             check["app"]["id"] = 99
+
+    def test_merge_policy_is_equal_with_combined_reads_and_sees_every_change(self):
+        from test_github_pr import GitHubServer
+        from p_ases.github import GitHub, GitHubError
+        from p_ases.verification_reads import command_reads, verification_read_pass
+
+        def policy(github):
+            with verification_read_pass(github):
+                return exception_merge_policy(github, plan)
+
+        changes = {
+            "check result": lambda server: server.pulls[9]["runs"][0].update(conclusion="failure"),
+            "pull request state": lambda server: server.pulls[9].update(state="closed"),
+            "draft": lambda server: server.pulls[9].update(draft=True),
+            "base": lambda server: server.pulls[9].update(base_sha="e" * 40),
+            "protection": lambda server: server.protection["required_status_checks"].update(contexts=["other"]),
+        }
+        for name, change in {"no change": None, **changes}.items():
+            for combined in (False, True):
+                with self.subTest(name=name, combined=combined):
+                    server = GitHubServer()
+                    server.protection = {"required_status_checks": {
+                        "contexts": ["check 509"], "checks": [{"context": "check 509", "app_id": 15368}]}}
+                    pull = server.pulls[9]
+                    plan = {"target_issue_number": 7, "pr_number": 9, "pr_head_sha40": pull["head_sha"],
+                            "details": {"pr_base_ref": "main", "pr_base_sha40": pull["base_sha"]}}
+                    with patch("p_ases.github.subprocess.run", side_effect=server.run), \
+                            (command_reads("tests") if combined else contextlib.nullcontext()):
+                        github = GitHub("owner/repo")
+                        first = policy(github)
+                        self.assertEqual("GITHUB_MERGE_POLICY_PASS", first["status"])
+                        self.assertEqual(combined, server.count("QUERY") > 0)
+                        if change is None:
+                            self.assertEqual(first, policy(github))
+                            continue
+                        change(server)
+                        with self.assertRaises((ReadinessError, GitHubError)):
+                            policy(github)
 
     def test_all_independent_gates_yield_only_merge_authorization_readiness(self):
         result = evaluate()

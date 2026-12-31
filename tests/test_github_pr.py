@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import copy
+import hashlib
+import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -12,7 +16,10 @@ from unittest.mock import patch
 ROOT = __import__("pathlib").Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
 
-from p_ases.github import GitHub, GitHubError
+from p_ases import github_snapshot
+from p_ases.github import GitHub, GitHubError, ReadOnlyGitHub
+from p_ases.github_snapshot import MappedRow, Unit, bound, combined_read, unit_of
+from p_ases.verification_reads import same_evidence
 
 
 class FakeGitHub(GitHub):
@@ -24,6 +31,315 @@ class FakeGitHub(GitHub):
     def request(self, method, endpoint, payload=None):
         self.calls.append((method, endpoint, payload))
         return self.responses.pop(0)
+
+
+def sha(number):
+    return f"{number:040x}"
+
+
+class GitHubServer:
+    """Synthetic GitHub state behind the ``gh`` process boundary.
+
+    REST and GraphQL answers are rendered separately from one state, as GitHub
+    does. Tests replace ``p_ases.github.subprocess.run`` with ``run``.
+    """
+
+    REPO = "owner/repo"
+    API = "https://api.github.com/repos/owner/repo"
+    WEB = "https://github.com/owner/repo"
+    TIME = "2026-12-01T00:00:{:02d}Z"
+
+    def __init__(self):
+        self.owner = {"login": "owner", "id": 1, "type": "User"}
+        self.bot = {"login": "helper[bot]", "id": 2, "type": "Bot"}
+        self.issues = {7: self.issue(7, labels=["kind:single", "phase:design"]), 8: self.issue(8, state="closed")}
+        self.comments = {7: [self.comment(101, "one"), self.comment(102, "two\n\r\nthree", user=self.bot)],
+                         8: [], 9: [self.comment(301, "conversation")]}
+        self.pulls = {9: self.pull(9), 10: self.pull(10, merged=True, head="old")}
+        self.branches = {"main": sha(1), "feature/work": sha(9)}
+        self.jobs = {run["id"]: {**{key: run[key] for key in (
+            "id", "name", "head_sha", "status", "conclusion", "started_at", "completed_at")},
+            "run_id": 5, "run_attempt": 1, "created_at": self.TIME.format(1),
+            "check_run_url": f"{self.API}/check-runs/{run['id']}"} for run in self.pulls[9]["runs"]}
+        self.calls, self.before, self.graphql_result, self.direct_change = [], None, None, {}
+        self.unchanged, self.protection, self.rules = 0, None, []
+
+    def issue(self, number, *, state="open", labels=()):
+        return {"number": number, "state": state, "title": f"Issue {number}", "body": f"body {number}\r\n",
+                "labels": list(labels), "user": self.owner, "updated": 1}
+
+    def comment(self, identifier, body, *, user=None):
+        return {"id": identifier, "body": body, "user": user or self.owner, "updated": 2}
+
+    def run_row(self, identifier, head, *, status="completed", conclusion="success"):
+        done = status == "completed"
+        return {"id": identifier, "name": f"check {identifier}", "head_sha": head, "status": status,
+                "conclusion": conclusion if done else None, "started_at": self.TIME.format(3),
+                "completed_at": self.TIME.format(4) if done else None}
+
+    def pull(self, number, *, merged=False, head="feature/work"):
+        tip = sha(number)
+        return {"number": number, "merged": merged, "state": "closed" if merged else "open", "draft": False,
+                "title": f"Pull {number}", "body": "Closes #7", "user": self.owner, "head": head, "head_sha": tip,
+                "base": "main", "base_sha": sha(1), "mergeable": None if merged else True,
+                "mergeable_state": "unknown" if merged else "clean", "merge_commit_sha": sha(number + 100),
+                "files": [("a.py", "modified", None), ("new.py", "renamed", "old.py"), ("gone.py", "removed", None)],
+                "commits": [(sha(number + 50), [sha(1)], "first"), (tip, [sha(number + 50)], "second\n\nbody")],
+                "reviews": [{"id": 70 + number, "state": "COMMENTED", "body": "looks fine", "user": self.owner,
+                             "commit": tip}],
+                "runs": [self.run_row(500 + number, tip), self.run_row(520 + number, tip)], "updated": 5}
+
+    # REST
+
+    def rest_repository(self):
+        return {"id": 77, "name": "repo", "full_name": self.REPO, "private": False, "default_branch": "main",
+                "owner": dict(self.owner), "html_url": self.WEB, "url": self.API, "node_id": "R",
+                "permissions": {"admin": True}, "open_issues_count": 3}
+
+    def rest_issue(self, number):
+        row = self.issues[number]
+        return {"id": 1000 + number, "number": number, "state": row["state"], "title": row["title"],
+                "body": row["body"] or None, "html_url": f"{self.WEB}/issues/{number}",
+                "url": f"{self.API}/issues/{number}", "repository_url": self.API,
+                "created_at": self.TIME.format(0), "updated_at": self.TIME.format(row["updated"]),
+                "closed_at": self.TIME.format(9) if row["state"] == "closed" else None, "user": row["user"],
+                "comments": len(self.comments[number]), "labels": [{"name": name, "color": "fff"}
+                                                                   for name in sorted(row["labels"])],
+                "state_reason": "completed" if row["state"] == "closed" else None}
+
+    def rest_comment(self, number, row):
+        return {"id": row["id"], "body": row["body"], "html_url": f"{self.WEB}/issues/{number}#{row['id']}",
+                "url": f"{self.API}/issues/comments/{row['id']}", "issue_url": f"{self.API}/issues/{number}",
+                "created_at": self.TIME.format(2), "updated_at": self.TIME.format(row["updated"]),
+                "author_association": "OWNER", "user": row["user"], "node_id": f"C{row['id']}"}
+
+    def rest_pull(self, number, *, listed=False):
+        row = self.pulls[number]
+        side = lambda name: {"ref": row[name], "sha": row[f"{name}_sha"], "label": f"owner:{row[name]}",
+                             "repo": self.rest_repository()}
+        value = {"id": 2000 + number, "number": number, "state": row["state"], "draft": row["draft"],
+                 "title": row["title"], "body": row["body"] or None, "html_url": f"{self.WEB}/pull/{number}",
+                 "url": f"{self.API}/pulls/{number}", "created_at": self.TIME.format(0),
+                 "updated_at": self.TIME.format(row["updated"]),
+                 "closed_at": self.TIME.format(9) if row["state"] == "closed" else None,
+                 "merged_at": self.TIME.format(9) if row["merged"] else None, "user": row["user"],
+                 "head": side("head"), "base": side("base"), "merge_commit_sha": row["merge_commit_sha"]}
+        return value if listed else {
+            **value, "merged": row["merged"], "merged_by": self.owner if row["merged"] else None,
+            "mergeable": row["mergeable"], "mergeable_state": row["mergeable_state"], "changed_files": 3}
+
+    def rest_run(self, row):
+        return {**row, "app": {"id": 15368, "slug": "github-actions", "name": "GitHub Actions"},
+                "details_url": f"{self.WEB}/runs/{row['id']}", "html_url": f"{self.WEB}/runs/{row['id']}",
+                "pull_requests": []}
+
+    def commits(self):
+        rows = [row for pull in self.pulls.values() for row in pull["commits"]]
+        return {row[0]: row for row in [*rows, *((pull["merge_commit_sha"], [sha(1)], "merge")
+                                                 for pull in self.pulls.values() if pull["merged"])]}
+
+    def rest(self, endpoint):
+        """Return a REST response, or None for 404."""
+        path, _mark, query = endpoint.removeprefix("repos/owner/repo").partition("?")
+        options = {key: values[0] for key, values in parse_qs(query).items()}
+        page = lambda rows: rows[(int(options["page"]) - 1) * 100:int(options["page"]) * 100]
+        parts = path.strip("/").split("/") if path else []
+        if endpoint == "user":
+            return dict(self.owner)
+        if not parts:
+            return self.rest_repository()
+        try:
+            if parts[0] == "branches" and len(parts) == 3:
+                return self.protection
+            if parts[:2] == ["rules", "branches"]:
+                return page(self.rules)
+            if parts[0] == "branches":
+                name = parts[1].replace("%2F", "/")
+                return {"name": name, "commit": {"sha": self.branches[name]}, "protected": name == "main"}
+            if parts[:2] == ["issues", "comments"]:
+                for number, rows in self.comments.items():
+                    for row in rows:
+                        if row["id"] == int(parts[2]):
+                            return {**self.rest_comment(number, row), **self.direct_change}
+                return None
+            if parts[0] == "issues" and len(parts) == 2:
+                return self.rest_issue(int(parts[1]))
+            if parts[0] == "issues":
+                return page([self.rest_comment(int(parts[1]), row) for row in self.comments[int(parts[1])]])
+            if parts == ["pulls"]:
+                head = options["head"].split(":", 1)[1]
+                return page([self.rest_pull(number, listed=True) for number in sorted(self.pulls, reverse=True)
+                             if self.pulls[number]["head"] == head and self.pulls[number]["base"] == options["base"]])
+            if parts[0] == "pulls" and len(parts) == 2:
+                return self.rest_pull(int(parts[1]))
+            if parts[0] == "pulls":
+                row = self.pulls[int(parts[1])]
+                return page({
+                    "files": [{"filename": name, "status": status, "additions": 1, "deletions": 0, "patch": "@@",
+                               **({"previous_filename": old} if old else {})} for name, status, old in row["files"]],
+                    "commits": [{"sha": oid, "commit": {"message": text, "author": {"name": "x"}},
+                                 "parents": [{"sha": parent} for parent in parents]}
+                                for oid, parents, text in row["commits"]],
+                    "reviews": [{"id": item["id"], "state": item["state"], "body": item["body"],
+                                 "html_url": f"{self.WEB}/r{item['id']}", "submitted_at": self.TIME.format(6),
+                                 "author_association": "OWNER", "commit_id": item["commit"], "user": item["user"]}
+                                for item in row["reviews"]]}[parts[2]])
+            runs = [run for pull in self.pulls.values() for run in pull["runs"]]
+            if parts[0] == "check-runs":
+                return next((self.rest_run(run) for run in runs if run["id"] == int(parts[1])), None)
+            if parts[0] == "commits":
+                rows = [self.rest_run(run) for run in reversed(runs) if run["head_sha"] == parts[1]]
+                return {"total_count": len(rows), "check_runs": page(rows)}
+            if parts[:2] == ["git", "commits"]:
+                oid, parents, text = self.commits()[parts[2]]
+                return {"sha": oid, "message": text, "tree": {"sha": sha(4242)}, "verification": {},
+                        "parents": [{"sha": parent} for parent in parents]}
+            if parts[:2] == ["actions", "jobs"]:
+                return self.jobs[int(parts[2])]
+        except KeyError:
+            return None
+        raise AssertionError(endpoint)
+
+    # GraphQL
+
+    @staticmethod
+    def actor(user):
+        return None if user is None else {"__typename": user["type"], "login": user["login"].removesuffix("[bot]"),
+                                          "databaseId": user["id"]}
+
+    @staticmethod
+    def connection(rows, cursor=None, size=100):
+        start = int(cursor or 0)
+        return {"totalCount": len(rows), "nodes": rows[start:start + size],
+                "pageInfo": {"hasNextPage": start + size < len(rows), "endCursor": str(start + size)}}
+
+    def graph_repository(self):
+        return {"databaseId": 77, "name": "repo", "nameWithOwner": self.REPO, "isPrivate": False, "url": self.WEB,
+                "defaultBranchRef": {"name": "main"}, "owner": self.actor(self.owner)}
+
+    def graph_comments(self, number, cursor=None):
+        return self.connection([{
+            "databaseId": row["id"], "body": row["body"], "url": f"{self.WEB}/issues/{number}#{row['id']}",
+            "createdAt": self.TIME.format(2), "updatedAt": self.TIME.format(row["updated"]),
+            "authorAssociation": "OWNER", "author": self.actor(row["user"])} for row in self.comments[number]], cursor)
+
+    def graph_issue(self, number, cursor=None):
+        if number in self.pulls:
+            return {"__typename": "PullRequest", "number": number, "comments": self.graph_comments(number, cursor)}
+        row = self.issues[number]
+        return {"__typename": "Issue", "databaseId": 1000 + number, "number": number, "state": row["state"].upper(),
+                "title": row["title"], "body": row["body"], "url": f"{self.WEB}/issues/{number}",
+                "createdAt": self.TIME.format(0), "updatedAt": self.TIME.format(row["updated"]),
+                "closedAt": self.TIME.format(9) if row["state"] == "closed" else None,
+                "author": self.actor(row["user"]),
+                # GraphQL promises no label order.
+                "labels": self.connection([{"name": name} for name in reversed(sorted(row["labels"]))]),
+                "comments": self.graph_comments(number, cursor)}
+
+    def graph_commit(self, oid, runs=()):
+        _oid, parents, text = self.commits()[oid]
+        return {"__typename": "Commit", "oid": oid, "message": text, "tree": {"oid": sha(4242)},
+                "parents": self.connection([{"oid": parent} for parent in parents]),
+                "checkSuites": self.connection([{
+                    "app": {"databaseId": 15368, "slug": "github-actions"}, "checkRuns": self.connection([{
+                        "databaseId": run["id"], "name": run["name"], "status": run["status"].upper(),
+                        "conclusion": run["conclusion"] and run["conclusion"].upper(),
+                        "startedAt": run["started_at"], "completedAt": run["completed_at"],
+                        "detailsUrl": f"{self.WEB}/runs/{run['id']}"} for run in runs])}])}
+
+    def graph_pull(self, number):
+        row = self.pulls[number]
+        merge = row["merge_commit_sha"]
+        changes = {"modified": "MODIFIED", "renamed": "RENAMED", "removed": "DELETED"}
+        return {"databaseId": 2000 + number, "number": number,
+                "state": "MERGED" if row["merged"] else row["state"].upper(), "isDraft": row["draft"],
+                "merged": row["merged"], "title": row["title"], "body": row["body"],
+                "url": f"{self.WEB}/pull/{number}", "createdAt": self.TIME.format(0),
+                "updatedAt": self.TIME.format(row["updated"]),
+                "closedAt": self.TIME.format(9) if row["state"] == "closed" else None,
+                "mergedAt": self.TIME.format(9) if row["merged"] else None, "author": self.actor(row["user"]),
+                "mergedBy": self.actor(self.owner) if row["merged"] else None,
+                "mergeable": {True: "MERGEABLE", False: "CONFLICTING", None: "UNKNOWN"}[row["mergeable"]],
+                "mergeStateStatus": row["mergeable_state"].upper(),
+                "mergeCommit": self.graph_commit(merge) if row["merged"] else None,
+                "potentialMergeCommit": {"oid": merge} if merge and not row["merged"] else None,
+                "headRefName": row["head"], "headRefOid": row["head_sha"], "headRepository": self.graph_repository(),
+                "baseRefName": row["base"], "baseRefOid": row["base_sha"], "baseRepository": self.graph_repository(),
+                "files": self.connection([{"path": name, "changeType": changes[status], "additions": 1,
+                                           "deletions": 0} for name, status, _old in row["files"]]),
+                "reviews": self.connection([{
+                    "databaseId": item["id"], "state": item["state"], "body": item["body"],
+                    "url": f"{self.WEB}/r{item['id']}", "submittedAt": self.TIME.format(6),
+                    "authorAssociation": "OWNER", "commit": {"oid": item["commit"]},
+                    "author": self.actor(item["user"])} for item in row["reviews"]]),
+                "commits": self.connection([{"commit": self.graph_commit(item[0])} for item in row["commits"]]),
+                "last": {"nodes": [{"commit": self.graph_commit(row["head_sha"], row["runs"])}]}}
+
+    def graphql(self, query, variables):
+        found = {**self.graph_repository()}
+        for alias, field in re.findall(r"(\w+):(ref|issueOrPullRequest|pullRequests|pullRequest|object)\(", query):
+            key = variables.get(alias, variables.get("number"))
+            try:
+                if field == "ref":
+                    name = key.removeprefix("refs/heads/")
+                    value = {"name": name, "target": {"__typename": "Commit", "oid": self.branches[name]}}
+                elif field == "issueOrPullRequest":
+                    value = self.graph_issue(key, variables.get("cursor"))
+                elif field == "pullRequest":
+                    value = self.graph_pull(key)
+                elif field == "object":
+                    value = self.graph_commit(key, [run for pull in self.pulls.values() for run in pull["runs"]
+                                                    if run["head_sha"] == key])
+                else:
+                    value = self.connection([
+                        self.graph_pull(number) for number in sorted(self.pulls, reverse=True)
+                        if (self.pulls[number]["base"], self.pulls[number]["head"]) == (key, variables[f"{alias}h"])])
+            except KeyError:
+                value = None
+            found[alias] = value
+        return {"rateLimit": {"cost": 1}, "repository": found}
+
+    # Process boundary
+
+    def count(self, kind):
+        return sum(call[0] == kind for call in self.calls)
+
+    def run(self, argv, *, input=None, **_options):
+        sys.audit("subprocess.Popen", argv[0], list(argv), None, None)
+        payload = json.loads(input) if input else None
+        kind = "QUERY" if argv[2] == "graphql" else argv[3]
+        name = payload["query"] if kind == "QUERY" else argv[4]
+        self.calls.append((kind, name))
+        if self.before is not None:
+            self.before(kind, name)
+        if kind == "QUERY":
+            result = {"data": self.graphql(name, payload["variables"])}
+            if self.graphql_result is not None:
+                result = self.graphql_result(copy.deepcopy(result))
+            if isinstance(result, subprocess.CompletedProcess):
+                return result
+        elif kind == "GET":
+            result = self.rest(name)
+            if result is None:
+                return subprocess.CompletedProcess(argv, 1, "", "gh: Not Found (HTTP 404)")
+        else:
+            number = int(name.split("/")[4])
+            if kind == "PUT":
+                self.issues[number]["labels"] = payload["labels"]
+                result = [{"name": label} for label in payload["labels"]]
+            else:
+                rows = self.comments[number]
+                rows.append(self.comment(max([row["id"] for row in rows] or [100]) + 1, payload["body"]))
+                result = self.rest_comment(number, rows[-1])
+        body = json.dumps(result)
+        if "--include" in argv:
+            tag = f'"{hashlib.sha256(body.encode()).hexdigest()}"'
+            if f"If-None-Match: {tag}" in argv:
+                self.unchanged += 1
+                return subprocess.CompletedProcess(argv, 1, f"HTTP/2.0 304 Not Modified\nEtag: {tag}\n\n",
+                                                   "gh: HTTP 304")
+            body = f"HTTP/2.0 200 OK\nEtag: {tag}\n\n{body}"
+        return subprocess.CompletedProcess(argv, 0, body, "")
 
 
 class GitHubPRAdapterTests(unittest.TestCase):
@@ -205,6 +521,247 @@ class GitHubPRAdapterTests(unittest.TestCase):
         github.missing_source = True
         with self.assertRaisesRegex(GitHubError, "source is missing"):
             github.issue_pull_request_cross_references(63)
+
+
+class CombinedReadTests(unittest.TestCase):
+    """The converted values equal the REST values of the same synthetic state."""
+
+    PREFIX = "repos/owner/repo"
+    LIST = (f"{PREFIX}/pulls?state=all&base=main&head=owner%3Afeature%2Fwork&page=1&per_page=100")
+
+    def setUp(self):
+        self.server = GitHubServer()
+        patcher = patch("p_ases.github.subprocess.run", side_effect=self.server.run)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.github = ReadOnlyGitHub("owner/repo")
+
+    def read(self, *units):
+        return combined_read(self.github._graphql, "owner/repo", units)
+
+    def everything(self):
+        return self.read(Unit("repository"), Unit("branch", ("main",)), Unit("branch", ("feature/work",)),
+                         Unit("issue", (7,)), Unit("issue", (8,)), Unit("issue", (9,)), Unit("pull", (9,)),
+                         Unit("pull", (10,)), Unit("commit", (sha(9),)), unit_of("owner/repo", self.LIST))
+
+    def exact(self, first, second, path=""):
+        """Compare in both directions of order, unlike the check that a pass uses."""
+        if isinstance(first, dict):
+            self.assertIsInstance(second, dict, path)
+            for key, value in dict.items(first):
+                self.assertIn(key, second, path)
+                self.exact(value, second[key], f"{path}.{key}")
+            if isinstance(first, MappedRow):
+                self.assertFalse(first.absent & set(second), path)
+        elif isinstance(first, list):
+            self.assertEqual(len(first), len(second), path)
+            for index, (left, right) in enumerate(zip(first, second)):
+                self.exact(left, right, f"{path}[{index}]")
+        else:
+            self.assertEqual((type(second), second), (type(first), first), path)
+
+    def test_every_converted_value_equals_its_rest_value(self):
+        pull = self.server.pulls[9]
+        pull["runs"] += [self.server.run_row(540, sha(9), status="in_progress"),
+                         self.server.run_row(541, sha(9), status="queued"),
+                         self.server.run_row(542, sha(9), conclusion="timed_out")]
+        pull["draft"], pull["mergeable_state"] = True, "draft"
+        self.server.comments[8] = [self.server.comment(1000 + index, f"text {index}") for index in range(205)]
+        found = self.everything()
+        self.assertEqual(3, found.queries)
+        for name, value in found.values.items():
+            with self.subTest(name):
+                self.exact(value, self.server.rest(name))
+        expected = {self.PREFIX, self.LIST, f"{self.PREFIX}/branches/feature%2Fwork", f"{self.PREFIX}/check-runs/540",
+                    f"{self.PREFIX}/issues/comments/1204", f"{self.PREFIX}/git/commits/{sha(110)}",
+                    f"{self.PREFIX}/commits/{sha(9)}/check-runs?filter=all&page=1&per_page=100",
+                    *(f"{self.PREFIX}/issues/{number}" for number in (7, 8)),
+                    *(f"{self.PREFIX}/issues/8/comments?page={page}&per_page=100" for page in (1, 2, 3)),
+                    *(f"{self.PREFIX}/issues/8/comments?per_page=100&page={page}" for page in (1, 2, 3)),
+                    *(f"{self.PREFIX}/pulls/{number}{part}" for number in (9, 10)
+                      for part in ("", *(f"/{kind}?page=1&per_page=100" for kind in ("files", "commits", "reviews"))))}
+        self.assertLessEqual(expected, set(found.values))
+        # A pull request number is not converted as an Issue.
+        self.assertNotIn(f"{self.PREFIX}/issues/9", found.values)
+        self.assertIn(f"{self.PREFIX}/issues/9/comments?page=1&per_page=100", found.values)
+
+    def test_a_full_last_page_is_followed_by_an_empty_page_as_in_rest(self):
+        self.server.comments[8] = [self.server.comment(1000 + index, "text") for index in range(200)]
+        found = self.read(Unit("issue", (8,))).values
+        for page, size in ((1, 100), (2, 100), (3, 0)):
+            self.assertEqual(size, len(found[f"{self.PREFIX}/issues/8/comments?page={page}&per_page=100"]))
+        self.assertNotIn(f"{self.PREFIX}/issues/8/comments?page=4&per_page=100", found)
+
+    def test_an_object_that_is_not_exactly_representable_is_left_to_rest(self):
+        pull, issue = f"{self.PREFIX}/pulls/9", f"{self.PREFIX}/issues/7"
+        comments = f"{issue}/comments?page=1&per_page=100"
+        files = f"{pull}/files?page=1&per_page=100"
+        runs = f"{self.PREFIX}/commits/{sha(9)}/check-runs?filter=all&page=1&per_page=100"
+        reviews = f"{pull}/reviews?page=1&per_page=100"
+        server = self.server
+        cases = {
+            "deleted comment author": (lambda: server.comments[7][0].update(user=None), {comments}),
+            "deleted Issue author": (lambda: server.issues[7].update(user=None), {issue}),
+            "empty Issue body": (lambda: server.issues[7].update(body=""), {issue}),
+            "empty comment body": (lambda: server.comments[7][0].update(body=""), {comments}),
+            "empty pull request body": (lambda: server.pulls[9].update(body=""), {pull}),
+            "empty review body": (lambda: server.pulls[9]["reviews"][0].update(body=""), {reviews}),
+            "unusual bot": (lambda: server.comments[7][1].update(user={**server.bot, "login": "Helper"}), {comments}),
+            "unknown actor type": (lambda: server.comments[7][0].update(
+                user={**server.owner, "type": "Mannequin"}), {comments}),
+            "conflict without a merge commit": (lambda: server.pulls[9].update(
+                mergeable=False, mergeable_state="dirty", merge_commit_sha=None), {pull}),
+            "mergeability not computed": (lambda: server.pulls[9].update(
+                mergeable=None, mergeable_state="unknown"), {pull}),
+            "unknown merge state": (lambda: server.pulls[9].update(mergeable_state="novel"), {pull}),
+            "more than 100 files": (lambda: server.pulls[9].update(
+                files=[(f"{index}.py", "modified", None) for index in range(101)]), {files}),
+            "unknown check status": (lambda: server.pulls[9]["runs"][0].update(status="novel"), {runs}),
+            "pending review": (lambda: server.pulls[9]["reviews"][0].update(state="PENDING"), {reviews}),
+            "repeated comment": (lambda: server.comments[7].append(dict(server.comments[7][0])), {comments}),
+        }
+        units = (Unit("issue", (7,)), Unit("pull", (9,)))
+        complete = set(self.read(*units).values)
+        self.assertLessEqual({pull, issue, comments, files, runs, reviews}, complete)
+        for name, (change, omitted) in cases.items():
+            with self.subTest(name):
+                saved = copy.deepcopy((server.issues, server.comments, server.pulls))
+                change()
+                found = set(self.read(*units).values)
+                self.assertFalse(omitted & found)
+                self.assertLessEqual({pull, issue, comments, files, runs, reviews} - omitted, found)
+                server.issues, server.comments, server.pulls = saved
+
+    def test_a_conflicting_pull_request_with_a_merge_commit_is_converted(self):
+        self.server.pulls[9].update(mergeable=False, mergeable_state="dirty")
+        name = f"{self.PREFIX}/pulls/9"
+        self.exact(self.read(Unit("pull", (9,))).values[name], self.server.rest(name))
+
+    def test_incomplete_or_inconsistent_answers_are_not_used(self):
+        def altered(change):
+            def result(value):
+                change(value["data"]["repository"])
+                return value
+            return result
+
+        issue, pull = Unit("issue", (7,)), Unit("pull", (9,))
+        comments = f"{self.PREFIX}/issues/7/comments?page=1&per_page=100"
+        cases = {
+            "comment count": (issue, comments, lambda data: data["u0"]["comments"].update(totalCount=3)),
+            "missing comment": (issue, comments, lambda data: data["u0"]["comments"]["nodes"].pop()),
+            "null comment": (issue, comments, lambda data: data["u0"]["comments"]["nodes"].append(None)),
+            "comment order": (issue, comments, lambda data: data["u0"]["comments"]["nodes"].reverse()),
+            "label count": (issue, f"{self.PREFIX}/issues/7", lambda data: data["u0"]["labels"].update(totalCount=5)),
+            "other number": (issue, f"{self.PREFIX}/issues/7", lambda data: data["u0"].update(number=8)),
+            "missing field": (issue, f"{self.PREFIX}/issues/7", lambda data: data["u0"].pop("title")),
+            "null object": (issue, f"{self.PREFIX}/issues/7", lambda data: data.update(u0=None)),
+            "file count": (pull, f"{self.PREFIX}/pulls/9/files?page=1&per_page=100",
+                           lambda data: data["u0"]["files"].update(totalCount=9)),
+            "other head": (pull, f"{self.PREFIX}/commits/{sha(9)}/check-runs?filter=all&page=1&per_page=100",
+                           lambda data: data["u0"]["last"]["nodes"][0]["commit"].update(oid=sha(5))),
+            "check count": (pull, f"{self.PREFIX}/check-runs/509", lambda data: data["u0"]["last"]["nodes"][0][
+                "commit"]["checkSuites"]["nodes"][0]["checkRuns"].update(totalCount=1)),
+        }
+        for name, (unit, resource, change) in cases.items():
+            with self.subTest(name):
+                self.server.graphql_result = None
+                self.assertIn(resource, self.read(unit).values)
+                self.server.graphql_result = altered(change)
+                self.assertNotIn(resource, self.read(unit).values)
+
+    def test_comment_pages_must_agree(self):
+        self.server.comments[8] = [self.server.comment(1000 + index, "text") for index in range(150)]
+        page = f"{self.PREFIX}/issues/8/comments?page=1&per_page=100"
+        self.assertIn(page, self.read(Unit("issue", (8,))).values)
+        for name, change in {
+                "count changed": lambda rows: rows.append(self.server.comment(2000, "new")),
+                "row removed": lambda rows: rows.pop(3)}.items():
+            with self.subTest(name):
+                saved = list(self.server.comments[8])
+                self.server.calls.clear()
+                self.server.before = lambda *_call, change=change: (
+                    change(self.server.comments[8]) if len(self.server.calls) == 2 else None)
+                found = self.read(Unit("issue", (8,))).values
+                self.assertNotIn(page, found)
+                self.assertIn(f"{self.PREFIX}/issues/8", found)
+                self.server.before, self.server.comments[8] = None, saved
+
+    def test_a_failed_query_raises_and_is_never_an_absent_resource(self):
+        process = subprocess.CompletedProcess
+        results = {
+            "GraphQL error": lambda value: {**value, "errors": [{"type": "NOT_FOUND"}]},
+            "no repository": lambda _value: {"data": {"repository": None}},
+            "other repository": lambda value: {"data": {"repository": {
+                **value["data"]["repository"], "nameWithOwner": "owner/other"}}},
+            "rate limit": lambda _value: process([], 1, "", "gh: API rate limit exceeded (HTTP 403)"),
+            "invalid JSON": lambda _value: process([], 0, "{", ""),
+        }
+        for name, result in results.items():
+            with self.subTest(name), self.assertRaises(GitHubError):
+                self.server.graphql_result = result
+                self.everything()
+        with patch("p_ases.github.subprocess.run", side_effect=subprocess.TimeoutExpired(["gh"], 30)), \
+                self.assertRaisesRegex(GitHubError, "timed out"):
+            self.everything()
+
+    def test_an_unconverted_field_is_read_from_rest_or_fails(self):
+        name = f"{self.PREFIX}/pulls/9"
+        value = self.read(Unit("pull", (9,))).values[name]
+        self.server.calls.clear()
+        row = bound(value, lambda: self.server.rest(name))
+        self.assertEqual("owner:feature/work", row["head"]["label"])
+        self.assertEqual({"admin": True}, copy.deepcopy(row)["base"]["repo"].get("permissions"))
+        self.assertIn("changed_files", row)
+        self.assertNotIn("novel", row)
+        self.assertEqual("none", row.get("novel", "none"))
+        with self.assertRaises(KeyError):
+            row["novel"]
+        with self.assertRaisesRegex(GitHubError, "required field"):
+            value.get("changed_files")
+        files = bound(self.read(Unit("pull", (9,))).values[f"{name}/files?page=1&per_page=100"],
+                      lambda: self.server.rest(f"{name}/files?page=1&per_page=100"))
+        self.assertEqual("old.py", files[1]["previous_filename"])
+        gone = bound(value, lambda: {"number": 9})
+        with self.assertRaisesRegex(GitHubError, "does not match"):
+            gone["head"].get("label")
+
+    def test_a_field_that_rest_omits_needs_no_read(self):
+        found = self.read(Unit("issue", (7,)), Unit("pull", (9,))).values
+        self.assertIsNone(found[f"{self.PREFIX}/issues/7"].get("pull_request"))
+        self.assertNotIn("created_at", found[f"{self.PREFIX}/check-runs/509"])
+
+    def test_queries_are_read_only_and_keep_every_name_in_variables(self):
+        ref = 'x"){id} mutation subscription'
+        self.server.branches[ref] = sha(3)
+        found = self.read(Unit("branch", (ref,)), Unit("branch", ("main",)))
+        self.assertEqual(sha(3), found.values[github_snapshot.branch_name("owner/repo", ref)]["commit"]["sha"])
+        (kind, query), = self.server.calls
+        self.assertEqual("QUERY", kind)
+        self.assertNotIn("mutation", query)
+        self.assertNotIn("main", query)
+
+    def test_only_exact_resource_names_are_converted(self):
+        for name in ("user", f"{self.PREFIX}/issues/7/comments", f"{self.PREFIX}/issues/7/comments?page=0&per_page=100",
+                     f"{self.PREFIX}/issues/7/comments?page=1&per_page=50", f"{self.PREFIX}/issues?state=all",
+                     f"{self.PREFIX}/issues/7?x=1", f"{self.PREFIX}/pulls/9/comments?page=1&per_page=100",
+                     f"{self.PREFIX}/branches/main/protection", f"{self.PREFIX}/rules/branches/main",
+                     f"{self.PREFIX}/actions/jobs/1", "repos/owner/repository", "repos/other/repo/issues/7",
+                     f"{self.PREFIX}/pulls?state=open&base=main&head=owner%3Aa&page=1&per_page=100",
+                     f"{self.PREFIX}/pulls?state=all&base=main&head=fork%3Aa&page=1&per_page=100",
+                     f"{self.PREFIX}/commits/{sha(1)}/check-runs?filter=latest&page=1&per_page=100", None):
+            with self.subTest(name):
+                self.assertIsNone(unit_of("owner/repo", name))
+
+    def test_comparison_ignores_only_label_order_and_unconverted_fields(self):
+        value = self.read(Unit("issue", (7,))).values[f"{self.PREFIX}/issues/7"]
+        full = self.server.rest(f"{self.PREFIX}/issues/7")
+        self.assertTrue(same_evidence(value, full))
+        self.assertTrue(same_evidence(value, {**full, "labels": full["labels"][::-1], "state_reason": "novel"}))
+        for change in ({"body": "x"}, {"labels": full["labels"][:1]}, {"comments": True}, {"pull_request": {}},
+                       {"user": {**full["user"], "id": 5}}):
+            with self.subTest(change):
+                self.assertFalse(same_evidence(value, {**full, **change}))
+                self.assertFalse(same_evidence({**full, **change}, value))
 
 
 if __name__ == "__main__":
