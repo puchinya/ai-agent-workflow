@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import contextlib
 import copy
 import hashlib
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections import Counter
 from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -20,13 +22,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
 
 from p_ases.adc import ADCPointer, VerifiedADC, parse_adc, publish_adc
-from p_ases import cli, implementation_scope, phase_restart
+from p_ases import cli, implementation_scope, phase_restart, verification_reads
 from p_ases.cli import main as cli_main
 from p_ases.checkpoint import PRBinding, write_pr_binding
 from p_ases.execution import (
     ExecutionBinding, ExecutionError, binding_digest, read_binding, read_binding_history, write_binding,
 )
-from p_ases.github import GitHubError
+from p_ases.github import GitHub, GitHubError
 from p_ases.consumer_activation import ConsumerActivationRecord, RequiredCheckEvidence
 from p_ases.gate_policy import GateSelection, PASES_POLICY
 from p_ases.issue_graph import (
@@ -42,6 +44,7 @@ from p_ases.issue_graph import (
 from p_ases.owner_authorization import (
     OwnerAuthorizationError, authorize_operator_reported_plan, create_authorization_plan, ordinary_merge_details,
 )
+from p_ases.owner_consent import parse_owner_decision
 from p_ases.phase_evidence import (
     PhaseDecision, PhaseEvidenceError, ReadyPhaseRefresh, VerifiedOrdinaryIssueContext,
     _ImmutableCommitContentReadCache,
@@ -134,6 +137,8 @@ class FakeGitHub:
                 "state": "open",
                 "body": "# Parent issue\n",
                 "pull_request": None,
+                "labels": [],
+                "sub_issues_summary": {"total": 0},
             }
         }
         self.comments: dict[int, dict[str, object]] = {}
@@ -368,6 +373,18 @@ class IssueGraphTests(unittest.TestCase):
         with patch.object(github, "add_sub_issue", side_effect=unlinked), \
                 self.assertRaisesRegex(IssueGraphError, "is not a child after its parent link"):
             split_issue(github, 1, pointer.sha256, ("REQ-01",), (child_plan("core", ("REQ-01",)),))
+
+    def test_an_issue_that_cannot_become_a_parent_is_not_split(self):
+        parent_url = f"{FakeGitHub().issue(1)['repository_url']}/issues/9"
+        for changed in ({"parent_issue_url": parent_url}, {"labels": [{"name": "kind:child"}]},
+                        {"labels": [{"name": "kind:single"}]}, {"sub_issues_summary": None}):
+            github = FakeGitHub()
+            pointer = publish_adc(github, 1, adc_bytes(issue=1), state="approved", explicitly_approved=True)
+            github.records[1].update(changed)
+            before = sorted(github.records)
+            with self.subTest(changed=changed), self.assertRaisesRegex(IssueGraphError, "cannot be split"):
+                split_issue(github, 1, pointer.sha256, ("REQ-01",), (child_plan("core", ("REQ-01",)),))
+            self.assertEqual(before, sorted(github.records))
 
     def test_a_reused_child_with_a_contradicting_kind_label_blocks(self):
         for labels in (["kind:single"], ["kind:child", "kind:single"], ["kind:epic"]):
@@ -2438,17 +2455,147 @@ class UnlabeledIssueJourneyTests(unittest.TestCase):
                                        "--root", str(self.root))
         checked, passes = cli.require_unstarted_issue, []
 
-        def second_pass(github, number):
+        def second_pass(github, number, head):
             passes.append(number)
             if len(passes) == 2:
                 raise PhaseEvidenceError("already left requirements")
-            return checked(github, number)
+            return checked(github, number, head)
 
         with patch("p_ases.cli.require_unstarted_issue", side_effect=second_pass):
             status, text = self.advance("specification", "--phase-evidence-comment-id",
                                         str(json.loads(output)["comment_id"]))
         self.assertEqual((2, []), (status, self.github.label_writes))
         self.assertIn("already left requirements", text)
+
+    def test_a_lost_label_after_skipped_phases_never_returns_the_issue_to_requirements(self):
+        content = self.contract.content.replace(
+            b"- Specification: docs/specs/product.md", b"- Specification: unchanged because the behavior stays the same").replace(
+            b"- Design: docs/design/system.md", b"- Design: unchanged because the structure stays the same")
+        self.contract = parse_adc(content, self.REPOSITORY, 40)
+        self.adc.write_bytes(content)
+        self.prepare()
+        skip = ["--skip-phase", "specification=the behavior stays the same", "--skip-phase", "design=the structure stays the same"]
+
+        def evidence():
+            return self.command("issue", "phase-evidence", "40", "requirements", "ready", "--root", str(self.root), *skip)
+
+        def commit(text):
+            (self.root / "tests/test_dummy.py").write_text(text, encoding="utf-8")
+            self.git(self.root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qam", "Change")
+
+        status, output = evidence()
+        self.assertEqual(0, status, output)
+        receipt = str(json.loads(output)["comment_id"])
+        # A repeat at the same HEAD gives the same receipt and stays possible.
+        self.assertEqual((0, receipt), (evidence()[0], str(json.loads(evidence()[1])["comment_id"])))
+        status, output = self.advance("ready", "--phase-evidence-comment-id", receipt, *skip)
+        self.assertEqual((0, ["phase:ready"]), (status, self.github.labels), output)
+        self.step("ready", "execution")
+        for phase in ("execution", "verification"):
+            commit(f"def test_dummy():\n    assert {phase!r}\n")
+            if phase == "verification":
+                self.step("execution", "verification")
+            comments, writes = len(self.github.comments), len(self.github.label_writes)
+            self.github.labels = []
+            with patch("p_ases.cli._read_only_github", side_effect=lambda github: github):
+                following = self.command("delivery", "next", "40", "--root", str(self.root))[1]
+            results = [evidence()[1], self.advance("ready", "--phase-evidence-comment-id", receipt, *skip)[1],
+                       self.advance("specification", "--phase-evidence-comment-id", receipt)[1], following]
+            with self.subTest(phase=phase):
+                for text in results:
+                    self.assertIn("already left requirements", text)
+                self.assertEqual((comments, writes), (len(self.github.comments), len(self.github.label_writes)))
+            self.github.labels = [f"phase:{phase}"]
+
+    def test_only_an_owner_decision_about_the_contract_precedes_the_first_phase(self):
+        self.prepare()
+        head = self.git(self.root, "rev-parse", "HEAD")
+        body = next(row["body"] for row in self.github.comments if row["body"].startswith("<!-- PASES_OWNER_DECISION_V4"))
+        start, end = "<!-- PASES_OWNER_DECISION_V4\n", "\n-->"
+        value = json.loads(body[len(start):-len(end)])
+        cli.require_unstarted_issue(self.github, 40, head)
+        merge = {**value, "operation": "PR_MERGE", "pr_number": 41, "pr_head_sha40": head}
+        body = start + json.dumps(merge, sort_keys=True, separators=(",", ":")) + end
+        self.assertEqual("PR_MERGE", parse_owner_decision(body).operation)
+        self.github.create_issue_comment(40, body)
+        with self.assertRaisesRegex(PhaseEvidenceError, "already left requirements"):
+            cli.require_unstarted_issue(self.github, 40, head)
+
+    def test_a_bootstrap_issue_still_needs_its_phase_label(self):
+        writes = []
+        github = SimpleNamespace(repo=self.REPOSITORY, replace_issue_labels=lambda *row: writes.append(row), issue=lambda number: {
+            "id": 1, "number": number, "state": "open", "pull_request": None, "body": "Text", "comments": 0,
+            "repository_url": self.API, "labels": [{"name": "enhancement"}], "sub_issues_summary": {"total": 0}},
+            issue_comments=lambda _number: [])
+        with patch("p_ases.cli.GitHub", return_value=github):
+            status, output = self.command("issue", "advance", "27", "specification", "--kind", "child")
+        self.assertEqual((2, []), (status, writes))
+        self.assertIn("exactly one phase:* label", output)
+
+    def test_the_first_steps_send_as_many_requests_without_labels(self):
+        """Count the requests of the real client; the comment list is shared inside one check."""
+        def endpoint_reader(client, method, endpoint, payload=None):
+            path = endpoint.split("ai-agent-workflow", 1)[-1]
+            sent.append((method, re.sub(r"[0-9a-f]{40}", "SHA", re.sub(r"comments/[0-9]+", "comments/N", path))))
+            command = verification_reads._COMMAND.get()
+            if method != "GET" and command is not None:
+                command.observe("write")
+            if method == "POST":
+                return self.github.create_issue_comment(40, payload["body"])
+            if method == "PUT":
+                self.github.replace_issue_labels(40, payload["labels"])
+                return self.github.issue(40)["labels"]
+            if endpoint == "user":
+                return self.github.authenticated_user()
+            if path == "":
+                return self.github.repository_metadata()
+            if "/issues/comments/" in path:
+                return self.github.issue_comment(40, int(path.rsplit("/", 1)[1]))
+            if path.startswith("/issues/40/comments"):
+                return self.github.issue_comments(40)
+            if path == "/issues/40":
+                return self.github.issue(40)
+            if path.startswith("/branches/"):
+                return self.github.branch("issues/40")
+            if path.startswith("/git/commits/"):
+                commit = path.rsplit("/", 1)[1]
+                return {"sha": commit, "tree": {"sha": self.git(self.root, "rev-parse", f"{commit}^{{tree}}")}}
+            if path.startswith("/git/trees/"):
+                tree = path.split("/git/trees/")[1].split("?")[0]
+                rows = self.git(self.root, "ls-tree", *(["-r"] if "recursive" in path else []), tree).splitlines()
+                return {"sha": tree, "truncated": False, "tree": [
+                    dict(zip(("mode", "type", "sha", "path"), row.split(None, 3))) for row in rows]}
+            if path.startswith("/contents/"):
+                name, ref = path.removeprefix("/contents/").split("?ref=")
+                content = self.github.regular_content_at_ref(name, ref)
+                return {"type": "file", "path": name, "size": len(content), "encoding": "base64",
+                        "content": base64.b64encode(content).decode("ascii"),
+                        "sha": self.git(self.root, "rev-parse", f"{ref}:{name}")}
+            raise GitHubError(f"no test response for {path}")
+
+        def no_combined_read(*_arguments):
+            raise GitHubError("REST only")
+
+        counts = {}
+        for labels in ((), ("phase:requirements",), ("kind:single", "phase:requirements")):
+            self.setUp()
+            self.github.labels = list(labels)
+            self.prepare()
+            sent = []
+            with patch.object(GitHub, "request", endpoint_reader), patch.object(GitHub, "_graphql", no_combined_read), \
+                    patch("p_ases.cli.GitHub", side_effect=GitHub):
+                status, output = self.command("issue", "phase-evidence", "40", "requirements", "specification",
+                                              "--root", str(self.root))
+                self.assertEqual(0, status, output)
+                evidence, sent = sent, []
+                status, output = self.advance("specification", "--phase-evidence-comment-id",
+                                              str(json.loads(output)["comment_id"]))
+                self.assertEqual(0, status, output)
+            counts[labels] = (Counter(evidence), Counter(sent))
+        self.assertGreater(sum(counts[()][0].values()), 10)
+        for labels, value in counts.items():
+            with self.subTest(labels=labels):
+                self.assertEqual(counts[()], value)
 
     def test_the_next_condition_names_a_lost_phase_label(self):
         def issue_row():

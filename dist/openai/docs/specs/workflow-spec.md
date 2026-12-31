@@ -1589,7 +1589,7 @@ The decision uses the Issue response that a command already reads. It does not a
 
 Every procedure of a single, child, or parent Issue works without a `kind:*` label. P-ASES never adds such a label and never removes one.
 
-One existing `kind:*` label is accepted when it matches the kind from [REQ-KIND-001](#req-kind-001). A label that does not match, more than one label, or an unknown label stops the command before a GitHub write. The message names the labels to remove.
+One existing `kind:*` label is accepted when it matches the kind from [REQ-KIND-001](#req-kind-001). A label that does not match, more than one label, or an unknown label stops the command before a GitHub write. The message names the labels to remove. `issue split` also stops before its first write when the Issue has a parent or a label that contradicts the kind `parent`.
 
 `--kind` is optional for `issue advance` and `user-review`. A given value is only a check and must match. Records that contain a `kind:*` label stay valid, and their schemas and bytes do not change.
 
@@ -1598,9 +1598,11 @@ One existing `kind:*` label is accepted when it matches the kind from [REQ-KIND-
 
 An open Issue without a `phase:*` label is in `requirements`. The first `issue advance` adds the label of the phase that it enters. No write exists only to add `phase:requirements`. More than one `phase:*` label or an unknown one stops the command.
 
-The label can also be missing because someone removed it from an Issue in progress. Before a command treats a missing label as `requirements`, it reads the records of the Issue. The records from before the first transition are the ADC publication, the Gate Selection, the owner decisions, and the receipts that leave `requirements`. Any other P-ASES record shows that the Issue already left `requirements`. Then `issue advance`, `issue phase-evidence`, and `delivery next` stop, and the message asks for the label of the current phase. The runtime does not guess that phase and does not restore the label.
+The label can also be missing because someone removed it from an Issue in progress. Before a command treats a missing label as `requirements`, it reads the records of the Issue. The records from before the first transition are the ADC publication, the Gate Selection, the owner decisions about the ADC, and the receipts that leave `requirements`. A receipt from `requirements` to `ready` counts as such a record only while it names the current branch HEAD, because the later work has no receipt. Any other P-ASES record shows that the Issue already left `requirements`. Then `issue advance`, `issue phase-evidence`, and `delivery next` stop, and the message asks for the label of the current phase. The runtime does not guess that phase and does not restore the label.
 
-Commands that apply only to a later phase, such as a phase restart, a rework, a main integration, or a recovery, still need the `phase:*` label.
+A parent Issue has no phase receipts. Without a `phase:*` label it is in `requirements`, and its first transition validates the Issue graph again.
+
+Commands that apply only to a later phase, such as a phase restart, a rework, a main integration, or a recovery, still need the `phase:*` label. The fixed Bootstrap Issues also still need it.
 
 <a id="req-kind-004"></a>
 ### 13.4 REQ-KIND-004 Approval without labels

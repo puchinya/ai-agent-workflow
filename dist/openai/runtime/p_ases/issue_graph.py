@@ -404,6 +404,17 @@ def _verify_child_labels(issue: dict[str, Any], *, created_now: bool = False) ->
     return tuple(sorted(labels))
 
 
+def _require_possible_parent(issue: dict[str, Any]) -> None:
+    """Stop before the first write when the Issue cannot become a parent through its Sub-issues."""
+    summary = issue.get("sub_issues_summary")
+    if isinstance(summary, dict) and type(summary.get("total")) is int and summary["total"] == 0:
+        issue = {**issue, "sub_issues_summary": {**summary, "total": 1}}
+    try:
+        resolve_issue_kind(issue)
+    except PhaseError as exc:
+        raise IssueGraphError(f"Issue cannot be split: {exc}") from exc
+
+
 def split_issue(github: GitHub, parent_issue: int, parent_adc_sha256: str,
                 requirement_ids: Iterable[str], children: Iterable[ChildPlan]) -> tuple[ChildIssue, ...]:
     """Create/reuse child Issues and ADCs, then attach native Sub-issues and dependency edges."""
@@ -430,6 +441,7 @@ def split_issue(github: GitHub, parent_issue: int, parent_adc_sha256: str,
             raise IssueGraphError("parent ADC must be approved before creating executable child ADCs")
         if parent.get("state") != "open":
             raise IssueGraphError("parent Issue must remain open while its children are created")
+        _require_possible_parent(parent)
         existing_issues = github.issues()
     except (ADCError, GitHubError) as exc:
         raise IssueGraphError(str(exc)) from exc

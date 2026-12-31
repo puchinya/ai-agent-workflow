@@ -446,7 +446,7 @@ Test authorization parsing, journal integrity and each write boundary with injec
 
 A repository- and Issue-scoped bootstrap validates the typed authorization against the current ADC and immutable predecessor evidence, then uses one forward-only state machine: direct/list/direct preflight; one Intent; a second complete preflight; at most one complete-label replacement; label readback; one matching Applied record; and a canonical local epoch identity plus workspace attachment. Durable Issue comments remain the source of journal truth, while the local files attach that verified identity to this exact branch/worktree.
 
-The epoch-3 reader is the only active-generation selector for Issue #71. It checks the current approved ADC, exact repository/Issue identity and body, unique kind:single and phase labels, branch/base ancestry, canonical local files and attachment paths, and the immutable Intent/Applied chain. Phase receipt generation and restart lookup use the Applied comment ID and exact body digest. Legacy V1 Binding, epoch-2 records, and old READY receipts remain readable history but cannot satisfy the new generation. Ordinary Issues and Issue #63 continue through their existing independent readers.
+The epoch-3 reader is the only active-generation selector for Issue #71. It checks the current approved ADC, exact repository/Issue identity and body, the Issue kind `single`, the unique phase label, branch/base ancestry, canonical local files and attachment paths, and the immutable Intent/Applied chain. Phase receipt generation and restart lookup use the Applied comment ID and exact body digest. Legacy V1 Binding, epoch-2 records, and old READY receipts remain readable history but cannot satisfy the new generation. Ordinary Issues and Issue #63 continue through their existing independent readers.
 
 <a id="des-f01-090"></a>
 ### 5.30 DES-F01-090 Successor ADC bootstrap and active Phase bridge
@@ -836,9 +836,11 @@ A phase write keeps every label except `phase:*` and `attention:*`. The Issue is
 
 `phases.current_phase` returns `requirements` for a label list without a `phase:*` label. `phases.parse_phase_labels` stays strict. Validators of records, readbacks after a write, and commands for a later phase use the strict function.
 
-A receipt is published before the transition that it permits. A receipt that leaves `requirements` is therefore normal for an Issue without a label and does not show progress. `phase_evidence.require_unstarted_issue` reads the comments that the ADC verification already read. It accepts the record types from before the first transition and receipts whose source is `requirements`. Every other comment that begins with a P-ASES marker stops the command. This is a list of accepted types, so a new record type stops the command until someone adds it.
+A receipt is published before the transition that it permits. A receipt that leaves `requirements` is therefore normal for an Issue without a label and does not show progress. `phase_evidence.require_unstarted_issue` reads the comments that the ADC verification already read. It accepts the record types from before the first transition, the owner decisions `ADC_APPROVE`, `ADC_SUPERSEDE`, and `ADC_POINTER_REPAIR`, and receipts whose source is `requirements`. Every other comment that begins with a P-ASES marker stops the command. This is a list of accepted types, so a new record type stops the command until someone adds it.
 
-When only a receipt that leaves `requirements` exists, a removed label cannot be told apart from a first transition. The next `issue advance` then sets the phase that this receipt permits. All checks of the following transitions run again.
+When only a receipt that leaves `requirements` exists, a removed label cannot be told apart from a first transition. For a receipt to `specification` or `design`, the next `issue advance` sets the phase that the Issue was in, and the next receipt ends this state. No receipt follows a transition to `ready`. A receipt to `ready` is therefore accepted only while its `commit_sha40` is the current branch HEAD. The first commit after it makes the missing label an error, so no code change can go back through `requirements`. If a commit is added between the receipt and its transition, the user must add `phase:requirements` before the next receipt.
+
+The check does not read the author of a comment. A comment from another person can only stop the command, and the `phase:*` label ends that state.
 
 <a id="des-kind-004"></a>
 ### 16.4 DES-KIND-004 Ordinary target without labels

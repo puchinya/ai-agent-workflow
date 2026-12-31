@@ -589,6 +589,19 @@ class UserReviewCliRegressionTests(unittest.TestCase):
                     with self.subTest(children=children), self.assertRaisesRegex((CLIError, ValueError), reason):
                         _solo_owner_identity(reader, "puchinya/ai-agent-workflow", 128, 129, HEAD, root=root)
                 children = 0
+                read, position = reader.issue, len(issue_numbers)
+                _solo_owner_identity(reader, "puchinya/ai-agent-workflow", 128, 129, HEAD, root=root)
+                last = len(issue_numbers) - position
+
+                def becomes_parent(number):
+                    nonlocal children
+                    children = 1 if len(issue_numbers) - position == last - 1 else 0
+                    return read(number)
+
+                position, reader.issue = len(issue_numbers), becomes_parent
+                with self.assertRaisesRegex(CLIError, "kind changed during the identity check"):
+                    _solo_owner_identity(reader, "puchinya/ai-agent-workflow", 128, 129, HEAD, root=root)
+                reader.issue, children = read, 0
                 for invalid_profile in (
                         profile_bytes.replace(b"\n", b"\r", 1),
                         b"{malformed-json"):

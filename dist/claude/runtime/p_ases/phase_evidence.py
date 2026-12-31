@@ -528,23 +528,33 @@ def _kind_from_issue(issue: dict[str, Any]) -> tuple[IssueKind, list[str]]:
 
 # Records that exist before an Issue leaves requirements. Any other record shows progress.
 _UNSTARTED_RECORDS = re.compile(
-    r"PASES_(?:ADC_(?:PUBLISH|POINTER|POINTER_REPAIR|POINTER_REPAIR_INTENT)|GATE_SELECTION|OWNER_DECISION)_V[0-9]+")
+    r"PASES_(?:ADC_(?:PUBLISH|POINTER|POINTER_REPAIR|POINTER_REPAIR_INTENT)|GATE_SELECTION)_V[0-9]+")
+_UNSTARTED_OPERATIONS = frozenset({"ADC_APPROVE", "ADC_SUPERSEDE", "ADC_POINTER_REPAIR"})
 _RECORD_MARKER = re.compile(r"(?:<!-- )?(PASES_[A-Z0-9_]+)")
 
 
-def require_unstarted_issue(github: GitHub, issue_number: int) -> None:
+def _precedes_first_transition(marker: str, body: str, current_sha40: str | None) -> bool:
+    from .owner_consent import SCHEMAS, OwnerDecisionError, parse_owner_decision
+    try:
+        if marker in SCHEMAS:
+            return parse_owner_decision(body).operation in _UNSTARTED_OPERATIONS
+        if marker in PHASE_DECISION_SENTINELS:
+            receipt = PhaseDecision.from_body(body).payload
+            # No receipt follows a transition to ready. Work after it is visible only as a new commit.
+            return (receipt["from_phase"] == Phase.REQUIREMENTS.value
+                    and (receipt["to_phase"] != Phase.READY.value or receipt["commit_sha40"] == current_sha40))
+    except (OwnerDecisionError, PhaseEvidenceError):
+        return False
+    return _UNSTARTED_RECORDS.fullmatch(marker) is not None
+
+
+def require_unstarted_issue(github: GitHub, issue_number: int, current_sha40: str | None) -> None:
     """Stop when an Issue without a phase:* label has already left requirements."""
     for comment in github.issue_comments(issue_number):
         body = comment.get("body") if isinstance(comment, dict) else None
         marker = _RECORD_MARKER.match(body) if isinstance(body, str) else None
-        if marker is None or _UNSTARTED_RECORDS.fullmatch(marker[1]):
+        if marker is None or _precedes_first_transition(marker[1], body, current_sha40):
             continue
-        if marker[1] in PHASE_DECISION_SENTINELS:
-            try:
-                if PhaseDecision.from_body(body).payload["from_phase"] == Phase.REQUIREMENTS.value:
-                    continue
-            except PhaseEvidenceError:
-                pass
         raise PhaseEvidenceError(
             f"Issue #{issue_number} has no phase:* label, but its record {marker[1]} (comment {comment.get('id')}) "
             "shows that it already left requirements; add the phase:* label of its current phase")
@@ -1168,7 +1178,7 @@ def _collect_payload_once(github: GitHub, root: Path, issue_number: int, source:
         if current_phase(labels) is not source:
             raise PhaseEvidenceError("Issue phase label differs from the requested evidence source phase")
         if not has_phase_label(labels):
-            require_unstarted_issue(github, issue_number)
+            require_unstarted_issue(github, issue_number, local_sha)
     generation_subject = _active_phase_generation_subject(github, root, issue_number, verified)
     boundary_adc = _has_implementation_boundaries(verified)
     binding_sha256: str | None = None
@@ -2262,7 +2272,7 @@ def _reissue_sources(github: GitHub, root: Path, issue_number: int) -> dict[str,
     labels = [row.get("name") for row in issue.get("labels", []) if isinstance(row, dict)]
     phase = current_phase(labels)
     if not has_phase_label(labels):
-        require_unstarted_issue(github, issue_number)
+        require_unstarted_issue(github, issue_number, current_sha)
     chains = _completed_receipt_chains(phase)
     if not chains:
         return {

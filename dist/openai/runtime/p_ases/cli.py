@@ -1537,6 +1537,10 @@ def _work_command(args: argparse.Namespace, repository: str, root: Path, github:
     return _work_json(result, args.issue, repository)
 
 
+def _checkout_head(root: Path | str | None) -> str | None:
+    return None if root is None else head_sha40(_repo_root(str(root)).resolve())
+
+
 def _advance_issue_with_adc_session(
     args: argparse.Namespace, repository: str, github: GitHub,
 ) -> int:
@@ -1549,11 +1553,11 @@ def _advance_issue_with_adc_session(
     labels = [item.get("name") for item in label_rows]
     if any(not isinstance(label, str) for label in labels):
         raise CLIError("Issue label readback contains an invalid name")
-    phase = current_phase(labels)
-    attention = parse_attention_labels(labels)
-    skip_reasons = _phase_skip_reasons(args.skip_phase)
     bootstrap = (repository.casefold() == BOOTSTRAP_REPOSITORY.casefold()
                  and args.issue in PHASE_EVIDENCE_BOOTSTRAP_ISSUES)
+    phase = parse_phase_labels(labels) if bootstrap else current_phase(labels)
+    attention = parse_attention_labels(labels)
+    skip_reasons = _phase_skip_reasons(args.skip_phase)
     if bootstrap:
         if args.kind is None:
             raise CLIError("a Bootstrap Issue requires --kind")
@@ -1575,7 +1579,7 @@ def _advance_issue_with_adc_session(
     known_reads: set[str] = set()
     with verification_read_pass(github, known_reads, check="cli.issue_advance", issue_number=args.issue):
         if not has_phase_label(labels):
-            require_unstarted_issue(github, args.issue)
+            require_unstarted_issue(github, args.issue, _checkout_head(args.root))
         if ordinary_issue:
             if args.root is None:
                 raise CLIError("ordinary Issue phase transitions require --root for Activation and ADC verification")
@@ -1622,7 +1626,7 @@ def _advance_issue_with_adc_session(
     # Every read is repeated here; only endpoint names come from the first pass.
     with verification_read_pass(github, known_reads):
         if not has_phase_label(labels):
-            require_unstarted_issue(github, args.issue)
+            require_unstarted_issue(github, args.issue, _checkout_head(args.root))
         if ordinary_issue and root is not None:
             latest_context = verify_ordinary_issue_context(
                 github, root, args.issue, kind,
@@ -5399,7 +5403,8 @@ def _solo_owner_identity(github: ReadOnlyGitHub, repository: str, issue_number: 
                 or len([item for item in names if item.startswith("phase:")]) != 1
                 or not any(item in {"phase:verification", "phase:user-review"} for item in names)):
             raise CLIError("solo_owner Issue identity or review phase is invalid")
-        resolve_issue_kind(issue)
+        if resolve_issue_kind(issue) not in {IssueKind.SINGLE, IssueKind.CHILD}:
+            raise CLIError("solo_owner Issue kind changed during the identity check")
         base = pr.get("base") if isinstance(pr, dict) else None
         head_repo = head.get("repo")
         base_repo = base.get("repo") if isinstance(base, dict) else None
@@ -6070,7 +6075,7 @@ def _delivery_next(args: argparse.Namespace, repository: str, root: Path, github
     def issue_state(row: Any) -> tuple[IssueKind, Phase, frozenset[Attention]]:
         state = _issue_kind_phase(row, args.issue)
         if not has_phase_label(issue_label_names(row)):
-            require_unstarted_issue(shared, args.issue)
+            require_unstarted_issue(shared, args.issue, head_sha40(root))
         return state
 
     with shared_read_pass(shared, get_only=True):

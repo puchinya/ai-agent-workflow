@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -413,6 +414,40 @@ class NextConditionTests(unittest.TestCase):
         self.issue_state = "open"
         self.rows = [{"number": 64, "state": "closed", "merged_at": "2026-10-11T00:00:00Z", "head": {"sha": HEAD}}]
         self.assertEqual("MERGED", self.evaluate()[0]["status"])
+
+    def test_an_issue_without_labels_gets_the_same_list_with_the_same_reads(self):
+        subprocess.run(["git", "init", "-q", "-b", "issues/40"], cwd=self.root, check=True)
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q",
+                        "--allow-empty", "-m", "Start"], cwd=self.root, check=True)
+        results = {}
+        for labels in ((), ("phase:requirements",), ("kind:single", "phase:requirements")):
+            requests = []
+
+            def run(_client, method, endpoint, payload=None):
+                requests.append((method, endpoint))
+                if endpoint.endswith("/issues/40"):
+                    return {"number": 40, "state": "open", "pull_request": None, "body": "Text", "comments": 1,
+                            "repository_url": f"https://api.github.com/repos/{REPOSITORY}",
+                            "sub_issues_summary": {"total": 0}, "labels": [{"name": name} for name in labels]}
+                if "/issues/40/comments" in endpoint:
+                    return [{"id": 1, "body": "Text", "user": {"id": 1}, "created_at": "2026-12-30T00:00:00Z",
+                             "updated_at": "2026-12-30T00:00:00Z",
+                             "issue_url": f"https://api.github.com/repos/{REPOSITORY}/issues/40"}]
+                raise GitHubError("offline")
+
+            output = io.StringIO()
+            with patch("p_ases.github.GitHub.request", run), contextlib.redirect_stdout(output):
+                main(["delivery", "next", "40", "--repo", REPOSITORY, "--root", str(self.root)])
+            results[labels] = json.loads(output.getvalue())["conditions"], sorted(requests)
+        conditions, requests = results[()]
+        self.assertEqual([name for name, _needs, _function in next_action.CONDITIONS],
+                         [row["condition"] for row in conditions])
+        self.assertEqual(("SATISFIED", "kind single, phase requirements"),
+                         (conditions[0]["status"], conditions[0]["reason"]), conditions[0])
+        self.assertEqual({"GET"}, {method for method, _endpoint in requests})
+        for labels, result in results.items():
+            with self.subTest(labels=labels):
+                self.assertEqual((conditions, requests), result)
 
     def test_the_command_reports_unknown_as_a_failure_and_never_writes(self):
         requests = []
