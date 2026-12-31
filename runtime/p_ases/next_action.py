@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .acceptance import read_acceptance_result
-from .audits import read_independent_review, read_self_audit
+from .audits import IndependentReviewV3, read_independent_review, read_self_audit
 from .commit_guard import guard_status
 from .delivery import read_readiness
 from .execution import execution_identity_base
@@ -244,15 +244,29 @@ def _newest(state: State, folder: str, pattern: str, reader: Callable[[Path], An
     return path, value
 
 
+def _status_refusal(value: Any) -> str:
+    """Say why a result with a status does not pass; an empty text means PASS."""
+    if value.status == "PASS":
+        return ""
+    reasons = "; ".join(getattr(value, "reasons", ()))
+    return f"the newest result is {value.status}" + (f": {reasons}" if reasons else "")
+
+
+def _review_refusal(review: Any) -> str:
+    """Say why an Independent Review does not pass. It has a verdict and no status."""
+    if not isinstance(review, IndependentReviewV3):
+        return "the newest review has an older format without review units, which Readiness does not accept"
+    return "" if review.verdict == "PASS" else f"the newest review has the verdict {review.verdict}"
+
+
 def _saved(state: State, name: str, folder: str, pattern: str, reader: Callable[[Path], Any],
-           next_step: str) -> Outcome:
+           next_step: str, refusal: Callable[[Any], str] = _status_refusal) -> Outcome:
     found = _newest(state, folder, pattern, reader)
     if found is None:
         return Outcome(False, "no result exists for the current pull request HEAD", next_step)
     path, value = found
-    if value.status != "PASS":
-        reasons = "; ".join(getattr(value, "reasons", ()))
-        return Outcome(False, f"the newest result is {value.status}" + (f": {reasons}" if reasons else ""), next_step)
+    if reason := refusal(value):
+        return Outcome(False, reason, next_step)
     state.values[name] = path, value
     return Outcome(True, f"PASS for the current HEAD: {path.relative_to(state.root).as_posix()}")
 
@@ -288,7 +302,7 @@ def _self_audit(state: State) -> Outcome:
 def _independent_review(state: State) -> Outcome:
     return _saved(state, "independent_review", "audits", "independent-*.json", read_independent_review,
                   "let a fresh subagent review this HEAD, then "
-                  f"{CLI} audit independent {state.subject_arguments} PLAN INPUT --root .")
+                  f"{CLI} audit independent {state.subject_arguments} PLAN INPUT --root .", _review_refusal)
 
 
 def _verification_phase(state: State) -> Outcome:
