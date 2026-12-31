@@ -407,9 +407,11 @@ def _verify_child_labels(issue: dict[str, Any], *, created_now: bool = False) ->
 def _require_possible_parent(issue: dict[str, Any]) -> None:
     """Stop before the first write when the Issue cannot become a parent through its Sub-issues."""
     summary = issue.get("sub_issues_summary")
-    if isinstance(summary, dict) and type(summary.get("total")) is int and summary["total"] == 0:
-        issue = {**issue, "sub_issues_summary": {**summary, "total": 1}}
     try:
+        # The present relations must be clear, also for a child that is not linked yet.
+        resolve_issue_kind({**issue, "labels": []})
+        if isinstance(summary, dict) and summary.get("total") == 0:
+            issue = {**issue, "sub_issues_summary": {**summary, "total": 1}}
         resolve_issue_kind(issue)
     except PhaseError as exc:
         raise IssueGraphError(f"Issue cannot be split: {exc}") from exc

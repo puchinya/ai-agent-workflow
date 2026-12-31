@@ -377,7 +377,8 @@ class IssueGraphTests(unittest.TestCase):
     def test_an_issue_that_cannot_become_a_parent_is_not_split(self):
         parent_url = f"{FakeGitHub().issue(1)['repository_url']}/issues/9"
         for changed in ({"parent_issue_url": parent_url}, {"labels": [{"name": "kind:child"}]},
-                        {"labels": [{"name": "kind:single"}]}, {"sub_issues_summary": None}):
+                        {"labels": [{"name": "kind:single"}]}, {"sub_issues_summary": None},
+                        {"body": "<!-- PASES_CHILD_V1 {} -->"}):
             github = FakeGitHub()
             pointer = publish_adc(github, 1, adc_bytes(issue=1), state="approved", explicitly_approved=True)
             github.records[1].update(changed)
@@ -2520,6 +2521,19 @@ class UnlabeledIssueJourneyTests(unittest.TestCase):
         self.github.create_issue_comment(40, body)
         with self.assertRaisesRegex(PhaseEvidenceError, "already left requirements"):
             cli.require_unstarted_issue(self.github, 40, head)
+
+    def test_an_old_record_behind_the_newest_comment_page_is_found(self):
+        rows = [{"id": 1, "body": "PASES_PHASE_RESTART_APPLIED_V1\n{}"}, *({"id": n, "body": "Text"} for n in range(2, 151))]
+
+        def request(_client, _method, endpoint, payload=None):
+            page = re.search(r"[?&]page=([0-9]+)", endpoint)
+            return rows[(int(page[1]) - 1) * 100:int(page[1]) * 100] if page else {"number": 40, "comments": len(rows)}
+
+        with patch.object(GitHub, "request", request):
+            with self.assertRaisesRegex(PhaseEvidenceError, "already left requirements"):
+                cli.require_unstarted_issue(GitHub(self.REPOSITORY), 40, None)
+            rows[0]["body"] = "Text"
+            cli.require_unstarted_issue(GitHub(self.REPOSITORY), 40, None)
 
     def test_a_bootstrap_issue_still_needs_its_phase_label(self):
         writes = []
