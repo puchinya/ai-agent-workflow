@@ -88,6 +88,8 @@
   - [15.2 DES-GRD-002 Scope snapshot and Git hooks](#152-des-grd-002-scope-snapshot-and-git-hooks)
   - [15.3 DES-GRD-003 Early merge and Acceptance checks](#153-des-grd-003-early-merge-and-acceptance-checks)
   - [15.4 DES-GRD-004 List of missing conditions](#154-des-grd-004-list-of-missing-conditions)
+  - [15.5 DES-GRD-005 No comment edits during User Review](#155-des-grd-005-no-comment-edits-during-user-review)
+  - [15.6 DES-GRD-006 Traceability in the contract before approval](#156-des-grd-006-traceability-in-the-contract-before-approval)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -157,6 +159,8 @@
 - [DES-GRD-002](#des-grd-002) — 15.2 DES-GRD-002 Scope snapshot and Git hooks
 - [DES-GRD-003](#des-grd-003) — 15.3 DES-GRD-003 Early merge and Acceptance checks
 - [DES-GRD-004](#des-grd-004) — 15.4 DES-GRD-004 List of missing conditions
+- [DES-GRD-005](#des-grd-005) — 15.5 DES-GRD-005 No comment edits during User Review
+- [DES-GRD-006](#des-grd-006) — 15.6 DES-GRD-006 Traceability in the contract before approval
 <!-- heading-map:end -->
 
 
@@ -848,6 +852,8 @@ The V3 setup merge scope is derived from the live marked Activation Issue and sa
 | [REQ-GRD-002](../specs/runtime-spec.md#req-grd-002) | [DES-GRD-002](#des-grd-002) | `ORA-GRD-002`; `TST-GRD-002` |
 | [REQ-GRD-003](../specs/runtime-spec.md#req-grd-003) | [DES-GRD-003](#des-grd-003) | `ORA-GRD-003`; `TST-GRD-003` |
 | [REQ-GRD-004](../specs/runtime-spec.md#req-grd-004) | [DES-GRD-004](#des-grd-004) | `ORA-GRD-004`; `TST-GRD-004` |
+| [REQ-GRD-005](../specs/runtime-spec.md#req-grd-005) | [DES-GRD-005](#des-grd-005) | `ORA-GRD-005`; `TST-GRD-005` |
+| [REQ-GRD-006](../specs/runtime-spec.md#req-grd-006) | [DES-GRD-006](#des-grd-006) | `ORA-GRD-006`; `TST-GRD-006` |
 
 <a id="des-grd-001"></a>
 <a id="des-grd-001-recorded-approval-order"></a>
@@ -894,3 +900,25 @@ The Acceptance input is filled from `read_evidence_set`, which already verifies 
 Verification, Acceptance, Self-Audit, and Readiness records have a `status`. Independent Review records have a `verdict` instead, so that condition evaluates the record itself and does not use the shared `status` check. It requires the V3 type, as Readiness does. The reader already rejects a V3 record that has the verdict `PASS` and an unresolved blocking finding, so the condition does not repeat this check. The complete check of the review units stays in Readiness. The list also does not compare the Verification Plan digest of any result; Readiness compares the complete subject. A record is normally read only when its bytes name the current HEAD. For Independent Reviews, a record without the HEAD is also read when its folder has a record that names the HEAD, because one folder holds the records of one exact subject. Thus a cut record is refused, and an older review cannot decide in its place.
 
 - Implementation modules for REQ-GRD-004: `runtime/p_ases/next_action.py`; `runtime/p_ases/cli.py`.
+
+<a id="des-grd-005"></a>
+<a id="des-grd-005-no-comment-edits-during-user-review"></a>
+### 15.5 DES-GRD-005 No comment edits during User Review
+
+`user_review.py` holds the text of the notice, because it owns the rule that refuses an edited comment. `cli.py` adds the text as `comment_notice` to the output of `user-review start` after the evaluation succeeds. A blocked start has no session and shows no notice. The saved result, the feedback snapshot, and their digests do not contain the field.
+
+`next_action.py` puts the same text in the `next_step` of the missing session, and in the `reason` of the pending User Review and the open merge. The names, the order, and the fields of the conditions stay the same. The Skills give the procedure in their own words, because an agent reads them before it runs a command.
+
+- Implementation modules for REQ-GRD-005: `runtime/p_ases/user_review.py`; `runtime/p_ases/next_action.py`; `runtime/p_ases/cli.py`.
+
+<a id="des-grd-006"></a>
+<a id="des-grd-006-traceability-in-the-contract-before-approval"></a>
+### 15.6 DES-GRD-006 Traceability in the contract before approval
+
+`phase_evidence.py` owns the parser of the Artifact impact and the rule that `ready` needs the traceability matrix. One function decides whether a set of test documents satisfies the rule. The `ready` gate calls it with the documents of the contract and its scope records. A second function applies the parser and the same rule to a contract that is not approved yet.
+
+`adc_preflight.py` calls the second function in `candidate_preflight`. The import is local to the function, because `phase_evidence.py` already imports from `adc_preflight.py` in the same way. A problem becomes a blocker. A declared skip of Testing becomes an entry in the `notices` list of the report. The list is empty for other contracts and is part of the report digest, so a plan and its publication must see the same notices.
+
+The approval plan, the check before its write, and an approved publication already call `candidate_preflight`. No caller needs a second check. `cli.py` prints the notices to the standard error output when it creates a plan.
+
+- Implementation modules for REQ-GRD-006: `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/cli.py`.

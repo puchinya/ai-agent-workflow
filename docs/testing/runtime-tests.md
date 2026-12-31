@@ -152,6 +152,10 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [8.3.1 ORA-GRD-003 Readiness agrees with the merge plan](#831-ora-grd-003-readiness-agrees-with-the-merge-plan)
   - [8.4 TST-GRD-004 List of missing conditions](#84-tst-grd-004-list-of-missing-conditions)
     - [8.4.1 ORA-GRD-004 The list is complete and read-only](#841-ora-grd-004-the-list-is-complete-and-read-only)
+  - [8.5 TST-GRD-005 Notice about comment edits](#85-tst-grd-005-notice-about-comment-edits)
+    - [8.5.1 ORA-GRD-005 The notice appears before and during the review](#851-ora-grd-005-the-notice-appears-before-and-during-the-review)
+  - [8.6 TST-GRD-006 Traceability in the contract before approval](#86-tst-grd-006-traceability-in-the-contract-before-approval)
+    - [8.6.1 ORA-GRD-006 The gap stops the contract before approval](#861-ora-grd-006-the-gap-stops-the-contract-before-approval)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -290,6 +294,10 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
 - [ORA-GRD-003](#ora-grd-003) — 8.3.1 ORA-GRD-003 Readiness agrees with the merge plan
 - [TST-GRD-004](#tst-grd-004) — 8.4 TST-GRD-004 List of missing conditions
 - [ORA-GRD-004](#ora-grd-004) — 8.4.1 ORA-GRD-004 The list is complete and read-only
+- [TST-GRD-005](#tst-grd-005) — 8.5 TST-GRD-005 Notice about comment edits
+- [ORA-GRD-005](#ora-grd-005) — 8.5.1 ORA-GRD-005 The notice appears before and during the review
+- [TST-GRD-006](#tst-grd-006) — 8.6 TST-GRD-006 Traceability in the contract before approval
+- [ORA-GRD-006](#ora-grd-006) — 8.6.1 ORA-GRD-006 The gap stops the contract before approval
 <!-- heading-map:end -->
 
 
@@ -1207,3 +1215,31 @@ Requirement: [REQ-GRD-004](../specs/runtime-spec.md#req-grd-004). Design: [DES-G
 #### 8.4.1 ORA-GRD-004 The list is complete and read-only
 
 All missing conditions appear in the required order with the command or action that satisfies them. A failed reader gives `UNKNOWN` and never `SATISFIED`. Owner steps are marked. No request other than a read is sent, and no file changes. With real records, a V3 Independent Review with `PASS` satisfies its condition and the later conditions are evaluated. Another verdict and the V1 and V2 records are `MISSING` with a reason and a next step. The next step after another verdict asks for a fix first. The newest record decides, and a damaged record of the current HEAD is `UNKNOWN`, also when it lost the HEAD and an older record has `PASS`. A damaged record of another HEAD changes nothing.
+
+<a id="tst-grd-005"></a>
+<a id="tst-grd-005-notice-about-comment-edits"></a>
+### 8.5 TST-GRD-005 Notice about comment edits
+
+Requirement: [REQ-GRD-005](../specs/runtime-spec.md#req-grd-005). Design: [DES-GRD-005](../design/runtime-design.md#des-grd-005).
+
+**Setup and action:** Start a User Review, resume it, synchronize it, read its status, and start one in a wrong phase. Read the saved records and count the GitHub requests. Evaluate `delivery next` with a missing session, a pending User Review, and an open merge. Read the three Skills in the source and in each host package.
+
+<a id="ora-grd-005"></a>
+<a id="ora-grd-005-the-notice-appears-before-and-during-the-review"></a>
+#### 8.5.1 ORA-GRD-005 The notice appears before and during the review
+
+A successful start or resume shows that existing comments must not be edited or deleted before the merge. `sync`, `status`, and a blocked start keep their output fields. The saved records have no new field, and the requests are the same as before. All three conditions of `delivery next` show the notice, and their names, order, and fields do not change. Each Skill tells the agent to finish the reports before the start and not to edit or delete comments after it. The three packages have the same text.
+
+<a id="tst-grd-006"></a>
+<a id="tst-grd-006-traceability-in-the-contract-before-approval"></a>
+### 8.6 TST-GRD-006 Traceability in the contract before approval
+
+Requirement: [REQ-GRD-006](../specs/runtime-spec.md#req-grd-006). Design: [DES-GRD-006](../design/runtime-design.md#des-grd-006).
+
+**Setup and action:** Run the candidate preflight with real contract bytes in a real repository. Use a contract with test documents and no traceability matrix, one that names the matrix as not edited, one with a `Canonical` list, one with a skipped Testing entry, and one with an unreadable Artifact impact. Create the approval plan and the supersede plan for the first contract. Give the same contracts to the rule of the `ready` gate. Read the template and the `adc-authoring` Skill in the source and in each host package.
+
+<a id="ora-grd-006"></a>
+<a id="ora-grd-006-the-gap-stops-the-contract-before-approval"></a>
+#### 8.6.1 ORA-GRD-006 The gap stops the contract before approval
+
+The contract without the matrix is `BLOCKED`, and the message names `docs/testing/traceability.md` and the Testing entry. No approval plan is created and nothing is written to GitHub. The unreadable Artifact impact is also `BLOCKED`. The contract that names the matrix passes in both forms. The skipped Testing entry passes with a notice about `ready`. The preflight and the `ready` rule give the same decision for every contract with test documents. The preflight sends no GitHub request. The template and the Skill name the matrix, and the three packages have the same text.
