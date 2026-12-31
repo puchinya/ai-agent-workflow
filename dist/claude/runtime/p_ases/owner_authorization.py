@@ -31,7 +31,9 @@ from .owner_consent import (
 )
 from .profile import ProfileError, canonical_project_profile_sha256, load_profile
 from .work import WorkError, closing_issue_references, parse_issue_association
-from .verification_reads import VerificationReadError, verification_read_pass, verified_reads
+from .verification_reads import (
+    VerificationReadError, command_reader, verification_read_pass, verified_reads,
+)
 
 REPOSITORY = "puchinya/ai-agent-workflow"
 ISSUE_NUMBER = 63
@@ -280,6 +282,7 @@ def _positive(value: Any) -> bool:
     return type(value) is int and value > 0
 
 
+@verified_reads
 def _check_identity(github: Any, issue_number: int, target_issue_number: int | None,
                     pr_number: int | None, pr_head_sha40: str | None, *,
                     check_pr_association: bool = True,
@@ -354,6 +357,7 @@ def _check_identity(github: Any, issue_number: int, target_issue_number: int | N
                     raise OwnerAuthorizationError("Activation Setup PR does not bind Issue #57")
 
 
+@verified_reads
 def _validate_user_review_subject(
     github: Any, root: Path, *, issue_number: int, pr_number: int | None,
     pr_head_sha40: str | None, details: dict[str, Any],
@@ -736,7 +740,7 @@ def create_authorization_plan(
             if type(github) is ReadOnlyGitHub:
                 identity_github = github
             else:
-                identity_github = ReadOnlyGitHub(owner_identity().repository)
+                identity_github = command_reader(owner_identity().repository, ReadOnlyGitHub)
             identity_github.verify_read_only_scope()
         _check_identity(
             identity_github, issue_number, target_issue_number, pr_number, pr_head_sha40,

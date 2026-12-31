@@ -16,11 +16,65 @@ from collections import Counter
 _lock = threading.RLock()
 _active = contextvars.ContextVar("pases_operation_metrics", default=None)
 _installed = False
+_observers = []
+
+
+def _arguments(args):
+    """Return the program name and arguments of one started process."""
+    command = args[1] if len(args) > 1 else ()
+    if isinstance(command, (str, bytes)):
+        command = [quoted or plain for quoted, plain in
+                   re.findall(r'"([^"]*)"|(\S+)', os.fsdecode(command))]
+    words = [os.fsdecode(word) for word in command]
+    return (ntpath.basename(words[0]).casefold() if words else ""), words[1:]
+
+
+def remote_access(args):
+    """Classify a started process: "rest", "graphql", "write", or None.
+
+    Only the exact read forms of the GitHub transport are reads. Every other use
+    of ``gh``, and every ``git push``, counts as a write.
+    """
+    program, words = _arguments(args)
+    if program in {"gh", "gh.exe"}:
+        if words[:3] == ["api", "--method", "GET"]:
+            return "rest"
+        return "graphql" if words[:2] == ["api", "graphql"] else "write"
+    return "write" if program in {"git", "git.exe"} and "push" in words else None
+
+
+def _install():
+    global _installed
+    with _lock:
+        if not _installed:
+            sys.addaudithook(_audit)
+            _installed = True
+
+
+@contextlib.contextmanager
+def observe_remote_access(observer):
+    """Call ``observer`` before each process that reads or writes the remote starts."""
+    _install()
+    _observers.append(observer)
+    try:
+        yield
+    finally:
+        _observers.remove(observer)
 
 
 def _audit(event, args):
+    if event != "subprocess.Popen":
+        return
     metrics = _active.get()
-    if event != "subprocess.Popen" or metrics is None:
+    if metrics is None and not _observers:
+        return
+    access = remote_access(args)
+    if access is not None:
+        for observer in tuple(_observers):
+            observer(access)
+        if metrics is not None:
+            metrics.add(f"remote_{access}")
+    if metrics is None:
         return
     executable = args[0]
     # Windows may report executable=None and a quoted command line.
@@ -64,14 +118,11 @@ def current_metrics():
 
 @contextlib.contextmanager
 def command_metrics():
-    global _installed
     with _lock:
         metrics = _active.get()
         owner = metrics is None
         if owner:
-            if not _installed:
-                sys.addaudithook(_audit)
-                _installed = True
+            _install()
             metrics = OperationMetrics()
             token = _active.set(metrics)
     try:

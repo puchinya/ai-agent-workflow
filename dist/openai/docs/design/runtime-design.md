@@ -71,6 +71,9 @@
   - [12.11 DES-PERF-007 Verification passes for every slow operation](#1211-des-perf-007-verification-passes-for-every-slow-operation)
   - [12.12 DES-PERF-008 Read-name hints](#1212-des-perf-008-read-name-hints)
   - [12.13 DES-PERF-009 Operation inventory and targets](#1213-des-perf-009-operation-inventory-and-targets)
+  - [12.14 DES-PERF-010 Combined reads](#1214-des-perf-010-combined-reads)
+  - [12.15 DES-PERF-011 Command state and closing reads](#1215-des-perf-011-command-state-and-closing-reads)
+  - [12.16 DES-PERF-012 Access measurement](#1216-des-perf-012-access-measurement)
 - [13 Issue #85 Owner Exception and Recovery](#13-issue-85-owner-exception-and-recovery)
   - [13.1 DES-OEX-001 Action plan types](#131-des-oex-001-action-plan-types)
   - [13.2 DES-OEX-002 Exact Owner application and quality separation](#132-des-oex-002-exact-owner-application-and-quality-separation)
@@ -134,6 +137,9 @@
 - [DES-PERF-007](#des-perf-007) — 12.11 DES-PERF-007 Verification passes for every slow operation
 - [DES-PERF-008](#des-perf-008) — 12.12 DES-PERF-008 Read-name hints
 - [DES-PERF-009](#des-perf-009) — 12.13 DES-PERF-009 Operation inventory and targets
+- [DES-PERF-010](#des-perf-010) — 12.14 DES-PERF-010 Combined reads
+- [DES-PERF-011](#des-perf-011) — 12.15 DES-PERF-011 Command state and closing reads
+- [DES-PERF-012](#des-perf-012) — 12.16 DES-PERF-012 Access measurement
 - [DES-OEX-001](#des-oex-001) — 13.1 DES-OEX-001 Action plan types
 - [DES-OEX-002](#des-oex-002) — 13.2 DES-OEX-002 Exact Owner application and quality separation
 - [DES-OEX-003](#des-oex-003) — 13.3 DES-OEX-003 Separated completion, merge, and close
@@ -560,6 +566,9 @@ Readiness, Verification, Acceptance, Phase receipt reissue, and scope-record val
 | [REQ-PERF-007](../specs/runtime-spec.md#req-perf-007) | [DES-PERF-007](#des-perf-007) | `ORA-PERF-007`; `TST-PERF-007` |
 | [REQ-PERF-008](../specs/runtime-spec.md#req-perf-008) | [DES-PERF-008](#des-perf-008) | `ORA-PERF-008`; `TST-PERF-008` |
 | [REQ-PERF-009](../specs/runtime-spec.md#req-perf-009) | [DES-PERF-009](#des-perf-009) | `ORA-PERF-009`; `TST-PERF-009` |
+| [REQ-PERF-010](../specs/runtime-spec.md#req-perf-010) | [DES-PERF-010](#des-perf-010) | `ORA-PERF-010`; `TST-PERF-010` |
+| [REQ-PERF-011](../specs/runtime-spec.md#req-perf-011) | [DES-PERF-011](#des-perf-011) | `ORA-PERF-011`; `TST-PERF-011` |
+| [REQ-PERF-012](../specs/runtime-spec.md#req-perf-012) | [DES-PERF-012](#des-perf-012) | `ORA-PERF-012`; `TST-PERF-012` |
 
 <a id="des-perf-001"></a>
 <a id="des-perf-001-verified-object-cache-and-path-traversal"></a>
@@ -679,6 +688,42 @@ Saving responses was rejected, because a local file could then stand in for an O
 `operation_metrics.py` counts GETs, repeated GETs, prefetched GETs, closing reads, and remote branch reads. The status document holds the inventory and the before and after values. Measurements use the same consumer Issue, input, and machine. Writes are refused, or simulated above the transport, so that no live history changes.
 
 - Implementation modules for REQ-PERF-009: `runtime/p_ases/operation_metrics.py`; `runtime/p_ases/verification_reads.py`; `runtime/p_ases/cli.py`.
+
+<a id="des-perf-010"></a>
+<a id="des-perf-010-combined-reads"></a>
+### 12.14 DES-PERF-010 Combined reads
+
+`github_snapshot.py` receives the REST endpoint names that a pass needs and returns the values it could answer. It plans one query from these names: the repository, each branch ref, each Issue with its labels and comments, each pull request with its files, commits, reviews, and the check runs of its HEAD, the check runs of a named commit, and the list of pull requests. All names and refs are passed as GraphQL variables. `issueOrPullRequest` serves the comments of a pull request conversation. Further pages of comments are read with the cursor of the first page.
+
+Each converter returns a `MappedRow`, a dictionary with the REST names of the converted fields. Labels are sorted by name and check runs by descending ID, which is the REST order. A REST response of the same kind is reduced to the same fields, so that both routes give equal values and can be compared. Reading a field that was not converted calls the REST resource of that row. A field that REST omits for this kind of object, such as `pull_request` on an Issue, is known to be absent. Iteration, copying, and serialization of a `MappedRow` use the complete REST row. Equality compares the converted fields.
+
+A converter refuses an object that it cannot represent exactly. This includes a missing author, an empty Issue or pull request body, which REST can report as null, an open pull request without a computed merge commit, and a list that exceeds its limit. The pass then reads this name through REST. After a failed query, the command uses REST only.
+
+The former rejection of a combined closing read concerned a second set of verification rules. The converters avoid this: verifiers and their rules stay unchanged and receive REST-shaped values. Saved responses remain rejected. `github.py` and `git.py` stay unchanged.
+
+- Implementation modules for REQ-PERF-010: `runtime/p_ases/github_snapshot.py`; `runtime/p_ases/verification_reads.py`; `runtime/p_ases/consumer_activation.py`.
+
+<a id="des-perf-011"></a>
+<a id="des-perf-011-command-state-and-closing-reads"></a>
+### 12.15 DES-PERF-011 Command state and closing reads
+
+`cli.py` opens one command state in `verification_reads.py`. Combined reads are active only inside it, and only when REST and GraphQL use the same transport. A pass reads the saved names of the same command and check in one combined read. A name that is not known yet is read together with the related state of the same Issue or pull request. The closing read and `renew_verification_reads` read all used mutable names again. GraphQL queries of the verifiers are shared inside the pass and take part in the closing read.
+
+After a successful closing read the command state keeps the fresh values for the next pass of the same repository and authentication configuration. `operation_metrics.py` observes each `gh` and `git` process before it starts, through the audit event of `subprocess.Popen`. An API method other than GET, any other use of `gh`, or a push discards the values, whichever client or module starts it. The runtime sends GraphQL queries only and has no GraphQL mutation. The command state also notes which comments were seen before the last write. A direct read of any other comment goes to REST.
+
+Completed jobs, Git objects, and comparisons of two full commit SHAs are kept per authentication configuration. `command_reader` returns one GET-only client per command and repository, so that its conditional requests can match earlier responses. A client whose methods were replaced is not returned.
+
+`consumer_activation.py` reads each completed job once and compares it with its check run in every pass. `owner_recovery.py` uses the result of a check again when the same check with the same arguments would follow without a write between them. `owner_consent.py` verifies the consumer owner identity in one pass and reads an owner decision back in one pass. `owner_authorization.py` checks the plan identity and the User Review subject in passes. `phase_evidence.py` combines its last check before a receipt is written, and the readback of that receipt, in one pass each.
+
+- Implementation modules for REQ-PERF-011: `runtime/p_ases/verification_reads.py`; `runtime/p_ases/owner_recovery.py`; `runtime/p_ases/consumer_activation.py`; `runtime/p_ases/cli.py`; `runtime/p_ases/owner_consent.py`; `runtime/p_ases/owner_authorization.py`; `runtime/p_ases/phase_evidence.py`.
+
+<a id="des-perf-012"></a>
+<a id="des-perf-012-access-measurement"></a>
+### 12.16 DES-PERF-012 Access measurement
+
+`operation_metrics.py` counts combined reads, their cost, and served names next to the existing REST counters. Repeated comparisons replay recorded responses on the local machine. A live measurement runs once per operation with the final runtime, with writes refused or simulated above the transport. Recorded responses of private repositories stay outside the repository.
+
+- Implementation modules for REQ-PERF-012: `runtime/p_ases/operation_metrics.py`; `runtime/p_ases/verification_reads.py`; `runtime/p_ases/cli.py`.
 
 <a id="issue-85-owner-exception-and-recovery"></a>
 ## 13 Issue #85 Owner Exception and Recovery

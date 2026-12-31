@@ -159,7 +159,8 @@ from .verification import (
     required_check_fork_status, verification_result_path, write_verification_result,
 )
 from .verification_reads import (
-    saved_read_names, shared_remote_branch_sha as remote_branch_sha,
+    command_reader,
+    command_reads, saved_read_names, shared_remote_branch_sha as remote_branch_sha,
     get_only_read_pass, renew_verification_reads, shared_read_client,
     verification_read_pass as shared_read_pass, verified_reads,
 )
@@ -278,7 +279,7 @@ def _read_only_github(github: GitHub | ReadOnlyGitHub) -> ReadOnlyGitHub:
         return github
     if type(github) is not GitHub:
         raise CLIError("read-only GitHub verifier route cannot be positively verified")
-    reader = ReadOnlyGitHub(github.repo)
+    reader = command_reader(github.repo)
     reader.verify_read_only_scope()
     if reader is github:
         raise CLIError("read-only GitHub verifier must be a separate client instance")
@@ -7624,7 +7625,8 @@ def _main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     checkout = Path(getattr(args, "root", None) or ".")
     use_local_objects(checkout)
-    with saved_read_names(checkout):
+    words = (args.namespace, getattr(args, "verb", None), getattr(args, "scope_record_verb", None))
+    with command_reads("-".join(word for word in words if word)), saved_read_names(checkout):
         return _run(args)
 
 
