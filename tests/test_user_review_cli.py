@@ -905,6 +905,80 @@ class UserReviewCliRegressionTests(unittest.TestCase):
             self.assertEqual(len(github.label_writes), 1)
             self.assertIsNone(result["selected_approval_event"])
 
+    def test_only_a_started_review_shows_the_comment_notice_and_no_record_contains_it(self):
+        fields = {"status", "subject", "subject_sha256", "result_sha256", "feedback_sha256", "next_phase",
+                  "selected_approval_event", "selected_approval_evidence", "selected_change_request_evidence",
+                  "unresolved_thread_ids", "reasons", "evidence_refs"}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            github = self.FakeGitHub(phase="verification")
+            for verb, extra in (("start", {"comment_notice"}), ("sync", set()), ("status", set()),
+                                ("start", {"comment_notice"})):
+                _status, result, _transition = self._run_review(root, github, verb)
+                self.assertEqual("PENDING", result["status"])
+                self.assertEqual(fields | extra, set(result), verb)
+                if extra:
+                    self.assertIn("do not edit or delete an existing comment", result["comment_notice"])
+            saved = [path for path in root.rglob("*.json") if path.is_file()]
+            self.assertGreaterEqual(len(saved), 3)
+            for path in saved:
+                self.assertNotIn("comment_notice", path.read_text(encoding="utf-8"))
+            record = json.loads(next(root.rglob("*.result.json")).read_text(encoding="utf-8"))
+            self.assertEqual({"result", "result_sha256", "schema", "snapshot_sha256", "subject"}, set(record))
+        with tempfile.TemporaryDirectory() as directory:
+            _status, result, _transition = self._run_review(Path(directory), self.FakeGitHub(phase="ready"), "start")
+            self.assertEqual("BLOCKED", result["status"])
+            self.assertNotIn("comment_notice", result)
+
+    def test_a_blocked_start_shows_the_notice_only_when_the_session_was_saved(self):
+        seen = set()
+        for read in range(1, 8):
+            with self.subTest(read=read), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                github = self.FakeGitHub(phase="verification")
+                github.add_attention_on_issue_read = read
+                _status, result, _transition = self._run_review(root, github, "start")
+                self.assertEqual("BLOCKED", result["status"])
+                saved = any(root.rglob("session.json"))
+                seen.add(saved)
+                self.assertEqual(saved, "comment_notice" in result)
+                if saved:
+                    self.assertIn("do not edit or delete an existing comment", result["comment_notice"])
+                    # The other verbs stop at the same place, with the session present, and keep their fields.
+                    for verb in ("sync", "status"):
+                        github.attention, github.issue_reads = None, 0
+                        github.add_attention_on_issue_read = 3
+                        _status, result, _transition = self._run_review(root, github, verb)
+                        self.assertEqual("BLOCKED", result["status"])
+                        self.assertIn("during User Review", result["reasons"][0])
+                        self.assertNotIn("comment_notice", result)
+        self.assertEqual({True, False}, seen)
+
+    def test_the_notice_adds_no_github_request(self):
+        requests = []
+
+        class CountingGitHub(self.FakeGitHub):
+            def __getattribute__(self, name):
+                value = super().__getattribute__(name)
+                if not callable(value) or name.startswith("_"):
+                    return value
+
+                def call(*args, **kwargs):
+                    requests.append(name)
+                    return value(*args, **kwargs)
+                return call
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            github = CountingGitHub(phase="verification")
+            counts = []
+            for verb in ("start", "sync", "status", "start"):
+                requests.clear()
+                self._run_review(root, github, verb)
+                counts.append(len(requests))
+        # The numbers of the runtime before the notice was added.
+        self.assertEqual([13, 10, 7, 10], counts)
+
     def test_phase_user_review_resumes_only_existing_exact_session(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

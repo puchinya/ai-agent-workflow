@@ -66,6 +66,8 @@
   - [21.2 REQ-GRD-002 Scope check before commit and push](#212-req-grd-002-scope-check-before-commit-and-push)
   - [21.3 REQ-GRD-003 Early merge and Acceptance checks](#213-req-grd-003-early-merge-and-acceptance-checks)
   - [21.4 REQ-GRD-004 List of missing conditions](#214-req-grd-004-list-of-missing-conditions)
+  - [21.5 REQ-GRD-005 No comment edits during User Review](#215-req-grd-005-no-comment-edits-during-user-review)
+  - [21.6 REQ-GRD-006 Traceability in the contract before approval](#216-req-grd-006-traceability-in-the-contract-before-approval)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -111,6 +113,8 @@
 - [REQ-GRD-002](#req-grd-002) — 21.2 REQ-GRD-002 Scope check before commit and push
 - [REQ-GRD-003](#req-grd-003) — 21.3 REQ-GRD-003 Early merge and Acceptance checks
 - [REQ-GRD-004](#req-grd-004) — 21.4 REQ-GRD-004 List of missing conditions
+- [REQ-GRD-005](#req-grd-005) — 21.5 REQ-GRD-005 No comment edits during User Review
+- [REQ-GRD-006](#req-grd-006) — 21.6 REQ-GRD-006 Traceability in the contract before approval
 <!-- heading-map:end -->
 
 
@@ -803,3 +807,23 @@ A local hook can be skipped with `--no-verify`. The push check then finds the co
 Each condition is `SATISFIED`, `MISSING`, `WAITING`, or `UNKNOWN`, and it has a reason. A missing condition names the command or action that satisfies it. `WAITING` means that an earlier condition must be satisfied first. A state that cannot be read is `UNKNOWN` and never counts as satisfied. A step that needs the owner's approval is marked, and the command does not run it. The command writes nothing to GitHub or to the worktree. Its list is advice and does not replace any gate.
 
 The Independent Review condition uses the `verdict` of the newest record. It is `SATISFIED` only for a V3 record with the verdict `PASS`. Another verdict is `MISSING`, the reason names it, and the next step asks for a fix in a new commit before another review. A V1 or V2 record is also `MISSING` for every verdict, because Readiness does not accept it. A damaged record is `UNKNOWN` when it names the current HEAD, or when it is in a folder that has another record of the current HEAD. A record of another HEAD does not count.
+
+<a id="req-grd-005"></a>
+<a id="req-grd-005-no-comment-edits-during-user-review"></a>
+### 21.5 REQ-GRD-005 No comment edits during User Review
+
+User Review stops when an existing comment is edited or deleted after the review started. The same pull request HEAD cannot start again. Therefore every report on the pull request and the Issue must be complete before `user-review start`. From that point until the merge, no existing comment on the pull request or the Issue may be edited or deleted. A new report is a new comment.
+
+The Skills `user-review`, `delivery-control`, and `independent-review` give this procedure. The output of `user-review start` contains this notice when the command creates or resumes a review, also when the command stops after it saved the review session. `delivery next` shows it for the User Review session that has not started, for the User Review that waits for a decision, and for the merge.
+
+The notice changes no gate, no saved record, and no GitHub request. P-ASES cannot prevent an edit that a person makes in GitHub. The existing checks still refuse an edited or deleted comment.
+
+<a id="req-grd-006"></a>
+<a id="req-grd-006-traceability-in-the-contract-before-approval"></a>
+### 21.6 REQ-GRD-006 Traceability in the contract before approval
+
+A contract that leads to `ready` names `docs/testing/traceability.md` in the Testing entry of its Artifact impact. This also applies when the work does not change that file. The contract template and the `adc-authoring` Skill state this rule.
+
+`adc preflight --candidate` reads the Artifact impact in the same way as the `ready` gate. It returns `BLOCKED` when the contract declares test documents without the traceability matrix, or when the Artifact impact cannot be read. The message names the entry to correct. An owner plan that approves or supersedes a contract uses this preflight, so it stops before the owner is asked. A later scope record does not replace the entry in the contract.
+
+A contract can declare Testing as `not applicable` or `unchanged` with a reason. The preflight does not block it. Its report contains a notice that a single or child Issue cannot enter `ready` with this contract, and the plan command prints the notice. The preflight does not read GitHub and therefore does not decide the Issue kind. Contracts that are already approved stay readable, and the `ready` gate keeps its own check.

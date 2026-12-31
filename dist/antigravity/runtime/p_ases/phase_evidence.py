@@ -132,6 +132,7 @@ BRACED_DOC_PATH = re.compile(
 DOC_PATH = re.compile(r"(?<![A-Za-z0-9_.-])docs/(?:specs|design|testing)/[A-Za-z0-9._/-]+")
 DOCUMENTS_IMPACT_LINE = re.compile(r"(?im)^ *[-*] *Documents: *(.*?) *$")
 ALL_DOC_PATH = re.compile(r"docs/[A-Za-z0-9._/-]+")
+READY_MATRIX = "docs/testing/traceability.md"
 
 
 def _unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -437,6 +438,27 @@ def _artifact_impacts(verified: VerifiedADC) -> tuple[dict[str, tuple[str, ...]]
                 raise PhaseEvidenceError(f"approved ADC {role} path is outside {DOCUMENT_ROOTS[role]}")
         paths[role] = matched
     return paths, reasons
+
+
+def has_ready_matrix(test_documents: Any) -> bool:
+    """Decide the rule of the ready gate for the test documents of a contract."""
+    return READY_MATRIX in test_documents
+
+
+def contract_ready_findings(contract: Any) -> tuple[list[str], list[str]]:
+    """Return the blockers and notices that the ready gate would raise for a contract candidate."""
+    try:
+        paths, reasons = _artifact_impacts(SimpleNamespace(contract=contract))
+    except PhaseEvidenceError as exc:
+        return [f"Artifact impact cannot be used by the phase gates: {exc}; correct the Specification, Design, or "
+                "Testing (test-oracle) entry: name its documents, or write 'not applicable' with a reason and no path"], []
+    if "test-oracle" in reasons:
+        return [], [f"Testing is declared as skipped, so a single or child Issue cannot enter ready with this "
+                    f"contract; such an Issue needs its test documents and {READY_MATRIX} in the Testing entry"]
+    if not has_ready_matrix(paths["test-oracle"]):
+        return [f"the Testing entry of Artifact impact does not name {READY_MATRIX}, so ready would stop after "
+                "the approval; add this path, also when the work does not edit the file"], []
+    return [], []
 
 
 def _effective_artifact_impacts(root: Path, github: GitHub, verified: VerifiedADC,
@@ -1223,7 +1245,7 @@ def _collect_payload_once(github: GitHub, root: Path, issue_number: int, source:
     if "test-oracle" in required_roles:
         if not roles.get("test-oracle"):
             raise PhaseEvidenceError("approved ADC has no committed test/Oracle artifact for ready")
-        if "docs/testing/traceability.md" not in roles["test-oracle"]:
+        if not has_ready_matrix(roles["test-oracle"]):
             raise PhaseEvidenceError("ready requires the committed canonical test/Oracle traceability matrix")
 
     documents_by_path: dict[str, dict[str, str]] = {}
@@ -1395,7 +1417,7 @@ def verify_historical_phase_decision(github: GitHub, root: Path, issue_number: i
     for role in required_roles:
         if not roles.get(role):
             raise PhaseEvidenceError(f"approved ADC has no {role} artifacts for historical {target.value} evidence")
-    if target is Phase.READY and "docs/testing/traceability.md" not in roles.get("test-oracle", ()):
+    if target is Phase.READY and not has_ready_matrix(roles.get("test-oracle", ())):
         raise PhaseEvidenceError("historical READY evidence lacks the canonical ADC-bound traceability matrix")
 
     commit_sha = payload["commit_sha40"]

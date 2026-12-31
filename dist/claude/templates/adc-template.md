@@ -50,8 +50,10 @@ For ADCs that permit concrete path additions after approval, list the bounded re
 
 - Specification: <create/update docs/specs/<file>.md; or unchanged/not applicable: <reason>>
 - Design: <create/update docs/design/<file>.md; or unchanged/not applicable: <reason>>
-- Testing: <create/update docs/testing/<file>.md; or unchanged/not applicable: <reason>>
+- Testing: <create/update docs/testing/<file>.md>, docs/testing/traceability.md <or, for a contract that does not lead to ready, only: not applicable: <reason>>
 - Status: <create/update links or evidence-only/unchanged/not applicable with reason>
+
+A contract that leads to `ready` names docs/testing/traceability.md in the Testing entry, also when the work does not edit that file.
 
 ## Exact change set
 

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import contextlib
 import copy
 import hashlib
+import io
 import json
 import sys
 import subprocess
@@ -2090,6 +2092,117 @@ class ADCPreflightTests(unittest.TestCase):
             after = subprocess.run(["git", "status", "--porcelain"], cwd=root, check=True,
                                    capture_output=True, text=True).stdout
             self.assertEqual(after, before)
+
+    TESTING = b"- Testing: docs/testing/oracle.md, docs/testing/traceability.md"
+
+    def impact(self, testing: bytes) -> bytes:
+        data = self.candidate()
+        self.assertEqual(data.count(self.TESTING), 1)
+        return data.replace(self.TESTING, testing)
+
+    def impact_cases(self) -> dict[str, tuple[bytes, str]]:
+        whole = self.candidate()
+        impact = whole[whole.index(b"- Specification: docs/specs/product.md"):
+                       whole.index(self.TESTING) + len(self.TESTING)]
+        canonical = b"Canonical: docs/specs/product.md, docs/design/system.md, docs/testing/"
+        return {
+            "named": (self.candidate(), "PASS"),
+            "named but not edited": (self.impact(
+                b"- Testing: docs/testing/oracle.md gets the tests. docs/testing/traceability.md is not edited."), "PASS"),
+            "canonical list": (whole.replace(impact, canonical + b"{oracle,traceability}.md"), "PASS"),
+            "missing": (self.impact(b"- Testing: docs/testing/oracle.md"), "BLOCKED"),
+            "canonical list without the matrix": (whole.replace(impact, canonical + b"oracle.md"), "BLOCKED"),
+            "only named outside the Testing entry": (self.impact(
+                b"- Testing: docs/testing/oracle.md\n- Status: see docs/testing/traceability.md"), "BLOCKED"),
+            "unreadable": (self.impact(b"- Testing: to be decided"), "BLOCKED"),
+            "skipped": (self.impact(b"- Testing: not applicable: no test document exists"), "PASS"),
+        }
+
+    def test_a_contract_without_the_ready_matrix_is_blocked_before_approval(self):
+        from p_ases.phase_evidence import PhaseEvidenceError, _artifact_impacts, has_ready_matrix
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.repository(root)
+            for name, (data, status) in self.impact_cases().items():
+                with self.subTest(name=name):
+                    report = candidate_preflight(root, data, "octo/repo", 1)
+                    self.assertEqual(report["status"], status, report["blockers"])
+                    # The ready gate and the preflight decide the same for every contract with test documents.
+                    try:
+                        paths, reasons = _artifact_impacts(SimpleNamespace(contract=parse_adc(data, "octo/repo", 1)))
+                    except PhaseEvidenceError:
+                        self.assertEqual("unreadable", name)
+                        self.assertIn("Artifact impact", report["blockers"][0])
+                        self.assertIn("Testing (test-oracle) entry", report["blockers"][0])
+                        continue
+                    if name == "skipped":
+                        self.assertIn("test-oracle", reasons)
+                        self.assertEqual(1, len(report["notices"]))
+                        self.assertIn("cannot enter ready", report["notices"][0])
+                        continue
+                    self.assertEqual([], report["notices"])
+                    self.assertEqual(status == "PASS", has_ready_matrix(paths["test-oracle"]))
+                    if status == "BLOCKED":
+                        self.assertEqual(1, len(report["blockers"]))
+                        self.assertIn("docs/testing/traceability.md", report["blockers"][0])
+                        self.assertIn("Testing entry", report["blockers"][0])
+
+    def test_the_ready_gate_and_its_history_check_need_the_matrix_like_the_preflight(self):
+        from p_ases import phase_evidence as gate
+        from p_ases.phases import IssueKind, Phase
+        cases = self.impact_cases()
+        commit = "a" * 40
+        for name, matrix, live, historical in (
+                ("missing", False, "ready requires the committed canonical", "lacks the canonical ADC-bound"),
+                ("named", True, "must be a regular file", "artifact is unavailable")):
+            contract = parse_adc(cases[name][0], "octo/repo", 1)
+            verified = SimpleNamespace(contract=contract, pointer=SimpleNamespace(comment_id=5))
+            github = Mock(repo="octo/repo")
+            github.regular_content_at_ref.side_effect = GitHubError("not reached without the matrix")
+            issue = {"comments": 0, "labels": [{"name": "phase:design"}]}
+            decision = SimpleNamespace(payload={
+                "schema": gate.SENTINEL, "repository": "octo/repo", "issue_number": 1, "issue_kind": "single",
+                "adc_comment_id": 5, "adc_sha256": contract.sha256, "branch_ref": "issues/1",
+                "from_phase": "design", "to_phase": "ready", "commit_sha40": commit, "skip_reasons": {}})
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary, \
+                    patch.object(gate, "_reuse_verified_context", return_value=(
+                        issue, verified, IssueKind.SINGLE, "issues/1", commit, True)), \
+                    patch.object(gate, "_active_phase_generation_subject", return_value=None), \
+                    patch.object(gate, "_has_implementation_boundaries", return_value=False), \
+                    patch.object(gate, "_decision_phase_generation", return_value=None), \
+                    patch.object(gate, "is_ancestor", return_value=True):
+                with self.assertRaisesRegex(gate.PhaseEvidenceError, live):
+                    gate._collect_payload_once(
+                        github, Path(temporary), 1, Phase.DESIGN, Phase.READY, {}, check_source_phase=True,
+                        verified_context=Mock(), predecessor_receipts=None)
+                with self.assertRaisesRegex(gate.PhaseEvidenceError, historical):
+                    gate.verify_historical_phase_decision(
+                        github, Path(temporary), 1, decision, verified_adc=verified, issue_kind=IssueKind.SINGLE,
+                        branch_ref="issues/1", current_sha40=commit, phase_generation=None)
+                self.assertEqual(matrix, github.regular_content_at_ref.called)
+
+    def test_no_approval_plan_is_created_without_the_ready_matrix(self):
+        from p_ases.cli import _build_owner_authorization_plan
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "repo"
+            self.repository(root)
+            source = Path(temporary) / "candidate.md"
+            cases = self.impact_cases()
+            for operation in ("ADC_APPROVE", "ADC_SUPERSEDE"):
+                args = SimpleNamespace(operation=operation, subject_file=source, ruleset_plan=None, target_issue=1)
+                with self.subTest(operation=operation):
+                    source.write_bytes(cases["missing"][0])
+                    github = Mock()
+                    with self.assertRaisesRegex(OwnerAuthorizationError, "does not name docs/testing/traceability.md"):
+                        _build_owner_authorization_plan(args, "octo/repo", root, github)
+                    self.assertEqual([], github.mock_calls)
+                    # A skipped Testing entry passes this check, prints the notice, and reaches the next one.
+                    source.write_bytes(cases["skipped"][0])
+                    errors = io.StringIO()
+                    with patch("p_ases.cli.verify_adc", side_effect=RuntimeError("next check")), \
+                            contextlib.redirect_stderr(errors), self.assertRaisesRegex(RuntimeError, "next check"):
+                        _build_owner_authorization_plan(args, "octo/repo", root, github)
+                    self.assertIn("cannot enter ready", errors.getvalue())
 
     def test_candidate_preflight_rejects_a_symlinked_parent_directory(self):
         with tempfile.TemporaryDirectory() as temporary:

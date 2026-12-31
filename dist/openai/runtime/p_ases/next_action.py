@@ -19,7 +19,7 @@ from .execution import execution_identity_base
 from .git import head_sha40, worktree_clean
 from .github import GitHubError
 from .phases import IssueKind, Phase
-from .user_review import UserReviewSubject, review_session_path
+from .user_review import COMMENT_NOTICE, UserReviewSubject, review_session_path
 from .verification import read_verification_result
 
 CLI = "python -m p_ases"
@@ -345,7 +345,9 @@ def _user_review_session(state: State) -> Outcome:
     if path.is_file():
         return Outcome(True, "the User Review session exists for this HEAD")
     return Outcome(False, "User Review was not started for this HEAD",
-                   f"{CLI} user-review start {state.subject_arguments} PLAN {state.values['readiness'][0]} --root .")
+                   "first finish every report on the pull request and the Issue; then "
+                   f"{CLI} user-review start {state.subject_arguments} PLAN {state.values['readiness'][0]} --root .; "
+                   f"after the start, {COMMENT_NOTICE}")
 
 
 def _user_review(state: State) -> Outcome:
@@ -360,7 +362,7 @@ def _user_review(state: State) -> Outcome:
         return Outcome(True, "the owner approved this HEAD")
     readiness = state.values["readiness"][0]
     return Outcome(
-        False, f"the newest User Review result is {status}",
+        False, f"the newest User Review result is {status}; {COMMENT_NOTICE}",
         f"{CLI} delivery owner-authorize-plan USER_REVIEW --session {path} --readiness {readiness} "
         "--feedback-snapshot SNAPSHOT --output PLAN_PATH; after the approval, "
         f"{CLI} user-review sync {state.subject_arguments} PLAN {readiness} --root .", owner_approval=True)
@@ -368,7 +370,7 @@ def _user_review(state: State) -> Outcome:
 
 def _merge(state: State) -> Outcome:
     pr = state.values["pr"]
-    return Outcome(False, "the pull request is open",
+    return Outcome(False, f"the pull request is open; {COMMENT_NOTICE}",
                    f"{CLI} delivery owner-authorize-plan PR_MERGE --target-issue {state.issue_number} "
                    f"--pr {pr['number']} --head {pr['head']['sha']} --output PLAN_PATH "
                    "with all final gate files", owner_approval=True)

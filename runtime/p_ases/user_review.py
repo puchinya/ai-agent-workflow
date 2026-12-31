@@ -28,6 +28,11 @@ STATES = {"PENDING", "QUESTIONS", "CHANGES_REQUESTED", "BLOCKED", "APPROVED"}
 PARENT_REVIEW_CHILD_ISSUES = (27, 28, 29, 30, 31, 32)
 
 
+# validate_review_approval_feedback refuses a comment that was edited or deleted after the start.
+COMMENT_NOTICE = ("until the merge, do not edit or delete an existing comment on the pull request or the Issue: "
+                  "it stops this User Review, and the same HEAD cannot start again; add a new comment instead")
+
+
 class UserReviewError(ValueError):
     pass
 

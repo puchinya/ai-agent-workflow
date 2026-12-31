@@ -15,6 +15,7 @@ Write ADC prose in the user's language for the current request, including the sc
 1. Confirm the request's source and execution intent with request-intake.
 2. Read the current approved pointer before proposing a successor. Preserve immutable predecessor comments and their exact bytes.
 3. Draft requirement IDs and measurable outcomes without deriving the Oracle from the implementation.
+   For a contract that leads to `ready`, name `docs/testing/traceability.md` in the Testing entry of Artifact impact, together with the test documents. This applies also when the work does not edit that file. Do not write `unchanged` or `not applicable` in an entry that names a path. The candidate preflight stops when the path is missing.
 4. Validate the local candidate. Structural validation does not approve content. For a new approved publication, also run the shared approval-ready preflight against the current verified pointer; it rejects draft/proposal titles, draft-only headers or status, malformed predecessor declarations, and stale predecessor IDs/SHAs.
 5. Present the complete final candidate for the user's decision. Publish only after explicit approval for those exact bytes; never normalize or edit the candidate after approval.
 

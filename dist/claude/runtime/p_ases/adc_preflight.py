@@ -851,6 +851,8 @@ def _scope_summary(classifications: Mapping[str, Mapping[str, str]]) -> tuple[li
 
 def candidate_preflight(root: Path, raw: bytes, repository: str, issue_number: int) -> dict[str, Any]:
     """Build a deterministic, write-free report over exact candidate bytes and source HEAD."""
+    from .phase_evidence import contract_ready_findings
+
     root = Path(root).resolve()
     digest = hashlib.sha256(raw).hexdigest() if isinstance(raw, bytes) else None
     blockers: list[str] = []
@@ -867,8 +869,11 @@ def candidate_preflight(root: Path, raw: bytes, repository: str, issue_number: i
     req_reports: list[dict[str, Any]] = []
     path_classes: list[dict[str, str]] = []
     boundary_reports: list[dict[str, Any]] = []
+    notices: list[str] = []
     try:
         contract = parse_adc(raw, repository, issue_number)
+        ready_blockers, notices = contract_ready_findings(contract)
+        blockers.extend(ready_blockers)
         maps, classifications, legacy = _build_scoped_paths(contract, allow_legacy=False)
         edits, readonly = _scope_summary(classifications)
         _validate_exact_changes(contract, classifications)
@@ -909,6 +914,7 @@ def candidate_preflight(root: Path, raw: bytes, repository: str, issue_number: i
         "edit_paths": edits,
         "read_only_paths": readonly,
         "blockers": sorted(set(blockers)),
+        "notices": notices,
         "writes_performed": 0,
     }
     return _report(base)

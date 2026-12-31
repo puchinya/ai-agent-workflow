@@ -380,6 +380,26 @@ class NextConditionTests(unittest.TestCase):
                 self.assertEqual("INCOMPLETE", result["status"])
                 self.assertEqual(len(next_action.CONDITIONS), len(rows))
 
+    def test_the_comment_notice_appears_from_before_the_review_until_the_merge(self):
+        fields = {"condition", "status", "reason", "next_step", "owner_approval_required"}
+        for name, field, apply in (
+                ("user-review-session", "next_step", lambda: next(self.root.rglob("session.json")).unlink()),
+                ("user-review", "reason", lambda: setattr(self, "review", "PENDING")),
+                ("merge", "reason", lambda: None)):
+            with self.subTest(name=name):
+                self.setUp()
+                apply()
+                result, rows = self.evaluate()
+                self.assertEqual(name, result["next"])
+                self.assertIn("do not edit or delete an existing comment", rows[name][field])
+                self.assertEqual(fields, set(rows[name]))
+                self.assertEqual([name], [key for key, row in rows.items()
+                                          if "existing comment" in row["reason"] + row["next_step"]])
+        self.setUp()
+        next(self.root.rglob("session.json")).unlink()
+        step = self.evaluate()[1]["user-review-session"]["next_step"]
+        self.assertLess(step.index("finish every report"), step.index("user-review start"))
+
     def test_an_unreadable_state_is_unknown_only_for_its_own_condition(self):
         cases = {"adc": ("adc", GitHubError("offline")), "issue": ("issue", GitHubError("offline")),
                  "guard": ("git-hooks", OSError("denied")), "scope": ("traceability-and-scope", GitHubError("offline")),
