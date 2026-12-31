@@ -891,4 +891,6 @@ The Acceptance input is filled from `read_evidence_set`, which already verifies 
 
 `next_action.py` evaluates an ordered list of conditions. Each condition is one function that returns its status, its reason, and its next step. The functions call existing readers and never a gate that writes. An exception in one function gives `UNKNOWN` for that condition only. All GitHub reads share one read pass with a GET-only client. `cli.py` supplies the readers that it owns.
 
+Verification, Acceptance, Self-Audit, and Readiness records have a `status`. Independent Review records have a `verdict` instead, so that condition evaluates the record itself and does not use the shared `status` check. It requires the V3 type, as Readiness does. The reader already rejects a V3 record that has the verdict `PASS` and an unresolved blocking finding, so the condition does not repeat this check. The complete check of the review units stays in Readiness.
+
 - Implementation modules for REQ-GRD-004: `runtime/p_ases/next_action.py`; `runtime/p_ases/cli.py`.
