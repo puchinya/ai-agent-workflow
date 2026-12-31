@@ -8300,7 +8300,9 @@ def _run(args: argparse.Namespace) -> int:
                 target = github.issue(args.issue) if args.state == "approved" and not args.supersede else None
                 requires_owner_decision = args.state == "approved" and (
                     args.supersede or is_ordinary_issue_target(target, args.issue, repository=repository))
-                if target is not None and not requires_owner_decision:
+                special_issue = (repository.casefold() == BOOTSTRAP_REPOSITORY.casefold()
+                                 and args.issue in {57, 63} | PHASE_EVIDENCE_BOOTSTRAP_ISSUES)
+                if target is not None and not requires_owner_decision and not special_issue:
                     _require_known_kind(target, args.issue)
                 if requires_owner_decision:
                     if args.supersede and args.approval_comment_id is None:

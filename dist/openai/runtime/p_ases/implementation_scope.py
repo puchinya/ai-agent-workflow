@@ -11,8 +11,9 @@ import sys
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from itertools import product
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Iterator, Mapping
 
 from .adc import (
     ADCError, VerifiedADC, adc_forward_generation_session, _check_comment,
@@ -20,9 +21,9 @@ from .adc import (
     _require_current_publisher,
 )
 from .adc_preflight import (
-    LinkRepairs,
-    ARTIFACT_ROLES, ADCPreflightError, PROTECTED_RECORD_PATHS,
-    _extract_inline_paths, _matches_family, _parse_implementation_boundaries, _parse_tables,
+    ARTIFACT_ROLES, DOC_LINK, TRACEABILITY_PATH, ADCPreflightError, PROTECTED_RECORD_PATHS,
+    _anchor_section, _extract_inline_paths, _links_in_cell, _markdown_anchors, _matches_family,
+    _normalize_matrix_link, _parse_implementation_boundaries, _parse_tables,
     _validate_traceability, effective_requirement_scope,
     artifact_role_matches_path,
     _path_base, _path_class, _safe_repo_path, boundary_allows,
@@ -368,12 +369,8 @@ def _validate_entries(contract: Any, entries: Any,
 def _validate_effective_entries_at_commit(github: GitHub, root: Path, contract: Any,
                                           entries: Any, commit_sha40: str, *,
                                           allow_missing_edit_modules: bool = False,
-                                          allow_missing_edit_paths: bool = False,
-                                          repairs: LinkRepairs | None = None) -> None:
-    """Require new scope entries to resolve through committed traceability at their basis.
-
-    With ``repairs``, every missing link is collected there instead of being raised.
-    """
+                                          allow_missing_edit_paths: bool = False) -> None:
+    """Require new scope entries to resolve through committed traceability at their basis."""
     if not SHA40.fullmatch(commit_sha40):
         raise ScopeRecordError("scope-record traceability basis commit is invalid")
     reader = getattr(github, "regular_content_at_ref", None)
@@ -403,49 +400,195 @@ def _validate_effective_entries_at_commit(github: GitHub, root: Path, contract: 
                     and not run_git(root, "ls-tree", "-r", "--name-only", commit_sha40, "--", path)):
                 return b""
             raise
+    _validate_effective_entries(root, contract, entries, content_reader, commit_sha40)
+
+
+def _validate_effective_entries(root: Path, contract: Any, entries: Any,
+                                content_reader: Callable[[str], bytes], commit: str) -> None:
+    """Require the complete map of the entries in the content that the reader returns."""
     try:
-        maps, classifications = effective_requirement_scope(
-            root, contract, entries, content_reader=content_reader, repairs=repairs,
-        )
+        maps, classifications = effective_requirement_scope(root, contract, entries, content_reader=content_reader)
         requirements = sorted({entry["requirement"] for entry in entries})
         for requirement in requirements:
             _planned, blockers = _validate_traceability(
                 root, requirement, maps[requirement], classifications,
-                content_reader=content_reader, repairs=repairs,
+                content_reader=content_reader,
             )
-            if blockers and repairs is None:
+            if blockers:
                 raise ScopeRecordError(
-                    f"scope-record REQ {requirement} is not fully mapped at {commit_sha40}: "
+                    f"scope-record REQ {requirement} is not fully mapped at {commit}: "
                     + "; ".join(blockers)
                 )
     except ADCPreflightError as exc:
         raise ScopeRecordError(f"scope-record entry does not resolve through effective traceability: {exc}") from exc
 
 
-def _require_completable_plan(github: GitHub, root: Path, contract: Any, entries: Any, planned_entries: Any,
-                              basis_sha40: str, failure: ScopeRecordError) -> None:
-    """Refuse a plan with a missing link that its own evidence commit cannot add.
+EXAMPLE_ANCHOR = "scope-plan-example"
+DOCUMENT_ROLES = {"specification": ("specification",), "design": ("design",), "test-oracle": ("oracle", "test")}
 
-    Finalize needs the complete map, but it accepts changes of the planned paths
-    only. For every link that is missing at the basis, the plan must therefore
-    contain a document that can supply it.
+
+class _PlanExample:
+    """The best commit that a plan can produce: planned edits changed, every other file as at the basis.
+
+    Finalize accepts changes of the planned paths only. Its own validation of
+    this commit therefore shows whether any evidence commit can pass.
     """
+
+    def __init__(self, contract: Any, entries: Any, edits: set[str], basis: Callable[[str], bytes]) -> None:
+        self.maps, _classes = _parse_tables(contract)
+        self.entries, self.edits, self.basis = entries, edits, basis
+
+    def reader(self, rows: list[str]) -> Callable[[str], bytes]:
+        matrix = (f'<a id="{EXAMPLE_ANCHOR}"></a>\n# Example\n\n' + "\n".join(rows) + "\n"
+                  if TRACEABILITY_PATH in self.edits else None)
+
+        def read(path: str) -> bytes:
+            if path not in self.edits:
+                return self.basis(path)
+            if path == TRACEABILITY_PATH:
+                return matrix.encode("utf-8")
+            return self._document(path, matrix or self.basis(TRACEABILITY_PATH).decode("utf-8"))
+        return read
+
+    def _document(self, path: str, matrix: str) -> bytes:
+        """Give a planned document every linked anchor and every approved module."""
+        links = {_normalize_matrix_link(destination, "design") for _label, destination in _links_in_cell(matrix)}
+        lines = []
+        for requirement in sorted({entry["requirement"] for entry in self.entries}):
+            modules = {*self.maps[requirement]["modules"],
+                       *(entry["path"] for entry in self._own(requirement, "runtime-module"))}
+            lines.append(f"- Implementation modules for {requirement}: "
+                         + ("; ".join(f"`{module}`" for module in sorted(modules)) or "none"))
+        return "\n\n".join(
+            f'<a id="{link.split("#", 1)[1]}"></a>\n# Example\n\n' + "\n".join(lines)
+            for link in sorted(links) if link.startswith(path + "#")
+        ).encode("utf-8")
+
+    def _own(self, requirement: str, role: str) -> list[Any]:
+        return [entry for entry in self.entries
+                if entry["requirement"] == requirement and entry["artifact_role"] == role]
+
+    def rows(self, requirement: str) -> Iterator[list[str]]:
+        """Yield each distinct set of trace rows that the plan can commit for a requirement."""
+        if TRACEABILITY_PATH not in self.edits:
+            yield []  # The rows of the basis stay in force.
+            return
+        targets = {role: set(self.maps[requirement][role])
+                   for role in ("specification", "design", "oracle", "test", "sources")}
+        targets["sources"].update(entry["path"] for entry in self._own(requirement, "test-source"))
+        choices: list[list[tuple[str, str]]] = []
+        for artifact_role, roles in DOCUMENT_ROLES.items():
+            for entry in self._own(requirement, artifact_role):
+                path = entry["path"]
+                if any(_path_base(target) == path for role in roles for target in targets[role]):
+                    continue
+                anchors = [EXAMPLE_ANCHOR] if path in self.edits else self._anchors(requirement, path)
+                choices.append([(roles[0], f"{path}#{anchor}") for anchor in anchors])
+        for choice in product(*choices):
+            linked = {role: sorted({*values, *(target for name, target in choice if name == role)})
+                      for role, values in targets.items()}
+            yield self._matrix_rows(requirement, linked)
+        if not self._basis_has_rows(requirement):
+            yield []
+
+    def _basis_has_rows(self, requirement: str) -> bool:
+        try:
+            return f"[{requirement}](" in self.basis(TRACEABILITY_PATH).decode("utf-8")
+        except (ScopeRecordError, UnicodeError):
+            return False
+
+    def _anchors(self, requirement: str, path: str) -> list[str]:
+        """Return one anchor of an unchanged document for each different module declaration."""
+        try:
+            text = self.basis(path).decode("utf-8")
+        except (ScopeRecordError, UnicodeError):
+            return [EXAMPLE_ANCHOR]  # The validation names the missing file.
+        phrase = f"implementation modules for {requirement}:".casefold()
+        found: dict[Any, str] = {}
+        for anchor in sorted(_markdown_anchors(text)):
+            if DOC_LINK.fullmatch(f"{path}#{anchor}"):
+                section = _anchor_section(text, anchor) if path.startswith("docs/design/") else None
+                found.setdefault(None if section is None else tuple(
+                    line.strip() for line in section.splitlines() if phrase in line.casefold()), anchor)
+        return list(found.values()) or [EXAMPLE_ANCHOR]
+
+    @staticmethod
+    def _matrix_rows(requirement: str, linked: Mapping[str, list[str]]) -> list[str]:
+        def cell(label: str, values: list[str]) -> str:
+            return " ".join(f"[{label}]({value})" for value in values)
+
+        oracles, tests = linked["oracle"], linked["test"]
+        count = max(len(oracles), len(tests)) if oracles and tests else 0
+        return ["| " + " | ".join((
+            cell(requirement, linked["specification"]), cell("DES-EXAMPLE", linked["design"]),
+            cell("ORA-EXAMPLE", [oracles[index % len(oracles)]]), cell("TST-EXAMPLE", [tests[index % len(tests)]]),
+            cell("test source", [f"../../{path}" for path in linked["sources"]]),
+        )) + " |" for index in range(count)]
+
+
+def _require_completable_plan(github: GitHub, root: Path, contract: Any, entries: Any, planned_entries: Any,
+                              basis_sha40: str) -> None:
+    """Refuse a plan when even its best possible evidence commit would fail finalize."""
     edits = {entry["path"] for entry in planned_entries if entry["classification"] == "edit"}
-    repairs = LinkRepairs()
-    try:
-        _validate_effective_entries_at_commit(
-            github, root, contract, entries, basis_sha40,
-            allow_missing_edit_modules=True, allow_missing_edit_paths=True, repairs=repairs,
-        )
-    except ScopeRecordError as exc:
-        raise ScopeRecordError(f"finalize could never complete this scope-record plan: {exc}") from exc
-    impossible = [(message, documents) for message, documents in repairs.items if not documents & edits]
-    if repairs.items and not impossible:
+    contents: dict[str, bytes] = {}
+    unreadable: set[str] = set()
+
+    def basis(path: str) -> bytes:
+        if path not in contents:
+            try:
+                contents[path] = github.regular_content_at_ref(path, basis_sha40)
+            except Exception as exc:
+                if run_git(root, "ls-tree", "-r", "--name-only", basis_sha40, "--", path):
+                    unreadable.add(path)
+                raise ScopeRecordError(f"basis file is missing or unreadable: {path}") from exc
+        return contents[path]
+
+    example = _PlanExample(contract, entries, edits, basis)
+    chosen: list[str] = []
+    failure: ScopeRecordError | None = None
+    for requirement in sorted({entry["requirement"] for entry in entries}):
+        own = [entry for entry in entries if entry["requirement"] == requirement]
+        first: ScopeRecordError | None = None
+        for rows in example.rows(requirement):
+            try:
+                _validate_effective_entries(root, contract, own, example.reader(rows), "every possible evidence commit")
+            except ScopeRecordError as exc:
+                first = first or exc
+            else:
+                chosen.extend(rows)
+                break
+        else:
+            failure = first
+            break
+    if failure is None:
+        try:
+            _validate_effective_entries(root, contract, entries, example.reader(chosen), "every possible evidence commit")
+            _require_completable_distribution(root, edits)
+            return
+        except ScopeRecordError as exc:
+            failure = exc
+    if unreadable:
+        raise ScopeRecordError("scope-record plan could not be checked, because these basis files are not readable: "
+                               + ", ".join(sorted(unreadable))) from failure
+    owners = sorted({TRACEABILITY_PATH, *(_path_base(target) for entry in planned_entries
+                                          for target in example.maps[entry["requirement"]]["design"])} - edits)
+    raise ScopeRecordError(
+        f"finalize could never complete this scope-record plan: {failure}. First commit and push what is missing "
+        f"(trace links and module lines belong in {' or '.join(owners) or 'the planned documents'}), then prepare "
+        "the plan at that commit"
+    ) from failure
+
+
+def _require_completable_distribution(root: Path, edits: set[str]) -> None:
+    """Refuse planned generated files that cannot change, because no planned edit is a generator input."""
+    if (not any(path.startswith("dist/") for path in edits)
+            or not all(path.startswith(("dist/", "tests/", "docs/status/", "docs/testing/")) for path in edits)):
         return
-    message, documents = impossible[0] if impossible else (str(failure), frozenset())
-    step = (f"First commit and push the missing link in {' or '.join(sorted(documents))}, "
-            "then prepare the plan at that commit" if documents else "It needs another approved ADC")
-    raise ScopeRecordError(f"finalize could never complete this scope-record plan: {message}. {step}") from failure
+    try:
+        verify_generated_distribution(root)
+    except ScopeRecordError:
+        return  # The committed tree is outdated, so generating it changes files.
+    raise ScopeRecordError("the planned dist/** files are already up to date and no planned edit changes them")
 
 
 def _validate_plan_entries_at_basis(github: GitHub, root: Path, contract: Any,
@@ -456,15 +599,15 @@ def _validate_plan_entries_at_basis(github: GitHub, root: Path, contract: Any,
     ``new_plan`` also refuses a plan that no evidence commit could complete.
     Published plans keep the former rule, so valid chains stay valid.
     """
+    if new_plan:
+        _require_completable_plan(github, root, contract, [*completed_entries, *planned_entries],
+                                  planned_entries, basis_sha40)
     try:
         _validate_effective_entries_at_commit(
             github, root, contract, [*completed_entries, *planned_entries], basis_sha40,
             allow_missing_edit_modules=True, allow_missing_edit_paths=True,
         )
-    except ScopeRecordError as exc:
-        if new_plan:
-            _require_completable_plan(github, root, contract, [*completed_entries, *planned_entries],
-                                      planned_entries, basis_sha40, exc)
+    except ScopeRecordError:
         # New core links may be supplied by the planned evidence commit. Keep the
         # earlier completed map valid at the basis, then require the full map at evidence.
         _validate_effective_entries_at_commit(

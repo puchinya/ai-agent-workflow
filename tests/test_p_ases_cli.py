@@ -1861,6 +1861,24 @@ class PasesCLITests(unittest.TestCase):
                                           "puchinya/ai-agent-workflow", "--state", "approved"]))
                 self.assertIn("exactly one valid kind:* label", output.getvalue() + errors.getvalue())
 
+    def test_the_special_issues_keep_their_own_publication_route(self):
+        pointer = SimpleNamespace(comment_id=200, sha256="a" * 64, byte_length=7, state="approved")
+        for repository, number, published in (("puchinya/ai-agent-workflow", 57, True),
+                                              ("puchinya/ai-agent-workflow", 63, True),
+                                              ("puchinya/ai-agent-workflow", 26, True),
+                                              ("puchinya/ai-agent-workflow", 128, False),
+                                              ("octo/repo", 57, False)):
+            github = SimpleNamespace(repo=repository, issue=lambda _number: {"labels": []})
+            with self.subTest(repository=repository, number=number), \
+                    patch("p_ases.cli.GitHub", return_value=github), \
+                    patch("p_ases.cli.candidate_preflight", return_value={"status": "PASS"}), \
+                    patch("p_ases.cli.publish_adc", return_value=pointer) as publisher, \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(0 if published else 2, main([
+                    "adc", "publish", str(number), str(Path(__file__)), "--repo", repository,
+                    "--state", "approved"]))
+                self.assertEqual(published, publisher.called)
+
     def test_guard_commands_report_the_hooks_and_the_exit_status(self):
         for verb, status, expected in (("install", "INSTALLED", 0), ("install", "INCOMPLETE", 2),
                                        ("status", "NOT_INSTALLED", 0), ("uninstall", "NOT_INSTALLED", 0)):

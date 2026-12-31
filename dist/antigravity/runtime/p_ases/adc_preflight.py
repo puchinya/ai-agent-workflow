@@ -20,27 +20,6 @@ class ADCPreflightError(ValueError):
     pass
 
 
-class LinkRepairs:
-    """Every missing link of a trace map, each with the documents that could supply it.
-
-    A check that receives this object collects its problems here and continues,
-    so that one repairable problem never hides another one.
-    """
-
-    def __init__(self) -> None:
-        self.items: list[tuple[str, frozenset[str]]] = []
-        self.unlinked_designs: dict[str, set[str]] = {}
-
-    def add(self, message: str, *documents: str) -> None:
-        self.items.append((message, frozenset(documents)))
-
-
-def _refuse(repairs: LinkRepairs | None, message: str, *documents: str) -> None:
-    if repairs is None:
-        raise ADCPreflightError(message)
-    repairs.add(message, *documents)
-
-
 SHA40 = re.compile(r"^[0-9a-f]{40}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 REQ = re.compile(r"^REQ-(?:[0-9]+|[A-Z][A-Z0-9]*-[0-9]{3})$")
@@ -561,8 +540,7 @@ def _normalize_matrix_link(destination: str, role: str) -> str:
 def _validate_traceability(root: Path, requirement: str, mapping: Mapping[str, tuple[str, ...]],
                            classifications: Mapping[str, Mapping[str, str]],
                            scoped_modules: Mapping[str, set[str]] | None = None,
-                           content_reader: Callable[[str], bytes] | None = None,
-                           repairs: LinkRepairs | None = None) -> tuple[list[str], list[str]]:
+                           content_reader: Callable[[str], bytes] | None = None) -> tuple[list[str], list[str]]:
     rows = _traceability_rows(root, requirement, content_reader)
     mapped = {role: set(_relative_link_set(mapping[role], requirement=requirement, role=role))
               for role in ("specification", "design", "oracle", "test", "sources", "modules")}
@@ -574,8 +552,9 @@ def _validate_traceability(root: Path, requirement: str, mapping: Mapping[str, t
             except ADCPreflightError:
                 missing_sources.append(source)
         if missing_sources:
-            _refuse(repairs, f"{requirement} executable test source missing or unsafe: "
-                    + ", ".join(sorted(missing_sources)))
+            raise ADCPreflightError(
+                f"{requirement} executable test source missing or unsafe: {', '.join(sorted(missing_sources))}"
+            )
         doc_paths = [target for role in ("specification", "design", "oracle", "test")
                      for target in mapped[role]]
         missing_plan_anchor = False
@@ -589,34 +568,29 @@ def _validate_traceability(root: Path, requirement: str, mapping: Mapping[str, t
             if anchor not in _markdown_anchors(text):
                 missing_plan_anchor = True
         if not missing_plan_anchor:
-            _refuse(repairs, f"{requirement} has no traceability row although all mapped anchors already exist",
-                    TRACEABILITY_PATH)
+            raise ADCPreflightError(f"{requirement} has no traceability row although all mapped anchors already exist")
         return ["planned mapping; traceability row and one or more anchors are not committed yet"], []
 
     actual: dict[str, set[str]] = {key: set() for key in ("specification", "design", "oracle", "test", "sources")}
     for row in rows:
         if len(row) < 5:
-            _refuse(repairs, f"traceability row for {requirement} is malformed", TRACEABILITY_PATH)
-            continue
+            raise ADCPreflightError(f"traceability row for {requirement} is malformed")
         cells_by_role = dict(zip(("specification", "design", "oracle", "test", "sources"), row[:5]))
         for role, cell in cells_by_role.items():
             links = _links_in_cell(cell)
             if role == "sources":
                 selected = [(label, dest) for label, dest in links if dest.startswith("../../tests/")]
                 if not selected:
-                    _refuse(repairs, f"traceability row for {requirement} has no executable test source",
-                            TRACEABILITY_PATH)
+                    raise ADCPreflightError(f"traceability row for {requirement} has no executable test source")
             else:
                 accepted = TRACE_IDENTITIES[role]
                 selected = [(label, dest) for label, dest in links if accepted.fullmatch(label)]
                 if role == "specification":
                     selected = [(label, dest) for label, dest in selected if label == requirement]
                 if role in {"oracle", "test"} and len(selected) != 1:
-                    _refuse(repairs, f"traceability row for {requirement} needs exactly one {role} link",
-                            TRACEABILITY_PATH)
+                    raise ADCPreflightError(f"traceability row for {requirement} needs exactly one {role} link")
                 if role in {"specification", "design"} and not selected:
-                    _refuse(repairs, f"traceability row for {requirement} is missing its {role} link",
-                            TRACEABILITY_PATH)
+                    raise ADCPreflightError(f"traceability row for {requirement} is missing its {role} link")
             for _label, destination in selected:
                 actual[role].add(_normalize_matrix_link(destination, role))
 
@@ -624,58 +598,54 @@ def _validate_traceability(root: Path, requirement: str, mapping: Mapping[str, t
         if actual[role] != mapped[role]:
             missing = sorted(actual[role] - mapped[role])
             unreferenced = sorted(mapped[role] - actual[role])
-            _refuse(repairs, f"{requirement} {role} path map differs from all matching traceability rows "
-                    f"(missing={missing}, unreferenced={unreferenced})", TRACEABILITY_PATH)
+            raise ADCPreflightError(
+                f"{requirement} {role} path map differs from all matching traceability rows "
+                f"(missing={missing}, unreferenced={unreferenced})"
+            )
     # The canonical matrix owns one stable Design ID per row. Additional ADC-mapped
     # design artifacts are allowed only when that artifact explicitly links back
     # to a Design target owned by the matching traceability rows.
     if not actual["design"].issubset(mapped["design"]):
         missing = sorted(actual["design"] - mapped["design"])
-        _refuse(repairs, f"{requirement} design path map omits traceability owners: {missing}", TRACEABILITY_PATH)
+        raise ADCPreflightError(f"{requirement} design path map omits traceability owners: {missing}")
     for secondary in sorted(mapped["design"] - actual["design"]):
         if not (_local_design_links(root, secondary, content_reader) & actual["design"]):
-            _refuse(repairs, f"{requirement} secondary design path has no explicit link to a "
-                    f"traceability-owned design: {secondary}", secondary.split("#", 1)[0], TRACEABILITY_PATH)
+            raise ADCPreflightError(
+                f"{requirement} secondary design path has no explicit link to a traceability-owned design: {secondary}"
+            )
 
     blockers: list[str] = []
-
-    def block(message: str, *documents: str) -> None:
-        blockers.append(message)
-        if repairs is not None:
-            repairs.add(message, *documents)
-
     for role in ("specification", "design", "oracle", "test"):
         for target in sorted(mapped[role]):
             path, anchor = target.split("#", 1)
             try:
                 text = _repo_text(root, path, content_reader)
             except ADCPreflightError:
-                block(f"{requirement} {role} file missing or unsafe: {path}", path)
+                blockers.append(f"{requirement} {role} file missing or unsafe: {path}")
                 continue
             if anchor not in _markdown_anchors(text):
-                block(f"{requirement} {role} anchor missing: {target}", path)
+                blockers.append(f"{requirement} {role} anchor missing: {target}")
     for source in sorted(mapped["sources"]):
         try:
             _repo_bytes(root, source, content_reader)
         except ADCPreflightError:
-            block(f"{requirement} executable test source missing or unsafe: {source}", source)
+            blockers.append(f"{requirement} executable test source missing or unsafe: {source}")
     for module in sorted(mapped["modules"]):
         classification = _path_class(module, classifications)
         if classification is None:
-            block(f"{requirement} runtime module is unclassified: {module}")
+            blockers.append(f"{requirement} runtime module is unclassified: {module}")
         elif content_reader is None:
             local = root / module
             if ((local.is_symlink() or not local.is_file())
                     and classification["classification"] != "edit"):
-                block(f"{requirement} read-only runtime module missing or unsafe: {module}", module)
+                blockers.append(f"{requirement} read-only runtime module missing or unsafe: {module}")
         else:
             try:
                 _repo_bytes(root, module, content_reader)
             except ADCPreflightError:
-                block(f"{requirement} runtime module missing or unsafe: {module}", module)
+                blockers.append(f"{requirement} runtime module missing or unsafe: {module}")
 
     design_modules: set[str] = set()
-    declared_in: dict[str, set[str]] = {}
     for target in sorted(mapped["design"]):
         path, anchor = target.split("#", 1)
         try:
@@ -688,31 +658,24 @@ def _validate_traceability(root: Path, requirement: str, mapping: Mapping[str, t
         pattern = re.compile(rf"(?im)^\s*[-*]?\s*Implementation modules for {re.escape(requirement)}:\s*(.*?)\s*$")
         lines = pattern.findall(section)
         if not lines:
-            block(f"{requirement} design anchor has no implementation-module mapping: {target}", path)
+            blockers.append(f"{requirement} design anchor has no implementation-module mapping: {target}")
         for line in lines:
             declared = re.findall(r"`([^`]+)`", line)
             if not declared and line.strip().casefold() not in {"none", "n/a"}:
-                block(f"{requirement} design implementation-module mapping is malformed: {target}", path)
+                blockers.append(f"{requirement} design implementation-module mapping is malformed: {target}")
             for value in declared:
                 if not RUNTIME_MODULE.fullmatch(value):
-                    block(f"{requirement} design implementation-module mapping contains an invalid path: {target}",
-                          path)
+                    blockers.append(
+                        f"{requirement} design implementation-module mapping contains an invalid path: {target}"
+                    )
                 else:
                     design_modules.add(value)
-                    declared_in.setdefault(value, set()).add(path)
     expected_modules = mapped["modules"] | set((scoped_modules or {}).get(requirement, set()))
     if design_modules != expected_modules:
         blockers.append(
             f"{requirement} design implementation modules differ from ADC map "
             f"(design={sorted(design_modules)}, approved={sorted(expected_modules)})"
         )
-        if repairs is not None:
-            if expected_modules - design_modules:
-                repairs.add(blockers[-1], *(target.split("#", 1)[0] for target in mapped["design"]),
-                            *repairs.unlinked_designs.get(requirement, ()))
-            for module in sorted(design_modules - expected_modules):
-                for document in sorted(declared_in[module]):
-                    repairs.add(blockers[-1], document)
     return [], blockers
 
 
@@ -773,7 +736,6 @@ def effective_requirement_scope(
     entries: Any,
     *,
     content_reader: Callable[[str], bytes] | None = None,
-    repairs: LinkRepairs | None = None,
 ) -> tuple[dict[str, dict[str, tuple[str, ...]]], dict[str, dict[str, str]]]:
     """Combine the immutable ADC maps with verified scope-record entries.
 
@@ -806,8 +768,7 @@ def effective_requirement_scope(
         targets: set[str] = set()
         for row in _traceability_rows(root, requirement, content_reader):
             if len(row) < 5:
-                _refuse(repairs, f"traceability row for {requirement} is malformed", TRACEABILITY_PATH)
-                continue
+                raise ADCPreflightError(f"traceability row for {requirement} is malformed")
             for label, destination in _links_in_cell(row[role_index]):
                 if map_role == "specification" and label != requirement:
                     continue
@@ -859,19 +820,20 @@ def effective_requirement_scope(
             targets = ({path} if map_role == "modules" else
                        resolve_matrix_targets(requirement, map_role, path))
             if len(targets) > 1:
-                _refuse(repairs, f"scope-record {artifact_role} path has ambiguous {map_role} anchors "
-                        f"in traceability: {path}", TRACEABILITY_PATH)
+                raise ADCPreflightError(
+                    f"scope-record {artifact_role} path has ambiguous {map_role} anchors in traceability: {path}"
+                )
             resolved_roles[map_role] = targets
         if artifact_role == "test-oracle":
             resolved_roles = {role: targets for role, targets in resolved_roles.items() if targets}
             if not resolved_roles:
-                _refuse(repairs, "scope-record test-oracle path is not linked by the matching "
-                        f"traceability rows: {path}", TRACEABILITY_PATH)
+                raise ADCPreflightError(
+                    f"scope-record test-oracle path is not linked by the matching traceability rows: {path}"
+                )
         elif any(not targets for targets in resolved_roles.values()):
-            _refuse(repairs, f"scope-record {artifact_role} path is not linked by the matching "
-                    f"traceability rows: {path}", TRACEABILITY_PATH)
-            if repairs is not None and artifact_role == "design":
-                repairs.unlinked_designs.setdefault(requirement, set()).add(path)
+            raise ADCPreflightError(
+                f"scope-record {artifact_role} path is not linked by the matching traceability rows: {path}"
+            )
         for map_role, additions in resolved_roles.items():
             effective_maps[requirement][map_role] = tuple(sorted(
                 set(effective_maps[requirement][map_role]) | additions,

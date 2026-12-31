@@ -770,7 +770,7 @@ While a presented plan waits for a reply, an answer that does not present it is 
 
 When hooks are not available, the owner runs `delivery owner-authorize-confirm --plan PATH` in their own terminal. It shows the presentation, reads the reply, and records the approval. A rejection phrase ends the plan and also withdraws an approval that was not used yet, as it does in a conversation. The command refuses to run without an interactive terminal.
 
-For an ordinary Issue, `adc publish --state approved` requires the matching owner decision for the exact ADC bytes. It stops when the Issue does not have exactly one valid `kind:*` label, so a wrong label cannot hide this requirement. The schema and bytes of GitHub records do not change. These local records prevent procedural mistakes. They are not host attestation and do not stop deliberate falsification.
+For an ordinary Issue, `adc publish --state approved` requires the matching owner decision for the exact ADC bytes. It stops when the Issue does not have exactly one valid `kind:*` label, so a wrong label cannot hide this requirement. The existing special routes of this repository, Issues 57 and 63 and the bootstrap Issues, do not change. The schema and bytes of GitHub records do not change. These local records prevent procedural mistakes. They are not host attestation and do not stop deliberate falsification.
 
 <a id="req-grd-002"></a>
 <a id="req-grd-002-scope-check-before-commit-and-push"></a>
@@ -784,7 +784,7 @@ The check reads only Git and a local scope snapshot. It does not read GitHub. Th
 
 A local hook can be skipped with `--no-verify`. The push check then finds the commit, and the existing scope audits in Verification and Readiness remain the last check.
 
-`issue scope-record prepare` refuses a plan that `finalize` could never complete. A planned specification, design, test specification, or test source needs a link in `docs/testing/traceability.md`. A planned runtime module needs an entry in the mapped design section. `prepare` examines every link that is missing at the basis commit. When the plan does not edit a document that can supply one of them, it stops before the first write to GitHub and names the document to commit first. The checks of existing plans and applied records do not change.
+`issue scope-record prepare` refuses a plan that `finalize` could never complete. A planned specification, design, test specification, or test source needs a link in `docs/testing/traceability.md`. A planned runtime module needs an entry in the mapped design section. `prepare` also needs every other file that `finalize` checks, for example an approved module that does not exist yet. `finalize` accepts changes of the planned paths only, so everything else must already be in the basis commit. When no evidence commit can pass, `prepare` stops before the first write to GitHub and names what to commit first. Planned files under `dist/` also need another planned edit that can change them, unless the committed `dist/` tree is outdated. An edit under `tests/`, `docs/status/`, or `docs/testing/` cannot do this. The checks of existing plans and applied records do not change.
 
 <a id="req-grd-003"></a>
 <a id="req-grd-003-early-merge-and-acceptance-checks"></a>

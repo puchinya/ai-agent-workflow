@@ -185,7 +185,8 @@ def _require_inside(issue_number: int, snapshot: dict[str, Any], scope: Any, cha
 def _changed_paths(root: Path, *revisions: str) -> list[str]:
     """Return the exact changed names; a rename counts as its old and its new path."""
     # Status letters and NUL separators keep a space at the start or the end of a name.
-    fields = run_git(root, "diff", "--no-renames", "--name-status", "-z", *revisions, "--").split("\0")
+    fields = run_git(root, "diff", "--ignore-submodules=none", "--no-renames", "--name-status", "-z",
+                     *revisions, "--").split("\0")
     return fields[1::2]
 
 

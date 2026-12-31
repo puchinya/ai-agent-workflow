@@ -148,6 +148,9 @@ class ScopeGuardTests(unittest.TestCase):
             "rename out of the scope": lambda: self.git("mv", self.MODULE, "runtime/p_ases/moved.py"),
             "mixed": lambda: (self.write(self.MODULE, "VALUE = 3\n"), self.write("other.txt")),
             "space before the name": lambda: (self.git("rm", "--cached", self.MODULE), self.write(" " + self.MODULE)),
+            "submodule that the configuration ignores": lambda: (
+                self.git("config", "diff.ignoreSubmodules", "all"),
+                self.git("update-index", "--add", "--cacheinfo", f"160000,{self.head()},runtime/p_ases/nested")),
             "name with other characters": lambda: self.write("runtime/p_ases/\u8a66\u9a13.py"),
         }
         if os.name != "nt":  # Windows has no such name.
