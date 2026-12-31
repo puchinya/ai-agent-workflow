@@ -697,6 +697,8 @@ Saving responses was rejected, because a local file could then stand in for an O
 
 Each converter returns a `MappedRow`, a dictionary with the REST names of the converted fields. Labels are sorted by name and check runs by descending ID, which is the REST order. A REST response of the same kind is reduced to the same fields, so that both routes give equal values and can be compared. Reading a field that was not converted calls the REST resource of that row. A field that REST omits for this kind of object, such as `pull_request` on an Issue, is known to be absent. Iteration, copying, and serialization of a `MappedRow` use the complete REST row. Equality compares the converted fields.
 
+A bot keeps its ID and type, but its login is not converted. REST appends `[bot]` to the login of most bots and reports a different name for others, such as Copilot, and GraphQL does not show which applies. Reading that login uses REST.
+
 A converter refuses an object that it cannot represent exactly. This includes a missing author, an empty Issue or pull request body, which REST can report as null, an open pull request without a computed merge commit, and a list that exceeds its limit. The pass then reads this name through REST. After a failed query, the command uses REST only.
 
 The former rejection of a combined closing read concerned a second set of verification rules. The converters avoid this: verifiers and their rules stay unchanged and receive REST-shaped values. Saved responses remain rejected. `github.py` and `git.py` stay unchanged.

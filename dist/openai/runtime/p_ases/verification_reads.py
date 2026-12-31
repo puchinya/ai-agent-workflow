@@ -341,6 +341,8 @@ class VerificationReads:
     def full(self, name: str) -> Any:
         """Read a combined resource through REST, because a check needs another field."""
         with self._lock:
+            if name not in self._responses:
+                raise VerificationReadError(f"verification evidence was replaced by a later read: {name}")
             held = self._responses[name]
         if not is_mapped(held):
             return held

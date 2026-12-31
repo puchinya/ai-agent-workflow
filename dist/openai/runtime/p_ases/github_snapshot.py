@@ -18,7 +18,6 @@ PAGE = 100
 _UNITS_PER_QUERY = 12
 _MAX_COMMENT_PAGES = 100
 _SHA = re.compile(r"[0-9a-f]{40}")
-_BOT = re.compile(r"[a-z0-9][a-z0-9-]*")
 _TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 
 _RUN_STATUS = {name: name.lower() for name in (
@@ -273,10 +272,11 @@ def _nodes(connection: Any, limit: int = PAGE) -> list[dict[str, Any]]:
 def _user(actor: Any) -> MappedRow:
     kind = actor["__typename"] if isinstance(actor, dict) else None
     login = _text(actor["login"]) if kind in {"User", "Bot", "Organization"} else ""
-    if not login or (kind == "Bot" and not _BOT.fullmatch(login)):
+    if not login:
         raise _Unusable
-    return MappedRow({"login": f"{login}[bot]" if kind == "Bot" else login,
-                      "id": _number(actor["databaseId"]), "type": kind})
+    values = {"id": _number(actor["databaseId"]), "type": kind}
+    # REST names a bot "<login>[bot]" or, for some bots, differently. Only REST can tell which.
+    return MappedRow(values if kind == "Bot" else {"login": login, **values})
 
 
 def _repository(row: Any) -> MappedRow:
