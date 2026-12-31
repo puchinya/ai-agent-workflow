@@ -121,6 +121,14 @@ def setup(*, draft=False, fork=False, stale=False, unresolved=False):
     return subject, context, pr_binding, pr, pass_result, check, acceptance, audit, review
 
 
+def merge_check(pr):
+    """Return the result of the merge plan check for one exact PR."""
+    return {
+        "target_issue_number": pr.issue_number, "association_mode": "auto_close",
+        "closing_issue_numbers": [pr.issue_number], "pr_base_ref": pr.base_ref, "pr_base_sha40": pr.base_sha40,
+    }
+
+
 class WorkReadinessSchemaTests(unittest.TestCase):
     def test_issue71_requires_the_active_epoch3_identity_and_v4_prbinding_bridge(self):
         repository = "puchinya/ai-agent-workflow"
@@ -302,6 +310,7 @@ class WorkReadinessSchemaTests(unittest.TestCase):
         subject, context, pr_binding, pr, passed, check, acceptance, audit, review = setup()
         result = evaluate_readiness(
             subject=subject, pr=pr, pr_binding=pr_binding, work_context=context,
+            merge_details=merge_check(pr),
             verification=passed, acceptance=acceptance, self_audit=audit,
             required_item_ids=("REQ-08", "REQ-09", "checklist:exact-head"),
             independent_review=review, required_checks_sha256=check.sha256,
@@ -315,10 +324,39 @@ class WorkReadinessSchemaTests(unittest.TestCase):
             self.assertEqual(write_readiness(path, result), result.sha256)
             self.assertEqual(read_readiness(path), result)
 
+    def test_a_closing_pr_needs_the_verified_merge_plan_of_the_same_pr(self):
+        subject, context, pr_binding, pr, passed, check, acceptance, audit, review = setup()
+        args = dict(
+            subject=subject, pr=pr, pr_binding=pr_binding, work_context=context,
+            verification=passed, acceptance=acceptance, self_audit=audit,
+            required_item_ids=("REQ-08", "REQ-09", "checklist:exact-head"),
+            independent_review=review, required_checks_sha256=check.sha256,
+        )
+        reason = "a merge plan for this exact PR is not verified"
+        good = merge_check(pr)
+        self.assertEqual(evaluate_readiness(**args, merge_details=good).status, "PASS")
+        wrong = {
+            "omitted": None, "not a result": "PASS", "empty": {},
+            "another target": {**good, "target_issue_number": 31},
+            "deferred close": {**good, "association_mode": "deferred_close"},
+            "another closing Issue": {**good, "closing_issue_numbers": [30, 31]},
+            "no closing Issue": {**good, "closing_issue_numbers": []},
+            "another base ref": {**good, "pr_base_ref": "develop"},
+            "another base commit": {**good, "pr_base_sha40": "9" * 40},
+        }
+        for name, details in wrong.items():
+            with self.subTest(name=name):
+                result = evaluate_readiness(**args, merge_details=details)
+                self.assertEqual((result.status, result.reasons), ("BLOCKED", (reason,)))
+        # A deferred close has its own merge plan, so this check does not apply to it.
+        deferred = PRReadback(**{**pr.__dict__, "close_on_merge": False})
+        self.assertEqual(evaluate_readiness(**{**args, "pr": deferred}).status, "PASS")
+
     def test_missing_stale_draft_fork_and_unresolved_review_block_readiness(self):
         subject, context, pr_binding, pr, passed, check, acceptance, audit, review = setup()
         args = dict(
             subject=subject, pr=pr, pr_binding=pr_binding, work_context=context,
+            merge_details=merge_check(pr),
             verification=passed, acceptance=acceptance, self_audit=audit,
             required_item_ids=("REQ-08", "REQ-09", "checklist:exact-head"),
             independent_review=review, required_checks_sha256=check.sha256,
@@ -334,6 +372,7 @@ class WorkReadinessSchemaTests(unittest.TestCase):
         subject, context, pr_binding, pr, passed, check, acceptance, audit, review = setup()
         result = evaluate_readiness(
             subject=subject, pr=pr, pr_binding=pr_binding, work_context=context,
+            merge_details=merge_check(pr),
             verification=passed, acceptance=acceptance, self_audit=audit,
             required_item_ids=("REQ-08", "REQ-09", "checklist:exact-head"),
             independent_review=review, required_checks_sha256=check.sha256,
@@ -348,6 +387,7 @@ class WorkReadinessSchemaTests(unittest.TestCase):
         advanced_pr = PRReadback(**{**pr.__dict__, "base_sha40": advanced_base})
         args = dict(
             subject=subject, pr=advanced_pr, pr_binding=source_binding, work_context=context,
+            merge_details=merge_check(advanced_pr),
             verification=passed, acceptance=acceptance, self_audit=audit,
             required_item_ids=("REQ-08", "REQ-09", "checklist:exact-head"),
             independent_review=review, required_checks_sha256=check.sha256,
@@ -477,6 +517,7 @@ class WorkReadinessSchemaTests(unittest.TestCase):
         ).validate(required)
         result = evaluate_readiness(
             subject=subject, pr=pr, pr_binding=pr_binding, work_context=context,
+            merge_details=merge_check(pr),
             verification=passed, acceptance=acceptance, self_audit=audit,
             required_item_ids=required,
             independent_review=review, required_checks_sha256=check.sha256,
@@ -492,6 +533,7 @@ class WorkReadinessSchemaTests(unittest.TestCase):
         ).validate()
         result = evaluate_readiness(
             subject=subject, pr=pr, pr_binding=pr_binding, work_context=context,
+            merge_details=merge_check(pr),
             verification=passed, acceptance=acceptance, self_audit=audit,
             required_item_ids=("REQ-08", "REQ-09", "checklist:exact-head"),
             independent_review=review, required_checks_sha256=check.sha256,
@@ -505,6 +547,7 @@ class WorkReadinessSchemaTests(unittest.TestCase):
         ).validate()
         v1_result = evaluate_readiness(
             subject=subject, pr=pr, pr_binding=pr_binding, work_context=context,
+            merge_details=merge_check(pr),
             verification=passed, acceptance=acceptance, self_audit=audit,
             required_item_ids=("REQ-08", "REQ-09", "checklist:exact-head"),
             independent_review=legacy_v1, required_checks_sha256=check.sha256,
@@ -532,6 +575,7 @@ class WorkReadinessSchemaTests(unittest.TestCase):
         subject, context, pr_binding, pr, passed, check, acceptance, audit, _review = setup()
         nonblocking_result = evaluate_readiness(
             subject=subject, pr=pr, pr_binding=pr_binding, work_context=context,
+            merge_details=merge_check(pr),
             verification=passed, acceptance=acceptance, self_audit=audit,
             required_item_ids=required, independent_review=nonblocking_c,
             required_checks_sha256=check.sha256,
@@ -549,6 +593,7 @@ class WorkReadinessSchemaTests(unittest.TestCase):
         ).validate(required)
         blocking_result = evaluate_readiness(
             subject=subject, pr=pr, pr_binding=pr_binding, work_context=context,
+            merge_details=merge_check(pr),
             verification=passed, acceptance=acceptance, self_audit=audit,
             required_item_ids=required, independent_review=blocking_c_concerns,
             required_checks_sha256=check.sha256,
