@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .acceptance import read_acceptance_result
-from .audits import read_independent_review, read_self_audit
+from .audits import IndependentReviewV3, read_independent_review, read_self_audit
 from .commit_guard import guard_status
 from .delivery import read_readiness
 from .execution import execution_identity_base
@@ -225,13 +225,24 @@ def _closes(state: State) -> Outcome:
     return refused or Outcome(True, f"the merge closes only Issue #{state.issue_number}")
 
 
-def _newest(state: State, folder: str, pattern: str, reader: Callable[[Path], Any]) -> tuple[Path, Any] | None:
-    """Return the newest saved result for the exact pull request HEAD and ADC."""
+def _folder_names_head(folder: Path, head: bytes) -> bool:
+    """Tell whether a record in the folder names this HEAD. One folder holds the records of one exact subject."""
+    return any(head in path.read_bytes() for path in folder.glob("*.json"))
+
+
+def _newest(state: State, folder: str, pattern: str, reader: Callable[[Path], Any], *,
+            whole_folder: bool = False) -> tuple[Path, Any] | None:
+    """Return the newest saved result for the exact pull request HEAD and ADC.
+
+    With ``whole_folder``, a record that lost the HEAD is also read when its folder belongs to this HEAD,
+    so the reader refuses a cut record and an older record cannot decide in its place.
+    """
     pr, adc = state.values["pr"], state.values["adc"].contract.sha256
+    head = pr["head"]["sha"].encode("ascii")
     rows = []
     for path in (state.root / ".p_ases" / folder / str(state.issue_number)).glob(f"*/{pattern}"):
         # The record is read only when its bytes name this HEAD, so old records cost nothing.
-        if pr["head"]["sha"].encode("ascii") not in path.read_bytes():
+        if head not in path.read_bytes() and not (whole_folder and _folder_names_head(path.parent, head)):
             continue
         value = reader(path)
         subject = value.subject
@@ -244,15 +255,30 @@ def _newest(state: State, folder: str, pattern: str, reader: Callable[[Path], An
     return path, value
 
 
+def _status_refusal(value: Any) -> str:
+    """Say why a result with a status does not pass; an empty text means PASS."""
+    if value.status == "PASS":
+        return ""
+    reasons = "; ".join(getattr(value, "reasons", ()))
+    return f"the newest result is {value.status}" + (f": {reasons}" if reasons else "")
+
+
+def _review_refusal(review: Any) -> str:
+    """Say why an Independent Review does not pass. It has a verdict and no status."""
+    if not isinstance(review, IndependentReviewV3):
+        return "the newest review has an older format without review units, which Readiness does not accept"
+    return "" if review.verdict == "PASS" else f"the newest review has the verdict {review.verdict}"
+
+
 def _saved(state: State, name: str, folder: str, pattern: str, reader: Callable[[Path], Any],
-           next_step: str) -> Outcome:
-    found = _newest(state, folder, pattern, reader)
+           next_step: str, refusal: Callable[[Any], str] = _status_refusal, *,
+           whole_folder: bool = False) -> Outcome:
+    found = _newest(state, folder, pattern, reader, whole_folder=whole_folder)
     if found is None:
         return Outcome(False, "no result exists for the current pull request HEAD", next_step)
     path, value = found
-    if value.status != "PASS":
-        reasons = "; ".join(getattr(value, "reasons", ()))
-        return Outcome(False, f"the newest result is {value.status}" + (f": {reasons}" if reasons else ""), next_step)
+    if reason := refusal(value):
+        return Outcome(False, reason, next_step)
     state.values[name] = path, value
     return Outcome(True, f"PASS for the current HEAD: {path.relative_to(state.root).as_posix()}")
 
@@ -287,8 +313,10 @@ def _self_audit(state: State) -> Outcome:
 
 def _independent_review(state: State) -> Outcome:
     return _saved(state, "independent_review", "audits", "independent-*.json", read_independent_review,
-                  "let a fresh subagent review this HEAD, then "
-                  f"{CLI} audit independent {state.subject_arguments} PLAN INPUT --root .")
+                  "if a review did not pass, first fix its findings in a new commit; "
+                  "let a fresh subagent review the current HEAD, then "
+                  f"{CLI} audit independent {state.subject_arguments} PLAN INPUT --root .", _review_refusal,
+                  whole_folder=True)
 
 
 def _verification_phase(state: State) -> Outcome:

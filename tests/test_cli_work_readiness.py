@@ -17,9 +17,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
 
 from p_ases import cli, next_action
+from p_ases.acceptance import AcceptanceObservation, AcceptanceResult, write_acceptance_result
+from p_ases.audits import (
+    AuditItem, IndependentReview, IndependentReviewV2, IndependentReviewV3, ReviewFindingV3,
+    ReviewUnitResult, SelfAudit, write_independent_review, write_self_audit,
+)
 from p_ases.checkpoint import PRBinding
 from p_ases.cli import _parser, main
-from p_ases.delivery import ReadinessError, evaluate_readiness
+from p_ases.delivery import ReadinessError, ReadinessResult, evaluate_readiness, write_readiness
 from p_ases.evidence_store import VerificationSubject
 from p_ases.execution import ExecutionBinding
 from p_ases.github import GitHubError
@@ -27,6 +32,7 @@ from p_ases.owner_authorization import OwnerAuthorizationError
 from p_ases.phases import IssueKind, Phase
 from p_ases.profile import ProfileError
 from p_ases.user_review import UserReviewSubject, review_session_path
+from p_ases.verification import VerificationResult, write_verification_result
 from p_ases.work import WorkError
 
 REPOSITORY = "puchinya/ai-agent-workflow"
@@ -254,24 +260,47 @@ class NextConditionTests(unittest.TestCase):
         self.published = {"verification", "acceptance"}
         self.review = "APPROVED"
         self.unreadable = {}
-        self.results = {}
         for name, folder, file in (("verification", "verification", "1.json"), ("acceptance", "acceptance", "1.json"),
                                    ("self_audit", "audits", "self-1.json"),
                                    ("independent_review", "audits", "independent-1.json"),
                                    ("readiness", "readiness", "1.json")):
             self.save(name, folder, file)
-        session = review_session_path(self.root, UserReviewSubject(self.subject, "e" * 64).validate())
+        self.review_subject = UserReviewSubject(self.subject, self.record("readiness", self.subject, "PASS").sha256)
+        session = review_session_path(self.root, self.review_subject.validate())
         session.parent.mkdir(parents=True)
         session.write_text("{}", encoding="utf-8")
         (session.parent / "1.result.json").write_text("{}", encoding="utf-8")
 
-    def save(self, name, folder, file, *, status="PASS", subject=None):
-        subject = subject or self.subject
+    @staticmethod
+    def record(name, subject, status, version=3):
+        """Build the real record that the command of this gate writes."""
+        reasons = () if status == "PASS" else ("the check did not pass",)
+        if name == "verification":
+            return VerificationResult(status, subject, (), "1" * 64, "2" * 64, ("3" * 64,), reasons)
+        if name == "acceptance":
+            row = AcceptanceObservation("e2e_verification", subject, subject.pr_head_sha40, "PASS", "3" * 64, "e2e.json")
+            return AcceptanceResult("feature_e2e", status, subject, ("3" * 64,), reasons, (row,))
+        if name == "self_audit":
+            return SelfAudit(subject, (AuditItem("REQ-GRD-004", status, ("evidence.json",)),))
+        if name == "readiness":
+            return ReadinessResult(status, subject, reasons, ("3" * 64,), "1" * 64)
+        common = (subject, "review-context", "work-context", "context.json", "4" * 64)
+        if version == 1:
+            return IndependentReview(*common, (), status)
+        if version == 2:
+            return IndependentReviewV2(*common, (), status, "LIMITED", None, None, None)
+        units = (ReviewUnitResult("REQ-GRD-004", "PASS" if status == "PASS" else "FAIL", ("evidence.json#sha256=" + "5" * 64,)),)
+        return IndependentReviewV3(*common, units, (), status, "LIMITED", None, None, None)
+
+    def save(self, name, folder, file, *, status="PASS", subject=None, version=3):
         path = self.root / ".p_ases" / folder / "40" / "x" / file
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(subject.pr_head_sha40, encoding="ascii")
-        self.results[path] = SimpleNamespace(subject=subject, status=status, reasons=(), sha256="e" * 64,
-                                             as_json=lambda: {})
+        path.unlink(missing_ok=True)
+        value = self.record(name, subject or self.subject, status, version)
+        if name == "self_audit":
+            write_self_audit(path, value, ("REQ-GRD-004",))
+        else:
+            {"verification": write_verification_result, "acceptance": write_acceptance_result,
+             "independent_review": write_independent_review, "readiness": write_readiness}[name](path, value)
         return path
 
     def evaluate(self):
@@ -297,11 +326,8 @@ class NextConditionTests(unittest.TestCase):
             merge_details=lambda _pr, _head: read("merge", {}),
             published=lambda kind, _value: read("published", lambda: kind in self.published),
             review_record=lambda _path: read("review", (
-                UserReviewSubject(self.subject, "e" * 64), SimpleNamespace(status=self.review), "")))
+                self.review_subject, SimpleNamespace(status=self.review), "")))
         with contextlib.ExitStack() as stack:
-            for name in ("read_verification_result", "read_acceptance_result", "read_self_audit",
-                         "read_independent_review", "read_readiness"):
-                stack.enter_context(patch.object(next_action, name, side_effect=self.results.__getitem__))
             stack.enter_context(patch.object(next_action, "guard_status", side_effect=lambda _root: read(
                 "guard", self.guard)))
             stack.enter_context(patch.object(next_action, "head_sha40", side_effect=lambda _root: self.head))
@@ -383,8 +409,8 @@ class NextConditionTests(unittest.TestCase):
         self.assertEqual("WAITING", rows["readiness"]["status"])
         newer = self.save("verification", "verification", "2.json", status="BLOCKED")
         older = self.save("verification", "verification", "1.json")
-        os.utime(older, ns=(1, 1))
-        os.utime(newer, ns=(2, 2))
+        os.utime(older, ns=(10**9, 10**9))
+        os.utime(newer, ns=(2 * 10**9, 2 * 10**9))
         _result, rows = self.evaluate()
         self.assertEqual("MISSING", rows["verification"]["status"])
 
@@ -393,6 +419,68 @@ class NextConditionTests(unittest.TestCase):
                 self.setUp()
                 self.save("verification", "verification", "1.json", subject=replace(self.subject, **change))
                 self.assertEqual("MISSING", self.evaluate()[1]["verification"]["status"])
+
+    def test_the_verdict_of_a_real_review_decides_its_condition(self):
+        cases = {(3, "PASS"): None, (3, "CONCERNS"): "verdict CONCERNS", (3, "FAIL"): "verdict FAIL",
+                 (3, "BLOCKED"): "verdict BLOCKED", (2, "PASS"): "older format", (1, "PASS"): "older format",
+                 (2, "CONCERNS"): "older format", (1, "CONCERNS"): "older format"}
+        for (version, verdict), reason in cases.items():
+            with self.subTest(version=version, verdict=verdict):
+                self.setUp()
+                self.save("independent_review", "audits", "independent-1.json", status=verdict, version=version)
+                result, rows = self.evaluate()
+                row = rows["independent-review"]
+                if reason is None:
+                    self.assertEqual("SATISFIED", row["status"], row)
+                    self.assertEqual({"merge"}, {name for name, other in rows.items() if other["status"] != "SATISFIED"})
+                    continue
+                self.assertEqual("MISSING", row["status"], row)
+                self.assertIn(reason, row["reason"])
+                self.assertRegex(row["next_step"], r"fix its findings in a new commit.*audit independent 40 64")
+                self.assertEqual("independent-review", result["next"])
+                self.assertEqual("WAITING", rows["phase-verification"]["status"])
+
+    def test_a_passing_review_with_a_non_blocking_finding_is_satisfied(self):
+        path = self.save("independent_review", "audits", "independent-1.json")
+        path.unlink()
+        finding = ReviewFindingV3("C-01", "C", False, "A later improvement", "note.json#sha256=" + "6" * 64, False)
+        write_independent_review(path, replace(self.record("independent_review", self.subject, "PASS"),
+                                               findings=(finding,)))
+        self.assertEqual("SATISFIED", self.evaluate()[1]["independent-review"]["status"])
+
+    def test_the_newest_review_decides_and_a_damaged_one_is_unknown(self):
+        for old, new, expected in (("CONCERNS", "PASS", "SATISFIED"), ("PASS", "CONCERNS", "MISSING")):
+            with self.subTest(old=old, new=new):
+                self.setUp()
+                # The name order is the reverse of the time order. Windows stores times in steps of 100 ns.
+                os.utime(self.save("independent_review", "audits", "independent-2.json", status=old), ns=(10**9, 10**9))
+                os.utime(self.save("independent_review", "audits", "independent-1.json", status=new), ns=(2 * 10**9, 2 * 10**9))
+                self.assertEqual(expected, self.evaluate()[1]["independent-review"]["status"])
+        path = self.save("independent_review", "audits", "independent-1.json")
+        path.write_bytes(path.read_bytes().replace(b'"verdict":"PASS"', b'"verdict":"FAIL"'))
+        result, rows = self.evaluate()
+        self.assertEqual(("UNKNOWN", "UNKNOWN"), (result["status"], rows["independent-review"]["status"]))
+        self.assertEqual("WAITING", rows["merge"]["status"])
+
+    def test_a_cut_review_of_this_head_is_unknown_and_one_of_another_head_does_not_count(self):
+        whole = self.save("independent_review", "audits", "independent-1.json").read_bytes()
+        other = self.root / ".p_ases" / "audits" / "40" / "another-subject"
+        other.mkdir()
+        (other / "independent-3.json").write_bytes(whole[:20])
+        self.assertEqual("SATISFIED", self.evaluate()[1]["independent-review"]["status"])
+        first = self.save("independent_review", "audits", "independent-1.json")
+        cut = first.with_name("independent-2.json")
+        for raw in (b"", whole[:len(whole) // 2]):
+            for only in (False, True):
+                with self.subTest(length=len(raw), only=only):
+                    self.assertNotIn(HEAD.encode(), raw)
+                    first.unlink(missing_ok=True)
+                    if not only:
+                        first.write_bytes(whole)
+                    cut.write_bytes(raw)
+                    rows = self.evaluate()[1]
+                    self.assertEqual(("UNKNOWN", "WAITING"),
+                                     (rows["independent-review"]["status"], rows["merge"]["status"]))
 
     def test_a_binding_of_an_older_adc_is_missing(self):
         self.binding = replace(self.binding, adc_sha256="9" * 64)
