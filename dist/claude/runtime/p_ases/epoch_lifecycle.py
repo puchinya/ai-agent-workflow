@@ -19,6 +19,7 @@ from .current_epoch import ActiveExecutionEpoch, CurrentEpochError, _carrier, ep
 from .git import GitError, current_branch, head_sha40, is_ancestor, worktree_clean
 from .github import GitHub, GitHubError
 from .path_safety import path_has_symlink
+from .verification_reads import verified_reads
 
 AUTH_SCHEMA = "PASES_EXECUTION_EPOCH_RESET_AUTH_V1"
 INTENT_SCHEMA = "PASES_ISSUE_PHASE_EPOCH_REBASE_INTENT_V1"
@@ -114,6 +115,7 @@ def _authorization(verified: VerifiedADC, repository: str, issue_number: int) ->
     return value, _sha(_json(value))
 
 
+@verified_reads
 def _live(github: GitHub, root: Path, issue_number: int, adc: VerifiedADC,
           auth: Mapping[str, Any], labels: list[str]) -> tuple[dict[str, Any], int, int, str]:
     """Check the entire mutable subject at each write boundary."""

@@ -24,6 +24,7 @@ from .phase_evidence import (
     verify_historical_phase_decision,
 )
 from .work import execution_binding_path
+from .verification_reads import verified_reads
 
 
 AUTH_SCHEMA = "PASES_PHASE_RESTART_AUTHORIZATION_V1"
@@ -738,6 +739,7 @@ def _validated_current_journal(github: GitHub, subject: _LiveSubject,
     return history
 
 
+@verified_reads
 def current_phase_generation(github: GitHub, root: Path, issue_number: int,
                              verified_adc: VerifiedADC) -> PhaseGeneration | EpochPhaseGeneration | None:
     """Return the exact active restart Applied record for the current ADC/Binding, if any."""

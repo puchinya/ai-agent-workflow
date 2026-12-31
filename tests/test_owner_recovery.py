@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import copy
 import hashlib
+import inspect
 import json
 import contextlib
 import sys
@@ -247,6 +249,34 @@ class LiveEpochGitHub:
         assert number == ISSUE
         self.label_writes.append((number, list(labels)))
         self.labels = list(labels)
+
+
+def shared_client(fake: type) -> type:
+    """Route each public method of a fake through one request boundary."""
+    writes = ("create_", "replace_", "merge_", "close_")
+
+    def route(name: str):
+        def method(self, *args, **kwargs):
+            key = f"{name} {args!r} {sorted(kwargs.items())!r}"
+            self.raw_calls[key] = (name, args, kwargs)
+            if name.startswith(writes):
+                return self.request("POST", key, {"arguments": True})
+            return self.request("GET", key)
+        return method
+
+    def request(self, method, endpoint, payload=None):
+        name, args, kwargs = self.raw_calls[endpoint]
+        self.raw_log.append((method, endpoint))
+        value = getattr(fake, name)(self, *args, **kwargs)
+        return copy.deepcopy(list(value) if inspect.isgenerator(value) else value)
+
+    def __init__(self, *args, **kwargs):
+        self.raw_calls, self.raw_log = {}, []
+        fake.__init__(self, *args, **kwargs)
+
+    methods = {name: route(name) for name, value in vars(fake).items()
+               if inspect.isfunction(value) and not name.startswith("_")}
+    return type(f"Shared{fake.__name__}", (fake,), {**methods, "request": request, "__init__": __init__})
 
 
 def install_live_epoch(root: Path, github: LiveEpochGitHub) -> SimpleNamespace:
@@ -1476,6 +1506,45 @@ class OwnerRecoveryTests(unittest.TestCase):
             self.assertNotIn(adc.pointer.comment_id, github.direct_comment_reads)
             self.assertEqual(active.applied_body_sha256,
                              hashlib.sha256(github.issue_comment(ISSUE, active.applied_comment_id)["body"].encode()).hexdigest())
+
+
+
+class SharedReadOwnerRecoveryTests(OwnerRecoveryTests):
+    """Every owner operation keeps its verdict and writes when its reads are shared."""
+
+    def setUp(self):
+        super().setUp()
+        for name in ("LiveEpochGitHub", "FakeGitHub"):
+            patcher = patch(f"{__name__}.{name}", shared_client(globals()[name]))
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        patcher = patch("p_ases.verification_reads._shareable", lambda github: hasattr(github, "raw_calls"))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+
+class AmbiguousRecordWriteTests(unittest.TestCase):
+    """An unclear write is reported as unclear, also when its readback pass fails."""
+
+    def test_a_failed_readback_keeps_the_ambiguous_write_message(self):
+        import p_ases.owner_recovery as recovery
+        from p_ases.verification_reads import VerificationReadError
+
+        for name, reader, arguments in (
+                ("_post_once", "_read_operation_records", (ISSUE, "SCHEMA_V1", {}, None, "operation")),
+                ("_post_exception_once", "_read_exception_records", (ISSUE, "SCHEMA_V1", {}, "operation"))):
+            with self.subTest(name=name):
+                writes = []
+
+                def lost(*args):
+                    writes.append(args)
+                    raise GitHubError("connection lost")
+
+                with patch.object(recovery, "_record_body", return_value="record"), \
+                        patch.object(recovery, reader, side_effect=[([], 0), VerificationReadError("changed")]), \
+                        self.assertRaisesRegex(OwnerRecoveryError, "is ambiguous; no retry was attempted"):
+                    getattr(recovery, name)(SimpleNamespace(create_issue_comment=lost), *arguments)
+                self.assertEqual(1, len(writes))
 
 
 if __name__ == "__main__":

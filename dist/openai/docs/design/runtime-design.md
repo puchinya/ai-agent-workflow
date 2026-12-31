@@ -68,6 +68,9 @@
   - [12.8 Alternatives considered](#128-alternatives-considered)
   - [12.9 Specification impact](#129-specification-impact)
   - [12.10 DES-PERF-006 Shared reads within one verification pass](#1210-des-perf-006-shared-reads-within-one-verification-pass)
+  - [12.11 DES-PERF-007 Verification passes for every slow operation](#1211-des-perf-007-verification-passes-for-every-slow-operation)
+  - [12.12 DES-PERF-008 Read-name hints](#1212-des-perf-008-read-name-hints)
+  - [12.13 DES-PERF-009 Operation inventory and targets](#1213-des-perf-009-operation-inventory-and-targets)
 - [13 Issue #85 Owner Exception and Recovery](#13-issue-85-owner-exception-and-recovery)
   - [13.1 DES-OEX-001 Action plan types](#131-des-oex-001-action-plan-types)
   - [13.2 DES-OEX-002 Exact Owner application and quality separation](#132-des-oex-002-exact-owner-application-and-quality-separation)
@@ -128,6 +131,9 @@
 - [DES-PERF-004](#des-perf-004) — 12.6 DES-PERF-004 Operation diagnostics and progress
 - [DES-PERF-005](#des-perf-005) — 12.7 DES-PERF-005 Same-fixture comparison and parity
 - [DES-PERF-006](#des-perf-006) — 12.10 DES-PERF-006 Shared reads within one verification pass
+- [DES-PERF-007](#des-perf-007) — 12.11 DES-PERF-007 Verification passes for every slow operation
+- [DES-PERF-008](#des-perf-008) — 12.12 DES-PERF-008 Read-name hints
+- [DES-PERF-009](#des-perf-009) — 12.13 DES-PERF-009 Operation inventory and targets
 - [DES-OEX-001](#des-oex-001) — 13.1 DES-OEX-001 Action plan types
 - [DES-OEX-002](#des-oex-002) — 13.2 DES-OEX-002 Exact Owner application and quality separation
 - [DES-OEX-003](#des-oex-003) — 13.3 DES-OEX-003 Separated completion, merge, and close
@@ -551,6 +557,9 @@ Readiness, Verification, Acceptance, Phase receipt reissue, and scope-record val
 | [REQ-PERF-004](../specs/runtime-spec.md#req-perf-004) | [DES-PERF-004](#des-perf-004) | `ORA-PERF-004`; `TST-PERF-004` |
 | [REQ-PERF-005](../specs/runtime-spec.md#req-perf-005) | [DES-PERF-005](#des-perf-005) | `ORA-PERF-005`; `TST-PERF-005` |
 | [REQ-PERF-006](../specs/runtime-spec.md#req-perf-006) | [DES-PERF-006](#des-perf-006) | `ORA-PERF-006`; `TST-PERF-006` |
+| [REQ-PERF-007](../specs/runtime-spec.md#req-perf-007) | [DES-PERF-007](#des-perf-007) | `ORA-PERF-007`; `TST-PERF-007` |
+| [REQ-PERF-008](../specs/runtime-spec.md#req-perf-008) | [DES-PERF-008](#des-perf-008) | `ORA-PERF-008`; `TST-PERF-008` |
+| [REQ-PERF-009](../specs/runtime-spec.md#req-perf-009) | [DES-PERF-009](#des-perf-009) | `ORA-PERF-009`; `TST-PERF-009` |
 
 <a id="des-perf-001"></a>
 <a id="des-perf-001-verified-object-cache-and-path-traversal"></a>
@@ -634,6 +643,42 @@ Sharing at the request boundary was chosen over passing verified epochs between 
 `LocalObjects` in `immutable_object_reads.py` reads raw commits, tree listings, and blobs through the existing `run_git` boundary and recomputes each object ID. `git.py` is unchanged. Its text conversion can alter some bytes, such as CRLF or binary content; the hash then differs and the reader uses GitHub. `cli.py` selects the checkout once per command. No cache directory is created, because the checkout already stores these objects by hash. Saved copies of mutable responses were rejected: a local file could then stand in for an Owner approval.
 
 - Implementation modules for REQ-PERF-006: `runtime/p_ases/github.py`; `runtime/p_ases/immutable_object_reads.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`.
+
+<a id="des-perf-007"></a>
+<a id="des-perf-007-verification-passes-for-every-slow-operation"></a>
+### 12.11 DES-PERF-007 Verification passes for every slow operation
+
+`verification_reads.py` owns the pass. The code moves from `phase_evidence.py`, which keeps importing it. The pass stores GitHub GETs by endpoint and remote branch SHAs by root, remote, and ref. `shared_remote_branch_sha` returns the pass value, or calls `remote_branch_sha` in `git.py` when no pass is active. The closing read covers both kinds.
+
+A read-only verifier enters a pass through the `verified_reads` decorator. A verifier called inside another pass joins it. Functions that write are never decorated; they contain separate passes between their writes. A local plan file is written only after its pass has closed. The final pull request read after a merge stays outside a pass, because that write cannot be repeated or undone. Owner Decision publication has two passes: the live subject with plan reconstruction, and the last complete check before the POST. The second pass never receives a response from the first. ADC publication has one pass before each of its writes and one for the final readback: the predecessor check, the marker search, the check after the marker, the candidate readback with the journal check, and the pointer readback. The commands that publish read the Owner Decision and the current ADC in one pass before it, and `verify_adc` runs in a pass after it. The pointer repair route writes its local attempt journal between its first reads, so there each inspection has its own pass.
+
+A check that evaluates its evidence twice, such as Readiness, User Review, and Final Delivery, calls `renew_verification_reads` between the two evaluations. The call reads every live result again, compares it, and serves the second evaluation from these fresh values. The same call runs before a local result is saved. A change between the evaluations therefore blocks, as it did when both evaluations read separately.
+
+User Review, its rework and rework recovery, and Final Delivery require `ReadOnlyGitHub`, whose instance must stay unmodified. `shared_read_client` first verifies that client. It then returns a separate client for the pass, whose REST and GraphQL reads still go through the GET-only client. Checks that demand the GET-only type receive the original client. A client whose methods were replaced keeps its own unshared reads. Readiness and Final Delivery print their result only after the pass has closed, so a failed closing read yields one BLOCKED result and never a PASS before it.
+
+Sharing at the request boundary leaves each domain verifier and its rules unchanged. Per-operation caches were rejected because each would need its own invalidation rule. `git.py` and `github.py` remain unchanged.
+
+- Implementation modules for REQ-PERF-007: `runtime/p_ases/verification_reads.py`; `runtime/p_ases/cli.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/owner_recovery.py`; `runtime/p_ases/owner_authorization.py`; `runtime/p_ases/current_epoch.py`; `runtime/p_ases/consumer_activation.py`; `runtime/p_ases/work.py`; `runtime/p_ases/current_base.py`; `runtime/p_ases/main_integration.py`; `runtime/p_ases/execution_adoption.py`; `runtime/p_ases/epoch_lifecycle.py`; `runtime/p_ases/phase_rebaseline.py`; `runtime/p_ases/phase_restart.py`; `runtime/p_ases/phase_rework_lifecycle.py`; `runtime/p_ases/verification_rework.py`; `runtime/p_ases/user_review_relay.py`; `runtime/p_ases/delivery.py`; `runtime/p_ases/adc.py`; `runtime/p_ases/implementation_scope.py`.
+
+<a id="des-perf-008"></a>
+<a id="des-perf-008-read-name-hints"></a>
+### 12.12 DES-PERF-008 Read-name hints
+
+`cli.py` opens one name scope per command. `verification_reads.py` keeps one set of names for each check that starts an outer pass. A check without its own set starts from the names of the other checks of the same Issue, so a plan also prepares its approval and apply commands. Only a pass that closed successfully replaces its set. At command exit the sets are written to `.p_ases/state/read-names/issue-<number>.json`, with the repository name, through an atomic replace. The file is written only when the checkout already has `.p_ases/state/`. The loader accepts only bounded, well-formed names inside the same repository prefix and rejects a name that contains a commit SHA. A failed hint is discarded, and any failure other than 404 stops the remaining hints. The real check then performs its own read and reports its own error.
+
+An early read could otherwise hide a change that happens before its check runs. Every hinted mutable result therefore takes part in the closing read, also after a single use.
+
+Saving responses was rejected, because a local file could then stand in for an Owner approval.
+
+- Implementation modules for REQ-PERF-008: `runtime/p_ases/verification_reads.py`; `runtime/p_ases/cli.py`.
+
+<a id="des-perf-009"></a>
+<a id="des-perf-009-operation-inventory-and-targets"></a>
+### 12.13 DES-PERF-009 Operation inventory and targets
+
+`operation_metrics.py` counts GETs, repeated GETs, prefetched GETs, closing reads, and remote branch reads. The status document holds the inventory and the before and after values. Measurements use the same consumer Issue, input, and machine. Writes are refused, or simulated above the transport, so that no live history changes.
+
+- Implementation modules for REQ-PERF-009: `runtime/p_ases/operation_metrics.py`; `runtime/p_ases/verification_reads.py`; `runtime/p_ases/cli.py`.
 
 <a id="issue-85-owner-exception-and-recovery"></a>
 ## 13 Issue #85 Owner Exception and Recovery

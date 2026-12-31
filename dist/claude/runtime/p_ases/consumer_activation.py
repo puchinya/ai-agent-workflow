@@ -21,7 +21,7 @@ from .local_execution import (
 from .git import (
     GitError, activation_profile_bytes_at_commit, branch_exists, changed_paths_between,
     commit_and_push_one_path, commit_parent_sha40, create_branch, current_branch, discover_repository,
-    fetch_remote_branch_exact, head_sha40, push_branch_exact, remote_branch_exists, remote_branch_sha,
+    fetch_remote_branch_exact, head_sha40, push_branch_exact, remote_branch_exists,
     switch_branch, worktree_clean,
 )
 from .path_safety import path_has_symlink
@@ -30,6 +30,7 @@ from .ruleset_management import (
     ACTIVATION_BINDING_SCHEMA, RulesetManagementError, build_ruleset_plan, read_verified_managed_policy,
     verify_historical_applied_policy_record, write_plan as write_ruleset_plan,
 )
+from .verification_reads import shared_remote_branch_sha as remote_branch_sha, verified_reads
 
 
 class ConsumerActivationError(ValueError):
@@ -681,6 +682,7 @@ def _check_setup_pr(github: GitHub, pr: dict[str, Any], expected: dict[str, Any]
     return pr
 
 
+@verified_reads
 def skipped_setup_merge_details(github: GitHub, *, issue_number: int, pr_number: int,
                                 pr_head_sha40: str, merged: bool = False,
                                 frozen_base_sha40: str | None = None,
@@ -2747,6 +2749,7 @@ def verify_and_record_activation(github: GitHub, pr_number: int, *, root: Path |
         raise ConsumerActivationError(f"post-merge Activation verification failed: {exc}") from exc
 
 
+@verified_reads
 def read_consumer_activation_history(
     github: GitHub, repository: str, issue_number: int, *, allow_pending_approval: bool = False,
     through_record_id: int | None = None,

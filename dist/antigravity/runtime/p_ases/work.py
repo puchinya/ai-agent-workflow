@@ -21,7 +21,7 @@ from .execution import (ExecutionBinding, ExecutionError, ExecutionEpochIdentity
                         binding_digest, is_execution_epoch, read_binding, read_binding_history, write_binding)
 from .git import (
     GitError, branch_exists, create_branch, current_branch, fetch_remote_branch_exact,
-    head_sha40, is_ancestor, remote_branch_sha, switch_branch, worktree_clean,
+    head_sha40, is_ancestor, switch_branch, worktree_clean,
 )
 from .github import GitHub, GitHubError
 from .issue_association import (
@@ -30,6 +30,7 @@ from .issue_association import (
 )
 from .path_safety import path_has_symlink
 from .profile import ProfileError, load_profile
+from .verification_reads import shared_remote_branch_sha as remote_branch_sha
 
 
 class WorkError(RuntimeError):

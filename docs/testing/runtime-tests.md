@@ -116,6 +116,12 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [5.5.1 ORA-PERF-005 Measured reduction and unchanged evidence](#551-ora-perf-005-measured-reduction-and-unchanged-evidence)
   - [5.6 TST-PERF-006 Shared reads within one verification pass](#56-tst-perf-006-shared-reads-within-one-verification-pass)
     - [5.6.1 ORA-PERF-006 Changes block and writes stay separate](#561-ora-perf-006-changes-block-and-writes-stay-separate)
+  - [5.7 TST-PERF-007 Verification passes for every slow operation](#57-tst-perf-007-verification-passes-for-every-slow-operation)
+    - [5.7.1 ORA-PERF-007 Sharing keeps changes detectable](#571-ora-perf-007-sharing-keeps-changes-detectable)
+  - [5.8 TST-PERF-008 Read-name hints](#58-tst-perf-008-read-name-hints)
+    - [5.8.1 ORA-PERF-008 Names never become evidence](#581-ora-perf-008-names-never-become-evidence)
+  - [5.9 TST-PERF-009 Operation inventory and targets](#59-tst-perf-009-operation-inventory-and-targets)
+    - [5.9.1 ORA-PERF-009 Inventory is complete and honest](#591-ora-perf-009-inventory-is-complete-and-honest)
 - [6 Issue #85 Owner Exception and Recovery runtime tests](#6-issue-85-owner-exception-and-recovery-runtime-tests)
   - [6.1 TST-OEX-001 Action plan separation](#61-tst-oex-001-action-plan-separation)
     - [6.1.1 ORA-OEX-001 Distinct read-only plans](#611-ora-oex-001-distinct-read-only-plans)
@@ -235,6 +241,12 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
 - [ORA-PERF-005](#ora-perf-005) — 5.5.1 ORA-PERF-005 Measured reduction and unchanged evidence
 - [TST-PERF-006](#tst-perf-006) — 5.6 TST-PERF-006 Shared reads within one verification pass
 - [ORA-PERF-006](#ora-perf-006) — 5.6.1 ORA-PERF-006 Changes block and writes stay separate
+- [TST-PERF-007](#tst-perf-007) — 5.7 TST-PERF-007 Verification passes for every slow operation
+- [ORA-PERF-007](#ora-perf-007) — 5.7.1 ORA-PERF-007 Sharing keeps changes detectable
+- [TST-PERF-008](#tst-perf-008) — 5.8 TST-PERF-008 Read-name hints
+- [ORA-PERF-008](#ora-perf-008) — 5.8.1 ORA-PERF-008 Names never become evidence
+- [TST-PERF-009](#tst-perf-009) — 5.9 TST-PERF-009 Operation inventory and targets
+- [ORA-PERF-009](#ora-perf-009) — 5.9.1 ORA-PERF-009 Inventory is complete and honest
 - [TST-OEX-001](#tst-oex-001) — 6.1 TST-OEX-001 Action plan separation
 - [ORA-OEX-001](#ora-oex-001) — 6.1.1 ORA-OEX-001 Distinct read-only plans
 - [TST-OEX-002](#tst-oex-002) — 6.2 TST-OEX-002 Exact one-time Owner Decision
@@ -897,6 +909,48 @@ Requirement: [REQ-PERF-006](../specs/runtime-spec.md#req-perf-006). Design: [DES
 #### 5.6.1 ORA-PERF-006 Changes block and writes stay separate
 
 Repeated reads cause one shared GET and one closing GET. Each listed identity or state change blocks, and a counter-only change does not. A failed read is never reused as a result. No more than eight reads run at once. A later pass returns the current values. No write reaches the transport inside a pass or after a change between passes. The client is restored after success and failure. An unchanged read sends its ETag and returns an equal, separate value. A changed read returns the new value. No failure returns a held body, and authentication configurations and clients share nothing. A published object with a matching hash needs no GitHub read. Every other local result falls back to GitHub, returns the exact GitHub bytes, and keeps the path rejections.
+
+<a id="tst-perf-007"></a>
+<a id="tst-perf-007-verification-passes-for-every-slow-operation"></a>
+### 5.7 TST-PERF-007 Verification passes for every slow operation
+
+Requirement: [REQ-PERF-007](../specs/runtime-spec.md#req-perf-007). Design: [DES-PERF-007](../design/runtime-design.md#des-perf-007).
+
+**Setup and action:** Use an exact `GitHub` client over a recorded transport and a counted remote branch reader. Run Owner Decision publication, ADC publication and supersession, exception continuation and completion, merge, and Issue closure on fixed fixtures. Repeat identical GETs and branch reads in one pass. Change the Issue, a label, a comment, the ADC pointer, the owner, the pull request HEAD, or a remote branch during a pass, before its closing read, and between the last check and the first write. Attempt a GitHub write inside a pass. Fail a shared read and a closing read. Run the existing tests of every listed module.
+
+<a id="ora-perf-007"></a>
+<a id="ora-perf-007-sharing-keeps-changes-detectable"></a>
+#### 5.7.1 ORA-PERF-007 Sharing keeps changes detectable
+
+Each identical read inside a pass runs once, plus one closing read when a mutable result was used more than once. Every listed change blocks with zero later writes. A write inside a pass never reaches the transport. The check before the first write returns current values and never an earlier response. After a merge, only the recomputed mergeability fields and update time of the merged pull request may differ. A renewed pass serves fresh values and blocks a change on either side of the renewal. The GET-only client stays verified and unmodified during and after a pass, and its restrictions apply to the shared reads. A command prints one result, and prints it only after its reads were confirmed. Verdicts, subjects, record bytes, and the kind, number, and order of writes equal those of the unoptimized fixture.
+
+<a id="tst-perf-008"></a>
+<a id="tst-perf-008-read-name-hints"></a>
+### 5.8 TST-PERF-008 Read-name hints
+
+Requirement: [REQ-PERF-008](../specs/runtime-spec.md#req-perf-008). Design: [DES-PERF-008](../design/runtime-design.md#des-perf-008).
+
+**Setup and action:** Save names from one operation and run it again. Then use a missing, malformed, oversized, and symlinked file, a file of another repository, names outside the repository prefix, and obsolete names whose reads fail. Make the state directory unwritable. Search the saved bytes for response values, SHAs, comment text, and tokens.
+
+<a id="ora-perf-008"></a>
+<a id="ora-perf-008-names-never-become-evidence"></a>
+#### 5.8.1 ORA-PERF-008 Names never become evidence
+
+A valid file only changes the order and concurrency of reads. At most eight reads run at once. A hinted mutable result that a check used is read again at close, so a change after the early read blocks. Every invalid file is ignored. No case changes the verdict, the error of a real check, or the write count. The saved bytes contain names, the schema, and the repository only.
+
+<a id="tst-perf-009"></a>
+<a id="tst-perf-009-operation-inventory-and-targets"></a>
+### 5.9 TST-PERF-009 Operation inventory and targets
+
+Requirement: [REQ-PERF-009](../specs/runtime-spec.md#req-perf-009). Design: [DES-PERF-009](../design/runtime-design.md#des-perf-009).
+
+**Setup and action:** Record GET, repeated GET, prefetch, closing, and remote branch counts for a fixed fixture before and after the change. Compare the inventory with the CLI operations that can reach the GitHub client.
+
+<a id="ora-perf-009"></a>
+<a id="ora-perf-009-inventory-is-complete-and-honest"></a>
+#### 5.9.1 ORA-PERF-009 Inventory is complete and honest
+
+Counters equal the calls seen by the transport. Every such operation has a measurement or a reason. A missed target is listed with its breakdown. The GET count of the fixed Owner Decision fixture falls by at least 50 percent.
 
 <a id="issue-85-owner-exception-runtime-tests"></a>
 ## 6 Issue #85 Owner Exception and Recovery runtime tests

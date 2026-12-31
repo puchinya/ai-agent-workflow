@@ -23,6 +23,7 @@ from .github import GitHub, GitHubError
 from .path_safety import path_has_symlink
 from .phases import Phase, PhaseError, parse_phase_labels
 from .owner_consent import OWNER_ID, SCHEMA_V4, parse_owner_decision
+from .verification_reads import verified_reads
 
 
 class CurrentEpochError(ValueError):
@@ -640,6 +641,7 @@ def _validate_pinned_rework_timestamps(
     return ids, v3_ids
 
 
+@verified_reads
 def read_current_epoch(github: GitHub, root: Path, issue_number: int,
                        verified: VerifiedADC | None = None, *,
                        allow_pending_recovery_operation_id: str | None = None,

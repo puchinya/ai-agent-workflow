@@ -17,11 +17,12 @@ from .consumer_activation import ConsumerActivationError, read_consumer_activati
 from .execution import AdoptedExecutionEpoch, ExecutionBinding, ExecutionIdentity, execution_identity_base
 from .git import (
     GitError, changed_paths_between, commit_parents_sha40, fetch_remote_branch_exact,
-    is_ancestor, patch_sha256_excluding_activation_profile, remote_branch_sha,
+    is_ancestor, patch_sha256_excluding_activation_profile,
 )
 from .github import GitHub, GitHubError
 from .issue_association import IssueAssociationError, parse_issue_association
 from .path_safety import path_has_symlink
+from .verification_reads import shared_remote_branch_sha as remote_branch_sha, verified_reads
 
 
 class CurrentBaseError(ValueError):
@@ -222,6 +223,7 @@ def write_current_base_advance(path: Path, evidence: CurrentBaseAdvanceEvidence)
     return evidence.sha256
 
 
+@verified_reads
 def verify_current_base_advance(
     repository_root: Path,
     github: GitHub,

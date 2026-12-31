@@ -19,6 +19,7 @@ from p_ases.current_epoch import (
     RECOVERY_APPLIED, RECOVERY_INTENT, validate_rework_publication_window,
     _validate_pinned_rework_timestamps,
 )
+from test_owner_recovery import shared_client
 
 
 def canonical(value):
@@ -650,6 +651,24 @@ class CurrentEpochTests(unittest.TestCase):
             with self.assertRaisesRegex(CurrentEpochError, "not this exact pending operation"):
                 self.read(github, allow_pending_recovery_operation_id="f" * 64)
         self.assertNotIn(76, github.direct_calls)
+
+
+
+class SharedReadCurrentEpochTests(CurrentEpochTests):
+    """The epoch reader detects the same faults when its reads are shared."""
+
+    # The adapter returns a whole generator as one read, so lazy paging is only
+    # observable on the fake itself.
+    test_stops_at_epoch_origin_without_scanning_historical_phase_records = None
+
+    def setUp(self):
+        super().setUp()
+        for target, value in ((f"{__name__}.FakeGitHub", shared_client(FakeGitHub)),
+                              ("p_ases.verification_reads._shareable",
+                               lambda github: hasattr(github, "raw_calls"))):
+            patcher = patch(target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
 
 if __name__ == "__main__":

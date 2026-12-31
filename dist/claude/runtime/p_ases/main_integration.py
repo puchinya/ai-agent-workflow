@@ -18,11 +18,12 @@ from .current_epoch import CurrentEpochError, read_current_epoch
 from .execution import ExecutionEpochIdentity, execution_identity_base, is_execution_epoch
 from .git import (
     GitError, changed_paths_between, commit_parents_sha40, current_branch, head_sha40,
-    is_ancestor, remote_branch_sha, run_git, verify_remote_repository, worktree_clean,
+    is_ancestor, run_git, verify_remote_repository, worktree_clean,
 )
 from .github import GitHub, GitHubError
 from .issue_association import IssueAssociationError, parse_issue_association
 from .phases import Attention, IssueKind, Phase, PhaseError, parse_attention_labels, parse_phase_labels
+from .verification_reads import shared_remote_branch_sha as remote_branch_sha, verified_reads
 
 
 class MainIntegrationError(ValueError):
@@ -1402,6 +1403,7 @@ def _validate_continuation_context(
     )
 
 
+@verified_reads
 def validate_main_integration_history(
     repository_root: Path,
     github: GitHub,
@@ -1518,6 +1520,7 @@ def validate_main_integration_history(
     return evidence
 
 
+@verified_reads
 def resolve_main_integration(
     repository_root: Path,
     github: GitHub,
@@ -1628,6 +1631,7 @@ def resolve_main_integration(
     return evidence
 
 
+@verified_reads
 def verify_main_integration_evidence(
     repository_root: Path,
     github: GitHub,

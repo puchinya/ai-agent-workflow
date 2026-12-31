@@ -19,7 +19,7 @@ from typing import Any, Mapping
 
 from .adc import ADCError, verify_adc
 from .current_epoch import CurrentEpochError, _require_no_branch_pr, read_current_epoch
-from .git import GitError, current_branch, head_sha40, remote_branch_sha, verify_remote_repository, worktree_clean
+from .git import GitError, current_branch, head_sha40, verify_remote_repository, worktree_clean
 from .github import GitHubError
 from .issue_association import IssueAssociationError, parse_issue_association
 from .owner_consent import (
@@ -28,6 +28,9 @@ from .owner_consent import (
 )
 from .path_safety import path_has_symlink
 from .phases import Phase, PhaseError, parse_attention_labels, parse_phase_labels
+from .verification_reads import (
+    shared_remote_branch_sha as remote_branch_sha, verification_read_pass, verified_reads,
+)
 
 
 PLAN_SCHEMA = "PASES_OWNER_AUTHORIZATION_PLAN_V2"
@@ -165,6 +168,7 @@ def _pr_facts(pr: Mapping[str, Any], issue_number: int, repository: str) -> dict
     }
 
 
+@verified_reads
 def _snapshot(github: Any, root: Path, issue_number: int, pr_number: int | None, *,
               pre_pr_base_ref: str | None = None,
               allow_pending_recovery_operation_id: str | None = None,
@@ -378,6 +382,7 @@ def validate_recovery_plan(plan: Any) -> dict[str, Any]:
     return plan
 
 
+@verified_reads
 def validate_recovery_details(github: Any, root: Path, details: Any) -> dict[str, Any]:
     """Revalidate a presented recovery scope against live subjects, without gate evaluation."""
     if not isinstance(details, dict):
@@ -771,6 +776,7 @@ def validate_exception_plan(plan: Any) -> dict[str, Any]:
     return plan
 
 
+@verified_reads
 def validate_exception_details(github: Any, root: Path, details: Any, *, operation: str,
                                allow_after_labels: bool = False,
                                pending_operation_id: str | None = None) -> dict[str, Any]:
@@ -834,22 +840,24 @@ def plan_exception(
     pr_disposition: str | None = None, follow_up: str | None = None,
 ) -> dict[str, Any]:
     """Create one immutable, read-only Owner Exception plan."""
-    from .owner_authorization import create_authorization_plan, write_authorization_plan
-    details, subject, _scope = build_exception_details(
-        github, root, operation=operation, issue_number=issue_number, pr_number=pr_number,
-        gates=gates, reason=reason, residual_risks=residual_risks,
-        allowed_paths=allowed_paths, expires_at=expires_at, target_phase=target_phase,
-        pre_pr_base_ref=pre_pr_base_ref,
-        pr_disposition=pr_disposition, follow_up=follow_up,
-    )
-    plan = create_authorization_plan(
-        github, root, operation=operation, subject_sha256=subject,
-        issue_number=issue_number, target_issue_number=issue_number,
-        pr_number=pr_number, pr_head_sha40=(details["facts"]["pr"]["pr_head_sha40"]
-                                           if details["facts"]["pr"] is not None else None),
-        details=details,
-    )
-    validate_exception_plan(plan)
+    from .owner_authorization import write_authorization_plan
+    with verification_read_pass(github, check="owner_recovery.plan_exception", issue_number=issue_number):
+        from .owner_authorization import create_authorization_plan
+        details, subject, _scope = build_exception_details(
+            github, root, operation=operation, issue_number=issue_number, pr_number=pr_number,
+            gates=gates, reason=reason, residual_risks=residual_risks,
+            allowed_paths=allowed_paths, expires_at=expires_at, target_phase=target_phase,
+            pre_pr_base_ref=pre_pr_base_ref,
+            pr_disposition=pr_disposition, follow_up=follow_up,
+        )
+        plan = create_authorization_plan(
+            github, root, operation=operation, subject_sha256=subject,
+            issue_number=issue_number, target_issue_number=issue_number,
+            pr_number=pr_number, pr_head_sha40=(details["facts"]["pr"]["pr_head_sha40"]
+                                               if details["facts"]["pr"] is not None else None),
+            details=details,
+        )
+        validate_exception_plan(plan)
     write_authorization_plan(output, plan)
     return plan
 
@@ -1031,6 +1039,7 @@ def _operation_id(plan: Mapping[str, Any]) -> str:
                           "operation": details["operation"]}))
 
 
+@verified_reads
 def _read_operation_records(github: Any, issue_number: int, epoch: Any,
                             operation_id: str) -> tuple[list[tuple[int, str, dict[str, Any], dict[str, Any]]], int]:
     try:
@@ -1117,7 +1126,7 @@ def _post_once(github: Any, issue_number: int, schema: str, payload: dict[str, A
     except GitHubError as exc:
         try:
             records, _count = _read_operation_records(github, issue_number, epoch, operation_id)
-        except OwnerRecoveryError as read_error:
+        except (OwnerRecoveryError, GitHubError) as read_error:
             raise OwnerRecoveryError("Recovery POST is ambiguous; no retry was attempted") from read_error
         same = [row for row in records if row[1] == schema and row[3]["body"] == body]
         if len(same) != 1:
@@ -1130,6 +1139,7 @@ def _post_once(github: Any, issue_number: int, schema: str, payload: dict[str, A
     return same[0][0], _sha(body.encode("utf-8"))
 
 
+@verified_reads
 def _current_snapshot_matches(github: Any, root: Path, plan: dict[str, Any], *,
                               allow_after_labels: bool = False,
                               allow_pending_recovery_operation_id: str | None = None) -> tuple[dict[str, Any], Any]:
@@ -1180,34 +1190,36 @@ def _apply_recovery_unlocked(github: Any, root: Path, plan: dict[str, Any], *,
         raise OwnerRecoveryError("Owner Recovery authorization has expired")
     if not worktree_clean(Path(root)):
         raise OwnerRecoveryError("Recovery re-entry requires the exact clean reviewed HEAD")
-    try:
-        decision = read_verified_owner_decision(
-            github, issue_number=checked["target_issue_number"], owner_id=owner_identity().owner_id,
-            operation="OWNER_RECOVERY", subject_sha256=checked["subject_sha256"],
-            expected_pr_number=checked["pr_number"], expected_pr_head_sha40=checked["pr_head_sha40"],
-            expected_plan_sha256=checked["plan_sha256"], repository_id=owner_identity().repository_id,
-            expected_approval_scope_sha256=checked["approval_scope_sha256"],
-            expected_schema=SCHEMA_V4,
-        )
-    except OwnerDecisionError as exc:
-        raise OwnerRecoveryError(f"exact OWNER_RECOVERY decision is unavailable: {exc}") from exc
-    if decision.comment_id != approval_comment_id:
-        raise OwnerRecoveryError("Owner Decision comment ID differs from the exact approved plan")
-    operation_id = _operation_id(checked)
-    try:
-        epoch = read_current_epoch(
-            github, Path(root), checked["target_issue_number"],
-            allow_pending_recovery_operation_id=operation_id,
-        )
-    except (CurrentEpochError, GitHubError, OSError, ValueError) as exc:
-        raise OwnerRecoveryError(f"active execution epoch is unavailable: {exc}") from exc
-    if (epoch.epoch_id != facts.get("epoch", {}).get("id")
-            or epoch.sha256 != facts.get("epoch", {}).get("sha256")):
-        raise OwnerRecoveryError("recovery plan active epoch identity changed")
-    state_path = _state_path(Path(root), checked["target_issue_number"], operation_id)
-    state = _read_state(state_path, operation_id, root=Path(root))
-    state_was_persisted = state is not None
-    records, _count = _read_operation_records(github, checked["target_issue_number"], epoch, operation_id)
+    with verification_read_pass(github, check="owner_recovery.recovery_start",
+                                issue_number=checked["target_issue_number"]):
+        try:
+            decision = read_verified_owner_decision(
+                github, issue_number=checked["target_issue_number"], owner_id=owner_identity().owner_id,
+                operation="OWNER_RECOVERY", subject_sha256=checked["subject_sha256"],
+                expected_pr_number=checked["pr_number"], expected_pr_head_sha40=checked["pr_head_sha40"],
+                expected_plan_sha256=checked["plan_sha256"], repository_id=owner_identity().repository_id,
+                expected_approval_scope_sha256=checked["approval_scope_sha256"],
+                expected_schema=SCHEMA_V4,
+            )
+        except OwnerDecisionError as exc:
+            raise OwnerRecoveryError(f"exact OWNER_RECOVERY decision is unavailable: {exc}") from exc
+        if decision.comment_id != approval_comment_id:
+            raise OwnerRecoveryError("Owner Decision comment ID differs from the exact approved plan")
+        operation_id = _operation_id(checked)
+        try:
+            epoch = read_current_epoch(
+                github, Path(root), checked["target_issue_number"],
+                allow_pending_recovery_operation_id=operation_id,
+            )
+        except (CurrentEpochError, GitHubError, OSError, ValueError) as exc:
+            raise OwnerRecoveryError(f"active execution epoch is unavailable: {exc}") from exc
+        if (epoch.epoch_id != facts.get("epoch", {}).get("id")
+                or epoch.sha256 != facts.get("epoch", {}).get("sha256")):
+            raise OwnerRecoveryError("recovery plan active epoch identity changed")
+        state_path = _state_path(Path(root), checked["target_issue_number"], operation_id)
+        state = _read_state(state_path, operation_id, root=Path(root))
+        state_was_persisted = state is not None
+        records, _count = _read_operation_records(github, checked["target_issue_number"], epoch, operation_id)
     intents = [row for row in records if row[1] == INTENT_SCHEMA]
     applied = [row for row in records if row[1] == APPLIED_SCHEMA]
     if len(intents) > 1 or len(applied) > 1:
@@ -1322,31 +1334,34 @@ def _apply_recovery_unlocked(github: Any, root: Path, plan: dict[str, Any], *,
         state = _set_stage(state_path, state, "labels-readback", root=Path(root))
     else:
         raise OwnerRecoveryError("Issue labels are neither the exact before-state nor authorized after-state")
-    # Re-read the active epoch and the exact ADC/PR/HEAD after the one label write.
-    try:
-        post_epoch = read_current_epoch(
-            github, Path(root), checked["target_issue_number"],
+    with verification_read_pass(github, check="owner_recovery.recovery_readback",
+                                issue_number=checked["target_issue_number"]):
+        # Re-read the active epoch and the exact ADC/PR/HEAD after the one label write.
+        try:
+            post_epoch = read_current_epoch(
+                github, Path(root), checked["target_issue_number"],
+                allow_pending_recovery_operation_id=operation_id,
+            )
+        except (CurrentEpochError, GitHubError, OSError, ValueError) as exc:
+            raise OwnerRecoveryError(f"active epoch changed or became unreadable after label write: {exc}") from exc
+        if post_epoch.epoch_id != epoch.epoch_id or post_epoch.sha256 != epoch.sha256:
+            raise OwnerRecoveryError("Recovery label write changed the active execution epoch")
+        post_snapshot = _snapshot(
+            github, Path(root), checked["target_issue_number"], checked["pr_number"],
             allow_pending_recovery_operation_id=operation_id,
         )
-    except (CurrentEpochError, GitHubError, OSError, ValueError) as exc:
-        raise OwnerRecoveryError(f"active epoch changed or became unreadable after label write: {exc}") from exc
-    if post_epoch.epoch_id != epoch.epoch_id or post_epoch.sha256 != epoch.sha256:
-        raise OwnerRecoveryError("Recovery label write changed the active execution epoch")
-    post_snapshot = _snapshot(
-        github, Path(root), checked["target_issue_number"], checked["pr_number"],
-        allow_pending_recovery_operation_id=operation_id,
-    )
-    if (post_snapshot["issue_labels"] != details["labels_after"]
-            or post_snapshot["phase"] != details["target_phase"]
-            or post_snapshot["repository"] != facts["repository"]
-            or post_snapshot["repository_id"] != facts["repository_id"]
-            or post_snapshot["issue_id"] != facts["issue_id"]
-            or post_snapshot["branch_ref"] != facts["branch_ref"]
-            or post_snapshot["local_head_sha40"] != facts["local_head_sha40"]
-            or post_snapshot["remote_head_sha40"] != facts["remote_head_sha40"]
-            or post_snapshot["pr"] != facts["pr"]
-            or post_snapshot["adc"] != facts["adc"]):
-        raise OwnerRecoveryError("Recovery subject drifted after the label write")
+        if (post_snapshot["issue_labels"] != details["labels_after"]
+                or post_snapshot["phase"] != details["target_phase"]
+                or post_snapshot["repository"] != facts["repository"]
+                or post_snapshot["repository_id"] != facts["repository_id"]
+                or post_snapshot["issue_id"] != facts["issue_id"]
+                or post_snapshot["branch_ref"] != facts["branch_ref"]
+                or post_snapshot["local_head_sha40"] != facts["local_head_sha40"]
+                or post_snapshot["remote_head_sha40"] != facts["remote_head_sha40"]
+                or post_snapshot["pr"] != facts["pr"]
+                or post_snapshot["adc"] != facts["adc"]):
+            raise OwnerRecoveryError("Recovery subject drifted after the label write")
+        records, _count = _read_operation_records(github, checked["target_issue_number"], post_epoch, operation_id)
     applied_payload = {
         "schema": APPLIED_SCHEMA, "operation": details["operation"], "operation_id": operation_id,
         "plan_sha256": checked["plan_sha256"], "scope_sha256": details["scope_sha256"],
@@ -1368,7 +1383,6 @@ def _apply_recovery_unlocked(github: Any, root: Path, plan: dict[str, Any], *,
         "created_at": intent_payload["created_at"],
         "applied_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
-    records, _count = _read_operation_records(github, checked["target_issue_number"], post_epoch, operation_id)
     applied_existing = [row for row in records if row[1] == APPLIED_SCHEMA]
     if applied_existing:
         if len(applied_existing) != 1 or applied_existing[0][2] != applied_payload:
@@ -1390,36 +1404,38 @@ def _apply_recovery_unlocked(github: Any, root: Path, plan: dict[str, Any], *,
         applied_id, applied_sha = _post_once(github, checked["target_issue_number"], APPLIED_SCHEMA,
                                              applied_payload, post_epoch, operation_id)
         state = _set_stage(state_path, state, "complete", root=Path(root))
-    try:
-        final_epoch = read_current_epoch(github, Path(root), checked["target_issue_number"])
-    except (CurrentEpochError, GitHubError, OSError, ValueError) as exc:
-        raise OwnerRecoveryError(f"Recovery Applied did not become a readable active root: {exc}") from exc
-    if (final_epoch.epoch_id != epoch.epoch_id or final_epoch.sha256 != epoch.sha256
-            or final_epoch.applied_comment_id != applied_id
-            or final_epoch.applied_body_sha256 != applied_sha):
-        raise OwnerRecoveryError("Recovery Applied readback differs from the exact new active root")
-    final_snapshot = _snapshot(
-        github, Path(root), checked["target_issue_number"], checked["pr_number"],
-    )
-    final_epoch_facts = final_snapshot.get("epoch", {})
-    if (final_snapshot.get("repository") != facts["repository"]
-            or final_snapshot.get("repository_id") != facts["repository_id"]
-            or final_snapshot.get("issue_number") != checked["target_issue_number"]
-            or final_snapshot.get("issue_id") != facts["issue_id"]
-            or final_snapshot.get("issue_state") != "open"
-            or final_snapshot.get("issue_labels") != details["labels_after"]
-            or final_snapshot.get("phase") != details["target_phase"]
-            or final_snapshot.get("branch_ref") != facts["branch_ref"]
-            or final_snapshot.get("local_head_sha40") != facts["local_head_sha40"]
-            or final_snapshot.get("remote_head_sha40") != facts["remote_head_sha40"]
-            or final_snapshot.get("pr") != facts["pr"]
-            or final_snapshot.get("adc") != facts["adc"]
-            or final_epoch_facts.get("status") != "ACTIVE_EPOCH"
-            or final_epoch_facts.get("id") != epoch.epoch_id
-            or final_epoch_facts.get("sha256") != epoch.sha256
-            or final_epoch_facts.get("active_phase_record_comment_id") != applied_id
-            or final_epoch_facts.get("active_phase_record_sha256") != applied_sha):
-        raise OwnerRecoveryError("Recovery final live subject or complete labels differ from the Applied root")
+    with verification_read_pass(github, check="owner_recovery.recovery_final",
+                                issue_number=checked["target_issue_number"]):
+        try:
+            final_epoch = read_current_epoch(github, Path(root), checked["target_issue_number"])
+        except (CurrentEpochError, GitHubError, OSError, ValueError) as exc:
+            raise OwnerRecoveryError(f"Recovery Applied did not become a readable active root: {exc}") from exc
+        if (final_epoch.epoch_id != epoch.epoch_id or final_epoch.sha256 != epoch.sha256
+                or final_epoch.applied_comment_id != applied_id
+                or final_epoch.applied_body_sha256 != applied_sha):
+            raise OwnerRecoveryError("Recovery Applied readback differs from the exact new active root")
+        final_snapshot = _snapshot(
+            github, Path(root), checked["target_issue_number"], checked["pr_number"],
+        )
+        final_epoch_facts = final_snapshot.get("epoch", {})
+        if (final_snapshot.get("repository") != facts["repository"]
+                or final_snapshot.get("repository_id") != facts["repository_id"]
+                or final_snapshot.get("issue_number") != checked["target_issue_number"]
+                or final_snapshot.get("issue_id") != facts["issue_id"]
+                or final_snapshot.get("issue_state") != "open"
+                or final_snapshot.get("issue_labels") != details["labels_after"]
+                or final_snapshot.get("phase") != details["target_phase"]
+                or final_snapshot.get("branch_ref") != facts["branch_ref"]
+                or final_snapshot.get("local_head_sha40") != facts["local_head_sha40"]
+                or final_snapshot.get("remote_head_sha40") != facts["remote_head_sha40"]
+                or final_snapshot.get("pr") != facts["pr"]
+                or final_snapshot.get("adc") != facts["adc"]
+                or final_epoch_facts.get("status") != "ACTIVE_EPOCH"
+                or final_epoch_facts.get("id") != epoch.epoch_id
+                or final_epoch_facts.get("sha256") != epoch.sha256
+                or final_epoch_facts.get("active_phase_record_comment_id") != applied_id
+                or final_epoch_facts.get("active_phase_record_sha256") != applied_sha):
+            raise OwnerRecoveryError("Recovery final live subject or complete labels differ from the Applied root")
     return {"status": "RECOVERY_AUTHORIZED", "recovery_status": "RECOVERY_AUTHORIZED",
             "quality_status": "NOT_RUN", "verification_status": "NOT_RUN",
             "operation_id": operation_id, "intent_comment_id": intent_id,
@@ -1472,6 +1488,7 @@ def _exception_operation_id(plan: Mapping[str, Any]) -> str:
     }))
 
 
+@verified_reads
 def _read_exception_records(github: Any, issue_number: int,
                             operation_id: str) -> tuple[list[tuple[int, str, dict[str, Any], dict[str, Any]]], int]:
     """Read exception journals with stable complete list and direct readbacks."""
@@ -1548,6 +1565,7 @@ def _read_exception_records(github: Any, issue_number: int,
         raise OwnerRecoveryError(f"owner exception history readback failed: {exc}") from exc
 
 
+@verified_reads
 @verified_exception_owner
 def exception_merge_details(github: Any, *, issue_number: int, pr_number: int,
                             pr_head_sha40: str, completion_comment_id: int | None = None,
@@ -1680,6 +1698,7 @@ def exception_merge_details(github: Any, *, issue_number: int, pr_number: int,
     }
 
 
+@verified_reads
 @verified_exception_owner
 def exception_close_details(github: Any, *, issue_number: int, pr_number: int,
                             pr_head_sha40: str) -> tuple[dict[str, Any], str]:
@@ -1758,7 +1777,7 @@ def _post_exception_once(github: Any, issue_number: int, schema: str,
     except GitHubError as exc:
         try:
             records, _count = _read_exception_records(github, issue_number, operation_id)
-        except OwnerRecoveryError as read_error:
+        except (OwnerRecoveryError, GitHubError) as read_error:
             raise OwnerRecoveryError("owner exception POST is ambiguous; no retry was attempted") from read_error
         same = [row for row in records if row[1] == schema and row[3].get("body") == body]
         if len(same) != 1:
@@ -1771,6 +1790,7 @@ def _post_exception_once(github: Any, issue_number: int, schema: str,
     return same[0][0], _sha(body.encode("utf-8"))
 
 
+@verified_reads
 def _exception_snapshot_matches(github: Any, root: Path, plan: dict[str, Any], *,
                                 after_labels: bool,
                                 pending_operation_id: str | None = None) -> dict[str, Any]:
@@ -1816,35 +1836,37 @@ def _apply_exception_unlocked(github: Any, root: Path, plan: dict[str, Any], *,
     if not worktree_clean(Path(root)):
         raise OwnerRecoveryError("owner exception requires the exact clean reviewed HEAD")
     operation_id = _exception_operation_id(checked)
-    try:
-        decision = read_verified_owner_decision(
-            github, issue_number=checked["target_issue_number"], owner_id=owner_identity().owner_id,
-            operation=checked["operation"], subject_sha256=checked["subject_sha256"],
-            expected_pr_number=checked["pr_number"], expected_pr_head_sha40=checked["pr_head_sha40"],
-            expected_plan_sha256=checked["plan_sha256"], repository_id=owner_identity().repository_id,
-            expected_approval_scope_sha256=checked["approval_scope_sha256"],
-            expected_schema=SCHEMA_V4,
+    with verification_read_pass(github, check="owner_recovery.exception_start",
+                                issue_number=checked["target_issue_number"]):
+        try:
+            decision = read_verified_owner_decision(
+                github, issue_number=checked["target_issue_number"], owner_id=owner_identity().owner_id,
+                operation=checked["operation"], subject_sha256=checked["subject_sha256"],
+                expected_pr_number=checked["pr_number"], expected_pr_head_sha40=checked["pr_head_sha40"],
+                expected_plan_sha256=checked["plan_sha256"], repository_id=owner_identity().repository_id,
+                expected_approval_scope_sha256=checked["approval_scope_sha256"],
+                expected_schema=SCHEMA_V4,
+            )
+        except (OwnerDecisionError, OwnerRecoveryError) as exc:
+            raise OwnerRecoveryError(f"exact {checked['operation']} decision or live scope is unavailable: {exc}") from exc
+        if decision.comment_id != approval_comment_id:
+            raise OwnerRecoveryError("Owner Decision comment ID differs from the exact approved plan")
+        records, _count = _read_exception_records(github, checked["target_issue_number"], operation_id)
+        intents = [row for row in records if row[1] == EXCEPTION_INTENT_SCHEMA]
+        applied = [row for row in records if row[1] == EXCEPTION_APPLIED_SCHEMA]
+        if len(intents) > 1 or len(applied) > 1:
+            raise OwnerRecoveryError("owner exception has duplicate Intent or Applied records")
+        current_issue = github.issue(checked["target_issue_number"])
+        after_label_state = (
+            checked["operation"] == "OWNER_EXCEPTION_CONTINUE" and bool(intents or applied)
+            and _labels(current_issue) == tuple(details["labels_after"])
         )
-    except (OwnerDecisionError, OwnerRecoveryError) as exc:
-        raise OwnerRecoveryError(f"exact {checked['operation']} decision or live scope is unavailable: {exc}") from exc
-    if decision.comment_id != approval_comment_id:
-        raise OwnerRecoveryError("Owner Decision comment ID differs from the exact approved plan")
-    records, _count = _read_exception_records(github, checked["target_issue_number"], operation_id)
-    intents = [row for row in records if row[1] == EXCEPTION_INTENT_SCHEMA]
-    applied = [row for row in records if row[1] == EXCEPTION_APPLIED_SCHEMA]
-    if len(intents) > 1 or len(applied) > 1:
-        raise OwnerRecoveryError("owner exception has duplicate Intent or Applied records")
-    current_issue = github.issue(checked["target_issue_number"])
-    after_label_state = (
-        checked["operation"] == "OWNER_EXCEPTION_CONTINUE" and bool(intents or applied)
-        and _labels(current_issue) == tuple(details["labels_after"])
-    )
-    if not applied:
-        validate_exception_details(
-            github, root, details, operation=checked["operation"],
-            allow_after_labels=after_label_state,
-            pending_operation_id=operation_id if intents else None,
-        )
+        if not applied:
+            validate_exception_details(
+                github, root, details, operation=checked["operation"],
+                allow_after_labels=after_label_state,
+                pending_operation_id=operation_id if intents else None,
+            )
     state_path = _state_path(Path(root), checked["target_issue_number"], operation_id)
     state = _read_state(state_path, operation_id, root=Path(root))
     if applied:
@@ -1948,20 +1970,24 @@ def _apply_exception_unlocked(github: Any, root: Path, plan: dict[str, Any], *,
 
     after_labels = (checked["operation"] == "OWNER_EXCEPTION_CONTINUE"
                     and details["labels_after"] != details["labels_before"])
-    observed_labels = _labels(github.issue(checked["target_issue_number"]))
-    already_after = after_labels and observed_labels == tuple(details["labels_after"])
-    if already_after and not intents:
-        raise OwnerRecoveryError("exception labels changed without the exact durable Intent")
-    current = _exception_snapshot_matches(
-        github, Path(root), checked, after_labels=already_after, pending_operation_id=operation_id,
-    )
-    if after_labels and not already_after:
-        if _STAGES[state["stage"]] >= _STAGES["labels-attempted"]:
-            raise OwnerRecoveryError("Issue label update was already attempted and is not verified; no retry")
-        validate_exception_details(
-            github, Path(root), details, operation=checked["operation"],
-            pending_operation_id=operation_id,
+    # Every read here follows the Intent and precedes the label write.
+    with verification_read_pass(github, check="owner_recovery.exception_labels",
+                                issue_number=checked["target_issue_number"]):
+        observed_labels = _labels(github.issue(checked["target_issue_number"]))
+        already_after = after_labels and observed_labels == tuple(details["labels_after"])
+        if already_after and not intents:
+            raise OwnerRecoveryError("exception labels changed without the exact durable Intent")
+        current = _exception_snapshot_matches(
+            github, Path(root), checked, after_labels=already_after, pending_operation_id=operation_id,
         )
+        if after_labels and not already_after:
+            if _STAGES[state["stage"]] >= _STAGES["labels-attempted"]:
+                raise OwnerRecoveryError("Issue label update was already attempted and is not verified; no retry")
+            validate_exception_details(
+                github, Path(root), details, operation=checked["operation"],
+                pending_operation_id=operation_id,
+            )
+    if after_labels and not already_after:
         state = _set_stage(state_path, state, "labels-attempted", root=Path(root))
         try:
             github.replace_issue_labels(checked["target_issue_number"], details["labels_after"])
@@ -1972,11 +1998,13 @@ def _apply_exception_unlocked(github: Any, root: Path, plan: dict[str, Any], *,
                 raise OwnerRecoveryError("exception label update is ambiguous; no retry was attempted") from read_error
             if _labels(observed) != tuple(details["labels_after"]):
                 raise OwnerRecoveryError("exception label update is ambiguous; no retry was attempted") from exc
-        current = _exception_snapshot_matches(
-            github, Path(root), checked, after_labels=True, pending_operation_id=operation_id,
-        )
-        if _labels(github.issue(checked["target_issue_number"])) != tuple(details["labels_after"]):
-            raise OwnerRecoveryError("exception label update lacks exact Issue readback")
+        with verification_read_pass(github, check="owner_recovery.exception_readback",
+                                    issue_number=checked["target_issue_number"]):
+            current = _exception_snapshot_matches(
+                github, Path(root), checked, after_labels=True, pending_operation_id=operation_id,
+            )
+            if _labels(github.issue(checked["target_issue_number"])) != tuple(details["labels_after"]):
+                raise OwnerRecoveryError("exception label update lacks exact Issue readback")
         state = _set_stage(state_path, state, "labels-readback", root=Path(root))
     elif after_labels:
         if state["stage"] != "labels-readback" and _STAGES[state["stage"]] < _STAGES["labels-readback"]:
@@ -2047,21 +2075,23 @@ def plan_recovery(github: Any, root: Path, *, issue_number: int, pr_number: int,
                   target_phase: str, allowed_paths: list[str], blockers: list[str],
                   expires_at: str, output: Path) -> dict[str, Any]:
     """Create one canonical OWNER_RECOVERY authorization plan without GitHub writes."""
-    from .owner_authorization import create_authorization_plan, write_authorization_plan
-    details, subject, scope = build_recovery_details(
-        github, root, issue_number=issue_number, pr_number=pr_number,
-        target_phase=target_phase, allowed_paths=allowed_paths, blockers=blockers,
-        expires_at=expires_at, max_uses=1,
-    )
-    details["scope_sha256"] = scope
-    validate_recovery_details(github, Path(root), details)
-    plan = create_authorization_plan(
-        github, root, operation="OWNER_RECOVERY", subject_sha256=subject,
-        issue_number=issue_number, target_issue_number=issue_number,
-        pr_number=pr_number, pr_head_sha40=details["facts"]["pr"]["pr_head_sha40"],
-        details=details,
-    )
-    validate_recovery_plan(plan)
+    from .owner_authorization import write_authorization_plan
+    with verification_read_pass(github, check="owner_recovery.plan_recovery", issue_number=issue_number):
+        from .owner_authorization import create_authorization_plan
+        details, subject, scope = build_recovery_details(
+            github, root, issue_number=issue_number, pr_number=pr_number,
+            target_phase=target_phase, allowed_paths=allowed_paths, blockers=blockers,
+            expires_at=expires_at, max_uses=1,
+        )
+        details["scope_sha256"] = scope
+        validate_recovery_details(github, Path(root), details)
+        plan = create_authorization_plan(
+            github, root, operation="OWNER_RECOVERY", subject_sha256=subject,
+            issue_number=issue_number, target_issue_number=issue_number,
+            pr_number=pr_number, pr_head_sha40=details["facts"]["pr"]["pr_head_sha40"],
+            details=details,
+        )
+        validate_recovery_plan(plan)
     write_authorization_plan(output, plan)
     return plan
 

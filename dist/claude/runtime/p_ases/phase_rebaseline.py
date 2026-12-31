@@ -20,6 +20,7 @@ from .adc import (
 )
 from .github import GitHubError
 from .owner_consent import OwnerDecisionError, SCHEMA_V3, read_verified_owner_decision
+from .verification_reads import verified_reads
 
 REPOSITORY = "puchinya/ai-agent-workflow"
 REPOSITORY_ID = 1401910271
@@ -147,6 +148,7 @@ def _fingerprint(row: Any, schema: str, repository: str, issue_number: int) -> t
             user["type"], *actual)
 
 
+@verified_reads
 def _read_history(github: Any) -> tuple[PhaseRecord, ...]:
     """Read every phase marker direct/list/direct and reject ambiguous history."""
     try:
@@ -689,6 +691,7 @@ def _create_and_verify(github: Any, schema: str, payload: dict[str, Any]) -> Pha
     return matching[0]
 
 
+@verified_reads
 def _verify_current_successor(github: Any, intent: PhaseRecord) -> tuple[VerifiedADC, VerifiedADC]:
     chain = _approved_generations(github)
     payload = intent.payload

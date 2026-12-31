@@ -24,6 +24,7 @@ from .git import GitError, head_sha40, worktree_clean
 from .github import GitHubError
 from .path_safety import path_has_symlink
 from .verification import VerificationResult, VERDICTS
+from .verification_reads import verified_reads
 
 
 class ReadinessError(ValueError):
@@ -784,6 +785,7 @@ def write_readiness(path: Path, result: ReadinessResult) -> str:
     return result.sha256
 
 
+@verified_reads
 def exception_merge_policy(github: Any, plan: dict[str, Any]) -> dict[str, Any]:
     """Require current GitHub policy and exact-HEAD checks before an exception merge plan."""
     target, pr_number, head_sha = (
