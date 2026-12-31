@@ -108,7 +108,7 @@ class GitHubServer:
                 "state_reason": "completed" if row["state"] == "closed" else None}
 
     def rest_comment(self, number, row):
-        return {"id": row["id"], "body": row["body"], "html_url": f"{self.WEB}/issues/{number}#{row['id']}",
+        return {"id": row["id"], "body": row["body"], "html_url": f"{self.WEB}/issues/{number}#issuecomment-{row['id']}",
                 "url": f"{self.API}/issues/comments/{row['id']}", "issue_url": f"{self.API}/issues/{number}",
                 "created_at": self.TIME.format(2), "updated_at": self.TIME.format(row["updated"]),
                 "author_association": "OWNER", "user": row["user"], "node_id": f"C{row['id']}"}
@@ -219,7 +219,7 @@ class GitHubServer:
 
     def graph_comments(self, number, cursor=None):
         return self.connection([{
-            "databaseId": row["id"], "body": row["body"], "url": f"{self.WEB}/issues/{number}#{row['id']}",
+            "databaseId": row["id"], "body": row["body"], "url": f"{self.WEB}/issues/{number}#issuecomment-{row['id']}",
             "createdAt": self.TIME.format(2), "updatedAt": self.TIME.format(row["updated"]),
             "authorAssociation": "OWNER", "author": self.actor(row["user"])} for row in self.comments[number]], cursor)
 

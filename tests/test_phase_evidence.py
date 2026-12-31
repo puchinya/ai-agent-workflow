@@ -1937,6 +1937,85 @@ class CombinedPassTests(unittest.TestCase):
         with self.assertRaisesRegex(GitHubError, "changed during verification"):
             self.in_command(lambda github, state: body(github, state, True))
 
+    def test_a_receipt_readback_is_one_pass_and_detects_other_bytes(self):
+        body = module.PhaseDecision({**decision().payload, "repository": "owner/repo", "issue_number": 7}).body()
+
+        def publish(github, state):
+            identifier = github.create_issue_comment(7, body)["id"]
+            self.server.calls.clear()
+            state.identifier = identifier
+            return module._readback(github, 7, identifier, body)
+
+        self.assertEqual(body, self.in_command(publish).body())
+        direct = f"{self.REPO}/issues/comments/"
+        names = [name for kind, name in self.server.calls if kind == "GET"]
+        # The new comment is read directly and confirmed once; its list comes from the combined read.
+        self.assertEqual(2, sum(name.startswith(direct) for name in names))
+        self.assertFalse([name for name in names if "/comments?" in name])
+        self.assertLessEqual(self.server.count("QUERY"), 3)
+
+        for name, change in {
+            "direct": lambda row: self.server.direct_change.update(body=body + " "),
+            "both": lambda row: row.update(body=body + " "),
+            "edited": lambda row: row.update(updated=3),
+        }.items():
+            with self.subTest(name):
+                self.setUp()
+
+                def changed(github, _state, change=change):
+                    identifier = github.create_issue_comment(7, body)["id"]
+                    change(self.server.comments[7][-1])
+                    module._readback(github, 7, identifier, body)
+
+                with self.assertRaises(module.PhaseEvidenceError):
+                    self.in_command(changed)
+
+    def test_the_owner_identity_check_is_one_pass_before_the_operation(self):
+        from p_ases.owner_consent import OwnerDecisionError, owner_identity, verified_exception_owner
+
+        entered = []
+
+        @verified_exception_owner
+        def plan_recovery(github, issue_number):
+            entered.append(owner_identity())
+
+        def gate(github, issue_number):
+            github.issue(issue_number)
+            for row in github.issue_comments(issue_number):
+                github.issue_comment(issue_number, row["id"])
+
+        with patch("p_ases.phase_evidence._check_activation", side_effect=gate):
+            self.in_command(lambda github, _state: plan_recovery(github, 7))
+            self.assertEqual((77, 1), (entered[0].repository_id, entered[0].owner_id))
+            self.assertEqual(0, self.server.count("GET"))
+
+            entered.clear()
+            for change in (lambda: self.server.owner.update(id=5),
+                           lambda: self.server.comments[7][0].update(body="changed")):
+                self.setUp()
+
+                def late(github, issue_number, change=change):
+                    gate(github, issue_number)
+                    change()
+
+                with patch("p_ases.phase_evidence._check_activation", side_effect=late), \
+                        self.assertRaises((GitHubError, OwnerDecisionError)):
+                    self.in_command(lambda github, _state: plan_recovery(github, 7))
+            self.assertEqual([], entered)
+
+    def test_an_owner_decision_readback_reports_a_change_as_a_decision_error(self):
+        from p_ases import owner_consent
+
+        def read(github):
+            github.issue(7)
+            self.server.issues[7].update(body="changed")
+
+        def body(github, _state):
+            owner_consent._decision_reads(read)(github)
+
+        with self.assertRaisesRegex(owner_consent.OwnerDecisionError, "changed during verification"):
+            self.in_command(body)
+
     def test_get_only_client_keeps_its_restrictions(self):
         def body(github, _state):
             self.pass_once(github)
