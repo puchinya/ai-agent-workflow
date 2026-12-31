@@ -21,7 +21,7 @@ from .git import (
 )
 from .github import GitHub, GitHubError
 from .path_safety import path_has_symlink
-from .phases import Phase, PhaseError, parse_phase_labels
+from .phases import Phase, PhaseError, parse_phase_labels, resolve_issue_kind
 from .owner_consent import OWNER_ID, SCHEMA_V4, parse_owner_decision
 from .verification_reads import verified_reads
 
@@ -712,9 +712,12 @@ def read_current_epoch(github: GitHub, root: Path, issue_number: int,
             or issue.get("pull_request") is not None
             or issue.get("repository_url") != f"https://api.github.com/repos/{github.repo}"
             or len(names) != len(set(names))
-            or sum(isinstance(n, str) and n.startswith("kind:") for n in names) != 1
             or sum(isinstance(n, str) and n.startswith("phase:") for n in names) != 1):
         raise CurrentEpochError("execution epoch Issue or owner identity changed")
+    try:
+        resolve_issue_kind(issue)
+    except PhaseError as exc:
+        raise CurrentEpochError(str(exc)) from exc
     if (current_branch(root) != epoch["branch_ref"]
             or not is_ancestor(root, epoch["base_sha40"], head_sha40(root))
             or github.branch(epoch["branch_ref"]).get("commit", {}).get("sha") != head_sha40(root)):

@@ -55,6 +55,7 @@ class FakeGitHub:
             "id": 7900, "number": number, "state": "open",
             "pull_request": None, "body": "Issue 79",
             "repository_url": f"https://api.github.com/repos/{REPO}",
+            "sub_issues_summary": {"total": 0},
             "labels": [{"name": name} for name in self.labels],
         }
 
@@ -141,6 +142,21 @@ class VerificationReworkTests(unittest.TestCase):
         self.assertEqual([item.schema for item in records], [INTENT_SCHEMA, APPLIED_SCHEMA])
         self.assertEqual(self.run_rework()["status"], "NOOP")
         self.assertEqual((self.github.comment_posts, self.github.label_puts), (2, 1))
+
+    def test_an_issue_without_a_kind_label_uses_the_same_record_format(self):
+        self.github.labels = ["phase:verification"]
+        self.assertEqual("APPLIED", self.run_rework()["status"])
+        self.assertEqual(["phase:execution"], self.github.labels)
+        self.assertEqual([INTENT_SCHEMA, APPLIED_SCHEMA], [item.schema for item in read_rework_history(self.github, 79)])
+
+    def test_a_record_with_an_invalid_kind_label_is_refused(self):
+        for labels in (["kind:epic", "phase:verification"], ["kind:child", "kind:single", "phase:verification"]):
+            with self.subTest(labels=labels):
+                self.setUp()
+                self.github.labels = labels
+                with self.assertRaisesRegex(VerificationReworkError, "exact verification-to-execution"):
+                    self.run_rework()
+                self.assertEqual(0, self.github.label_puts)
 
     def test_lost_put_after_apply_is_recovered_with_zero_second_put(self):
         self.github.lost_put = "after"

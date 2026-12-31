@@ -118,7 +118,7 @@ class FakeGitHub:
     def issue(self, number: int):
         return {
             "number": number, "state": "open",
-            "labels": [{"name": "kind:single"}, {"name": "phase:verification"}],
+            "sub_issues_summary": {"total": 0}, "labels": [{"name": "phase:verification"}],
         }
 
     def pull_request(self, number: int):
@@ -1636,7 +1636,7 @@ class MainIntegrationTests(unittest.TestCase):
                 def issue(self, number: int):
                     return {
                         "number": number, "state": "open", "comments": len(rows), "body": "contract",
-                        "labels": [{"name": "kind:single"}, {"name": "phase:verification"}],
+                        "sub_issues_summary": {"total": 0}, "labels": [{"name": "kind:single"}, {"name": "phase:verification"}],
                     }
 
                 def repository_metadata(self):
@@ -2071,6 +2071,23 @@ class MainIntegrationTests(unittest.TestCase):
         self.assertNotIn("current_base_advance_sha256", value)
         self.assertFalse(value["merge_authorized"])
         self.assertEqual(evaluate("e" * 40).status, "BLOCKED")
+
+
+class IssueStateTests(unittest.TestCase):
+    def test_the_kind_comes_from_the_relations_and_the_phase_label_is_required(self):
+        from p_ases.main_integration import _issue_phase
+        from p_ases.phases import IssueKind, Phase
+
+        def row(labels, total=0):
+            return {"number": 40, "state": "open", "sub_issues_summary": {"total": total},
+                    "labels": [{"name": name} for name in labels]}
+
+        for labels in (["phase:verification"], ["kind:single", "phase:verification"]):
+            self.assertEqual((IssueKind.SINGLE, Phase.VERIFICATION, frozenset()), _issue_phase(row(labels), 40))
+        for value in (row(["kind:child", "phase:verification"]), row(["phase:verification"], None), row([]),
+                      row(["kind:single"])):
+            with self.subTest(value=value), self.assertRaises(MainIntegrationError):
+                _issue_phase(value, 40)
 
 
 if __name__ == "__main__":

@@ -19,6 +19,7 @@ from .current_epoch import ActiveExecutionEpoch, CurrentEpochError, _carrier, ep
 from .git import GitError, current_branch, head_sha40, is_ancestor, worktree_clean
 from .github import GitHub, GitHubError
 from .path_safety import path_has_symlink
+from .phases import PhaseError, resolve_issue_kind, valid_ordinary_kind_labels
 from .verification_reads import verified_reads
 
 AUTH_SCHEMA = "PASES_EXECUTION_EPOCH_RESET_AUTH_V1"
@@ -105,7 +106,7 @@ def _authorization(verified: VerifiedADC, repository: str, issue_number: int) ->
     if (not isinstance(before, list) or not isinstance(after, list)
             or any(not isinstance(x, str) for x in before + after)
             or before != sorted(set(before)) or after != sorted(set(after))
-            or sum(x.startswith("kind:") for x in before) != 1
+            or not valid_ordinary_kind_labels(before)
             or any(x.startswith("attention:") for x in before + after)
             or sorted(x for x in before if not x.startswith("phase:"))
                != sorted(x for x in after if not x.startswith("phase:"))
@@ -150,10 +151,11 @@ def _live(github: GitHub, root: Path, issue_number: int, adc: VerifiedADC,
                 or not is_ancestor(root, auth["base_sha40"], head)
                 or not worktree_clean(root)):
             raise EpochLifecycleError("epoch reset live ADC, owner, Issue, labels or worktree changed")
+        resolve_issue_kind(issue)
         if not isinstance(issue.get("body"), str):
             raise EpochLifecycleError("epoch reset requires unchanged textual Issue body")
         return issue, metadata["id"], owner_id, head
-    except (ADCError, GitHubError, GitError, OSError) as exc:
+    except (ADCError, GitHubError, GitError, PhaseError, OSError) as exc:
         raise EpochLifecycleError(f"epoch reset live readback failed: {exc}") from exc
 
 

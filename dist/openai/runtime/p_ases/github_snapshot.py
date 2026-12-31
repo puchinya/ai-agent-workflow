@@ -45,6 +45,7 @@ _FRAGMENTS = {
     "M": "fragment M on IssueCommentConnection{totalCount pageInfo{hasNextPage endCursor} nodes{databaseId "
          "body url createdAt updatedAt authorAssociation author{...A}}}",
     "I": "fragment I on Issue{databaseId number state title body url createdAt updatedAt closedAt "
+         "parent{number repository{nameWithOwner}} subIssuesSummary{total} "
          "author{...A} labels(first:100,orderBy:{field:CREATED_AT,direction:ASC}){totalCount nodes{name}} comments(first:100){...M}}",
     "S": "fragment S on Commit{checkSuites(first:50){totalCount nodes{app{databaseId slug} "
          "checkRuns(first:100,filterBy:{checkType:ALL}){totalCount nodes{databaseId name status conclusion "
@@ -301,6 +302,12 @@ def _issue(row: Any, repository: str) -> MappedRow:
     labels = [_text(label["name"]) for label in _nodes(row["labels"])]
     if state is None or len(labels) != len(set(labels)):
         raise _Unusable
+    parent, total = row["parent"], row["subIssuesSummary"]["total"]
+    if type(total) is not int or total < 0:
+        raise _Unusable
+    # REST omits the parent of an Issue that has none.
+    linked = {} if parent is None else {
+        "parent_issue_url": f"{API}{_text(parent['repository']['nameWithOwner'])}/issues/{_number(parent['number'])}"}
     # REST reports an empty body as null or as text; only REST can tell which.
     return MappedRow({
         "id": _number(row["databaseId"]), "number": _number(row["number"]), "state": state,
@@ -310,7 +317,8 @@ def _issue(row: Any, repository: str) -> MappedRow:
         "closed_at": _time(row["closedAt"], missing=True), "user": _user(row["author"]),
         "comments": row["comments"]["totalCount"],
         "labels": [MappedRow({"name": name}) for name in labels],
-    }, absent=("pull_request",))
+        "sub_issues_summary": MappedRow({"total": total}), **linked,
+    }, absent=("pull_request",) if linked else ("pull_request", "parent_issue_url"))
 
 
 def _comment(row: Any, repository: str, number: int) -> MappedRow:

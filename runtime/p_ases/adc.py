@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 
 from .github import GitHub, GitHubError
 from .path_safety import path_has_symlink
+from .phases import IssueKind, PhaseError, resolve_issue_kind
 from .verification_reads import verification_read_pass, verified_reads
 
 
@@ -616,9 +617,11 @@ def _check_issue(issue: Any, repository: str, issue_number: int) -> dict[str, An
 def is_ordinary_issue_target(issue: Any, issue_number: int, *, repository: str | None = None) -> bool:
     """Return whether an Issue satisfies the canonical ordinary-target predicate.
 
-    The ordinary Owner V4 path excludes special and bootstrap Issues and requires
-    exactly one supported kind label. Keep this shared with ADC repair so the
-    repair reader cannot accept a broader target set than Owner authorization.
+    The ordinary Owner V4 path excludes special and bootstrap Issues and accepts
+    single and child Issues. It raises when the kind cannot be decided, so that a
+    caller never reads an unknown kind as "no owner decision needed". Keep this
+    shared with ADC repair so the repair reader cannot accept a broader target set
+    than Owner authorization.
     """
     if type(issue_number) is not int or issue_number < 1:
         return False
@@ -627,12 +630,10 @@ def is_ordinary_issue_target(issue: Any, issue_number: int, *, repository: str |
     production = repository is None or repository.casefold() == BOOTSTRAP_REPOSITORY.casefold()
     if (production and issue_number in ({57, 63} | BOOTSTRAP_ISSUES)) or not isinstance(issue, dict):
         return False
-    labels = issue.get("labels")
-    if not isinstance(labels, list):
-        return False
-    kinds = [row.get("name") for row in labels if isinstance(row, dict)
-             and isinstance(row.get("name"), str) and row["name"].startswith("kind:")]
-    return len(kinds) == 1 and kinds[0] in {"kind:single", "kind:child"}
+    try:
+        return resolve_issue_kind(issue) in {IssueKind.SINGLE, IssueKind.CHILD}
+    except PhaseError as exc:
+        raise ADCError(str(exc)) from exc
 
 
 def _check_comment(comment: Any, repository: str, issue_number: int, comment_id: int) -> dict[str, Any]:

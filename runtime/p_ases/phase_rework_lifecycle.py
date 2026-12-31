@@ -23,6 +23,7 @@ from .git import GitError
 from .github import GitHub, GitHubError
 from .issue_association import IssueAssociationError, parse_issue_association
 from .path_safety import path_has_symlink
+from .phases import valid_ordinary_kind_labels
 from .verification_reads import verified_reads
 
 AUTH_SCHEMA = "PASES_PHASE_REWORK_AUTH_V1"
@@ -91,7 +92,7 @@ def _authorization(content: bytes, repository: str, issue_number: int) -> tuple[
             or [x for x in after if x.startswith("phase:")] != ["phase:requirements"]
             or [x for x in before if not x.startswith("phase:")]
                != [x for x in after if not x.startswith("phase:")]
-            or sum(x.startswith("kind:") for x in before) != 1
+            or not valid_ordinary_kind_labels(before)
             or any(x.startswith("attention:") for x in before + after)):
         raise PhaseReworkLifecycleError("Phase rework authorization has invalid exact labels")
     return auth, _sha(_json(auth))

@@ -122,7 +122,10 @@ class UserReviewGitHubAdapterTests(unittest.TestCase):
                 self.labels = ["kind:child", "phase:user-review"]
 
             def issue(self, _issue):
-                return {"number": 31, "state": "open", "labels": [{"name": row} for row in self.labels]}
+                return {"number": 31, "state": "open", "sub_issues_summary": {"total": 0},
+                        "repository_url": "https://api.github.com/repos/octo/repo",
+                        "parent_issue_url": "https://api.github.com/repos/octo/repo/issues/1",
+                        "labels": [{"name": row} for row in self.labels]}
 
             def replace_issue_labels(self, _issue, labels):
                 self.labels = list(labels)

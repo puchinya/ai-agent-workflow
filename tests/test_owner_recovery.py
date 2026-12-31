@@ -196,6 +196,7 @@ class LiveEpochGitHub:
         return {"number": number, "id": 6135294757, "state": "open", "pull_request": None,
                 "repository_url": f"https://api.github.com/repos/{REPOSITORY}",
                 "comments": len(self.comments),
+                "sub_issues_summary": {"total": 0},
                 "labels": [{"name": label} for label in self.labels]}
 
     def pull_request(self, number: int) -> dict:
@@ -1032,7 +1033,8 @@ class OwnerRecoveryTests(unittest.TestCase):
             "number": ISSUE, "state": "open", "pull_request": None,
             "repository_url": f"https://api.github.com/repos/{REPOSITORY}",
             "id": 6135294757,
-            "labels": [{"name": label} for label in LABELS_BEFORE],
+            "sub_issues_summary": {"total": 0},
+            "labels": [{"name": "enhancement"}, {"name": "phase:execution"}],
         }
         pr = {
             "id": 5315430905, "number": PR, "state": "open", "draft": False,
@@ -1057,6 +1059,11 @@ class OwnerRecoveryTests(unittest.TestCase):
                    side_effect=ADCError("current ADC pointer/body SHA mismatch")), \
              patch("p_ases.owner_recovery.read_current_epoch", side_effect=ValueError("not read in this test")):
             result = _snapshot(github, root, ISSUE, PR)
+            for children in (2, None):
+                issue["sub_issues_summary"] = {"total": children}
+                with self.subTest(children=children), self.assertRaisesRegex(
+                        OwnerRecoveryError, "ordinary single or child|kind is undecided"):
+                    _snapshot(github, root, ISSUE, PR)
         remote_ref.assert_called_once_with(root, BRANCH)
         self.assertEqual(result["remote_head_sha40"], HEAD)
         self.assertEqual(result["adc"], {

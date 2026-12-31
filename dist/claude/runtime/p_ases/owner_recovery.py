@@ -27,7 +27,7 @@ from .owner_consent import (
     is_production_owner_repository, owner_identity, read_verified_owner_decision, verified_exception_owner,
 )
 from .path_safety import path_has_symlink
-from .phases import Phase, PhaseError, parse_attention_labels, parse_phase_labels
+from .phases import IssueKind, Phase, PhaseError, parse_attention_labels, parse_phase_labels, resolve_issue_kind
 from .verification_reads import (
     shared_remote_branch_sha as remote_branch_sha, verification_read_pass, verified_reads,
 )
@@ -187,8 +187,7 @@ def _snapshot(github: Any, root: Path, issue_number: int, pr_number: int | None,
             raise OwnerRecoveryError("repository identity differs from the configured owner")
         issue_id = _issue_id(issue, issue_number, repository)
         labels = _labels(issue)
-        kind_labels = [value for value in labels if value.startswith("kind:")]
-        if len(kind_labels) != 1 or kind_labels[0] not in {"kind:single", "kind:child"}:
+        if resolve_issue_kind(issue) not in {IssueKind.SINGLE, IssueKind.CHILD}:
             raise OwnerRecoveryError("recovery requires one ordinary single or child Issue")
         phase = parse_phase_labels(labels).value
         if parse_attention_labels(labels):

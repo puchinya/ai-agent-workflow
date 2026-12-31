@@ -32,7 +32,10 @@ from .execution import (
 )
 from .git import GitError, current_branch, head_sha40, is_ancestor
 from .path_safety import path_has_symlink
-from .phases import IssueKind, Phase, parse_phase_labels
+from .phases import (
+    IssueKind, Phase, PhaseError, current_phase, has_phase_label, issue_label_names, parse_phase_labels,
+    resolve_issue_kind,
+)
 from .verification_reads import verified_reads
 from .work import execution_binding_path
 
@@ -314,7 +317,7 @@ def _validate_ready_refresh_payload(value: Any) -> dict[str, Any]:
     labels = value["labels"]
     if (not isinstance(labels, list) or any(not isinstance(label, str) or not label for label in labels)
             or labels != sorted(set(labels)) or f"phase:{Phase.READY.value}" not in labels
-            or f"kind:{value['issue_kind']}" not in labels):
+            or any(label.startswith("kind:") and label != f"kind:{value['issue_kind']}" for label in labels)):
         raise PhaseEvidenceError("ready refresh labels must be a complete sorted ready-phase label set")
     if not any(row["role"] == "test-oracle" for row in rows):
         raise PhaseEvidenceError("ready refresh has no committed test/Oracle artifact")
@@ -514,20 +517,37 @@ def _expected_skip_reasons(source: Phase, target: Phase, supplied: Mapping[str, 
 
 
 def _kind_from_issue(issue: dict[str, Any]) -> tuple[IssueKind, list[str]]:
-    rows = issue.get("labels")
-    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
-        raise PhaseEvidenceError("Issue labels are malformed")
-    labels = [row.get("name") for row in rows]
-    kind_labels = [label for label in labels if isinstance(label, str) and label.startswith("kind:")]
-    if len(kind_labels) != 1:
-        raise PhaseEvidenceError("Issue must have exactly one kind:* label")
     try:
-        kind = IssueKind(kind_labels[0].removeprefix("kind:"))
-    except ValueError as exc:
-        raise PhaseEvidenceError("Issue has an unknown kind:* label") from exc
+        kind, labels = resolve_issue_kind(issue), issue_label_names(issue)
+    except PhaseError as exc:
+        raise PhaseEvidenceError(str(exc)) from exc
     if kind not in {IssueKind.SINGLE, IssueKind.CHILD}:
         raise PhaseEvidenceError("phase evidence is only for single and child Issues")
     return kind, labels
+
+
+# Records that exist before an Issue leaves requirements. Any other record shows progress.
+_UNSTARTED_RECORDS = re.compile(
+    r"PASES_(?:ADC_(?:PUBLISH|POINTER|POINTER_REPAIR|POINTER_REPAIR_INTENT)|GATE_SELECTION|OWNER_DECISION)_V[0-9]+")
+_RECORD_MARKER = re.compile(r"(?:<!-- )?(PASES_[A-Z0-9_]+)")
+
+
+def require_unstarted_issue(github: GitHub, issue_number: int) -> None:
+    """Stop when an Issue without a phase:* label has already left requirements."""
+    for comment in github.issue_comments(issue_number):
+        body = comment.get("body") if isinstance(comment, dict) else None
+        marker = _RECORD_MARKER.match(body) if isinstance(body, str) else None
+        if marker is None or _UNSTARTED_RECORDS.fullmatch(marker[1]):
+            continue
+        if marker[1] in PHASE_DECISION_SENTINELS:
+            try:
+                if PhaseDecision.from_body(body).payload["from_phase"] == Phase.REQUIREMENTS.value:
+                    continue
+            except PhaseEvidenceError:
+                pass
+        raise PhaseEvidenceError(
+            f"Issue #{issue_number} has no phase:* label, but its record {marker[1]} (comment {comment.get('id')}) "
+            "shows that it already left requirements; add the phase:* label of its current phase")
 
 
 def _verify_frozen_binding(github: GitHub, root: Path, issue_number: int, verified: VerifiedADC,
@@ -605,7 +625,7 @@ def verify_ordinary_issue_context(github: GitHub, root: Path, issue_number: int,
             raise PhaseEvidenceError("ordinary phase transition Issue belongs to a different repository")
         kind, _labels = _kind_from_issue(issue)
         if expected_kind is not None and kind is not expected_kind:
-            raise PhaseEvidenceError("caller Issue kind differs from the actual kind:* label")
+            raise PhaseEvidenceError("caller Issue kind differs from the actual Issue kind")
         verified = verify_adc(github, issue_number)
         if verified.pointer.state != "approved":
             raise PhaseEvidenceError("ordinary phase transitions require the current approved ADC")
@@ -1144,8 +1164,11 @@ def _collect_payload_once(github: GitHub, root: Path, issue_number: int, source:
     if type(comment_count) is not int or comment_count < 0:
         raise PhaseEvidenceError("current Issue comment count is unavailable")
     labels = [row.get("name") for row in issue.get("labels", []) if isinstance(row, dict)]
-    if check_source_phase and parse_phase_labels(labels) is not source:
-        raise PhaseEvidenceError("Issue phase label differs from the requested evidence source phase")
+    if check_source_phase:
+        if current_phase(labels) is not source:
+            raise PhaseEvidenceError("Issue phase label differs from the requested evidence source phase")
+        if not has_phase_label(labels):
+            require_unstarted_issue(github, issue_number)
     generation_subject = _active_phase_generation_subject(github, root, issue_number, verified)
     boundary_adc = _has_implementation_boundaries(verified)
     binding_sha256: str | None = None
@@ -1470,7 +1493,7 @@ def _ready_labels(issue: Mapping[str, Any], issue_kind: IssueKind) -> list[str]:
     labels = [row.get("name") for row in rows]
     if (any(not isinstance(label, str) or not label for label in labels)
             or len(labels) != len(set(labels)) or parse_phase_labels(labels) is not Phase.READY
-            or f"kind:{issue_kind.value}" not in labels):
+            or resolve_issue_kind(issue) is not issue_kind):
         raise PhaseEvidenceError("ready refresh requires the exact open ready-phase Issue labels")
     return sorted(labels)
 
@@ -2237,7 +2260,9 @@ def _reissue_sources(github: GitHub, root: Path, issue_number: int) -> dict[str,
     context = verify_ordinary_issue_context(github, root, issue_number, require_binding=True)
     issue, current_adc, kind, branch_ref, current_sha, _binding_verified = context
     labels = [row.get("name") for row in issue.get("labels", []) if isinstance(row, dict)]
-    phase = parse_phase_labels(labels)
+    phase = current_phase(labels)
+    if not has_phase_label(labels):
+        require_unstarted_issue(github, issue_number)
     chains = _completed_receipt_chains(phase)
     if not chains:
         return {

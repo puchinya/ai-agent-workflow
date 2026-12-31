@@ -4,6 +4,7 @@ import contextlib
 import copy
 import hashlib
 import io
+import itertools
 import json
 import sys
 import tempfile
@@ -80,12 +81,19 @@ def child_review_context(root, subject, provenance=""):
     }
 
 
+def native_issue(kind, repository="octo/repo"):
+    """Return the relation fields that GitHub sends for an Issue of this kind."""
+    url = f"https://api.github.com/repos/{repository}"
+    return {"number": 128, "repository_url": url, "sub_issues_summary": {"total": int(kind == "parent")},
+            **({"parent_issue_url": f"{url}/issues/9"} if kind == "child" else {})}
+
+
 class PasesCLITests(unittest.TestCase):
     def test_scope_block_prevents_phase_verification_and_readiness_pass(self):
         repository = "octo/repo"
         issue_row = {
             "number": 40, "state": "open", "pull_request": None,
-            "labels": [{"name": "kind:single"}, {"name": "phase:execution"}],
+            "sub_issues_summary": {"total": 0}, "labels": [{"name": "kind:single"}, {"name": "phase:execution"}],
         }
         context = SimpleNamespace(verified_adc=verified_adc(), commit_sha40="b" * 40)
         scope_report = {
@@ -138,7 +146,7 @@ class PasesCLITests(unittest.TestCase):
         github = Mock()
         github.issue.return_value = {
             "number": 40, "state": "open", "pull_request": None,
-            "labels": [{"name": "kind:single"}, {"name": "phase:verification"}],
+            "sub_issues_summary": {"total": 0}, "labels": [{"name": "kind:single"}, {"name": "phase:verification"}],
         }
         with ExitStack() as stack:
             patches = (
@@ -521,7 +529,7 @@ class PasesCLITests(unittest.TestCase):
     def test_user_review_owner_authority_rechecks_live_phase_attention_and_adc_pointer(self):
         issue = {
             "number": 82, "state": "open", "pull_request": None,
-            "labels": [{"name": "kind:single"}, {"name": "phase:user-review"}],
+            "sub_issues_summary": {"total": 0}, "labels": [{"name": "kind:single"}, {"name": "phase:user-review"}],
         }
         subject = SimpleNamespace(adc_comment_id=101, adc_sha256="a" * 64)
         pointer = SimpleNamespace(state="approved", comment_id=101, sha256="a" * 64)
@@ -1811,7 +1819,7 @@ class PasesCLITests(unittest.TestCase):
     def test_an_approved_adc_of_an_ordinary_issue_needs_its_owner_decision(self):
         github = SimpleNamespace(
             repo="puchinya/ai-agent-workflow",
-            issue=lambda _number: {"labels": [{"name": f"kind:{kind}"}]},
+            issue=lambda _number: {**native_issue(kind), "labels": [{"name": f"kind:{kind}"}] if labeled else []},
             repository_metadata=lambda: {
                 "id": 1401910271, "full_name": "puchinya/ai-agent-workflow",
                 "owner": {"id": 3744776, "type": "User"},
@@ -1820,15 +1828,15 @@ class PasesCLITests(unittest.TestCase):
         pointer = SimpleNamespace(comment_id=200, sha256="a" * 64, byte_length=7, state="approved")
         missing = OwnerDecisionError("missing exact owner operation/subject")
         found = SimpleNamespace(comment_id=1234)
-        for kind, state, extra, decision, status, published in (
+        for labeled, (kind, state, extra, decision, status, published) in itertools.product((True, False), (
                 ("single", "approved", [], missing, 2, False),
                 ("child", "approved", [], missing, 2, False),
                 ("single", "approved", ["--approval-comment-id", "9"], found, 2, False),
                 ("single", "approved", ["--approval-comment-id", "1234"], found, 0, True),
                 ("single", "approved", [], found, 0, True),
                 ("single", "draft", [], missing, 0, True),
-                ("parent", "approved", [], missing, 0, True)):
-            with self.subTest(kind=kind, state=state, extra=extra, status=status), \
+                ("parent", "approved", [], missing, 0, True))):
+            with self.subTest(labeled=labeled, kind=kind, state=state, extra=extra, status=status), \
                     patch("p_ases.cli.GitHub", return_value=github), \
                     patch("p_ases.cli.candidate_preflight", return_value={"status": "PASS"}), \
                     patch("p_ases.cli.parse_adc", return_value=SimpleNamespace(sha256="a" * 64)), \
@@ -1848,10 +1856,18 @@ class PasesCLITests(unittest.TestCase):
                     self.assertIsNone(publisher.call_args and publisher.call_args.kwargs["expected_current"])
 
     def test_a_wrong_kind_label_never_hides_that_an_owner_decision_is_needed(self):
-        for labels in ([], ["kind:single", "kind:parent"], ["kind:singel"], ["phase:requirements"]):
+        single, parent = native_issue("single"), native_issue("parent")
+        unknown = {key: value for key, value in single.items() if key != "sub_issues_summary"}
+        for row, labels, reason in (
+                (single, ["kind:single", "kind:parent"], "remove the contradicting or duplicate labels: kind:parent, kind:single"),
+                (single, ["kind:singel"], "remove the contradicting or duplicate labels: kind:singel"),
+                (single, ["kind:parent"], "remove the contradicting or duplicate labels: kind:parent"),
+                (parent, ["kind:single"], "remove the contradicting or duplicate labels: kind:single"),
+                (unknown, [], "kind is undecided"), (unknown, ["kind:parent"], "kind is undecided"),
+                ({**native_issue("child"), "sub_issues_summary": {"total": 1}}, [], "has a parent and Sub-issues")):
             github = SimpleNamespace(repo="puchinya/ai-agent-workflow", issue=lambda _number: {
-                "labels": [{"name": name} for name in labels]})
-            with self.subTest(labels=labels), \
+                **row, "labels": [{"name": name} for name in labels]})
+            with self.subTest(labels=labels, reason=reason), \
                     patch("p_ases.cli.GitHub", return_value=github), \
                     patch("p_ases.cli.candidate_preflight", return_value={"status": "PASS"}), \
                     patch("p_ases.cli.publish_adc", side_effect=AssertionError("published")), \
@@ -1859,7 +1875,7 @@ class PasesCLITests(unittest.TestCase):
                     contextlib.redirect_stderr(io.StringIO()) as errors:
                 self.assertEqual(2, main(["adc", "publish", "128", str(Path(__file__)), "--repo",
                                           "puchinya/ai-agent-workflow", "--state", "approved"]))
-                self.assertIn("exactly one valid kind:* label", output.getvalue() + errors.getvalue())
+                self.assertIn(reason, output.getvalue() + errors.getvalue())
 
     def test_the_special_issues_keep_their_own_publication_route(self):
         pointer = SimpleNamespace(comment_id=200, sha256="a" * 64, byte_length=7, state="approved")
@@ -1961,7 +1977,7 @@ class PasesCLITests(unittest.TestCase):
                 self.record = {
                     "id": 1, "number": 1, "repository_url": "https://api.github.com/repos/octo/repo",
                     "state": "open", "body": "Issue body", "pull_request": None,
-                    "labels": [{"name": "kind:single"}, {"name": "phase:requirements"}],
+                    "sub_issues_summary": {"total": 0}, "labels": [{"name": "kind:single"}, {"name": "phase:requirements"}],
                 }
                 self.writes = 0
 
@@ -1980,7 +1996,7 @@ class PasesCLITests(unittest.TestCase):
                            "--phase-evidence-comment-id", "9", "--root", str(ROOT), "--repo", "octo/repo"])
         self.assertEqual(status, 2)
         self.assertEqual(github.writes, 0)
-        self.assertIn("verified kind", stderr.getvalue())
+        self.assertIn("--kind child differs from the Issue kind single", stderr.getvalue())
 
     def test_advance_refuses_labels_changed_during_proof_readback_without_write(self):
         class GitHub:
@@ -1990,6 +2006,8 @@ class PasesCLITests(unittest.TestCase):
                 self.record = {
                     "id": 1, "number": 1, "repository_url": "https://api.github.com/repos/octo/repo",
                     "state": "open", "body": "Issue body", "pull_request": None,
+                    "sub_issues_summary": {"total": 0},
+                    "parent_issue_url": "https://api.github.com/repos/octo/repo/issues/9",
                     "labels": [{"name": "kind:child"}, {"name": "phase:requirements"}],
                 }
                 self.writes = 0
@@ -2032,6 +2050,8 @@ class PasesCLITests(unittest.TestCase):
                 self.record = {
                     "id": 1, "number": 1, "repository_url": "https://api.github.com/repos/octo/repo",
                     "state": "open", "body": "Issue body", "pull_request": None,
+                    "sub_issues_summary": {"total": 0},
+                    "parent_issue_url": "https://api.github.com/repos/octo/repo/issues/9",
                     "labels": [{"name": "enhancement"}, {"name": "kind:child"},
                                {"name": "phase:execution"}, {"name": "priority:high"}],
                 }
@@ -2074,6 +2094,8 @@ class PasesCLITests(unittest.TestCase):
                     self.record = {
                         "id": 1, "number": 1, "repository_url": "https://api.github.com/repos/octo/repo",
                         "state": "open", "body": "Issue body", "pull_request": None,
+                        "sub_issues_summary": {"total": 0},
+                        "parent_issue_url": "https://api.github.com/repos/octo/repo/issues/9",
                         "labels": [{"name": "kind:child"}, {"name": "phase:execution"}],
                     }
                     self.writes = 0
@@ -2116,6 +2138,8 @@ class PasesCLITests(unittest.TestCase):
                 self.record = {
                     "id": 1, "number": 1, "repository_url": "https://api.github.com/repos/octo/repo",
                     "state": "open", "body": "Issue body", "pull_request": None,
+                    "sub_issues_summary": {"total": 0},
+                    "parent_issue_url": "https://api.github.com/repos/octo/repo/issues/9",
                     "labels": [{"name": "kind:child"}, {"name": "phase:execution"}],
                 }
                 self.writes = 0
@@ -2155,6 +2179,8 @@ class PasesCLITests(unittest.TestCase):
                 self.record = {
                     "id": 1, "number": 1, "repository_url": "https://api.github.com/repos/octo/repo",
                     "state": "open", "body": "Issue body", "pull_request": None,
+                    "sub_issues_summary": {"total": 0},
+                    "parent_issue_url": "https://api.github.com/repos/octo/repo/issues/9",
                     "labels": [{"name": "kind:child"}, {"name": "phase:execution"}],
                 }
 
@@ -2196,6 +2222,8 @@ class PasesCLITests(unittest.TestCase):
                 self.record = {
                     "id": 40, "number": 40, "repository_url": "https://api.github.com/repos/octo/repo",
                     "state": "open", "body": "Issue body", "pull_request": None,
+                    "sub_issues_summary": {"total": 0},
+                    "parent_issue_url": "https://api.github.com/repos/octo/repo/issues/9",
                     "labels": [{"name": "kind:child"}, {"name": "phase:ready"}],
                 }
                 self.writes = 0
@@ -2228,6 +2256,8 @@ class PasesCLITests(unittest.TestCase):
                 self.record = {
                     "id": 40, "number": 40, "repository_url": "https://api.github.com/repos/octo/repo",
                     "state": "open", "body": "Issue body", "pull_request": None,
+                    "sub_issues_summary": {"total": 0},
+                    "parent_issue_url": "https://api.github.com/repos/octo/repo/issues/9",
                     "labels": [{"name": "kind:child"}, {"name": "phase:ready"}],
                 }
                 self.writes = 0
@@ -2263,6 +2293,8 @@ class PasesCLITests(unittest.TestCase):
                 self.record = {
                     "id": 40, "number": 40, "repository_url": "https://api.github.com/repos/octo/repo",
                     "state": "open", "body": "Issue body", "pull_request": None,
+                    "sub_issues_summary": {"total": 0},
+                    "parent_issue_url": "https://api.github.com/repos/octo/repo/issues/9",
                     "labels": [{"name": "kind:child"}, {"name": "phase:ready"}],
                 }
                 self.writes = 0

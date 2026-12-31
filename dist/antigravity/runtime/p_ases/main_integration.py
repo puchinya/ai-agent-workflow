@@ -22,7 +22,9 @@ from .git import (
 )
 from .github import GitHub, GitHubError
 from .issue_association import IssueAssociationError, parse_issue_association
-from .phases import Attention, IssueKind, Phase, PhaseError, parse_attention_labels, parse_phase_labels
+from .phases import (
+    Attention, IssueKind, Phase, PhaseError, parse_attention_labels, parse_phase_labels, resolve_issue_kind,
+)
 from .verification_reads import shared_remote_branch_sha as remote_branch_sha, verified_reads
 
 
@@ -743,13 +745,10 @@ def _issue_phase(issue: dict[str, Any], issue_number: int) -> tuple[IssueKind, P
     labels = [item.get("name") for item in rows]
     if any(not isinstance(label, str) for label in labels) or len(labels) != len(set(labels)):
         raise MainIntegrationError("main-integration Issue labels are duplicate or malformed")
-    kinds = [name.removeprefix("kind:") for name in labels if name.startswith("kind:")]
-    if len(kinds) != 1:
-        raise MainIntegrationError("main-integration Issue must have one kind label")
     try:
-        return IssueKind(kinds[0]), parse_phase_labels(labels), parse_attention_labels(labels)
+        return resolve_issue_kind(issue), parse_phase_labels(labels), parse_attention_labels(labels)
     except (ValueError, PhaseError) as exc:
-        raise MainIntegrationError(f"main-integration Issue phase labels are invalid: {exc}") from exc
+        raise MainIntegrationError(f"main-integration Issue kind or phase is invalid: {exc}") from exc
 
 
 def _reject_active_user_review_session(root: Path, repository: str,

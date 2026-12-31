@@ -66,8 +66,10 @@ class FakeGitHub:
             "number": number, "id": 2000 + number, "state": "open",
             "pull_request": None, "comments": 1000000,
             "repository_url": f"https://api.github.com/repos/{self.repo}",
-            "labels": [{"name": "kind:single"}, {"name": "phase:requirements"}],
+            **self.relations, "labels": [*self.kind_labels, {"name": "phase:requirements"}],
         }
+
+    relations, kind_labels = {"sub_issues_summary": {"total": 0}}, ()
 
     def branch(self, branch):
         return {"name": branch, "commit": {"sha": "c" * 40}}
@@ -550,7 +552,7 @@ class CurrentEpochTests(unittest.TestCase):
             def issue(self, number):
                 return {"number": number, "state": "open", "pull_request": None,
                         "body": "Issue body", "repository_url": "https://api.github.com/repos/demo/project",
-                        "labels": [{"name": "kind:single"}, {"name": "phase:requirements"}]}
+                        "sub_issues_summary": {"total": 0}, "labels": [{"name": "kind:single"}, {"name": "phase:requirements"}]}
             def replace_issue_labels(self, number, labels):
                 self.label_writes += 1
 
@@ -609,6 +611,14 @@ class CurrentEpochTests(unittest.TestCase):
         github.origin["user"]["id"] = 90
         with self.assertRaisesRegex(CurrentEpochError, "author"):
             self.read(github)
+
+    def test_an_unclear_or_contradicted_issue_kind_is_rejected(self):
+        for relations, labels, reason in (({}, (), "kind is undecided"), (
+                {"sub_issues_summary": {"total": 0}}, ({"name": "kind:child"},), "remove the contradicting")):
+            github = FakeGitHub(self.origin, self.intent)
+            github.relations, github.kind_labels = relations, labels
+            with self.subTest(reason=reason), self.assertRaisesRegex(CurrentEpochError, reason):
+                self.read(github)
 
     def test_wrong_issue_or_adc_state_is_rejected(self):
         github = FakeGitHub(self.origin, self.intent)

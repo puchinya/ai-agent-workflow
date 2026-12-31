@@ -92,7 +92,7 @@ def _issue(state: State) -> Outcome:
         return Outcome(True, "the Issue was closed without completion; no condition remains"
                        if row.get("state_reason") == "not_planned" else "the Issue is closed; no condition remains")
     value, refused = _attempt(lambda: state.readers.issue_state(row),
-                              "correct the state, the kind:* label, or the phase:* label of the Issue")
+                              "correct the state, the labels, or the parent and Sub-issue links of the Issue as the reason says")
     if refused is not None:
         return refused
     kind, phase, attention = value
@@ -139,8 +139,7 @@ def _execution_phase(state: State) -> Outcome:
     evidence = "" if target is Phase.EXECUTION else (
         f"{CLI} issue phase-evidence {state.issue_number} {phase.value} {target.value} --root ., then ")
     return Outcome(False, f"phase {phase.value}",
-                   f"{evidence}{CLI} issue advance {state.issue_number} {target.value} "
-                   f"--kind {state.values['kind'].value} --root .")
+                   f"{evidence}{CLI} issue advance {state.issue_number} {target.value} --root .")
 
 
 def _hooks(state: State) -> Outcome:
@@ -297,7 +296,7 @@ def _verification_phase(state: State) -> Outcome:
     if phase in {Phase.VERIFICATION, Phase.USER_REVIEW}:
         return Outcome(True, f"phase {phase.value}")
     return Outcome(False, f"phase {phase.value}",
-                   f"{CLI} issue advance {state.issue_number} verification --kind {state.values['kind'].value} --root .")
+                   f"{CLI} issue advance {state.issue_number} verification --root .")
 
 
 def _readiness(state: State) -> Outcome:

@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import contextlib
 import copy
 import hashlib
+import io
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
 
 from p_ases.adc import ADCPointer, VerifiedADC, parse_adc, publish_adc
-from p_ases import implementation_scope, phase_restart
+from p_ases import cli, implementation_scope, phase_restart
 from p_ases.cli import main as cli_main
 from p_ases.checkpoint import PRBinding, write_pr_binding
 from p_ases.execution import (
@@ -36,11 +39,14 @@ from p_ases.issue_graph import (
     validate_parent_integration,
     validate_split,
 )
+from p_ases.owner_authorization import (
+    OwnerAuthorizationError, authorize_operator_reported_plan, create_authorization_plan, ordinary_merge_details,
+)
 from p_ases.phase_evidence import (
     PhaseDecision, PhaseEvidenceError, ReadyPhaseRefresh, VerifiedOrdinaryIssueContext,
     _ImmutableCommitContentReadCache,
     _artifact_impacts, _check_activation, _collect_payload, _group_phase_decisions, _readback,
-    _markdown_anchors, _receipt_subject, _validate_ready_traceability,
+    _markdown_anchors, _ready_labels, _receipt_subject, _validate_ready_traceability,
     verify_historical_phase_decision,
     publish_phase_evidence, refresh_ready_phase_evidence,
     reissue_phase_receipts, verify_ordinary_issue_context, verify_phase_evidence,
@@ -55,7 +61,9 @@ from p_ases.phases import (
     PhaseState,
     advance,
     parse_attention_labels,
+    current_phase,
     parse_phase_labels,
+    resolve_issue_kind,
     set_attention,
 )
 from test_adc_intake import adc_bytes
@@ -177,6 +185,7 @@ class FakeGitHub:
             "state": "open",
             "body": body,
             "pull_request": None,
+            "sub_issues_summary": {"total": 0},
             "labels": [{"name": label} for label in (labels or [])],
         }
         self.records[number] = issue
@@ -221,7 +230,9 @@ class FakeGitHub:
             self.fail_sub_issue_call = None
             raise GitHubError("simulated native relation API failure")
         self.sub_issue_ids.setdefault(parent_number, set()).add(child_issue_id)
-        return next(issue for issue in self.records.values() if issue["id"] == child_issue_id)
+        child = next(issue for issue in self.records.values() if issue["id"] == child_issue_id)
+        child["parent_issue_url"] = f"https://api.github.com/repos/octo/repo/issues/{parent_number}"
+        return child
 
     def blocked_by(self, issue_number: int) -> list[dict[str, object]]:
         ids = self.blocker_ids.setdefault(issue_number, set())
@@ -322,10 +333,14 @@ class IssueGraphTests(unittest.TestCase):
         for record in github.records.values():
             if record.get("number") != 1:
                 names = [row["name"] for row in record["labels"]]
-                self.assertIn("kind:child", names)
+                self.assertEqual(["kind:child"] if record.get("number") == first[0].number else [],
+                                 [name for name in names if name.startswith("kind:")])
                 self.assertIn("phase:execution" if record.get("number") == first[0].number else "phase:requirements", names)
                 self.assertIn("enhancement", names)
-        self.assertEqual(github.label_definitions["kind:child"]["color"], "c5def5")
+        self.assertNotIn("kind:child", github.label_definitions)
+        self.assertEqual(github.label_definitions["phase:requirements"]["color"], "0e8a16")
+        for child in first:
+            self.assertIs(IssueKind.CHILD, resolve_issue_kind(github.records[child.number]))
 
     def test_split_recovers_a_lost_issue_create_response_by_exact_marker_readback(self):
         github = FakeGitHub()
@@ -337,13 +352,38 @@ class IssueGraphTests(unittest.TestCase):
         self.assertEqual(result[0].number, 2)
         self.assertEqual(github.create_issue_calls, 1)
         names = [row["name"] for row in github.records[2]["labels"]]
-        self.assertEqual(set(names), {"enhancement", "kind:child", "phase:requirements"})
+        self.assertEqual(set(names), {"enhancement", "phase:requirements"})
+
+    def test_a_child_that_github_does_not_link_to_its_parent_blocks(self):
+        github = FakeGitHub()
+        pointer = publish_adc(github, 1, adc_bytes(issue=1), state="approved", explicitly_approved=True)
+        link = github.add_sub_issue
+
+        def unlinked(parent_number, child_id):
+            child = link(parent_number, child_id)
+            child["parent_issue_url"] = None
+            child["body"] = "changed"
+            return child
+
+        with patch.object(github, "add_sub_issue", side_effect=unlinked), \
+                self.assertRaisesRegex(IssueGraphError, "is not a child after its parent link"):
+            split_issue(github, 1, pointer.sha256, ("REQ-01",), (child_plan("core", ("REQ-01",)),))
+
+    def test_a_reused_child_with_a_contradicting_kind_label_blocks(self):
+        for labels in (["kind:single"], ["kind:child", "kind:single"], ["kind:epic"]):
+            github = FakeGitHub()
+            pointer = publish_adc(github, 1, adc_bytes(issue=1), state="approved", explicitly_approved=True)
+            children = (child_plan("core", ("REQ-01",)),)
+            split_issue(github, 1, pointer.sha256, ("REQ-01",), children)
+            github.records[2]["labels"] = [{"name": name} for name in ("enhancement", "phase:requirements", *labels)]
+            with self.subTest(labels=labels), self.assertRaisesRegex(IssueGraphError, "contradicting kind"):
+                split_issue(github, 1, pointer.sha256, ("REQ-01",), children)
 
     def test_split_fails_before_child_creation_when_owned_label_definition_conflicts(self):
         github = FakeGitHub()
         parent_pointer = publish_adc(github, 1, adc_bytes(issue=1), state="approved", explicitly_approved=True)
-        github.label_definitions["kind:child"] = {
-            "name": "kind:child", "color": "ffffff", "description": "local override",
+        github.label_definitions["phase:requirements"] = {
+            "name": "phase:requirements", "color": "ffffff", "description": "local override",
         }
         with self.assertRaisesRegex(IssueGraphError, "conflicts"):
             split_issue(github, 1, parent_pointer.sha256, ("REQ-01",),
@@ -596,6 +636,7 @@ class PhaseEvidenceSchemaTests(unittest.TestCase):
         })
         subject = SimpleNamespace(
             repository="octo/repo", issue_number=12, labels=("kind:single",),
+            issue={"number": 12, "sub_issues_summary": {"total": 0}, "labels": []},
             branch_ref="issues/12", head_sha40="f" * 40,
             binding_sha256=binding_sha, verified_adc=SimpleNamespace(),
         )
@@ -1100,7 +1141,7 @@ class PhaseEvidenceCollectionTests(unittest.TestCase):
                     "number": number, "state": "open", "pull_request": None,
                     "comments": len(self.comments),
                     "repository_url": f"https://api.github.com/repos/{repository}",
-                    "labels": [{"name": "kind:single"}, {"name": f"phase:{self.phase.value}"}],
+                    "sub_issues_summary": {"total": 0}, "labels": [{"name": "kind:single"}, {"name": f"phase:{self.phase.value}"}],
                 }
 
             def branch(self, branch):
@@ -1266,6 +1307,16 @@ class PhaseEvidenceCollectionTests(unittest.TestCase):
                 self.assertEqual(ready.payload["commit_sha40"], context.commit_sha40)
                 repeated_id, repeated, repeated_status = refresh_ready_phase_evidence(github, root, 40)
                 self.assertEqual((repeated_id, repeated, repeated_status), (comment_id, record, "NOOP"))
+                others = [name for name in record.payload["labels"] if not name.startswith("kind:")]
+                unlabeled = ReadyPhaseRefresh({**record.payload, "labels": others})
+                self.assertEqual(unlabeled, ReadyPhaseRefresh.from_body(unlabeled.body()))
+                for kinds in (["kind:child"], ["kind:epic"], ["kind:child", "kind:single"], ["kind:parent"]):
+                    with self.subTest(kinds=kinds), self.assertRaisesRegex(PhaseEvidenceError, "ready-phase label set"):
+                        ReadyPhaseRefresh({**record.payload, "labels": sorted([*others, *kinds])}).body()
+                self.assertEqual(["phase:ready"], _ready_labels(
+                    {**github.issue(40), "labels": [{"name": "phase:ready"}]}, IssueKind.SINGLE))
+                with self.assertRaisesRegex(PhaseEvidenceError, "exact open ready-phase"):
+                    _ready_labels(github.issue(40), IssueKind.CHILD)
                 self.assertEqual(len([row for row in github.comments if "PASES_PHASE_READY_REFRESH_V1" in row["body"]]), 1)
 
                 github.issue_body = "# Issue 40\nChanged body.\n"
@@ -1622,7 +1673,7 @@ class PhaseEvidenceCollectionTests(unittest.TestCase):
             current = generation(90, current_bytes)
             issue = {
                 "number": 40, "state": "open", "pull_request": None,
-                "labels": [{"name": "kind:single"}, {"name": "phase:design"}],
+                "sub_issues_summary": {"total": 0}, "labels": [{"name": "kind:single"}, {"name": "phase:design"}],
             }
             context = VerifiedOrdinaryIssueContext(
                 issue, current, IssueKind.SINGLE, "issues/40", head, True,
@@ -1751,7 +1802,7 @@ class PhaseEvidenceCollectionTests(unittest.TestCase):
             old, current = generation(88, old_bytes), generation(89, current_bytes)
             issue = {
                 "number": 40, "state": "open", "pull_request": None,
-                "labels": [{"name": "kind:single"}, {"name": "phase:design"}],
+                "sub_issues_summary": {"total": 0}, "labels": [{"name": "kind:single"}, {"name": "phase:design"}],
             }
             context = VerifiedOrdinaryIssueContext(
                 issue, current, IssueKind.SINGLE, "issues/40", current_head, True,
@@ -2009,6 +2060,407 @@ class ExecutionBindingTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ExecutionError, "base ref is invalid"):
             invalid.validate()
+
+
+class IssueKindTests(unittest.TestCase):
+    """The native relations decide the kind; a label only confirms it (REQ-KIND-001, REQ-KIND-002)."""
+
+    URL = "https://api.github.com/repos/octo/repo"
+
+    def row(self, labels=(), **changes):
+        row = {"number": 7, "repository_url": self.URL, "body": "Please fix this.",
+               "sub_issues_summary": {"total": 0, "completed": 0, "percent_completed": 0},
+               "labels": [{"name": name} for name in labels], **changes}
+        return {key: value for key, value in row.items() if value != "absent"}
+
+    def test_relations_decide_the_kind(self):
+        parent = f"{self.URL}/issues/3"
+        marker = "<!-- PASES_CHILD_V1 key=core -->"
+        for changes, expected in (
+                ({}, IssueKind.SINGLE), ({"parent_issue_url": None}, IssueKind.SINGLE),
+                ({"body": None}, IssueKind.SINGLE),
+                ({"body": f"```\n{marker}\n```"}, IssueKind.SINGLE), ({"body": f"Text {marker}"}, IssueKind.SINGLE),
+                ({"sub_issues_summary": {"total": 6}}, IssueKind.PARENT),
+                ({"parent_issue_url": parent}, IssueKind.CHILD),
+                ({"parent_issue_url": parent.replace("octo/repo", "Octo/Repo")}, IssueKind.CHILD),
+                ({"parent_issue_url": parent, "body": f"Text\n\n{marker}"}, IssueKind.CHILD)):
+            for labels in ((), (f"kind:{expected.value}",), ("bug", "phase:design")):
+                with self.subTest(changes=changes, labels=labels):
+                    self.assertIs(expected, resolve_issue_kind(self.row(labels, **changes)))
+            for labels in ({f"kind:{kind.value}"} for kind in IssueKind if kind is not expected):
+                with self.subTest(changes=changes, labels=labels), \
+                        self.assertRaisesRegex(PhaseError, f"is {expected.value} by its GitHub relations.*{min(labels)}"):
+                    resolve_issue_kind(self.row(labels, **changes))
+
+    def test_an_unclear_relation_is_never_a_single_issue(self):
+        parent = f"{self.URL}/issues/3"
+        for changes, reason in (
+                ({"sub_issues_summary": "absent"}, "no valid Sub-issue count"),
+                *(({"sub_issues_summary": value}, "no valid Sub-issue count") for value in (
+                    None, [], {}, {"total": None}, {"total": "0"}, {"total": -1}, {"total": False}, {"total": 0.0})),
+                *(({"parent_issue_url": value}, "parent URL is invalid") for value in (
+                    "", 3, self.URL, f"{self.URL}/issues/", f"{self.URL}/issues/0", f"{self.URL}/issues/x", f"{parent}/")),
+                ({"parent_issue_url": parent, "repository_url": "absent"}, "parent URL is invalid"),
+                ({"parent_issue_url": parent.replace("octo/repo", "octo/other")}, "another repository"),
+                ({"parent_issue_url": parent, "sub_issues_summary": {"total": 1}}, "only one level"),
+                ({"body": "<!-- PASES_CHILD_V1 key=core -->"}, "run issue split again")):
+            for labels in ((), ("kind:single",)):
+                with self.subTest(changes=changes, labels=labels), self.assertRaisesRegex(PhaseError, reason):
+                    resolve_issue_kind(self.row(labels, **changes))
+
+    def test_every_contradicting_or_duplicate_label_is_named(self):
+        for labels, named in ((("kind:single", "kind:child"), "kind:child, kind:single"),
+                              (("kind:single", "kind:single"), "kind:single, kind:single"),
+                              (("kind:epic",), "kind:epic"), (("kind:",), "kind:")):
+            with self.subTest(labels=labels), self.assertRaisesRegex(PhaseError, f"duplicate labels: {named}$"):
+                resolve_issue_kind(self.row(labels))
+        for rows in (None, ["kind:single"], [{"name": None}], [{}]):
+            with self.subTest(rows=rows), self.assertRaises(PhaseError):
+                resolve_issue_kind(self.row(labels=()) | {"labels": rows})
+
+    def test_only_a_missing_phase_label_means_requirements(self):
+        self.assertIs(Phase.REQUIREMENTS, current_phase([]))
+        self.assertIs(Phase.REQUIREMENTS, current_phase(["bug", "kind:single"]))
+        for phase in Phase:
+            self.assertIs(phase, current_phase(["bug", f"phase:{phase.value}"]))
+        for labels in (["phase:design", "phase:ready"], ["phase:unknown"], ["phase:"], [None], None):
+            with self.subTest(labels=labels), self.assertRaises(PhaseError):
+                current_phase(labels)
+        with self.assertRaises(PhaseError):
+            parse_phase_labels([])
+
+
+class UnlabeledIssueJourneyTests(unittest.TestCase):
+    """An Issue that a person created without labels passes the ordinary procedure (REQ-KIND-003, REQ-KIND-004)."""
+
+    REPOSITORY = "puchinya/ai-agent-workflow"
+    API = f"https://api.github.com/repos/{REPOSITORY}"
+
+    class GitHub:
+        """One Issue, its comments, its labels, and one pull request in memory."""
+
+        def __init__(self, test, root):
+            self.test, self.root, self.repo = test, root, test.REPOSITORY
+            self.labels, self.body, self.relations = [], "Please add the check.", {"sub_issues_summary": {"total": 0}}
+            self.comments, self.label_writes, self.reads = [], [], []
+            self.owner = {"id": 3744776, "login": "puchinya", "type": "User"}
+
+        def issue(self, number):
+            self.reads.append("issue")
+            self.test.assertEqual(40, number)
+            return copy.deepcopy({
+                "id": 4000, "number": 40, "state": "open", "pull_request": None, "body": self.body,
+                "repository_url": self.test.API, "created_at": "2026-12-30T00:00:00Z", "comments": len(self.comments),
+                "labels": [{"name": name} for name in self.labels], **self.relations})
+
+        def issue_comments(self, _number):
+            self.reads.append("comments")
+            return copy.deepcopy(self.comments)
+
+        def issue_comment(self, _number, comment_id):
+            self.reads.append("comment")
+            found = [row for row in self.comments if row["id"] == comment_id]
+            if not found:
+                raise GitHubError("missing test comment")
+            return copy.deepcopy(found[0])
+
+        def create_issue_comment(self, number, body):
+            identifier = 100 + len(self.comments)
+            now = f"2026-12-30T01:00:{len(self.comments):02d}Z"
+            self.comments.append({
+                "id": identifier, "body": body, "created_at": now, "updated_at": now, "user": dict(self.owner),
+                "issue_url": f"{self.test.API}/issues/{number}", "url": f"{self.test.API}/issues/comments/{identifier}",
+                "html_url": f"https://github.com/{self.repo}/issues/{number}#issuecomment-{identifier}"})
+            return copy.deepcopy(self.comments[-1])
+
+        def replace_issue_labels(self, _number, labels):
+            self.label_writes.append(list(labels))
+            self.labels = list(labels)
+
+        def branch(self, name):
+            return {"name": name, "commit": {"sha": self.test.git(self.root, "rev-parse", "HEAD")}}
+
+        def regular_content_at_ref(self, path, ref):
+            return subprocess.run(["git", "show", f"{ref}:{path}"], cwd=self.root, check=True, capture_output=True).stdout
+
+        def authenticated_user(self):
+            return dict(self.owner)
+
+        def repository_metadata(self):
+            return {"id": 1401910271, "full_name": self.repo, "default_branch": "main", "owner": dict(self.owner)}
+
+        def pull_request(self, number):
+            repo = {"full_name": self.repo}
+            return {"number": number, "state": "open", "merged": False, "draft": False, "title": "Add the check",
+                    "body": "Text.\n\nCloses #40", "base": {"ref": "main", "sha": "a" * 40, "repo": repo},
+                    "head": {"ref": "issues/40", "sha": self.test.git(self.root, "rev-parse", "HEAD"), "repo": repo}}
+
+        def pull_request_commits(self, _number):
+            return [{"sha": self.test.git(self.root, "rev-parse", "HEAD"), "commit": {"message": "Add the check"}}]
+
+        def pull_request_closing_issues(self, _number):
+            return [{"number": 40, "repository": self.repo}]
+
+        def issue_pull_request_cross_references(self, _number):
+            return [{"pr_number": 41, "repository": self.repo, "will_close_target": True}]
+
+    @staticmethod
+    def git(root, *arguments):
+        return subprocess.run(["git", *arguments], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        _repository, verified = PhaseEvidenceCollectionTests().make_repository(self.root)
+        shutil.rmtree(self.root / ".p_ases")
+        self.contract = verified.contract
+        self.adc = self.root / ".p_ases" / "adc.md"
+        self.adc.parent.mkdir()
+        self.adc.write_bytes(verified.contract.content)
+        self.github = self.GitHub(self, self.root)
+        passed = {"status": "PASS", "blockers": []}
+        # Each gate below has tests of its own; it does not read the kind or the phase.
+        for name, options in {
+                "p_ases.cli.GitHub": {"return_value": self.github},
+                "p_ases.cli.operation_client": {"side_effect": lambda github: github},
+                "p_ases.cli.candidate_preflight": {"return_value": passed},
+                "p_ases.cli.approved_path_scope": {"return_value": passed},
+                "p_ases.phase_evidence._check_activation": {}}.items():
+            patcher = patch(name, **options)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def command(self, *arguments):
+        output, errors = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            status = cli_main([*arguments, "--repo", self.REPOSITORY])
+        return status, output.getvalue() + errors.getvalue()
+
+    def plan(self, operation, subject, **options):
+        plan = create_authorization_plan(self.github, self.root, operation=operation, subject_sha256=subject,
+                                         issue_number=40, target_issue_number=40, **options)
+        return plan
+
+    def publish(self):
+        return self.command("adc", "publish", "40", str(self.adc), "--state", "approved")
+
+    def prepare(self):
+        """Approve and publish the contract, and create the binding."""
+        plan = self.plan("ADC_APPROVE", self.contract.sha256, details={"publish_state": "approved"})
+        authorize_operator_reported_plan(self.github, self.root, plan, approval_check=lambda _plan: None,
+                                         subject_bytes=self.contract.content)
+        status, output = self.publish()
+        self.assertEqual(0, status, output)
+        head = self.git(self.root, "rev-parse", "HEAD")
+        write_binding(self.root / ".p_ases/state/40/execution-binding.json", ExecutionBinding(
+            self.REPOSITORY, 40, json.loads(output)["comment_id"], self.contract.sha256, "main", head, "issues/40",
+            str(self.root), head))
+
+    def advance(self, target, *options):
+        return self.command("issue", "advance", "40", target, "--root", str(self.root), *options)
+
+    def advance_with_receipt(self, source, target):
+        status, output = self.command("issue", "phase-evidence", "40", source, target, "--root", str(self.root))
+        self.assertEqual(0, status, output)
+        return self.advance(target, "--phase-evidence-comment-id", str(json.loads(output)["comment_id"]))
+
+    STEPS = (("requirements", "specification"), ("specification", "design"), ("design", "ready"),
+             ("ready", "execution"), ("execution", "verification"))
+
+    def step(self, source, target):
+        status, output = (self.advance_with_receipt(source, target) if target in {"specification", "design", "ready"}
+                          else self.advance(target))
+        self.assertEqual(0, status, output)
+
+    def test_the_issue_passes_from_the_contract_to_the_merge_plan(self):
+        for labels in ([], ["bug", "kind:single"]):
+            with self.subTest(labels=labels):
+                self.setUp()
+                self.github.labels = list(labels)
+                own = [name for name in labels if not name.startswith("phase:")]
+                # Without the owner decision nothing is published, with or without labels.
+                status, output = self.publish()
+                self.assertEqual((2, "PENDING_APPROVAL"), (status, json.loads(output)["status"]))
+                self.assertEqual([], self.github.comments)
+                self.prepare()
+                for source, target in self.STEPS:
+                    self.step(source, target)
+                    self.assertEqual([*own, f"phase:{target}"], self.github.labels)
+                cli._review_phase_transition(self.github, 40, IssueKind.SINGLE,
+                                             SimpleNamespace(next_phase="user-review"), "start")
+                self.assertEqual([*own, "phase:user-review"], self.github.labels)
+                self.assertEqual([[*own, f"phase:{phase}"] for phase in (
+                    "specification", "design", "ready", "execution", "verification", "user-review")],
+                    self.github.label_writes)
+                head = self.git(self.root, "rev-parse", "HEAD")
+                details = ordinary_merge_details(self.github, issue_number=40, pr_number=41, pr_head_sha40=head,
+                                                 final_delivery_sha256="e" * 64, final_delivery_subject_sha256="f" * 64)
+                plan = self.plan("PR_MERGE", "d" * 64, pr_number=41, pr_head_sha40=head, details=details)
+                self.assertEqual("PR_MERGE", plan["operation"])
+                # The contract is the only owner decision before the review decision and the merge decision.
+                self.assertEqual(1, sum("ADC_APPROVE" in row["body"] for row in self.github.comments))
+
+    def test_a_lost_phase_label_never_returns_the_issue_to_requirements(self):
+        self.prepare()
+        for source, target in self.STEPS:
+            self.step(source, target)
+            kept, comments, writes = list(self.github.labels), len(self.github.comments), len(self.github.label_writes)
+            for labels in ([], ["kind:single"], ["phase:requirements", "phase:design"], ["phase:unknown"]):
+                self.github.labels = labels
+                lost = not any(name.startswith("phase:") for name in labels)
+                results = [self.advance("specification", "--phase-evidence-comment-id", "1"), self.advance("verification")]
+                if target != "specification" or not lost:
+                    results += [
+                        self.command("issue", "phase-evidence", "40", "requirements", "specification",
+                                     "--root", str(self.root)),
+                        self.command("issue", "phase-reissue", "40", "--root", str(self.root))]
+                with self.subTest(phase=target, labels=labels):
+                    self.assertEqual({2}, {status for status, _output in results}, results)
+                    self.assertEqual((comments, writes), (len(self.github.comments), len(self.github.label_writes)))
+                    if target != "specification" and lost:
+                        for _status, output in results:
+                            self.assertIn("already left requirements", output)
+                    with self.assertRaises(cli.CLIError):
+                        cli._review_phase_transition(self.github, 40, IssueKind.SINGLE,
+                                                     SimpleNamespace(next_phase="user-review"), "start")
+                    self.assertEqual(writes, len(self.github.label_writes))
+            if target == "specification":
+                # The receipt that leaves requirements exists before the label does, so the same step can be repeated.
+                self.github.labels = []
+                receipt = next(row["id"] for row in self.github.comments if row["body"].startswith("PASES_PHASE_DECISION_"))
+                status, output = self.advance("specification", "--phase-evidence-comment-id", str(receipt))
+                self.assertEqual((0, kept), (status, self.github.labels), output)
+            self.github.labels = kept
+
+    def test_an_issue_that_was_returned_to_requirements_needs_its_phase_label(self):
+        self.prepare()
+        for body in ("PASES_PHASE_RESTART_APPLIED_V1\n{}", "<!-- PASES_EXECUTION_EPOCH_RESET_V1\n{}\n-->",
+                     "PASES_PHASE_DECISION_V1\nnot a decision", "PASES_UNKNOWN_V9\n{}"):
+            with self.subTest(body=body):
+                self.github.create_issue_comment(40, body)
+                status, output = self.advance("verification")
+                self.assertEqual(2, status)
+                self.assertIn("already left requirements", output)
+                self.github.comments.pop()
+        self.github.create_issue_comment(40, "Text about PASES_PHASE_RESTART_APPLIED_V1")
+        self.assertNotIn("already left requirements", self.advance("verification")[1])
+        self.assertEqual([], self.github.label_writes)
+
+    def test_a_relation_that_changes_before_the_label_write_stops_the_step(self):
+        self.prepare()
+        _status, output = self.command("issue", "phase-evidence", "40", "requirements", "specification",
+                                       "--root", str(self.root))
+        receipt, relations = str(json.loads(output)["comment_id"]), dict(self.github.relations)
+        read, write = self.github.issue, self.github.replace_issue_labels
+
+        def run(position=None, changed=None):
+            """Advance once, change the relations at one read, and return the read count at the label write."""
+            reads, written = 0, None
+            self.github.labels, self.github.relations = [], dict(relations)
+
+            def issue(number):
+                nonlocal reads
+                reads += 1
+                if reads == position:
+                    self.github.relations = changed
+                return read(number)
+
+            def replace(number, labels):
+                nonlocal written
+                written = reads
+                return write(number, labels)
+
+            with patch.object(self.github, "issue", side_effect=issue), \
+                    patch.object(self.github, "replace_issue_labels", side_effect=replace):
+                status, text = self.advance("specification", "--phase-evidence-comment-id", receipt)
+            return status, text, reads, written
+
+        status, output, total, before_write = run()
+        self.assertEqual(0, status, output)
+        self.assertGreater(before_write, 3)
+        self.assertGreaterEqual(total, before_write + 2)
+        child = {"sub_issues_summary": {"total": 0}, "parent_issue_url": f"{self.API}/issues/9"}
+        for changed, positions in (({"sub_issues_summary": {"total": 1}}, range(1, before_write + 3)),
+                                   ({}, (1, before_write, before_write + 1)), (child, (2, before_write, before_write + 1))):
+            for position in positions:
+                with self.subTest(changed=changed, position=position):
+                    status, output, _reads, written = run(position, changed)
+                    self.assertEqual(2, status, output)
+                    if position <= before_write:
+                        self.assertIsNone(written)
+                    else:
+                        self.assertIn("BLOCKED after phase label write", output)
+
+    def test_the_kind_option_only_confirms_the_kind(self):
+        self.prepare()
+        for kind in ("child", "parent"):
+            status, output = self.advance("specification", "--kind", kind, "--phase-evidence-comment-id", "1")
+            self.assertEqual(2, status)
+            self.assertIn(f"--kind {kind} differs from the Issue kind single", output)
+        self.assertEqual([], self.github.label_writes)
+        status, output = self.command("issue", "phase-evidence", "40", "requirements", "specification",
+                                      "--root", str(self.root))
+        self.assertEqual(0, self.advance("specification", "--kind", "single", "--phase-evidence-comment-id",
+                                         str(json.loads(output)["comment_id"]))[0])
+        self.assertEqual(["phase:specification"], self.github.labels)
+
+    def test_an_unclear_kind_publishes_no_contract_without_an_owner_decision(self):
+        for relations in ({}, {"sub_issues_summary": None}, {"sub_issues_summary": {"total": 0}, "parent_issue_url": "x"},
+                          {"sub_issues_summary": {"total": 1}, "parent_issue_url": f"{self.API}/issues/9"}):
+            self.github.relations = relations
+            with self.subTest(relations=relations):
+                self.assertEqual(2, self.publish()[0])
+                self.assertEqual([], self.github.comments)
+                with self.assertRaises(OwnerAuthorizationError):
+                    self.plan("ADC_APPROVE", self.contract.sha256, details={"publish_state": "approved"})
+        self.github.relations = {"sub_issues_summary": {"total": 1}}
+        with self.assertRaisesRegex(OwnerAuthorizationError, "ordinary single or child Issue"):
+            self.plan("ADC_APPROVE", self.contract.sha256, details={"publish_state": "approved"})
+
+    def test_the_readback_after_the_label_write_checks_the_kind(self):
+        issue = self.github.issue(40)
+
+        def check(readback):
+            cli._validate_issue_advance_readback(
+                readback, original_issue=issue, repository=self.REPOSITORY, issue_number=40,
+                expected_labels=["phase:design"], kind=IssueKind.SINGLE, target=Phase.DESIGN, attention=set(),
+                ordinary=True)
+
+        written = {**issue, "labels": [{"name": "phase:design"}]}
+        check(written)
+        with self.assertRaisesRegex(cli.CLIError, "kind changed during the phase transition"):
+            check({**written, "parent_issue_url": f"{self.API}/issues/9"})
+
+    def test_a_record_that_appears_during_the_step_stops_the_label_write(self):
+        self.prepare()
+        _status, output = self.command("issue", "phase-evidence", "40", "requirements", "specification",
+                                       "--root", str(self.root))
+        checked, passes = cli.require_unstarted_issue, []
+
+        def second_pass(github, number):
+            passes.append(number)
+            if len(passes) == 2:
+                raise PhaseEvidenceError("already left requirements")
+            return checked(github, number)
+
+        with patch("p_ases.cli.require_unstarted_issue", side_effect=second_pass):
+            status, text = self.advance("specification", "--phase-evidence-comment-id",
+                                        str(json.loads(output)["comment_id"]))
+        self.assertEqual((2, []), (status, self.github.label_writes))
+        self.assertIn("already left requirements", text)
+
+    def test_the_next_condition_names_a_lost_phase_label(self):
+        def issue_row():
+            _status, output = self.command("delivery", "next", "40", "--root", str(self.root))
+            return next(row for row in json.loads(output)["conditions"] if row["condition"] == "issue")
+
+        with patch("p_ases.cli._read_only_github", side_effect=lambda github: github):
+            self.assertEqual("SATISFIED", issue_row()["status"])
+            self.github.create_issue_comment(40, "PASES_PHASE_RESTART_APPLIED_V1\n{}")
+            row = issue_row()
+        self.assertEqual("MISSING", row["status"], row)
+        self.assertIn("already left requirements", row["reason"])
 
 
 if __name__ == "__main__":

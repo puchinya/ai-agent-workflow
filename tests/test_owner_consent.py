@@ -126,7 +126,7 @@ class OwnerDecisionRecordTests(unittest.TestCase):
             with patch.object(github, "issue", return_value={
                 "number": issue_number, "state": "open", "pull_request": None,
                 "repository_url": f"https://api.github.com/repos/{github.repo}",
-                "labels": [{"name": "kind:single"}],
+                "sub_issues_summary": {"total": 0}, "labels": [],
             }, create=True):
                 _check_identity(github, issue_number, issue_number, None, None)
             return owner_identity()
@@ -169,7 +169,7 @@ class OwnerDecisionRecordTests(unittest.TestCase):
         for number in (26, 57, 63):
             body = operator_reported_decision_body(repository="example/consumer", issue_number=number)
             self.assertEqual(parse_owner_decision(body).issue_number, number)
-            issue = {"labels": [{"name": "kind:single"}]}
+            issue = {"sub_issues_summary": {"total": 0}, "labels": [{"name": "kind:single"}]}
             self.assertTrue(is_ordinary_issue_target(issue, number, repository="example/consumer"))
             self.assertFalse(is_ordinary_issue_target(issue, number, repository=REPOSITORY))
         with self.assertRaises(OwnerDecisionError):
@@ -412,6 +412,7 @@ class OwnerDecisionRecordTests(unittest.TestCase):
 
         class FakeGitHub:
             repo = REPOSITORY
+            children = 0
 
             def repository_metadata(self):
                 return {"id": 1401910271, "full_name": REPOSITORY,
@@ -419,7 +420,7 @@ class OwnerDecisionRecordTests(unittest.TestCase):
 
             def issue(self, number):
                 return {"number": number, "state": "closed", "closed_at": "2026-12-12T00:01:00Z",
-                        "pull_request": None, "labels": [{"name": "kind:single"}],
+                        "pull_request": None, "sub_issues_summary": {"total": self.children}, "labels": [],
                         "repository_url": f"https://api.github.com/repos/{REPOSITORY}"}
 
             def pull_request(self, number):
@@ -448,6 +449,14 @@ class OwnerDecisionRecordTests(unittest.TestCase):
             expected_schema="PASES_OWNER_DECISION_V4", allow_closed_issue_close_recovery=True,
         )
         self.assertEqual(verified.comment_id, 301)
+        for children, reason in ((2, "ordinary single or child Issue"), (None, "kind is undecided")):
+            github.children = children
+            with self.subTest(children=children), self.assertRaisesRegex(OwnerDecisionError, reason):
+                read_verified_owner_decision(
+                    github, issue_number=82, owner_id=OWNER_ID, operation="ISSUE_CLOSE",
+                    subject_sha256=SUBJECT_SHA, expected_pr_number=83, expected_pr_head_sha40=head,
+                    expected_schema="PASES_OWNER_DECISION_V4", allow_closed_issue_close_recovery=True,
+                )
 
 
 if __name__ == "__main__":

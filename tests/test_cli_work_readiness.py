@@ -122,7 +122,7 @@ class FakePullRequest:
 
     def issue(self, _number):
         return self._read("issue", {"number": 40, "state": "open", "pull_request": None,
-                                    "labels": [{"name": "kind:single"}, {"name": "phase:verification"}]})
+                                    "sub_issues_summary": {"total": 0}, "labels": [{"name": "kind:single"}, {"name": "phase:verification"}]})
 
     def pull_request(self, _number):
         return self._read("pull_request", self.pr)

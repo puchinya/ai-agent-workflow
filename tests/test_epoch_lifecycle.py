@@ -27,7 +27,7 @@ class FakeGitHub:
             "id": 9876, "number": issue_number,
             "state": "open", "pull_request": None, "body": "Immutable Issue body",
             "repository_url": f"https://api.github.com/repos/{self.repo}",
-            "labels": [{"name": "kind:single"}, {"name": "phase:ready"}],
+            "sub_issues_summary": {"total": 0}, "labels": [{"name": "kind:single"}, {"name": "phase:ready"}],
         }
         self.records = {900: {"id": 900, "body": "current approved ADC pointer"}}
         self.pages_read = 0
@@ -185,6 +185,27 @@ class EpochLifecycleTests(unittest.TestCase):
                             module.EpochLifecycleError, "invalid exact label sets"):
                         self._run(root, github, verified_adc(auth))
             self.assertEqual((github.post_count, github.label_writes), (0, 0))
+
+    def test_an_issue_without_a_kind_label_uses_the_same_record_format(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root, github = Path(temporary), FakeGitHub(128)
+            record = authorization(128)
+            record["labels_before"], record["labels_after"] = ["phase:ready"], ["phase:requirements"]
+            github.issue_row["labels"] = [{"name": "phase:ready"}]
+            github.issue_row["sub_issues_summary"] = None
+            with self.assertRaisesRegex(module.EpochLifecycleError, "kind is undecided"):
+                self._run(root, github, verified_adc(record))
+            self.assertEqual((github.post_count, github.label_writes), (0, 0))
+            github.issue_row["sub_issues_summary"] = {"total": 0}
+            self.assertEqual("APPLIED", self._run(root, github, verified_adc(record))["status"])
+            self.assertEqual([{"name": "phase:requirements"}], github.issue_row["labels"])
+        for before in (["kind:epic", "phase:ready"], ["kind:child", "kind:single", "phase:ready"]):
+            with self.subTest(before=before), tempfile.TemporaryDirectory() as temporary:
+                record, github = authorization(128), FakeGitHub(128)
+                record["labels_before"], record["labels_after"] = before, [*before[:-1], "phase:requirements"]
+                with self.assertRaisesRegex(module.EpochLifecycleError, "invalid exact label"):
+                    self._run(Path(temporary), github, verified_adc(record))
+                self.assertEqual((github.post_count, github.label_writes), (0, 0))
 
     def test_partial_label_failure_is_one_shot_and_never_retried(self):
         with tempfile.TemporaryDirectory() as temporary:
