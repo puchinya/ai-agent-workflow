@@ -409,8 +409,8 @@ class NextConditionTests(unittest.TestCase):
         self.assertEqual("WAITING", rows["readiness"]["status"])
         newer = self.save("verification", "verification", "2.json", status="BLOCKED")
         older = self.save("verification", "verification", "1.json")
-        os.utime(older, ns=(1, 1))
-        os.utime(newer, ns=(2, 2))
+        os.utime(older, ns=(10**9, 10**9))
+        os.utime(newer, ns=(2 * 10**9, 2 * 10**9))
         _result, rows = self.evaluate()
         self.assertEqual("MISSING", rows["verification"]["status"])
 
@@ -452,9 +452,9 @@ class NextConditionTests(unittest.TestCase):
         for old, new, expected in (("CONCERNS", "PASS", "SATISFIED"), ("PASS", "CONCERNS", "MISSING")):
             with self.subTest(old=old, new=new):
                 self.setUp()
-                # The name order is the reverse of the time order.
-                os.utime(self.save("independent_review", "audits", "independent-2.json", status=old), ns=(1, 1))
-                os.utime(self.save("independent_review", "audits", "independent-1.json", status=new), ns=(2, 2))
+                # The name order is the reverse of the time order. Windows stores times in steps of 100 ns.
+                os.utime(self.save("independent_review", "audits", "independent-2.json", status=old), ns=(10**9, 10**9))
+                os.utime(self.save("independent_review", "audits", "independent-1.json", status=new), ns=(2 * 10**9, 2 * 10**9))
                 self.assertEqual(expected, self.evaluate()[1]["independent-review"]["status"])
         path = self.save("independent_review", "audits", "independent-1.json")
         path.write_bytes(path.read_bytes().replace(b'"verdict":"PASS"', b'"verdict":"FAIL"'))
