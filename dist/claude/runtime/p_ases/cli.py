@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import functools
 import hashlib
 import io
 import json
@@ -57,7 +58,7 @@ from .ruleset_management import (
     read_plan as read_ruleset_plan, read_verified_managed_policy, write_plan as write_ruleset_plan,
 )
 from .git import (
-    GitError, current_branch, discover_repository, head_sha40,     worktree_clean, push_bootstrap_commit_exact,
+    GitError, current_branch, discover_repository, head_sha40, worktree_clean, push_bootstrap_commit_exact,
 )
 from .document_format import DocumentFormatError, format_tree
 from .documents import DocumentError, validate_documents
@@ -2311,6 +2312,19 @@ def _readiness_phase_blocker(kind: IssueKind, phase: Phase, attention: frozenset
     return None
 
 
+def _result_after_reads(function: Any) -> Any:
+    """Print the result only after the reads behind it were confirmed at the end of the pass."""
+    @functools.wraps(function)
+    def wrapped(*args: Any, **kwargs: Any) -> int:
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            exit_code = function(*args, **kwargs)
+        sys.stdout.write(output.getvalue())
+        return exit_code
+    return wrapped
+
+
+@_result_after_reads
 @verified_reads
 def _delivery_readiness(args: argparse.Namespace, repository: str, root: Path, github: GitHub) -> int:
     if (metrics := current_metrics()) is not None:
@@ -2942,6 +2956,7 @@ def _verified_rework_adc_control_ids(
     """Identify only fully verified ADC control comments added after the old session."""
     if type(github) is not ReadOnlyGitHub:
         raise OwnerAuthorizationError("ADC control reconciliation requires the dedicated read-only GitHub client")
+    github = shared_read_client(github)
     issue = github.issue(issue_number)
     comments = github.issue_comments(issue_number)
     latest, _operation_id, _record_id = _latest_pointer_record(
@@ -3108,6 +3123,7 @@ def _verified_bootstrap_additional_post_v5_feedback_event(
     """Require the one ADC-bound post-V5 PR conversation comment by direct/list/direct reads."""
     if type(github) is not ReadOnlyGitHub:
         raise OwnerAuthorizationError("post-V5 bootstrap feedback requires the dedicated read-only GitHub client")
+    github = shared_read_client(github)
     descriptor = BOOTSTRAP_REWORK_ADDITIONAL_POST_V5_FEEDBACK
     comment_id = int(descriptor["event_id"])
     before = github.issue_comment(82, comment_id)
@@ -3210,7 +3226,20 @@ def _user_review_rework_context(
     allow_execution_phase: bool = False,
 ) -> dict[str, Any]:
     """Revalidate a current exact rework subject, including Issue #81 bootstrap exception."""
-    github = _read_only_github(github)
+    reader = _read_only_github(github)
+    with get_only_read_pass(reader, check="cli.user_review_rework_context", issue_number=issue_number) as shared:
+        return _user_review_rework_facts(
+            args, repository, shared, reader, root, issue_number, expected_plan=expected_plan,
+            extra_decision=extra_decision, allow_execution_phase=allow_execution_phase,
+        )
+
+
+def _user_review_rework_facts(
+    args: argparse.Namespace, repository: str, github: Any, reader: ReadOnlyGitHub, root: Path,
+    issue_number: int, *, expected_plan: dict[str, Any] | None,
+    extra_decision: UserReviewRelayChangeRequest | None, allow_execution_phase: bool,
+) -> dict[str, Any]:
+    """Read the rework subject; ``reader`` serves the checks that require the GET-only client."""
     if args.session is None or args.readiness is None or args.feedback_snapshot is None:
         raise OwnerAuthorizationError(
             "USER_REVIEW_REWORK requires --session, --readiness, and --feedback-snapshot"
@@ -3273,7 +3302,7 @@ def _user_review_rework_context(
         except OwnerAuthorizationError:
             raise
     owner_id, pr_author_id, verifier_id = _solo_owner_identity(
-        github, repository, issue_number, verification_subject.pr_number,
+        reader, repository, issue_number, verification_subject.pr_number,
         verification_subject.pr_head_sha40,
     )
     expected_prior_review_id = (expected_plan.get("details", {}).get("prior_review_decision_comment_id")
@@ -3281,7 +3310,7 @@ def _user_review_rework_context(
     prior_review_approval: UserReviewRelayApproval | None = None
     if expected_plan is None or expected_prior_review_id is not None or extra_decision is None:
         prior_review_approval = _read_user_review_relay_approval(
-            github, session=session, readiness=readiness, owner_id=owner_id,
+            reader, session=session, readiness=readiness, owner_id=owner_id,
             verifier_id=verifier_id, through_comment_id=expected_prior_review_id,
         )
     if expected_plan is None:
@@ -3304,7 +3333,7 @@ def _user_review_rework_context(
     control_ids: set[int] = set()
     if bootstrap:
         control_ids = _verified_rework_adc_control_ids(
-            github, issue_number=issue_number, prior_comment_id=verification_subject.adc_comment_id,
+            reader, issue_number=issue_number, prior_comment_id=verification_subject.adc_comment_id,
             prior_sha256=verification_subject.adc_sha256, current_pointer=current_adc,
         )
     if prior_review_id is not None:
@@ -3402,7 +3431,22 @@ def _user_review_rework_recovery_context(
             or original_plan["details"].get("bootstrap") is not True):
         raise OwnerAuthorizationError("original plan differs from the fixed Issue #81 V5 recovery subject")
 
-    github = _read_only_github(github)
+    reader = _read_only_github(github)
+    with get_only_read_pass(reader, check="cli.user_review_rework_recovery_context",
+                            issue_number=original_plan["issue_number"]) as shared:
+        return _user_review_rework_recovery_facts(
+            args, repository, shared, reader, root, original_plan=original_plan,
+            expected_plan=expected_plan, allow_execution_phase=allow_execution_phase,
+            recovery_comment_id=recovery_comment_id,
+        )
+
+
+def _user_review_rework_recovery_facts(
+    args: argparse.Namespace, repository: str, github: Any, reader: ReadOnlyGitHub, root: Path,
+    *, original_plan: dict[str, Any], expected_plan: dict[str, Any] | None,
+    allow_execution_phase: bool, recovery_comment_id: int | None,
+) -> dict[str, Any]:
+    """Read the recovery subject; ``reader`` serves the checks that require the GET-only client."""
     session = read_review_session(args.session)
     readiness = read_readiness(args.readiness)
     predecision = read_feedback_snapshot(args.feedback_snapshot)
@@ -3456,13 +3500,13 @@ def _user_review_rework_recovery_context(
         raise OwnerAuthorizationError("recovery requires the exact clean direct-child source commit")
 
     owner_id, pr_author_id, verifier_id = _solo_owner_identity(
-        github, repository, 81, 82, fixed["remote_pr_head_sha40"],
+        reader, repository, 81, 82, fixed["remote_pr_head_sha40"],
     )
     if owner_id != _ISSUE63_OWNER_ID or pr_author_id != owner_id:
         raise OwnerAuthorizationError("recovery requires the configured owner-authored PR")
     v5_context = {"session": session, "readiness": readiness, "verifier_id": verifier_id}
     original_v5 = _read_user_review_rework_decision(
-        github, context=v5_context, plan=original_plan,
+        reader, context=v5_context, plan=original_plan,
     )
     if original_v5.comment_id != fixed["original_v5_comment_id"]:
         raise OwnerAuthorizationError("the exact original V5 comment is missing or has been replaced")
@@ -3471,10 +3515,10 @@ def _user_review_rework_recovery_context(
     current = _review_payload_from_github(github, subject, observed_at=observed_at,
                                           verify_participants=True, historical=predecision)
     post_v5_feedback_event = _verified_bootstrap_additional_post_v5_feedback_event(
-        github, current, original_v5,
+        reader, current, original_v5,
     )
     adc_control_ids = _verified_rework_adc_control_ids(
-        github, issue_number=81, prior_comment_id=fixed["session_adc_comment_id"],
+        reader, issue_number=81, prior_comment_id=fixed["session_adc_comment_id"],
         prior_sha256=fixed["session_adc_sha256"], current_pointer=current_adc,
     )
     control_ids = set(adc_control_ids)
@@ -5889,11 +5933,15 @@ def _user_review_record(args: argparse.Namespace) -> int:
 
 def _delivery_final(args: argparse.Namespace, repository: str, root: Path, github: GitHub) -> int:
     try:
-        reader = _read_only_github(github)
-        with get_only_read_pass(reader, check="cli.delivery_final", issue_number=args.issue) as shared:
-            return _delivery_final_checks(args, repository, root, shared, reader)
+        return _delivery_final_pass(args, repository, root, _read_only_github(github))
     except (GitHubError, CLIError) as exc:
         return _blocked_result((str(exc),))
+
+
+@_result_after_reads
+def _delivery_final_pass(args: argparse.Namespace, repository: str, root: Path, reader: ReadOnlyGitHub) -> int:
+    with get_only_read_pass(reader, check="cli.delivery_final", issue_number=args.issue) as shared:
+        return _delivery_final_checks(args, repository, root, shared, reader)
 
 
 def _delivery_final_checks(args: argparse.Namespace, repository: str, root: Path,

@@ -1523,5 +1523,29 @@ class SharedReadOwnerRecoveryTests(OwnerRecoveryTests):
         self.addCleanup(patcher.stop)
 
 
+class AmbiguousRecordWriteTests(unittest.TestCase):
+    """An unclear write is reported as unclear, also when its readback pass fails."""
+
+    def test_a_failed_readback_keeps_the_ambiguous_write_message(self):
+        import p_ases.owner_recovery as recovery
+        from p_ases.verification_reads import VerificationReadError
+
+        for name, reader, arguments in (
+                ("_post_once", "_read_operation_records", (ISSUE, "SCHEMA_V1", {}, None, "operation")),
+                ("_post_exception_once", "_read_exception_records", (ISSUE, "SCHEMA_V1", {}, "operation"))):
+            with self.subTest(name=name):
+                writes = []
+
+                def lost(*args):
+                    writes.append(args)
+                    raise GitHubError("connection lost")
+
+                with patch.object(recovery, "_record_body", return_value="record"), \
+                        patch.object(recovery, reader, side_effect=[([], 0), VerificationReadError("changed")]), \
+                        self.assertRaisesRegex(OwnerRecoveryError, "is ambiguous; no retry was attempted"):
+                    getattr(recovery, name)(SimpleNamespace(create_issue_comment=lost), *arguments)
+                self.assertEqual(1, len(writes))
+
+
 if __name__ == "__main__":
     unittest.main()

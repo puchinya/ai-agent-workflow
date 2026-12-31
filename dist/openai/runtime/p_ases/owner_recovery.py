@@ -1126,7 +1126,7 @@ def _post_once(github: Any, issue_number: int, schema: str, payload: dict[str, A
     except GitHubError as exc:
         try:
             records, _count = _read_operation_records(github, issue_number, epoch, operation_id)
-        except OwnerRecoveryError as read_error:
+        except (OwnerRecoveryError, GitHubError) as read_error:
             raise OwnerRecoveryError("Recovery POST is ambiguous; no retry was attempted") from read_error
         same = [row for row in records if row[1] == schema and row[3]["body"] == body]
         if len(same) != 1:
@@ -1777,7 +1777,7 @@ def _post_exception_once(github: Any, issue_number: int, schema: str,
     except GitHubError as exc:
         try:
             records, _count = _read_exception_records(github, issue_number, operation_id)
-        except OwnerRecoveryError as read_error:
+        except (OwnerRecoveryError, GitHubError) as read_error:
             raise OwnerRecoveryError("owner exception POST is ambiguous; no retry was attempted") from read_error
         same = [row for row in records if row[1] == schema and row[3].get("body") == body]
         if len(same) != 1:

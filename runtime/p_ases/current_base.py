@@ -17,7 +17,8 @@ from .consumer_activation import ConsumerActivationError, read_consumer_activati
 from .execution import AdoptedExecutionEpoch, ExecutionBinding, ExecutionIdentity, execution_identity_base
 from .git import (
     GitError, changed_paths_between, commit_parents_sha40, fetch_remote_branch_exact,
-    is_ancestor, patch_sha256_excluding_activation_profile, )
+    is_ancestor, patch_sha256_excluding_activation_profile,
+)
 from .github import GitHub, GitHubError
 from .issue_association import IssueAssociationError, parse_issue_association
 from .path_safety import path_has_symlink

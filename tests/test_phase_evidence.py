@@ -5,6 +5,7 @@ import base64
 import contextlib
 import copy
 import hashlib
+import io
 import json
 import re
 import subprocess
@@ -1434,6 +1435,48 @@ class VerifierBoundaryTests(unittest.TestCase):
                     self.assertIn(renew, body[body.index(last_check):body.index(save)])
         run = functions["_user_review_run"]
         self.assertLess(run.index("_user_review_evaluation("), run.index("write_feedback_snapshot("))
+
+    def test_every_review_subject_is_read_in_one_get_only_pass(self):
+        source = (ROOT / "runtime" / "p_ases" / "cli.py").read_text(encoding="utf-8")
+        functions = {node.name: node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef)}
+        guarded = {"_solo_owner_identity", "_read_user_review_relay_approval", "_read_user_review_rework_decision",
+                   "_verified_rework_adc_control_ids", "_verified_bootstrap_additional_post_v5_feedback_event"}
+        for outer, inner in (("_user_review_owner_context", "_user_review_owner_facts"),
+                             ("_user_review_rework_context", "_user_review_rework_facts"),
+                             ("_user_review_rework_recovery_context", "_user_review_rework_recovery_facts"),
+                             ("_delivery_final_pass", "_delivery_final_checks")):
+            with self.subTest(outer=outer):
+                calls = [node for node in ast.walk(functions[outer]) if isinstance(node, ast.With)
+                         and "get_only_read_pass(" in ast.get_source_segment(source, node.items[0].context_expr)]
+                self.assertEqual(1, len(calls))
+                self.assertIn(f"{inner}(", ast.get_source_segment(source, calls[0]))
+                checked = [node for node in ast.walk(functions[inner]) if isinstance(node, ast.Call)
+                           and isinstance(node.func, ast.Name) and node.func.id in guarded]
+                self.assertTrue(checked)
+                # The checks that require the GET-only client never receive the sharing client.
+                self.assertEqual({"reader"}, {node.args[0].id for node in checked})
+
+    def test_a_result_is_printed_only_after_its_reads_were_confirmed(self):
+        from p_ases import cli
+
+        transport = _RecordedTransport({"repos/owner/repo/issues/7": {"number": 7}})
+        github = transport.client()
+
+        def command(change):
+            with verification_reads.verification_read_pass(github):
+                for _read in range(2):
+                    github.request("GET", "repos/owner/repo/issues/7")
+                if change:
+                    transport.responses["repos/owner/repo/issues/7"] = {"number": 7, "state": "closed"}
+                print("PASS")
+                return 0
+
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(0, cli._result_after_reads(command)(False))
+            with self.assertRaises(verification_reads.VerificationReadError):
+                cli._result_after_reads(command)(True)
+        self.assertEqual("PASS\n", output.getvalue())
 
 
 class ConditionalReadTests(unittest.TestCase):

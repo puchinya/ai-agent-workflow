@@ -1713,6 +1713,120 @@ class ADCPublicationTests(unittest.TestCase):
             self.assertEqual(restored.contract.sha256, hashlib.sha256(self.payload).hexdigest())
 
 
+def _shared_publication_client(*args, **kwargs):
+    from test_owner_recovery import shared_client
+    return shared_client(_UnsharedFakeGitHub)(*args, **kwargs)
+
+
+_UnsharedFakeGitHub = FakeGitHub
+
+
+class SharedReadADCPublicationTests(ADCPublicationTests):
+    """Every publication keeps its verdict and writes when each check shares its reads."""
+
+    def setUp(self):
+        for target, value in ((f"{__name__}.FakeGitHub", _shared_publication_client),
+                              ("p_ases.verification_reads._shareable",
+                               lambda github: hasattr(github, "raw_calls"))):
+            patcher = patch(target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        super().setUp()
+
+    def steps(self):
+        """Split the raw calls at the writes; each part is one read-only check."""
+        parts = [[]]
+        for method, endpoint in self.github.raw_log:
+            if method == "GET":
+                parts[-1].append(endpoint)
+            else:
+                parts.append([])
+        return parts
+
+    def test_sharing_bounds_the_reads_of_each_step_and_keeps_every_write(self):
+        publish_adc(self.github, 1, self.payload, state="approved", explicitly_approved=True)
+        parts = self.steps()
+        self.assertEqual(4, len(parts))
+        # A step holds at most two checks: the readback of one write and the check before the next.
+        for part in parts:
+            self.assertLessEqual(max(map(part.count, part)), 4, part)
+        with patch("p_ases.verification_reads._shareable", return_value=False):
+            unshared = _shared_publication_client()
+            publish_adc(unshared, 1, self.payload, state="approved", explicitly_approved=True)
+        writes = [call for call in self.github.raw_log if call[0] != "GET"]
+        self.assertEqual(writes, [call for call in unshared.raw_log if call[0] != "GET"])
+        self.assertEqual(3, len(writes))
+
+    def test_every_read_of_a_publication_is_in_a_pass_and_every_write_is_outside(self):
+        from p_ases.verification_reads import VerificationReads
+
+        github = _shared_publication_client("puchinya/ai-agent-workflow", 71)
+        request, seen = github.request, []
+
+        def observed(method, endpoint, payload=None):
+            current = vars(github).get("request")
+            seen.append((method == "GET", isinstance(getattr(current, "__self__", None), VerificationReads)))
+            return request(method, endpoint, payload)
+
+        github.request = observed
+        first = publish_adc(github, 71, adc_bytes("puchinya/ai-agent-workflow", issue=71),
+                            state="approved", explicitly_approved=True)
+        publish_adc(github, 71, self.repair_successor(first), state="approved", explicitly_approved=True,
+                    supersede=True, expected_current=first)
+        self.assertEqual({(True, True), (False, False)}, set(seen))
+        self.assertEqual(6, seen.count((False, False)))
+
+    def test_a_publication_reads_nothing_that_only_other_checks_needed(self):
+        from p_ases.verification_reads import ReadNames, saved_read_names
+
+        unrelated, seen = "repos/octo/repo/pulls/9", []
+        request = self.github.request
+
+        def observed(method, endpoint, payload=None):
+            seen.append(endpoint)
+            return request(method, endpoint, payload)
+
+        self.github.request = observed
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / ".p_ases" / "state").mkdir(parents=True)
+            names = ReadNames(root)
+            names.record("octo/repo", 1, "other.check", [unrelated])
+            names.save()
+            self.assertEqual([unrelated], ReadNames(root).hints("octo/repo", 1, "new.check"))
+            with saved_read_names(root):
+                publish_adc(self.github, 1, self.payload, state="approved", explicitly_approved=True)
+        self.assertTrue(seen)
+        self.assertNotIn(unrelated, seen)
+
+    def test_a_change_during_any_publication_step_blocks_before_its_next_write(self):
+        probe = _shared_publication_client()
+        publish_adc(probe, 1, self.payload, state="approved", explicitly_approved=True)
+        total = len(probe.raw_log)
+        last_write = max(index for index, call in enumerate(probe.raw_log) if call[0] != "GET")
+        for position in range(1, last_write):
+            with self.subTest(position=position):
+                github = _shared_publication_client()
+                request, seen = github.request, []
+
+                def changing(method, endpoint, payload=None, *, github=github, request=request, seen=seen,
+                             position=position):
+                    if len(seen) == position:
+                        github.issue_data["body"] = "changed by another writer"
+                    seen.append(method)
+                    return request(method, endpoint, payload)
+
+                github.request = changing
+                next_write = next(index for index in range(position, total) if probe.raw_log[index][0] != "GET")
+                last_issue_read = max((index for index in range(position, next_write)
+                                       if probe.raw_log[index][1].startswith("issue (")), default=None)
+                if last_issue_read is None:
+                    continue
+                with self.assertRaises(ADCError):
+                    publish_adc(github, 1, self.payload, state="approved", explicitly_approved=True)
+                self.assertNotIn("POST", seen[position:])
+
+
 class ADCPreflightTests(unittest.TestCase):
     def candidate(self, *, sources: tuple[str, ...] = ("tests/test_feature.py",),
                   include_second_row: bool = False, secondary_design: bool = False,

@@ -21,7 +21,8 @@ from .local_execution import (
 from .git import (
     GitError, activation_profile_bytes_at_commit, branch_exists, changed_paths_between,
     commit_and_push_one_path, commit_parent_sha40, create_branch, current_branch, discover_repository,
-    fetch_remote_branch_exact, head_sha40, push_branch_exact, remote_branch_exists,     switch_branch, worktree_clean,
+    fetch_remote_branch_exact, head_sha40, push_branch_exact, remote_branch_exists,
+    switch_branch, worktree_clean,
 )
 from .path_safety import path_has_symlink
 from .profile import ProfileError, load_profile
