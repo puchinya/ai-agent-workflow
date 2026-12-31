@@ -1745,6 +1745,36 @@ class CombinedPassTests(unittest.TestCase):
 
         self.in_command(body)
 
+    def test_clients_with_one_authentication_share_only_results_that_cannot_change(self):
+        tree = f"{self.REPO}/git/trees/{'c' * 40}"
+        rest = self.server.rest
+        self.server.rest = lambda name: {"sha": "c" * 40, "tree": []} if name == tree else rest(name)
+
+        def check(shared):
+            shared.workflow_job(509)
+            shared.request("GET", tree)
+            shared.issue(7)
+
+        def body(github, state):
+            with self.shared(github):
+                check(github)
+            for _index in range(2):
+                with verification_reads.get_only_read_pass(
+                        ReadOnlyGitHub("owner/repo"), check="tests.reader", issue_number=7) as shared:
+                    check(shared)
+            names = [name for kind, name in self.server.calls if kind == "GET"]
+            self.assertEqual([1, 1], [names.count(tree), sum("/actions/jobs/" in name for name in names)])
+            # Each client reads the Issue itself.
+            self.assertEqual(2, len(state.carried))
+            other = GitHub("owner/repo")
+            other._admin_config_dir = str(self.root)
+            with patch.object(GitHub, "_child_environment", return_value={}), self.shared(other):
+                check(other)
+            names = [name for kind, name in self.server.calls if kind == "GET"]
+            self.assertEqual([2, 2], [names.count(tree), sum("/actions/jobs/" in name for name in names)])
+
+        self.in_command(body)
+
     def test_an_unfinished_job_is_read_again(self):
         self.server.jobs[509].update(status="in_progress", conclusion=None, completed_at=None)
 
@@ -1948,7 +1978,7 @@ class CombinedPassTests(unittest.TestCase):
             source = path.read_text(encoding="utf-8")
             self.assertIsNone(re.search(r"\bmutation\s*[({]", source), path.name)
         source = (ROOT / "runtime" / "p_ases" / "consumer_activation.py").read_text(encoding="utf-8")
-        self.assertEqual(1, source.count("{**row,"))
+        self.assertNotIn("{**row,", source)
 
 
 class ConditionalReadTests(unittest.TestCase):

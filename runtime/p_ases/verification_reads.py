@@ -141,7 +141,9 @@ class CommandReads:
         self.units: dict[str, Unit] = {}
         self.confirmed: set[str] = set()
         self.written = False
+        # Results that cannot change; every client with the same authentication shares them.
         self.jobs: dict[Any, Any] = {}
+        self.objects: dict[Any, dict[ReadName, Any]] = {}
         self.rest_only = False
         self.rest_names: set[str] = set()
 
@@ -150,6 +152,7 @@ class CommandReads:
         if access != "write":
             return
         self.carried.clear()
+        self.objects.clear()
         if not self.written:
             self.confirmed.update(name for name in self.units if "/issues/comments/" in name)
             self.written = True
@@ -193,6 +196,7 @@ class VerificationReads:
         self._repository = repository
         self._command = command if graphql is not None else None
         self._key = key
+        self._authentication = key[:2] if key is not None else None
         self._lock = threading.Lock()
         self._combined_lock = threading.RLock()
         self._responses: dict[ReadName, Any] = {}
@@ -202,6 +206,7 @@ class VerificationReads:
         self._direct: set[str] = set()
         self.get_only_repo: str | None = None
         if self._command is not None:
+            self._responses.update(self._command.objects.get(self._authentication, {}))
             self._responses.update(self._command.carried.pop(key, {}))
             _count("carried_reads", len(self._responses))
 
@@ -219,15 +224,16 @@ class VerificationReads:
         if command is None or _JOB_PATH not in name:
             return self._request("GET", name)
         # The verifier compares a job with its Check Run each time it uses the job.
-        if (self._key, name) not in command.jobs:
+        if (self._authentication, name) not in command.jobs:
             job = self._request("GET", name)
             if not isinstance(job, dict) or job.get("status") != "completed":
                 return job
-            command.jobs[(self._key, name)] = job
-        return command.jobs[(self._key, name)]
+            command.jobs[(self._authentication, name)] = job
+        return command.jobs[(self._authentication, name)]
 
     def _settled(self, name: ReadName) -> bool:
-        return _is_git_object(name) or (self._command is not None and (self._key, name) in self._command.jobs)
+        return _is_git_object(name) or (
+            self._command is not None and (self._authentication, name) in self._command.jobs)
 
     def _unit(self, name: ReadName) -> Unit | None:
         """Return the combined read for a name, or None when it is read through REST."""
@@ -429,8 +435,9 @@ class VerificationReads:
         fresh = self._confirm(shared)
         if self._command is not None:
             self._command.confirmed.update(self._direct & shared)
-            objects = {name: value for name, value in self._responses.items() if _is_git_object(name)}
-            self._command.carried[self._key] = {**objects, **fresh}
+            self._command.objects.setdefault(self._authentication, {}).update(
+                (name, value) for name, value in self._responses.items() if _is_git_object(name))
+            self._command.carried[self._key] = fresh
 
     def renew(self) -> None:
         """Start the last complete check of this pass from fresh reads.

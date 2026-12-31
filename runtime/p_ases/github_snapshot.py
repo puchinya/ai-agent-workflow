@@ -31,6 +31,8 @@ _FILE_STATUS = {"ADDED": "added", "DELETED": "removed", "MODIFIED": "modified",
 _MERGE_STATE = {name: name.lower() for name in (
     "BEHIND", "BLOCKED", "CLEAN", "DIRTY", "DRAFT", "HAS_HOOKS", "UNSTABLE")}
 _REVIEW_STATE = frozenset({"APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED"})
+# REST reports neither for a comment or a review; the feedback check asks for both.
+_FEEDBACK_ABSENT = ("deleted", "is_resolved")
 _LISTED_PULL_ABSENT = frozenset({
     "merged", "merged_by", "mergeable", "mergeable_state", "comments", "review_comments", "commits",
     "additions", "deletions", "changed_files"})
@@ -74,8 +76,12 @@ class MappedRow(dict):
     """A REST-shaped object that knows which REST fields were not converted.
 
     Reading a field that was not converted reads the REST resource. It is never
-    reported as absent, except for fields that REST omits for this object.
+    reported as absent, except for fields that REST omits for this object. Using
+    the row as a whole, such as for a digest or a copy into a plain ``dict``, reads
+    the REST resource too. Equality compares the converted fields.
     """
+
+    __hash__ = None
 
     def __init__(self, values: dict[str, Any], absent: Iterable[str] = (),
                  load: Callable[[], Any] | None = None, path: tuple[Any, ...] = ()) -> None:
@@ -111,8 +117,47 @@ class MappedRow(dict):
     def __contains__(self, key: Any) -> bool:
         return dict.__contains__(self, key) if self._known(key) else key in self._rest()
 
+    def __iter__(self) -> Any:
+        return iter(self._rest())
+
+    def __len__(self) -> int:
+        return len(self._rest())
+
+    def __bool__(self) -> bool:
+        return dict.__len__(self) > 0
+
+    def keys(self) -> Any:
+        return self._rest().keys()
+
+    def values(self) -> Any:
+        return self._rest().values()
+
+    def items(self) -> Any:
+        return self._rest().items()
+
+    def __or__(self, other: Any) -> dict[str, Any]:
+        return self._rest() | other
+
+    def __ror__(self, other: Any) -> dict[str, Any]:
+        return other | self._rest()
+
+    def __eq__(self, other: Any) -> bool:
+        if not isinstance(other, dict):
+            return NotImplemented
+        fields = dict.keys(self)
+        if isinstance(other, MappedRow):
+            if fields != dict.keys(other) or self.absent != other.absent:
+                return False
+        elif not fields <= other.keys() or self.absent & other.keys():
+            return False
+        return all(dict.__getitem__(self, key) == dict.__getitem__(other, key) for key in fields)
+
+    def __ne__(self, other: Any) -> bool:
+        equal = self.__eq__(other)
+        return equal if equal is NotImplemented else not equal
+
     def __copy__(self) -> MappedRow:
-        return MappedRow(self, self.absent, self._load, self._path)
+        return MappedRow(dict(dict.items(self)), self.absent, self._load, self._path)
 
     def copy(self) -> MappedRow:
         return self.__copy__()
@@ -124,7 +169,7 @@ class MappedRow(dict):
 def bound(value: Any, load: Callable[[], Any] | None, path: tuple[Any, ...] = ()) -> Any:
     """Copy a converted value and connect its rows to the REST resource they come from."""
     if isinstance(value, dict):
-        rows = {key: bound(row, load, (*path, key)) for key, row in value.items()}
+        rows = {key: bound(row, load, (*path, key)) for key, row in dict.items(value)}
         return MappedRow(rows, value.absent, load, path) if isinstance(value, MappedRow) else rows
     if isinstance(value, list):
         return [bound(row, load, (*path, _marker(row))) for row in value]
@@ -275,7 +320,7 @@ def _comment(row: Any, repository: str, number: int) -> MappedRow:
         "url": f"{API}{repository}/issues/comments/{identifier}",
         "issue_url": f"{API}{repository}/issues/{number}", "created_at": _time(row["createdAt"]),
         "updated_at": _time(row["updatedAt"]), "author_association": _text(row["authorAssociation"]),
-        "user": _user(row["author"])})
+        "user": _user(row["author"])}, absent=_FEEDBACK_ABSENT)
 
 
 def _side(row: Any, side: str) -> MappedRow:
@@ -301,7 +346,7 @@ def _listed_pull(row: Any, repository: str) -> MappedRow:
 
 
 def _pull(row: Any, repository: str) -> MappedRow:
-    values = dict(_listed_pull(row, repository))
+    values = dict(dict.items(_listed_pull(row, repository)))
     merged = values["merged"] = _flag(row["merged"])
     values["merged_by"] = _user(row["mergedBy"]) if merged else None
     if values["state"] == "open":
@@ -326,7 +371,7 @@ def _review(row: Any) -> MappedRow:
         "id": _number(row["databaseId"]), "state": row["state"], "body": _text(row["body"]),
         "html_url": _text(row["url"]), "submitted_at": _time(row["submittedAt"]),
         "author_association": _text(row["authorAssociation"]), "commit_id": _sha(row["commit"]["oid"]),
-        "user": _user(row["author"])})
+        "user": _user(row["author"])}, absent=_FEEDBACK_ABSENT)
 
 
 def _reviews(connection: Any) -> list[MappedRow]:

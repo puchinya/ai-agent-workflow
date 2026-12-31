@@ -725,6 +725,45 @@ class CombinedReadTests(unittest.TestCase):
         with self.assertRaisesRegex(GitHubError, "does not match"):
             gone["head"].get("label")
 
+    def test_a_row_that_is_used_as_a_whole_is_the_complete_rest_row(self):
+        name = f"{self.PREFIX}/commits/{sha(9)}/check-runs?filter=all&page=1&per_page=100"
+        full = self.server.rest(name)
+        reads = []
+
+        def load():
+            reads.append(name)
+            return self.server.rest(name)
+
+        row = bound(self.read(Unit("commit", (sha(9),))).values[name], load)
+        self.assertTrue(row and row["check_runs"][0])
+        self.assertEqual([], reads)
+        for value, expected in ((row, full), (row["check_runs"][0], full["check_runs"][0])):
+            for use in (lambda item: json.dumps(item, sort_keys=True), lambda item: json.dumps(item, indent=2),
+                        lambda item: json.dumps([item]), dict, lambda item: {**item}, lambda item: item | {"x": 1},
+                        lambda item: {"x": 1} | item, len, list, set, lambda item: list(item.values()),
+                        lambda item: list(item.items())):
+                reads.clear()
+                self.assertEqual(use(expected), use(value))
+                self.assertTrue(reads)
+        gone = self.read(Unit("commit", (sha(9),))).values[name]
+        with self.assertRaises(GitHubError):
+            json.dumps(gone)
+
+    def test_equality_uses_the_converted_fields_in_both_directions(self):
+        value = self.read(Unit("issue", (7,))).values[f"{self.PREFIX}/issues/7"]
+        full = self.server.rest(f"{self.PREFIX}/issues/7")
+        again = self.read(Unit("issue", (7,))).values[f"{self.PREFIX}/issues/7"]
+        for first, second in ((value, full), (value["labels"], full["labels"]), (value, again)):
+            self.assertTrue(first == second and second == first)
+            self.assertFalse(first != second or second != first)
+        self.server.issues[7]["labels"] = ["kind:single"]
+        changed = self.read(Unit("issue", (7,))).values[f"{self.PREFIX}/issues/7"]
+        for other in (changed, self.server.rest(f"{self.PREFIX}/issues/7"), {**full, "pull_request": {}},
+                      {key: row for key, row in full.items() if key != "title"}, None, 1):
+            with self.subTest(type(other)):
+                self.assertTrue(value != other and other != value)
+                self.assertFalse(value == other or other == value)
+
     def test_a_field_that_rest_omits_needs_no_read(self):
         found = self.read(Unit("issue", (7,)), Unit("pull", (9,))).values
         self.assertIsNone(found[f"{self.PREFIX}/issues/7"].get("pull_request"))
