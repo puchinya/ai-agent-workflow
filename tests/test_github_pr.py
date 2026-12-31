@@ -68,6 +68,12 @@ class GitHubServer:
         return {"number": number, "state": state, "title": f"Issue {number}", "body": f"body {number}\r\n",
                 "labels": list(labels), "user": self.owner, "updated": 1}
 
+    @staticmethod
+    def label_order(names):
+        """REST lists labels in the order of their creation, which is not the order of their names."""
+        created = ("enhancement", "phase:requirements", "phase:design", "phase:ready", "kind:single")
+        return sorted(names, key=lambda name: (created.index(name) if name in created else len(created), name))
+
     def comment(self, identifier, body, *, user=None):
         return {"id": identifier, "body": body, "user": user or self.owner, "updated": 2}
 
@@ -104,7 +110,7 @@ class GitHubServer:
                 "created_at": self.TIME.format(0), "updated_at": self.TIME.format(row["updated"]),
                 "closed_at": self.TIME.format(9) if row["state"] == "closed" else None, "user": row["user"],
                 "comments": len(self.comments[number]), "labels": [{"name": name, "color": "fff"}
-                                                                   for name in sorted(row["labels"])],
+                                                                   for name in self.label_order(row["labels"])],
                 "state_reason": "completed" if row["state"] == "closed" else None}
 
     def rest_comment(self, number, row):
@@ -234,8 +240,8 @@ class GitHubServer:
                 "createdAt": self.TIME.format(0), "updatedAt": self.TIME.format(row["updated"]),
                 "closedAt": self.TIME.format(9) if row["state"] == "closed" else None,
                 "author": self.actor(row["user"]),
-                # GraphQL promises no label order.
-                "labels": self.connection([{"name": name} for name in reversed(sorted(row["labels"]))]),
+                "labels": self.connection([{"name": name} for name in (
+                    self.label_order(row["labels"]) if self.ordered else reversed(self.label_order(row["labels"])))]),
                 "comments": self.graph_comments(number, cursor)}
 
     def graph_commit(self, oid, runs=()):
@@ -279,6 +285,7 @@ class GitHubServer:
 
     def graphql(self, query, variables):
         found = {**self.graph_repository()}
+        self.ordered = "labels(first:100,orderBy:{field:CREATED_AT,direction:ASC})" in query
         for alias, field in re.findall(r"(\w+):(ref|issueOrPullRequest|pullRequests|pullRequest|object)\(", query):
             key = variables.get(alias, variables.get("number"))
             try:
@@ -586,6 +593,13 @@ class CombinedReadTests(unittest.TestCase):
         # A pull request number is not converted as an Issue.
         self.assertNotIn(f"{self.PREFIX}/issues/9", found.values)
         self.assertIn(f"{self.PREFIX}/issues/9/comments?page=1&per_page=100", found.values)
+
+    def test_labels_keep_the_rest_order_of_their_creation(self):
+        self.server.issues[7]["labels"] = ["kind:single", "enhancement", "phase:requirements"]
+        found = self.read(Unit("issue", (7,))).values[f"{self.PREFIX}/issues/7"]
+        self.assertEqual(["enhancement", "phase:requirements", "kind:single"],
+                         [label["name"] for label in found["labels"]])
+        self.exact(found, self.server.rest(f"{self.PREFIX}/issues/7"))
 
     def test_a_bot_login_is_left_to_rest(self):
         page = f"{self.PREFIX}/issues/7/comments?page=1&per_page=100"

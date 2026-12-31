@@ -35,7 +35,7 @@ The values were taken on 2026-12-31 with the runtime at `6bc143c`, or with the f
 - **Counts:** "Counted" is the number of REST requests with a full response. The other REST requests are unchanged conditional requests, which do not use the REST limit. The measurement computed this from equal response bytes.
 - **GraphQL points:** GraphQL has its own limit of 5,000 points per hour. A combined query reports its points. The other queries of the verifiers do not report them. One live request of each query type that the verifiers send for an Issue or a pull request showed 1 point, and they are included with this value. The runtime after Issue #96 sent only such queries, so its points equal its number of queries.
 - **GraphQL before Issue #96:** The queries were not recorded at that time. The requests before Issue #96 are therefore REST only. The real total was the same or higher, so the share of before is not understated.
-- **Later correction:** After the live run, the login of a bot is read through REST instead of being converted. With the recorded inputs, every count in [section 3](#issue-operations) stayed the same.
+- **Later corrections:** After the live run, the login of a bot is read through REST instead of being converted. Labels now keep the order of their creation, as in REST, instead of the order of their names. With the recorded inputs, every count in [section 3](#issue-operations) stayed the same.
 - **Privacy:** The recorded responses belong to a private repository and are not committed.
 
 <a id="issue-operations"></a>
@@ -45,7 +45,7 @@ The targets for the operations listed in Issue #98 are at most 20 percent of the
 
 | Operation | GET before / after #96 | REST + GraphQL now | Share of before | Counted after #96 / now | GraphQL points after #96 / now | Seconds before / after #96 / now | Targets: share / counted |
 |---|---:|---:|---:|---:|---:|---:|---|
-| `issue phase-reissue`, up to its first write | 375 / 290 | 11 + 17 = 28 | 7.5% | 39 / 7 | – / – | 163 / 36 / – | met / met |
+| `issue phase-reissue`, up to its first write | 375 / 290 | 11 + 17 = 28 | 7.5% | 39 / 7 | not counted | 163 / 36 / – | met / met |
 | `issue phase-reissue`, complete with 3 writes | not measured / 717 (replay) | 34 + 46 = 80 | at most 21.3% | 46 (replay) / 12 | 12 / 62 | – / – / 41 | not proven / missed |
 | `recovery apply` | 320 / 226 | 10 + 30 = 40 | 12.5% | 35 / 8 | 1 / 40 | 170 / 42 / 45 | met / met |
 | Exception Issue closure: `owner-authorize-commit` | 133 / 91 | 10 + 16 = 26 | 19.5% | 34 / 7 | 7 / 21 | 66 / 15 / 15 | met / met |
@@ -83,7 +83,7 @@ Issue #98 lists no share target for the following operations. `delivery readines
 
 GraphQL does not offer these resources in the form that the verifiers need, or the approved contract keeps them on REST. Each is a different resource. Removing one would remove a check. The pull request of the User Review input has a conflict, so GitHub reports no merge commit for it and the runtime reads it through REST. A mergeable pull request does not need this request.
 
-Before Issue #96, `issue phase-reissue` was measured only up to its first write, with 375 GETs. The 80 requests of the complete operation are 21.3 percent of that partial value. The runtime after Issue #96 needed 717 GETs for the complete operation in the replay.
+The points of `issue phase-reissue` up to its first write were not counted separately; the row of the complete operation includes them. Before Issue #96, `issue phase-reissue` was measured only up to its first write, with 375 GETs. The 80 requests of the complete operation are 21.3 percent of that partial value. The runtime after Issue #96 needed 717 GETs for the complete operation in the replay.
 
 ### 3.2 Slow operations
 
@@ -160,7 +160,7 @@ This list and the tables above cover every command of the CLI parser. "Not run" 
 - **Former and new runtime:** The runtime after Issue #96 and the new runtime ran on the same recorded inputs: 6 sequences with 20 checked operations, 33 single commands, 2 commands for the approval of a first ADC, and the 16 commands of the contract replacement of Issue #98. Exit codes, verdicts, and reasons were equal after times and digests that depend on them were normalized. The kind and order of the simulated writes were equal.
 - **Limit of the simulation:** After the simulated merge and the simulated Issue closure, both runtimes stopped at the final readback, because the simulation does not reproduce every changed field. What follows that point was not compared.
 - **Converted values:** Every converted value of the recorded inputs was equal to its REST value.
-- **Defects found this way:** Three operations first stopped with the new runtime, because existing checks use a complete row for a digest or a comparison. Such a use now reads the complete REST row. The first independent review found that REST reports the Copilot bot under a name that does not follow from GraphQL. The login of a bot now always comes from REST.
+- **Defects found this way:** Three operations first stopped with the new runtime, because existing checks use a complete row for a digest or a comparison. Such a use now reads the complete REST row. The first independent review found that REST reports the Copilot bot under a name that does not follow from GraphQL. The login of a bot now always comes from REST. The second review found that REST lists labels in the order of their creation, not of their names. The query now asks for this order. After this, every converted value of 112 resources from three public repositories was equal to its REST value, including the order of lists.
 - **Local tests:** They cover changes before, during, and after a pass and a write, failed and incomplete combined reads, new comments, and the equality of REST and GraphQL values with synthetic data. Final results for the exact HEAD are recorded in the delivery evidence.
 
 ## 7 Known limits

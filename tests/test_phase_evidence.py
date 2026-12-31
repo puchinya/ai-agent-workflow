@@ -1779,6 +1779,54 @@ class CombinedPassTests(unittest.TestCase):
                 check(other)
             names = [name for kind, name in self.server.calls if kind == "GET"]
             self.assertEqual([2, 2], [names.count(tree), sum("/actions/jobs/" in name for name in names)])
+            # A write discards the Git objects, but not a completed job.
+            github.create_issue_comment(7, "written")
+            with self.shared(github):
+                check(github)
+            names = [name for kind, name in self.server.calls if kind == "GET"]
+            self.assertEqual([3, 2], [names.count(tree), sum("/actions/jobs/" in name for name in names)])
+
+        self.in_command(body)
+
+    def test_a_completed_job_of_one_authentication_does_not_settle_it_for_another(self):
+        def body(github, _state):
+            with self.shared(github):
+                github.workflow_job(509)
+            other = GitHub("owner/repo")
+            other._admin_config_dir = str(self.root)
+            self.server.jobs[509]["status"] = "in_progress"
+            with patch.object(GitHub, "_child_environment", return_value={}), self.shared(other):
+                self.assertEqual("in_progress", other.workflow_job(509)["status"])
+                self.server.jobs[509]["status"] = "completed"
+
+        with self.assertRaisesRegex(GitHubError, self.BLOCKED):
+            self.in_command(body)
+
+    def test_each_authentication_receives_its_own_completed_job(self):
+        def body(github, _state):
+            with self.shared(github):
+                github.workflow_job(509)
+            other = GitHub("owner/repo")
+            other._admin_config_dir = str(self.root)
+            self.server.jobs[509] = {**self.server.jobs[509], "runner_name": "visible to one authentication"}
+            with patch.object(GitHub, "_child_environment", return_value={}), self.shared(other):
+                self.assertIn("runner_name", other.workflow_job(509))
+            with self.shared(github):
+                self.assertNotIn("runner_name", github.workflow_job(509))
+
+        self.in_command(body)
+
+    def test_label_lists_agree_when_a_failed_combined_read_leaves_the_next_read_to_rest(self):
+        def body(github, _state):
+            with self.shared(github):
+                before = github.issue(7)["labels"]
+            github.create_issue_comment(7, "written")
+            self.server.graphql_result = lambda _value: {"errors": [{"message": "failed"}]}
+            with self.shared(github):
+                after = github.issue(7)["labels"]
+            self.assertNotEqual(type(before[0]), type(after[0]))
+            self.assertEqual(before, after)
+            self.assertEqual(["phase:design", "kind:single"], [label["name"] for label in after])
 
         self.in_command(body)
 
