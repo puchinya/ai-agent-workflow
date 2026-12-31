@@ -1329,6 +1329,8 @@ class SavedReadNameTests(unittest.TestCase):
         with patch("p_ases.github.subprocess.run", side_effect=run):
             self.assertEqual([{"number": 7}] * 3, check(reader, 7))
             self.assertEqual(2, len(calls))
+            # The GET-only client itself performed every read.
+            self.assertEqual(2, reader.api_metrics["api_calls"])
             self.assertIsNot(reader, seen[0])
             reader.verify_read_only_scope()
             reader.issue = lambda _number: None
@@ -1412,6 +1414,26 @@ class VerifierBoundaryTests(unittest.TestCase):
                     self.assertIsNone(self.WRITES.search(ast.get_source_segment(source, node)), path.name)
         self.assertIn("owner_recovery.validate_exception_details", found)
         self.assertIn("current_epoch.read_current_epoch", found)
+
+    def test_repeated_evaluations_renew_their_reads_before_the_last_check_and_before_saving(self):
+        source = (ROOT / "runtime" / "p_ases" / "cli.py").read_text(encoding="utf-8")
+        functions = {node.name: ast.get_source_segment(source, node) for node in ast.parse(source).body
+                     if isinstance(node, ast.FunctionDef)}
+        renew = "renew_verification_reads()"
+        for name, first, last_check, save in (
+                ("_delivery_readiness", "current_base_evidence = _current_base_evidence_for_pr(",
+                 "final_issue = github.issue(", "write_readiness("),
+                ("_delivery_final_checks", "_delivery_readiness(readiness_args",
+                 "final_pr_binding = read_pr_binding(", "_write_immutable("),
+                ("_user_review_evaluation", "snapshot = merge_feedback_history(",
+                 "current_adc = verify_adc(", None)):
+            with self.subTest(name=name):
+                body = functions[name]
+                self.assertIn(renew, body[body.index(first):body.index(last_check)])
+                if save is not None:
+                    self.assertIn(renew, body[body.index(last_check):body.index(save)])
+        run = functions["_user_review_run"]
+        self.assertLess(run.index("_user_review_evaluation("), run.index("write_feedback_snapshot("))
 
 
 class ConditionalReadTests(unittest.TestCase):
