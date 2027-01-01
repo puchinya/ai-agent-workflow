@@ -138,6 +138,49 @@
    "test_distribution.DistributionMigrationTests.test_no_text_asks_for_a_new_reviewer_for_each_head",
    "test_cli_work_readiness.NextConditionTests.test_the_verdict_of_a_real_review_decides_its_condition"
   ],
+  "TST-RUN-001": [
+   "test_verification_cli.DeliveryRunTests.test_the_plan_form_comes_from_the_matrix",
+   "test_verification_cli.DeliveryRunTests.test_a_manual_item_of_the_map_gets_its_procedure",
+   "test_verification_cli.DeliveryRunTests.test_an_incomplete_matrix_or_option_gives_no_form",
+   "test_distribution.DistributionMigrationTests.test_the_skills_use_the_run_and_the_plan_form_in_place_of_scripts"
+  ],
+  "TST-RUN-002": [
+   "test_verification_cli.DeliveryRunTests.test_one_command_repeats_until_readiness",
+   "test_verification_cli.DeliveryRunTests.test_the_results_equal_those_of_the_separate_commands",
+   "test_verification_cli.DeliveryRunTests.test_a_failed_command_stops_before_the_gates_and_runs_again",
+   "test_verification_cli.DeliveryRunTests.test_a_missing_result_file_or_a_changed_checkout_records_nothing",
+   "test_verification_cli.DeliveryRunTests.test_a_command_for_test_results_names_its_file",
+   "test_verification_cli.DeliveryRunTests.test_a_command_without_a_result_is_named_with_its_output",
+   "test_verification_cli.DeliveryRunTests.test_the_artifact_type_is_a_decision_of_the_work",
+   "test_verification_cli.DeliveryRunTests.test_one_run_of_a_command_is_recorded_for_each_of_its_entries",
+   "test_verification_cli.DeliveryRunTests.test_a_pull_request_that_moves_while_records_are_saved_stops",
+   "test_verification_cli.DeliveryRunTests.test_an_earlier_failure_is_named_when_a_later_command_gives_no_result",
+   "test_verification_cli.DeliveryRunTests.test_each_record_starts_with_new_reads",
+   "test_verification_cli.DeliveryRunTests.test_the_run_reads_github_less_often_than_the_separate_commands",
+   "test_verification_cli.DeliveryRunTests.test_a_result_file_that_was_not_written_again_is_old",
+   "test_verification_cli.DeliveryRunTests.test_only_the_named_environment_of_a_command_runs_here"
+  ],
+  "TST-RUN-003": [
+   "test_verification_cli.DeliveryRunTests.test_a_waiting_check_saves_nothing_and_hides_no_review",
+   "test_verification_cli.DeliveryRunTests.test_an_interrupted_publication_is_not_repeated",
+   "test_verification_cli.DeliveryRunTests.test_evidence_of_another_head_contract_or_plan_is_not_used",
+   "test_verification_cli.DeliveryRunTests.test_another_plan_input_is_refused",
+   "test_verification_cli.DeliveryRunTests.test_a_person_adds_the_evidence_that_no_command_gives",
+   "test_verification_cli.DeliveryRunTests.test_an_open_condition_or_a_started_user_review_stops_first",
+   "test_verification_cli.DeliveryRunTests.test_a_review_or_an_audit_that_does_not_pass_stops_before_the_phase",
+   "test_verification_cli.DeliveryRunTests.test_a_changed_evidence_file_of_an_audit_does_not_count",
+   "test_verification_cli.DeliveryRunTests.test_a_termination_request_ends_the_run_and_restores_the_handler",
+   "test_verification_cli.DeliveryRunTests.test_only_the_newest_passing_record_of_the_exact_subject_counts",
+   "test_verification_cli.DeliveryRunTests.test_a_newer_form_and_another_plan_replace_a_saved_audit",
+   "test_process_execution.ProcessExecutionTests.test_an_interrupted_caller_leaves_no_running_command",
+   "test_cli_work_readiness.NextConditionTests.test_the_list_can_end_at_one_condition",
+   "test_process_execution.ProcessExecutionTests.test_an_interrupted_command_can_end_its_own_work_first",
+   "test_verification_cli.DeliveryRunTests.test_a_failed_command_names_its_environment_when_the_option_is_missing"
+  ],
+  "TST-RUN-004": [
+   "test_verification_cli.DeliveryRunTests.test_a_preview_writes_nothing",
+   "test_verification_cli.DeliveryRunTests.test_one_command_repeats_until_readiness"
+  ],
   "TST-RVO-001": [
    "test_work_readiness.ReviewOutputTests.test_the_form_has_the_subject_and_every_item_and_no_result",
    "test_work_readiness.ReviewOutputTests.test_the_commands_reach_their_functions",
