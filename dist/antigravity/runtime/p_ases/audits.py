@@ -643,6 +643,75 @@ class IndependentReviewV3:
         return review
 
 
+REVIEW_COMMENT_SCHEMA = "PASES_INDEPENDENT_REVIEW_OUTPUT_V1"
+_REVIEW_COMMENT = re.compile(
+    rf"<!-- {REVIEW_COMMENT_SCHEMA} output_sha256=([0-9a-f]{{64}}) subject_sha256=([0-9a-f]{{64}}) -->(?:\r?\n|\Z)")
+_REVIEW_MARKER = re.compile(rf"^[ \t]*<!-- {REVIEW_COMMENT_SCHEMA}\b", re.M)
+
+
+def provenance_limits(review: IndependentReviewV2 | IndependentReviewV3) -> tuple[str, ...]:
+    """Say what the record cannot show about the author of a review."""
+    missing = [name for name in ("spawn_session_id", "reviewer_id", "implementation_binding_id")
+               if getattr(review, name) is None]
+    return (
+        f"The host did not report: {', '.join(missing)}." if missing
+        else "The host reported all identifiers. P-ASES did not verify them.",
+        "An equal digest shows that the text did not change. It does not show who wrote the text.",
+        "A comment of the same GitHub account does not show whether the reviewer or the implementation agent wrote it.",
+    )
+
+
+def _inline(text: str) -> str:
+    return " ".join(text.replace("`", "'").split())
+
+
+def _fenced(text: str) -> str:
+    """Show reviewer text literally, so that it cannot notify people or change the layout."""
+    longest = max((len(run) for run in re.findall("`+", text)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return "\n".join((f"{fence}text", re.sub("\r\n?", "\n", text), fence))
+
+
+def review_comment(review: IndependentReviewV3, session_description: str) -> str:
+    """Render the one pull request comment that belongs to the unchanged output of a reviewer."""
+    subject = review.subject
+    lines = [
+        f"<!-- {REVIEW_COMMENT_SCHEMA} output_sha256={review.context_artifact_sha256} "
+        f"subject_sha256={subject.sha256} -->",
+        f"## Independent Review: {review.verdict}", "",
+        f"- HEAD: `{subject.pr_head_sha40}`",
+        f"- Contract: comment {subject.adc_comment_id}, `{subject.adc_sha256}`",
+        f"- Plan: `{subject.plan_sha256}`",
+        f"- Output of the reviewer: `{review.context_artifact_sha256}`",
+        f"- Confidence in the origin: {review.provenance_confidence}",
+        *(f"  - {limit}" for limit in provenance_limits(review)),
+        "", "### What the reviewer did", "", _fenced(session_description),
+        "", "### Checked items", "",
+    ]
+    for unit in review.review_units:
+        paths = ", ".join(f"`{_inline(ref.split('#sha256=')[0])}`" for ref in unit.evidence_refs)
+        lines.append(f"- `{_inline(unit.item_id)}`: {unit.status} ({paths})")
+    lines += ["", "### Findings", ""]
+    if not review.findings:
+        lines.append("None.")
+    for finding in review.findings:
+        state = "resolved" if finding.resolved else "not resolved"
+        blocks = ", blocks Readiness" if finding.blocks_readiness else ""
+        lines += [f"#### `{_inline(finding.finding_id)}`: {finding.severity}, {state}{blocks}", "",
+                  _fenced(finding.description), ""]
+    return "\n".join(lines).rstrip()
+
+
+def published_digests(body: str) -> tuple[str, str] | None:
+    """Return the output and subject digests of a published review, or None for any other comment."""
+    if _REVIEW_MARKER.search(body) is None:
+        return None
+    match = _REVIEW_COMMENT.match(body)
+    if match is None:
+        raise AuditError("the first line of a published Independent Review cannot be read")
+    return match.group(1), match.group(2)
+
+
 def _safe_read(path: Path, label: str) -> bytes:
     if path_has_symlink(path) or not path.is_file():
         raise AuditError(f"{label} must be a regular non-symlink file")

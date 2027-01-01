@@ -103,6 +103,30 @@
    "test_distribution.DistributionMigrationTests.test_no_text_asks_for_a_new_reviewer_for_each_head",
    "test_cli_work_readiness.NextConditionTests.test_the_verdict_of_a_real_review_decides_its_condition"
   ],
+  "TST-RVO-001": [
+   "test_work_readiness.ReviewOutputTests.test_the_form_has_the_subject_and_every_item_and_no_result",
+   "test_work_readiness.ReviewOutputTests.test_the_commands_reach_their_functions",
+   "test_distribution.DistributionMigrationTests.test_the_reviewer_writes_and_publishes_its_own_output"
+  ],
+  "TST-RVO-002": [
+   "test_work_readiness.ReviewOutputTests.test_the_unchanged_output_is_recorded_without_host_identifiers",
+   "test_work_readiness.ReviewOutputTests.test_a_change_of_any_part_stops_the_record",
+   "test_work_readiness.ReviewOutputTests.test_a_review_of_another_subject_is_refused",
+   "test_work_readiness.ReviewOutputTests.test_the_published_result_is_compared",
+   "test_work_readiness.ReviewOutputTests.test_only_the_newest_result_for_the_subject_counts",
+   "test_work_readiness.ReviewOutputTests.test_a_comment_of_an_outsider_does_not_count",
+   "test_work_readiness.ReviewOutputTests.test_a_publication_repairs_an_unreadable_comment_and_ignores_copies",
+   "test_work_readiness.ReviewOutputTests.test_a_fixable_finding_is_published_but_not_recorded",
+   "test_work_readiness.ReviewOutputTests.test_the_comment_shows_the_result_and_keeps_reviewer_text_literal",
+   "test_work_readiness.ReviewOutputTests.test_a_failed_review_is_published_and_a_long_one_is_refused",
+   "test_work_readiness.ReviewOutputTests.test_the_digest_of_the_reviewer_is_required",
+   "test_p_ases_cli.PasesCLITests.test_the_same_reviewer_records_a_review_for_each_head"
+  ],
+  "TST-RVO-003": [
+   "test_work_readiness.ReviewOutputTests.test_a_matching_digest_does_not_prove_the_author",
+   "test_work_readiness.ReviewOutputTests.test_the_unchanged_output_is_recorded_without_host_identifiers",
+   "test_work_readiness.ReviewOutputTests.test_saved_reviews_of_every_format_stay_readable"
+  ],
   "TST-TEV-001": [
    "test_verification_plan.TestMapTests.test_only_a_map_with_one_state_for_each_item_is_accepted",
    "test_verification_plan.TestMapTests.test_a_plan_must_fit_the_state_of_each_item",

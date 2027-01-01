@@ -315,7 +315,7 @@ def _independent_review(state: State) -> Outcome:
     return _saved(state, "independent_review", "audits", "independent-*.json", read_independent_review,
                   "if a review did not pass, first fix its findings in a new commit; "
                   "let the same reviewer subagent (for the first review, a new one) review the current HEAD, then "
-                  f"{CLI} audit independent {state.subject_arguments} PLAN INPUT --root .", _review_refusal,
+                  f"{CLI} audit independent {state.subject_arguments} PLAN INPUT --output-sha256 DIGEST --root .", _review_refusal,
                   whole_folder=True)
 
 

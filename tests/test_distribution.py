@@ -483,6 +483,21 @@ class DistributionMigrationTests(unittest.TestCase):
                            ("README.ja.md", "同じ子エージェントが新しいHEADを独立レビューします")):
             self.assertIn(text, (ROOT / name).read_text(encoding="utf-8"))
 
+    def test_the_reviewer_writes_and_publishes_its_own_output(self):
+        for folder in ("workflow", *(f"dist/{host}" for host in build_dist.HOSTS)):
+            path, = (ROOT / folder).rglob("skills/independent-review/SKILL.md")
+            text = path.read_text(encoding="utf-8")
+            for expected in (
+                    "writes the raw result into a file itself", "publishes it with `audit review-publish`",
+                    "reports the SHA-256 digest of the file",
+                    "The implementation agent does not write, copy, or correct the result.",
+                    "get the unchanged file from the child; do not calculate a new digest",
+                    "does not show who wrote the result", "audit review-form 123", "--output-sha256 DIGEST",
+                    "The child publishes this result, but the host does not record it", "the record then says `NOT_PUBLISHED`"):
+                self.assertIn(expected, text, folder)
+            path, = (ROOT / folder).rglob("skills/contract-audit/SKILL.md")
+            self.assertIn("with the digest that the child reported", path.read_text(encoding="utf-8"), folder)
+
     def test_the_documents_name_the_current_number_of_skills(self):
         self.assertEqual(17, len(SKILLS))
         for relative, text in (

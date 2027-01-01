@@ -75,6 +75,10 @@
   - [22.2 REQ-TEV-002 Results of one test run](#222-req-tev-002-results-of-one-test-run)
   - [22.3 REQ-TEV-003 A requirement passes only with its own tests](#223-req-tev-003-a-requirement-passes-only-with-its-own-tests)
   - [22.4 REQ-TEV-004 Requirements of a test specification](#224-req-tev-004-requirements-of-a-test-specification)
+- [23 Issue #113 Output of the reviewer](#23-issue-113-output-of-the-reviewer)
+  - [23.1 REQ-RVO-001 The reviewer writes the output](#231-req-rvo-001-the-reviewer-writes-the-output)
+  - [23.2 REQ-RVO-002 The record belongs to the unchanged output](#232-req-rvo-002-the-record-belongs-to-the-unchanged-output)
+  - [23.3 REQ-RVO-003 The result names the limits of its origin](#233-req-rvo-003-the-result-names-the-limits-of-its-origin)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -128,6 +132,9 @@
 - [REQ-TEV-002](#req-tev-002) — 22.2 REQ-TEV-002 Results of one test run
 - [REQ-TEV-003](#req-tev-003) — 22.3 REQ-TEV-003 A requirement passes only with its own tests
 - [REQ-TEV-004](#req-tev-004) — 22.4 REQ-TEV-004 Requirements of a test specification
+- [REQ-RVO-001](#req-rvo-001) — 23.1 REQ-RVO-001 The reviewer writes the output
+- [REQ-RVO-002](#req-rvo-002) — 23.2 REQ-RVO-002 The record belongs to the unchanged output
+- [REQ-RVO-003](#req-rvo-003) — 23.3 REQ-RVO-003 The result names the limits of its origin
 <!-- heading-map:end -->
 
 
@@ -927,3 +934,37 @@ At least one frozen test specification must cover a requirement of this set. The
 The second way adds no requirement to the Plan, so a test specification with items of other requirements does not extend the work. A test item that occurs only in the text, in a list, in a link, in a code block, or in a comment is not enough. A test specification that covers another area does not take the place of the one that defines the test items of the changed requirements.
 
 In all other cases `verification plan` stops before it stores a Plan. This includes a matrix that is missing, unreadable, or not valid UTF-8 text. The reason names the matrix, the test specifications, and the next step. Every command that reads a stored Plan applies the same rule. A source that changed or disappeared after the Plan stops that command earlier, as before. A Plan whose test specification declares a requirement works as before, and the Plan format and its digest do not change.
+
+<a id="issue-113-output-of-the-reviewer"></a>
+## 23 Issue #113 Output of the reviewer
+
+<a id="req-rvo-001"></a>
+### 23.1 REQ-RVO-001 The reviewer writes the output
+
+The reviewer writes its complete result into one JSON file with the schema `PASES_INDEPENDENT_REVIEW_CONTEXT_V2`. Nobody else writes or changes the verdict, the results of the checked items, the findings, the description of the session, the context ID, or the identifiers.
+
+`audit review-form` writes a form for this file. The form contains the exact subject, the reviewed HEAD, the identity of the current implementation, and one row for each required item. It contains no verdict, no status, and no evidence, so an unfinished form is refused as a review. The command does not replace a file that has other content. The command output gives the text of each checklist item.
+
+The reviewer completes the file and reports its SHA-256 digest with the result. The digest covers the bytes of the whole file.
+
+<a id="req-rvo-002"></a>
+### 23.2 REQ-RVO-002 The record belongs to the unchanged output
+
+`audit independent` requires the digest that the reviewer reported in `--output-sha256`. It stops when the file has another digest. It also stops when the repository, the Issue, the pull request, the HEAD, the contract, or the Plan in the file is not the current one, and it names the different fields. The pull request must be open, not a draft, and in the same repository. Its HEAD must be the reviewed HEAD, and its text must contain the valid link to the Issue. `audit review-form` and `audit review-publish` have the same conditions for the pull request.
+
+`audit review-publish` publishes the output as one comment on the pull request. The runtime makes the comment from the file, so no person or agent copies the result. The comment contains the digests of the output and the subject, the verdict, the checked items with the names of their evidence files, all findings, the description of the session, and the confidence in the origin. Text of the reviewer appears literally. The command also publishes a result that is not `PASS`, and a `PASS` with unresolved findings that the work can fix. `audit independent` still refuses the second one ([REQ-GRD-007](#req-grd-007)). All other checks are the same as for the record. The command refuses a comment that is longer than GitHub permits. Such a result can still be recorded without a publication. Both commands refuse an output that contains a control character or an incomplete Unicode character. Tabs and line ends are permitted. When the same output is already the newest result, the command returns the existing comment.
+
+`audit independent` compares the output with the newest published result for the same subject. The complete comment must be the one that the runtime makes from the output. A difference stops the record, and the message names the comment. A new result for the same HEAD replaces an earlier one, and the replaced output cannot be recorded or published again. A published result for another subject does not take part. A newest result that cannot be read stops the record until the result is published again. A comment that contains the first line of a result after spaces or at the start of another line also cannot be read. Only comments of an owner, a member, or a collaborator of the repository count, so another person cannot stop the work with a comment.
+
+Publication stays optional. Without a published result, the output of the command says `NOT_PUBLISHED`, and the other checks stay the same. A comment that a person or an agent wrote in another way is not compared. All checks happen before the first local write.
+
+<a id="req-rvo-003"></a>
+### 23.3 REQ-RVO-003 The result names the limits of its origin
+
+An equal digest and an equal comment show that the text did not change. They do not show who wrote the text, and they never raise the confidence. The confidence stays `LIMITED` when the host did not report one of the three identifiers ([REQ-F01-016](workflow-spec.md#req-f01-016)). `audit independent`, `audit review-publish`, and the published comment name the missing identifiers and these limits. With all three identifiers, they say that P-ASES did not verify them.
+
+The reviewer and the implementation agent usually use the same GitHub account. A comment on the pull request therefore cannot show which of them wrote it. The reported digest also comes through the host. An implementation agent that replaces the file, the digest, and the comment together is not detected.
+
+The comparison uses only the comments that exist at that time. A deleted comment, or a comment whose first line starts with other text or names another subject, does not take part. An earlier result can then become the newest one again, or the output says `NOT_PUBLISHED`.
+
+The conditions for a passing review and for Readiness do not change. Missing identifiers alone do not block. The formats of the saved records do not change, and saved reviews of the formats V1, V2, and V3 stay readable.

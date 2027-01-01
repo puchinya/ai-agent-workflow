@@ -169,6 +169,13 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [9.3.1 ORA-TEV-003 Other tests do not replace a mapped test](#931-ora-tev-003-other-tests-do-not-replace-a-mapped-test)
   - [9.4 TST-TEV-004 Requirements of a test specification](#94-tst-tev-004-requirements-of-a-test-specification)
     - [9.4.1 ORA-TEV-004 The frozen links decide the coverage](#941-ora-tev-004-the-frozen-links-decide-the-coverage)
+- [10 Issue #113 Output of the reviewer tests](#10-issue-113-output-of-the-reviewer-tests)
+  - [10.1 TST-RVO-001 The reviewer writes the output](#101-tst-rvo-001-the-reviewer-writes-the-output)
+    - [10.1.1 ORA-RVO-001 Only a completed form is a review](#1011-ora-rvo-001-only-a-completed-form-is-a-review)
+  - [10.2 TST-RVO-002 The record belongs to the unchanged output](#102-tst-rvo-002-the-record-belongs-to-the-unchanged-output)
+    - [10.2.1 ORA-RVO-002 A difference stops the record](#1021-ora-rvo-002-a-difference-stops-the-record)
+  - [10.3 TST-RVO-003 The result names the limits of its origin](#103-tst-rvo-003-the-result-names-the-limits-of-its-origin)
+    - [10.3.1 ORA-RVO-003 An equal digest does not raise the confidence](#1031-ora-rvo-003-an-equal-digest-does-not-raise-the-confidence)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -323,6 +330,12 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
 - [ORA-TEV-003](#ora-tev-003) — 9.3.1 ORA-TEV-003 Other tests do not replace a mapped test
 - [TST-TEV-004](#tst-tev-004) — 9.4 TST-TEV-004 Requirements of a test specification
 - [ORA-TEV-004](#ora-tev-004) — 9.4.1 ORA-TEV-004 The frozen links decide the coverage
+- [TST-RVO-001](#tst-rvo-001) — 10.1 TST-RVO-001 The reviewer writes the output
+- [ORA-RVO-001](#ora-rvo-001) — 10.1.1 ORA-RVO-001 Only a completed form is a review
+- [TST-RVO-002](#tst-rvo-002) — 10.2 TST-RVO-002 The record belongs to the unchanged output
+- [ORA-RVO-002](#ora-rvo-002) — 10.2.1 ORA-RVO-002 A difference stops the record
+- [TST-RVO-003](#tst-rvo-003) — 10.3 TST-RVO-003 The result names the limits of its origin
+- [ORA-RVO-003](#ora-rvo-003) — 10.3.1 ORA-RVO-003 An equal digest does not raise the confidence
 <!-- heading-map:end -->
 
 
@@ -1353,3 +1366,42 @@ Requirement: [REQ-TEV-004](../specs/runtime-spec.md#req-tev-004). Design: [DES-T
 #### 9.4.1 ORA-TEV-004 The frozen links decide the coverage
 
 A Plan is created when the matrix links an item with its own heading to a required requirement, and its required set is exactly the requirements of the contract and of the declaring sources. The stored Plan is read by the same rule: only the missing evidence stays open, and a requirement that the contract gets later is reported as missing. Each other case is refused, no Plan is stored, and the reason names the matrix, the test specification, and the next step. A second test specification without a linked item is refused by its own name, and one for another requirement is accepted. A Plan without a required requirement is refused as before. A test specification that declares its requirements works without the matrix. With the real documents, `distribution-tests.md` alone is enough, and no requirement of another area is needed. Each item of the matrix has a heading in a real test specification.
+
+<a id="issue-113-output-of-the-reviewer-tests"></a>
+## 10 Issue #113 Output of the reviewer tests
+
+<a id="tst-rvo-001"></a>
+### 10.1 TST-RVO-001 The reviewer writes the output
+
+Requirement: [REQ-RVO-001](../specs/runtime-spec.md#req-rvo-001). Design: [DES-RVO-001](../design/runtime-design.md#des-rvo-001).
+
+**Setup and action:** Write a form, record it and publish it without a result, complete it, and write the form again over the completed file. Call each command through the command line. Read the Skill in the source and in each host package.
+
+<a id="ora-rvo-001"></a>
+#### 10.1.1 ORA-RVO-001 Only a completed form is a review
+
+The form contains the current subject, each required item once, and no result. An unfinished form is neither recorded nor published. A completed file keeps its bytes. The Skill tells the reviewer to write, publish, and report the output, and tells the implementation agent not to change it.
+
+<a id="tst-rvo-002"></a>
+### 10.2 TST-RVO-002 The record belongs to the unchanged output
+
+Requirement: [REQ-RVO-002](../specs/runtime-spec.md#req-rvo-002). Design: [DES-RVO-002](../design/runtime-design.md#des-rvo-002).
+
+**Setup and action:** Record an unchanged output. Change the verdict, a finding, the list of findings, a checked item, the session text, and only the last byte, with and without a published result, and also with a newly calculated digest. Use each other field of the subject, an old HEAD, an edited comment, an amended result, an unreadable comment, a moved first line, a lost answer from GitHub, a deleted comment, comments and copies of outsiders, a failed review, text that looks like Markdown or a mention, a text that is too long, and control characters. Publish a `PASS` with an unresolved finding that the work can fix. Use a digest in upper case and an incomplete one. Use a draft pull request and one without the link to the Issue.
+
+<a id="ora-rvo-002"></a>
+#### 10.2.1 ORA-RVO-002 A difference stops the record
+
+The unchanged output is stored with its exact bytes. Each change stops the record with the reason, and nothing is stored. With a published result, a new digest does not hide the change. A review for another pull request, HEAD, contract, or Plan is refused, and the field is named. Only the newest result of a repository member for the same subject is compared. The same output is published once. It is published again only when its comment was edited or deleted, or when an unreadable comment followed it. A replaced output is refused. A `PASS` with a fixable finding is published but not recorded. Reviewer text appears literally. A draft pull request and a missing link to the Issue stop every command.
+
+<a id="tst-rvo-003"></a>
+### 10.3 TST-RVO-003 The result names the limits of its origin
+
+Requirement: [REQ-RVO-003](../specs/runtime-spec.md#req-rvo-003). Design: [DES-RVO-003](../design/runtime-design.md#des-rvo-003).
+
+**Setup and action:** Publish and record an output with each identifier missing, with all missing, and with all present. Write and read a saved review of each format.
+
+<a id="ora-rvo-003"></a>
+#### 10.3.1 ORA-RVO-003 An equal digest does not raise the confidence
+
+A missing identifier gives `LIMITED`, also when the digest and the comment are equal, and the result and the comment name it. They say that the digest and the account do not show the author. With all identifiers, the result is `HIGH` as before and says that they were not verified. Saved reviews of all three formats are read as before.
