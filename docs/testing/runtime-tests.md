@@ -1392,7 +1392,7 @@ Requirement: [REQ-RVO-002](../specs/runtime-spec.md#req-rvo-002). Design: [DES-R
 <a id="ora-rvo-002"></a>
 #### 10.2.1 ORA-RVO-002 A difference stops the record
 
-The unchanged output is stored with its exact bytes. Each change stops the record with the reason, and nothing is stored. With a published result, a new digest does not hide the change. A review for another pull request, HEAD, contract, or Plan is refused, and the field is named. Only the newest result of a repository member for the same subject is compared. The same output is published once, and again only after an unreadable comment. A replaced output is refused. A `PASS` with a fixable finding is published but not recorded. Reviewer text appears literally. A draft pull request and a missing link to the Issue stop every command.
+The unchanged output is stored with its exact bytes. Each change stops the record with the reason, and nothing is stored. With a published result, a new digest does not hide the change. A review for another pull request, HEAD, contract, or Plan is refused, and the field is named. Only the newest result of a repository member for the same subject is compared. The same output is published once. It is published again only when its comment was edited or deleted, or when an unreadable comment followed it. A replaced output is refused. A `PASS` with a fixable finding is published but not recorded. Reviewer text appears literally. A draft pull request and a missing link to the Issue stop every command.
 
 <a id="tst-rvo-003"></a>
 ### 10.3 TST-RVO-003 The result names the limits of its origin

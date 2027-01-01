@@ -352,6 +352,15 @@ class ReviewOutputTests(unittest.TestCase):
             if published:
                 self.complete(findings=[first])
                 self.run_command("review-publish")
+            # Only one more byte at the end, with no other change.
+            self.assertEqual(reported, self.complete(findings=[first]))
+            self.file.write_bytes(self.file.read_bytes() + b"\n")
+            with self.assertRaisesRegex(cli.CLIError, f"the reviewer reported {reported}"):
+                self.record(reported)
+            if published:
+                with self.assertRaisesRegex(cli.CLIError, "differs from the newest result.*comment 900"):
+                    self.record(digest(self.file.read_bytes()))
+            self.assert_nothing_recorded()
             for name, change in changes.items():
                 with self.subTest(change=name, published=published):
                     changed = self.complete(**{"findings": [first], **change})
@@ -362,9 +371,6 @@ class ReviewOutputTests(unittest.TestCase):
                         with self.assertRaisesRegex(cli.CLIError, "differs from the newest result.*comment 900"):
                             self.record(changed)
                     self.assert_nothing_recorded()
-        self.file.write_bytes(self.file.read_bytes() + b"\n")
-        with self.assertRaisesRegex(cli.CLIError, "output changed"):
-            self.record(reported)
 
     def test_a_review_of_another_subject_is_refused(self):
         other = {"pr_number": 56, "pr_head_sha40": "e" * 40, "adc_comment_id": 124, "adc_sha256": "e" * 64,
@@ -418,6 +424,12 @@ class ReviewOutputTests(unittest.TestCase):
             self.github.comments[0]["body"] = changed
             with self.assertRaisesRegex(cli.CLIError, "differs from the newest result"):
                 self.record(reported)
+        # The same output can be published again after its comment was edited or deleted.
+        self.assertEqual(901, self.run_command("review-publish")[1]["comment_id"])
+        self.assertEqual(901, self.record(reported)[1]["publication_comment_id"])
+        self.github.comments.clear()
+        self.assertEqual(900, self.run_command("review-publish")[1]["comment_id"])
+        self.assertEqual("MATCH", self.record(reported)[1]["publication"])
 
     def test_only_the_newest_result_for_the_subject_counts(self):
         reported = self.complete()
