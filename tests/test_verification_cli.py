@@ -14,7 +14,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
 
-from p_ases import cli
+from p_ases import cli, test_evidence
 from p_ases.adc import ADCPointer
 from p_ases.evidence_store import EvidenceRecord, VerificationSubject, evidence_path, write_evidence
 from p_ases.execution import ExecutionBinding, write_binding
@@ -595,6 +595,132 @@ class TestEvidenceCommandTests(unittest.TestCase):
         code, output = self.run_cli("verification", "validate", 29, 83, "b" * 40, output["plan_path"])
         self.assertEqual(code, 2)
         self.assertIn("frozen Plan source changed: docs/testing/test-map.json", " ".join(output["reasons"]))
+
+    def write_test_specification(self, text="### 2.1 TST-AA-001 One\n\n### 2.2 TST-AA-002 Two\n"):
+        (self.root / "tests.md").write_text(text, encoding="utf-8")
+
+    def refused(self, *reasons, **arguments):
+        code, output = self.plan(**arguments)
+        self.assertEqual((code, output["status"]), (2, "BLOCKED"))
+        for reason in reasons:
+            self.assertIn(reason, " ".join(output["reasons"]))
+        self.assertEqual(self.stored("plans"), [])
+
+    def test_the_matrix_links_a_test_specification_to_its_requirements(self):
+        self.write_map(mapped={key: [name] for key, name in self.NAMES.items()})
+        matrix = self.root / "docs/testing/traceability.md"
+        matrix.write_text(matrix.read_text(encoding="utf-8") + "| [REQ-ZZ-001](a#b) | [TST-ZZ-001](a#b) |\n", encoding="utf-8")
+        for text in ("### 2.1 TST-AA-001 One\n\n### 2.2 TST-AA-002 Two\n", "# TST-AA-002\n",
+                     "### 4.2 3.7 TST-AA-001 Two section numbers\n", "```\ncode\n```\n<!-- note -->\n## TST-AA-001\n",
+                     "<!--\n```\n-->\n# TST-AA-001\n", "```\n<!--\n```\n# TST-AA-001\n", "~~~\n```\n~~~~\n# TST-AA-001\n",
+                     "```\ncode\n````\n# TST-AA-001\n",
+                     "## TST-AA-001: one\n\n## 3 TST-ZZ-001 Another area\n"):
+            with self.subTest(text=text):
+                self.write_test_specification(text)
+                code, output = self.plan()
+                self.assertEqual((code, output["reasons"]), (0, []))
+                # The item of another area does not extend the work.
+                self.assertEqual(output["required_req_ids"], ["REQ-AA-001", "REQ-AA-002"])
+                code, result = self.run_cli("verification", "validate", 29, 83, "b" * 40, output["plan_path"])
+                self.assertEqual((code, result["schema"], result["subject"]["plan_sha256"]),
+                                 (2, "PASES_VERIFICATION_RESULT_V1", output["plan_sha256"]))
+                self.assertEqual([reason.split(":")[0] for reason in result["reasons"]], [
+                    "required Evidence is missing", "required Evidence is missing", "Required Checks could not be verified"])
+
+    def test_a_stored_plan_needs_a_requirement_that_the_contract_gets_later(self):
+        self.write_test_specification()
+        self.write_map(mapped={key: [name] for key, name in self.NAMES.items()})
+        plan_path = self.plan()[1]["plan_path"]
+        cli.verify_adc.return_value.contract.requirement_ids += ("REQ-AA-003",)
+        code, output = self.run_cli("verification", "validate", 29, 83, "b" * 40, plan_path)
+        self.assertEqual((code, output["status"]), (2, "BLOCKED"))
+        self.assertIn("REQ-AA-003", " ".join(output["reasons"]))
+
+    def test_a_test_specification_without_a_linked_item_is_refused(self):
+        self.write_map(mapped={key: [name] for key, name in self.NAMES.items()})
+        for text in ("# Tests\n", "TST-AA-001 in a paragraph\n", "- [TST-AA-001](#a) in a list\n", "### See TST-AA-001\n",
+                     "### 2.1 TST-AA-0011 Longer\n", "# TST-AA-001/x\n", "## TST-AA-001\u2013002\n", "    # TST-AA-001 Code\n",
+                     "```\n# TST-AA-001 Code\n```\n", "````\n```\n# TST-AA-001 Code\n````\n", "~~~\n```\n# TST-AA-001 Code\n",
+                     "```\n# TST-AA-001\n", "~~~\n# TST-AA-001\n", "<!--\n# TST-AA-001\n", "<!--\n# TST-AA-001 Comment\n-->\n", "<!-- note --># TST-AA-001\n", "### 2.1 ORA-AA-001 Oracle\n", "### 2.1 TST-ZZ-001 Not linked\n"):
+            with self.subTest(text=text):
+                self.write_test_specification(text)
+                self.refused("links no test item of tests.md to a REQ-ID", "add the links to the matrix")
+
+    def test_a_link_to_an_unneeded_requirement_or_a_bad_matrix_is_refused(self):
+        self.write_test_specification()
+        self.write_map(mapped={key: [name] for key, name in self.NAMES.items()})
+        matrix = self.root / "docs/testing/traceability.md"
+        matrix.write_text("| [REQ-ZZ-001](a#b) | [TST-AA-001](a#b) |\n", encoding="utf-8")
+        self.refused("links no test item of the frozen test specifications (tests.md) to a required REQ-ID",
+                     "freeze the test specification that defines")
+        matrix.write_bytes(b"| [REQ-AA-001](a#b) | [TST-AA-001](a#b) | \xff |\n")
+        self.refused("docs/testing/traceability.md is not valid UTF-8 text", "(tests.md)", "correct the file")
+        self.refused("(tests.md) declare no normative REQ-ID", "freeze docs/testing/traceability.md", matrix=False)
+        broken = ("docs/testing/traceability.md is missing or unreadable", "(tests.md)", "restore it as a readable regular file")
+        read_bytes = Path.read_bytes
+
+        def no_matrix(path):
+            if path.name == matrix.name:
+                raise PermissionError(13, "Permission denied", str(path))
+            return read_bytes(path)
+
+        with patch.object(Path, "read_bytes", no_matrix):
+            self.refused(*broken)
+        matrix.unlink()
+        self.refused(*broken)
+
+    def test_each_test_specification_needs_a_linked_item(self):
+        self.write_test_specification()
+        self.write_map()
+        matrix = self.root / "docs/testing/traceability.md"
+        matrix.write_text(matrix.read_text(encoding="utf-8") + "| [REQ-ZZ-001](a#b) | [TST-ZZ-001](a#b) |\n", encoding="utf-8")
+        contract = SimpleNamespace(requirement_ids=("REQ-AA-001",))
+        sources = (("test_specification", "tests.md", ""), ("test_specification", "other.md", ""),
+                   ("oracle", "docs/testing/traceability.md", ""))
+        (self.root / "other.md").write_text("# TST-ZZ-001 Another requirement\n", encoding="utf-8")
+        self.assertEqual(cli._normative_req_ids(contract, sources, self.root), ("REQ-AA-001",))
+        (self.root / "other.md").write_text("# Notes\n", encoding="utf-8")
+        with self.assertRaisesRegex(cli.PlanError, r"links no test item of other\.md to a REQ-ID"):
+            cli._normative_req_ids(contract, sources, self.root)
+
+    def test_linked_test_items_do_not_reduce_the_required_set(self):
+        self.write_test_specification()
+        self.write_map(mapped={key: [name] for key, name in self.NAMES.items()})
+        self.refused("missing: REQ-AA-002", tests=("TST-AA-001",))
+        (self.root / "spec.md").write_text("REQ-AA-001: one.\n### 3.1 REQ-AA-003 Three\n", encoding="utf-8")
+        self.refused("missing: REQ-AA-003")
+
+    def test_a_declared_requirement_needs_no_matrix(self):
+        sources = (("specification", "spec.md", ""), ("test_specification", "tests.md", ""))
+        contract = SimpleNamespace(requirement_ids=("REQ-AA-001",))
+        self.assertEqual(cli._normative_req_ids(contract, sources, self.root), ("REQ-AA-001", "REQ-AA-002"))
+        self.write_map()
+        (self.root / "docs/testing/traceability.md").write_bytes(b"\xff")
+        sources += (("oracle", "docs/testing/traceability.md", ""),)
+        self.assertEqual(cli._normative_req_ids(contract, sources, self.root), ("REQ-AA-001", "REQ-AA-002"))
+
+    def test_the_real_distribution_tests_are_enough(self):
+        root = Path(__file__).resolve().parents[1]
+        names = (("oracle", "docs/testing/traceability.md"), ("specification", "docs/specs/distribution-spec.md"))
+        contract = SimpleNamespace(requirement_ids=("REQ-DIST-001",))
+        for tests in ("distribution-tests.md", "runtime-tests.md"):
+            with self.subTest(tests=tests):
+                sources = tuple((*row, "") for row in (*names, ("test_specification", f"docs/testing/{tests}")))
+                if tests == "distribution-tests.md":
+                    required = cli._normative_req_ids(contract, sources, root)
+                    self.assertTrue(required and all(item.startswith("REQ-DIST-") for item in required))
+                else:
+                    with self.assertRaisesRegex(cli.PlanError, "links no test item"):
+                        cli._normative_req_ids(contract, sources, root)
+
+    def test_each_item_of_the_real_matrix_has_a_heading(self):
+        folder = Path(__file__).resolve().parents[1] / "docs/testing"
+        matrix = (folder / "traceability.md").read_bytes()
+        items = frozenset().union(*test_evidence._matrix_links(matrix).values())
+        text = "\n".join(path.read_text(encoding="utf-8") for path in folder.glob("*-tests.md"))
+        rows = "".join(f"| [REQ-{number}](a#b) | [{item}](a#b) |\n" for number, item in enumerate(sorted(items)))
+        self.assertEqual(len(test_evidence.linked_requirements(text, rows.encode("utf-8"))), len(items))
+        self.assertGreater(len(items), 200)
 
     def test_a_plan_cannot_leave_out_a_linked_test_item(self):
         self.write_map(mapped={"TST-AA-001": [self.NAMES["TST-AA-001"]]}, migrating=["TST-AA-002"])

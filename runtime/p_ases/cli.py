@@ -215,8 +215,8 @@ from .verification_plan import (
 )
 from .path_safety import path_has_symlink
 from .test_evidence import (
-    MATRIX_PATH, TEST_MAP_KIND, TEST_MAP_PATH, TEST_RESULTS_TYPE, TestEvidence, TestMap, judge_record, parse_test_map,
-    parse_test_results, plan_problems, results_match, state_report,
+    MATRIX_PATH, TEST_MAP_KIND, TEST_MAP_PATH, TEST_RESULTS_TYPE, TestEvidence, TestEvidenceError, TestMap, judge_record, linked_requirements,
+    parse_test_map, parse_test_results, plan_problems, results_match, state_report,
 )
 from .user_review import (
     COMMENT_NOTICE, FeedbackEvent, FeedbackSnapshot, ParentFeedbackSnapshot, ParentReviewSubject,
@@ -422,9 +422,42 @@ _DECLARED_REQ = re.compile(
 _ISSUE_REF = re.compile(r"(?:#|issues/)([1-9][0-9]*)\b", re.IGNORECASE)
 
 
+def _matrix_bytes(root: Path, names: str) -> bytes:
+    """Read the frozen matrix. An error names it and the test specifications of the Plan."""
+    try:
+        return _source_path(root, MATRIX_PATH).read_bytes()
+    except (OSError, PlanError) as exc:
+        raise PlanError(f"{MATRIX_PATH} is missing or unreadable, so the Plan cannot use it with the test specifications "
+                        f"({names}); restore it as a readable regular file") from exc
+
+
+def _require_linked_test_specification(required: set[str], test_specs: dict[str, str],
+                                       source_digests: tuple[tuple[str, str, str], ...], root: Path) -> None:
+    """Without a declared REQ-ID, the frozen matrix must link each test specification, and one to a required REQ-ID."""
+    names = ", ".join(sorted(test_specs)) or "none"
+    if MATRIX_PATH not in {name for _kind, name, _digest in source_digests}:
+        raise PlanError(f"the frozen test specifications ({names}) declare no normative REQ-ID; "
+                        f"freeze {MATRIX_PATH} as an oracle source, or start a line with the REQ-ID")
+    matrix = _matrix_bytes(root, names)
+    try:
+        linked = {name: linked_requirements(text, matrix) for name, text in test_specs.items()}
+    except TestEvidenceError as exc:
+        raise PlanError(f"{MATRIX_PATH} is not valid UTF-8 text, so it cannot link the test specifications ({names}) "
+                        "to a REQ-ID; correct the file") from exc
+    unlinked = ", ".join(sorted(name for name, requirements in linked.items() if not requirements))
+    if unlinked:
+        raise PlanError(f"{MATRIX_PATH} links no test item of {unlinked} to a REQ-ID; add the links to the matrix, "
+                        "or remove the test specification from the sources")
+    if not any(requirements & required for requirements in linked.values()):
+        raise PlanError(f"{MATRIX_PATH} links no test item of the frozen test specifications ({names}) to a required "
+                        "REQ-ID; freeze the test specification that defines the linked test items")
+
+
 def _normative_req_ids(contract: Any, source_digests: tuple[tuple[str, str, str], ...], root: Path) -> tuple[str, ...]:
+    """Return the requirements of the contract and the sources. One test specification must cover one of them."""
     found: set[str] = set(contract.requirement_ids)
     test_spec_ids: set[str] = set()
+    test_specs: dict[str, str] = {}
     for kind, name, _digest in source_digests:
         if kind not in {"specification", "test_specification"}:
             continue
@@ -436,8 +469,9 @@ def _normative_req_ids(contract: Any, source_digests: tuple[tuple[str, str, str]
         found.update(declared)
         if kind == "test_specification":
             test_spec_ids.update(declared)
+            test_specs[name] = text
     if not test_spec_ids:
-        raise PlanError("frozen test specifications declare no normative REQ-ID")
+        _require_linked_test_specification(found, test_specs, source_digests, root)
     return tuple(sorted(found))
 
 
@@ -695,12 +729,14 @@ def _verification_plan(args: argparse.Namespace, repository: str, root: Path, gi
     if any(not isinstance(value[key], list) for key in ("sources", "entries", "oracles", "tests")):
         raise CLIError("Plan input sources, entries, oracles, and tests must be arrays")
     sources: list[tuple[str, str, str]] = []
+    test_specs = ", ".join(sorted(str(item.get("name")) for item in value["sources"] if isinstance(item, dict)
+                                  and item.get("kind") == "test_specification")) or "none"
     for item in value["sources"]:
         if not isinstance(item, dict) or set(item) != {"kind", "name"}:
             raise CLIError("Plan source entries must contain exactly kind and name")
         kind, name = item["kind"], item["name"]
-        path = _source_path(root, name)
-        sources.append((kind, name, hashlib.sha256(path.read_bytes()).hexdigest()))
+        data = _matrix_bytes(root, test_specs) if name == MATRIX_PATH else _source_path(root, name).read_bytes()
+        sources.append((kind, name, hashlib.sha256(data).hexdigest()))
     source_rows = tuple(sorted(sources))
     entries = tuple(PlanEntry.from_dict(item) for item in value["entries"])
     oracles = tuple(OracleDefinition.from_dict(item) for item in value["oracles"])

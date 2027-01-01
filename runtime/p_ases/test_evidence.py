@@ -25,6 +25,12 @@ STATES = ("mapped", "manual", "migrating")
 TEST_NAME = re.compile(r"[^\s\x00-\x1f\x7f](?:[^\x00-\x1f\x7f]*[^\s\x00-\x1f\x7f])?")
 SHA40 = re.compile(r"[0-9a-f]{40}")
 MATRIX_LINK = re.compile(r"\[([^\[\]]+)\]\(")
+HEADING_ID = re.compile(r"^ {0,3}#{1,6}[ \t]+(?:[0-9]+(?:\.[0-9]+)*[ \t]+)*([A-Za-z0-9._-]+)(?=\s|:|\||\(|$)", re.MULTILINE)
+# The block that starts first wins, so a fence in a comment and a comment mark in a code block have no effect.
+HIDDEN_BLOCK = re.compile(
+    r"^ {0,3}(?:<!--.*?(?:-->[^\n]*|\Z)"
+    r"|(`{3,})[^`\n]*$.*?(?:^ {0,3}\1`*[ \t]*$|\Z)"
+    r"|(~{3,})[^\n]*$.*?(?:^ {0,3}\2~*[ \t]*$|\Z))", re.MULTILINE | re.DOTALL)
 
 
 class TestEvidenceError(PlanError):
@@ -83,6 +89,12 @@ def _matrix_links(matrix: bytes) -> dict[str, frozenset[str]]:
         for requirement in filter(REQ_ID.fullmatch, MATRIX_LINK.findall(cells[1])):
             links.setdefault(requirement, set()).update(filter(TEST_ID.fullmatch, MATRIX_LINK.findall(line)))
     return {requirement: frozenset(items) for requirement, items in links.items()}
+
+
+def linked_requirements(document: str, matrix: bytes) -> frozenset[str]:
+    """Return the requirements whose linked test item has its own heading in the test specification."""
+    defined = set(HEADING_ID.findall(HIDDEN_BLOCK.sub("", document)))
+    return frozenset(requirement for requirement, items in _matrix_links(matrix).items() if items & defined)
 
 
 def parse_test_map(data: bytes, matrix: bytes = b"") -> TestMap:

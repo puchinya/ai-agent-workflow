@@ -11,7 +11,7 @@ Owner: runtime/p_ases/verification_plan.py, oracle_trace.py, verification.py, ev
 ## Workflow
 
 1. Freeze requirement, source, Oracle, and test identities before collecting results.
-2. Require each normative requirement to map to a test and an independent Oracle.
+2. Require each normative requirement to map to a test and an independent Oracle. Freeze the test specifications that define the test items of the changed requirements. They need no line with a `REQ-ID` when the frozen `docs/testing/traceability.md` links their items to a required requirement.
 3. Collect observations only for the exact repository, Issue, PR, HEAD, and Plan.
 4. When the repository has `docs/testing/test-map.json`, freeze it as the source kind `test_map`, and freeze `docs/testing/traceability.md`. Plan every test item that the matrix links to each requirement. Require `test_results` evidence for each mapped test item, run all tests once at the exact HEAD, and collect the same results file for each entry. Do not run the tests again for each requirement. Report which requirements are mapped, manual, and migrating.
 5. Re-evaluate final evidence after implementation changes. Empty plans and skipped checks remain non-passing.
