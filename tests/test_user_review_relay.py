@@ -1812,6 +1812,8 @@ class ReviewHistoryReplayTests(unittest.TestCase):
                     patch("p_ases.cli._require_current_user_review_authority"), \
                     patch("p_ases.cli._solo_owner_identity", return_value=(OWNER_ID, OWNER_ID, READ_ONLY_VERIFIER_ID)), \
                     patch("p_ases.cli._review_payload_from_github", return_value=current), \
+                    patch("p_ases.cli._names_the_merge", return_value=True), \
+                    patch("p_ases.cli.ordinary_merge_details", return_value={}), \
                     patch("p_ases.cli._read_user_review_relay_approval", return_value=first):
                 context = _user_review_owner_context(args, REPOSITORY, root, self.github, issue_number=82)
             self.assertEqual(context["prior_review_comment_id"], first.comment_id)

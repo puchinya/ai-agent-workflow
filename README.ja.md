@@ -27,7 +27,7 @@ flowchart TD
     verify --> review[user-review]
     review -->|同一スコープの修正| exec
     review -->|新しいスコープ| req
-    review -->|ユーザー最終判断と別途マージ承認| merge[マージ]
+    review -->|ユーザーの最終判断（マージの承認を含む）| merge[マージ]
     merge --> closed[GitHub Issueをクローズ]
   end
 ```
@@ -136,7 +136,7 @@ P-ASESは不明・失効した証跡について**fail-closed**で判定しま�
 GitHub Rulesetの設定には管理者権限が必要なため、P-ASESはレビュー方式が`solo_owner`の場合にRulesetを必須としていません。この方式では、Rulesetがない場合も、P-ASESは通常のマージの前に、次を同じPR HEADについて確認します。
 
 - 承認済みADCの範囲、Verification、Acceptance、必須CI、独立レビュー
-- User Reviewの最終判断と、そのPRのマージに対する所有者の別の承認
+- User Reviewの最終判断（承認の依頼に、そのPRのマージを明記します）
 
 既定のレビュー方式は`external_reviewer`です。この方式では、設定したチェックとPull Requestレビューを必須にするGitHubのブランチ保護を読み取れることが必要で、なければ停止します。
 

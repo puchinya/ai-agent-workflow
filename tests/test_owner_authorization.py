@@ -28,8 +28,12 @@ from p_ases.owner_authorization import (
     recovery_subject_sha256, rework_scope_sha256,
     write_authorization_plan,
 )
-from p_ases import approval_order
+from p_ases import approval_order, cli
+from p_ases.adc import PROPOSAL_HEADER, find_proposal, propose_adc
 from p_ases.approval_order import ApprovalOrderError
+from p_ases.approval_request import (
+    EFFECTS, REPLY, ApprovalRequestError, contract_request, other_request, read_summary, review_request,
+)
 from p_ases import owner_authorization as owner_module
 from p_ases.owner_consent import SCHEMA_V4, parse_owner_decision
 from p_ases.admin_auth import AdminAuthError
@@ -42,6 +46,7 @@ from p_ases.cli import (
     _publish_owner_approved_adc, _publish_owner_approved_ordinary_adc,
 )
 from p_ases.consumer_activation import ConsumerActivationError, verify_setup_pr_ready_to_merge
+from p_ases.phase_evidence import PhaseEvidenceError, require_unstarted_issue
 from p_ases.ruleset_management import RulesetManagementError
 from p_ases.verification_reads import shared_remote_branch_sha
 from test_owner_recovery import shared_client
@@ -122,6 +127,22 @@ def adoption_plan_payload() -> dict[str, object]:
 class TTY:
     def isatty(self):
         return True
+
+
+CONTRACT_SUMMARY = """## Approval summary
+
+### What changes
+
+- 承認の依頼が読みやすくなります。
+
+### What stays the same
+
+- なし
+
+### What to know
+
+- なし
+"""
 
 
 class FakeGitHub:
@@ -1577,7 +1598,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / "successor.md"
-            source.write_bytes(b"exact successor source bytes")
+            source.write_bytes(CONTRACT_SUMMARY.encode("utf-8"))
             (root / ".gitignore").write_text(".p_ases/\n", encoding="utf-8")
             for command in (
                 ["git", "init", "-b", "issues/71"],
@@ -1615,6 +1636,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
                 ruleset_plan=None, output=output, pr=None, head=None,
             )
             github = FakeGitHub()
+            shown = github.create_issue_comment(71, PROPOSAL_HEADER + CONTRACT_SUMMARY)["id"]
             with patch("p_ases.cli.parse_adc", return_value=SimpleNamespace(sha256=subject_sha256)), \
                     patch("p_ases.cli.verify_adc", side_effect=ADCError("pointer body mismatch")), \
                     patch("p_ases.cli.inspect_adc_supersede_repair", return_value=(pointer, repair)) as inspect, \
@@ -1625,12 +1647,13 @@ class OwnerAuthorizationTests(unittest.TestCase):
             plan = write_plan.call_args.args[1]
             self.assertEqual(result, 0)
             self.assertEqual(plan["target_issue_number"], 71)
+            self.assertEqual(shown, plan["details"]["proposal_comment_id"])
             self.assertEqual(plan["details"]["predecessor_repair"], repair)
             self.assertEqual(plan["details"]["preflight_source_head_sha40"], source_head)
             preflight_call.assert_called_once_with(root, source.read_bytes(), REPOSITORY, 71)
             inspect.assert_called_once_with(github, 71)
 
-            args.target_issue = 128
+            args.target_issue, args.attach_contract = 128, True
             with patch("p_ases.cli.parse_adc", return_value=SimpleNamespace(sha256=subject_sha256)), \
                     patch("p_ases.cli.verify_adc", side_effect=ADCError("pointer body mismatch")), \
                     patch("p_ases.cli.inspect_adc_supersede_repair", return_value=(pointer, repair)) as other_inspect, \
@@ -1641,6 +1664,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
             other_plan = other_write_plan.call_args.args[1]
             self.assertEqual(result, 0)
             self.assertEqual(other_plan["target_issue_number"], 128)
+            self.assertNotIn("proposal_comment_id", other_plan["details"])
             self.assertEqual(other_plan["details"]["predecessor_repair"], repair)
             self.assertEqual(other_plan["details"]["preflight_source_head_sha40"], source_head)
             other_preflight.assert_called_once_with(root, source.read_bytes(), REPOSITORY, 128)
@@ -2276,6 +2300,7 @@ class ReviewPlanPreflightTests(unittest.TestCase):
                 patch("p_ases.cli._user_review_owner_context", return_value=context), \
                 patch("p_ases.cli.create_authorization_plan", return_value={"issue_number": 82,
                       "plan_sha256": "2" * 64}) as create, \
+                patch("p_ases.cli._request_text", return_value=("text", None)), \
                 patch("p_ases.cli._approval_request", return_value={"presentation": "text"}) as request, \
                 patch("p_ases.cli.write_authorization_plan"):
             _owner_authorization_plan_command(args, REPOSITORY, ROOT, FakeGitHub())
@@ -2291,6 +2316,7 @@ class ReviewPlanPreflightTests(unittest.TestCase):
                 patch("p_ases.cli.ordinary_merge_details", return_value={}), \
                 patch("p_ases.cli.create_authorization_plan", return_value={
                     "issue_number": 82, "plan_sha256": "2" * 64}), \
+                patch("p_ases.cli._request_text", return_value=("text", None)), \
                 patch("p_ases.cli._approval_request", return_value={"presentation": "text"}) as request, \
                 patch("p_ases.cli.write_authorization_plan"):
             _owner_authorization_plan_command(args, REPOSITORY, ROOT, FakeGitHub())
@@ -2503,13 +2529,19 @@ class ApprovalOrderTests(unittest.TestCase):
     def plan(self, seed: str = "a", *, operation: str = "ADC_APPROVE", issue: int = 101, register: bool = True):
         plan = {
             "repository": REPOSITORY, "issue_number": issue, "operation": operation,
-            "subject_sha256": "1" * 64, "source_head_sha40": "2" * 40, "pr_number": None, "pr_head_sha40": None,
+            "subject_sha256": "1" * 64, "source_head_sha40": "2" * 40, "pr_number": None, "pr_head_sha40": None, "details": {},
             "plan_sha256": hashlib.sha256(f"plan {seed}".encode()).hexdigest(),
             "approval_scope_sha256": hashlib.sha256(f"scope {seed}".encode()).hexdigest(),
         }
         if register:
-            approval_order.register_plan(self.root, plan)
+            approval_order.register_plan(self.root, plan, self.text(plan))
         return plan
+
+    @staticmethod
+    def text(plan) -> str:
+        """A request text. Like the real one, it names the Issue, has its own number, and shows no SHA."""
+        number = int(plan["plan_sha256"][:6], 16)
+        return f"## #{plan['issue_number']} {plan['operation']}\n\n- 内容\n\n依頼の番号：{number}\n\n{REPLY}"
 
     def event(self, name: str, *, session: str = "one", cwd: Path | None = None, **fields):
         return approval_order.handle_event({
@@ -2519,7 +2551,7 @@ class ApprovalOrderTests(unittest.TestCase):
         return self.event("Stop", last_assistant_message=text, **{"stop_hook_active": False, **fields})
 
     def present(self, plan, **fields):
-        return self.answer("計画です。\n" + approval_order.presentation_text(plan), **fields)
+        return self.answer("計画です。\n" + self.text(plan), **fields)
 
     def reply(self, text: str, **fields):
         return self.event("UserPromptSubmit", prompt=text, **fields)
@@ -2536,14 +2568,238 @@ class ApprovalOrderTests(unittest.TestCase):
             return False
         return True
 
-    def test_the_presentation_names_the_complete_scope(self):
-        plan = {**self.plan(), "operation": "PR_MERGE", "pr_number": 7, "pr_head_sha40": "3" * 40}
-        text = approval_order.presentation_text(plan)
-        for value in (REPOSITORY, "#101", "PR_MERGE", "#7", "3" * 40, plan["subject_sha256"],
-                      plan["source_head_sha40"], plan["plan_sha256"], plan["approval_scope_sha256"],
-                      "merge します", self.APPROVE, "差し戻す"):
-            self.assertIn(value, text)
-        self.assertLessEqual(OWNER_PLAN_COMMANDS, set(approval_order.EFFECTS))
+    def test_every_operation_has_an_effect_in_its_request(self):
+        self.assertLessEqual(OWNER_PLAN_COMMANDS, set(EFFECTS))
+
+    def test_a_changed_request_text_is_no_presentation(self):
+        plan = self.plan()
+        text = self.text(plan)
+        for changed in (text.replace("内容", "別の内容"), text.removesuffix(REPLY), plan["plan_sha256"], ""):
+            with self.subTest(changed[:20]):
+                self.answer(changed)
+                self.reply(self.APPROVE)
+                self.assertFalse(self.approved(plan))
+        # A host may change only the line ends and the spaces before them.
+        self.answer("説明です。\r\n\r\n" + text.replace("\n", "  \r\n"))
+        self.reply(self.APPROVE)
+        self.assertTrue(self.approved(plan))
+
+    def test_an_active_plan_with_a_new_request_text_needs_a_new_approval(self):
+        plan = self.plan()
+        self.present(plan)
+        self.reply(self.APPROVE)
+        approval_order.register_plan(self.root, plan, self.text(plan) + "追加")
+        self.assertFalse(self.approved(plan))
+
+    def merge_plans(self, **values):
+        """A User Review plan whose request names the merge, and the later plan of this merge."""
+        state = {"pr_title_sha256": "4" * 64, "pr_base_sha40": "5" * 40}
+        subject = {"pr_number": 7, "pr_head_sha40": "3" * 40}
+        review = {**self.plan("review", operation="USER_REVIEW", register=False), **subject,
+                  "details": {"merge_scope_sha256": approval_order.merge_scope_sha256(state)}}
+        merge = {**self.plan("merge", operation="PR_MERGE", register=False), **subject,
+                 "details": {**state, "final_delivery_sha256": "6" * 64}, **values}
+        return review, merge
+
+    def approve(self, plan):
+        approval_order.register_plan(self.root, plan, self.text(plan))
+        self.present(plan)
+        self.reply(self.APPROVE)
+
+    def test_the_approved_user_review_permits_its_exact_merge(self):
+        review, merge = self.merge_plans()
+        approval_order.register_plan(self.root, review, self.text(review))
+        approval_order.register_plan(self.root, merge, self.text(merge))
+        self.assertFalse(self.approved(merge))
+        self.assertEqual([], approval_order.merge_reviews(self.root, 101, 7, "3" * 40))
+        self.approve(review)
+        self.assertTrue(self.approved(merge))
+        self.assertEqual(1, len(approval_order.merge_reviews(self.root, 101, 7, "3" * 40)))
+        for subject in ((102, 7, "3" * 40), (101, 8, "3" * 40), (101, 7, "9" * 40)):
+            self.assertEqual([], approval_order.merge_reviews(self.root, *subject))
+        # A newer merge plan replaces this one, and only the newer one may be used.
+        newer = {**merge, "plan_sha256": "b" * 64}
+        approval_order.register_plan(self.root, newer, self.text(newer))
+        self.assertTrue(self.approved(newer))
+        self.assertFalse(self.approved(merge))
+        approval_order.register_plan(self.root, merge, self.text(merge))
+        self.assertTrue(self.approved(merge))
+        self.reply("差し戻す")
+        self.assertEqual([], approval_order.merge_reviews(self.root, 101, 7, "3" * 40))
+        self.assertFalse(self.approved(merge))
+
+    def test_a_rejection_of_the_merge_stops_it_and_every_later_plan_of_it(self):
+        terminal = io.StringIO()
+        ways = {
+            "host event": lambda merge: (self.present(merge, session="two"), self.reply("差し戻す", session="two")),
+            "terminal": lambda merge: approval_order.confirm_in_terminal(
+                self.root, merge, stdin=io.StringIO("差し戻す\n"), stdout=terminal),
+        }
+        for name, reject in ways.items():
+            with self.subTest(name):
+                self.root = self.root / name.replace(" ", "-")
+                self.root.mkdir()
+                review, merge = self.merge_plans()
+                self.approve(review)
+                approval_order.register_plan(self.root, merge, self.text(merge))
+                self.assertTrue(self.approved(merge))
+                reject(merge)
+                self.assertFalse(self.approved(merge))
+                again = {**merge, "plan_sha256": "a" * 64}
+                approval_order.register_plan(self.root, again, self.text(again))
+                self.assertFalse(self.approved(again))
+
+    def test_a_rejection_withdraws_every_approval_of_the_conversation(self):
+        review, merge = self.merge_plans()
+        self.approve(review)
+        contract = self.plan("contract", issue=102)
+        self.present(contract)
+        self.reply(self.APPROVE)
+        approval_order.register_plan(self.root, merge, self.text(merge))
+        self.assertTrue(self.approved(merge) and self.approved(contract))
+        other = self.plan("other", issue=103)
+        self.present(other, session="two")
+        self.reply(self.APPROVE, session="two")
+        self.reply("差し戻す", session="two")
+        self.assertFalse(self.approved(other))
+        self.assertTrue(self.approved(merge) and self.approved(contract))
+        self.reply("差し戻す")
+        self.assertFalse(self.approved(merge) or self.approved(contract))
+
+    def test_a_damaged_record_never_keeps_an_approval_after_a_rejection(self):
+        def old_form(path):
+            record = {**json.loads(path.read_text(encoding="utf-8")), "schema": "PASES_APPROVAL_ORDER_PLAN_V1"}
+            path.write_text(json.dumps({**record, "record_sha256": approval_order._record_digest(record)}),
+                            encoding="utf-8")
+
+        damages = {
+            "damaged plan": ("plan", lambda path: path.write_text("{}", encoding="utf-8")),
+            "older form": ("plan", old_form),
+            "damaged session": ("session", lambda path: path.write_text("{}", encoding="utf-8")),
+        }
+        for name, (kind, damage) in damages.items():
+            # Each contract is damaged once, so the result does not depend on the order of the withdrawals.
+            for seed in ("a", "b", "c", "d"):
+                with self.subTest(name, seed=seed):
+                    self.root = self.root / f"{kind}-{name[:5].strip()}-{seed}"
+                    self.root.mkdir()
+                    review, merge = self.merge_plans()
+                    self.approve(review)
+                    contracts = [self.plan(seed + str(index), issue=102 + index) for index in range(3)]
+                    for contract in contracts:
+                        self.present(contract)
+                        self.reply(self.APPROVE)
+                    approval_order.register_plan(self.root, merge, self.text(merge))
+                    self.assertTrue(self.approved(merge))
+                    damage(next(self.root.rglob(f"plan-{contracts[1]['plan_sha256']}.json" if kind == "plan"
+                                                else "session-*.json")))
+                    with contextlib.suppress(ApprovalOrderError):
+                        self.reply("差し戻す")
+                    for plan in (review, merge, *contracts):
+                        self.assertFalse(self.approved(plan))
+
+    def test_a_rejection_of_an_unreadable_merge_ends_the_review(self):
+        review, merge = self.merge_plans()
+        self.approve(review)
+        approval_order.register_plan(self.root, merge, self.text(merge))
+        self.present(merge, session="two")
+        next(self.root.rglob(f"plan-{merge['plan_sha256']}.json")).write_text("{}", encoding="utf-8")
+        with self.assertRaisesRegex(ApprovalOrderError, "the rejection is recorded"):
+            self.reply("差し戻す", session="two")
+        approval_order.register_plan(self.root, merge, self.text(merge))
+        self.assertFalse(self.approved(merge))
+
+    def test_a_merge_can_be_approved_after_the_approval_of_the_review_was_damaged(self):
+        review, merge = self.merge_plans()
+        self.approve(review)
+        next(self.root.rglob(f"approval-{review['plan_sha256']}.json")).write_text("{}", encoding="utf-8")
+        self.assertEqual([], approval_order.merge_reviews(self.root, 101, 7, "3" * 40))
+        approval_order.register_plan(self.root, merge, self.text(merge))
+        self.assertFalse(self.approved(merge))
+        self.present(merge)
+        self.reply(self.APPROVE)
+        self.assertTrue(self.approved(merge))
+
+    def test_two_plans_never_share_one_request_text(self):
+        first, second = self.plan("first"), self.plan("second", register=False)
+        self.assertEqual((1, 2), tuple(approval_order.request_number(self.root, plan) for plan in (first, second)))
+        with self.assertRaisesRegex(ApprovalOrderError, "must differ"):
+            approval_order.register_plan(self.root, second, self.text(first) + "  \r\n")
+        # The refused plan changed nothing.
+        self.present(first)
+        self.reply(self.APPROVE)
+        self.assertTrue(self.approved(first))
+        approval_order.register_plan(self.root, second, self.text(second))
+        self.assertEqual((1, 2), tuple(approval_order.request_number(self.root, plan) for plan in (first, second)))
+        self.assertEqual(1, approval_order.request_number(self.root, self.plan("third", issue=102, register=False)))
+        # The operations of one Issue share the numbers, so the names of their attached files differ.
+        self.assertEqual(3, approval_order.request_number(
+            self.root, self.plan("change", operation="ADC_SUPERSEDE", register=False)))
+        # A reply to the old text approves no newer plan.
+        self.present(first)
+        self.reply(self.APPROVE)
+        self.assertFalse(self.approved(first) or self.approved(second))
+
+    def test_a_review_plan_may_bind_only_a_digest_as_its_merge(self):
+        def check(**values):
+            plan = issue71_user_review_plan()
+            plan.pop("plan_sha256"), plan.pop("approval_scope_sha256")
+            plan["details"] = {**plan["details"], **values}
+            plan["approval_scope_sha256"] = owner_module._approval_scope_sha256(plan)
+            plan["plan_sha256"] = hashlib.sha256(owner_module._canonical(plan)).hexdigest()
+            return owner_module._validate_plan(plan)
+
+        plan = check(merge_scope_sha256="9" * 64)
+        self.assertEqual({"pr_number": 75, "pr_head_sha40": PLAN_HEAD, "merge_scope_sha256": "9" * 64},
+                         approval_order.merge_scope(plan))
+        self.assertIsNone(approval_order.merge_scope(check()))
+        for values in ({"merge_scope_sha256": "9" * 40}, {"merge_scope_sha256": None}, {"proposal_comment_id": 1}):
+            with self.subTest(values), self.assertRaises(OwnerAuthorizationError):
+                check(**values)
+
+    def test_every_other_merge_still_needs_its_own_approval(self):
+        details = self.merge_plans()[1]["details"]
+        cases = {
+            "another HEAD": {"pr_head_sha40": "9" * 40}, "another PR": {"pr_number": 8},
+            "another Issue": {"issue_number": 102}, "another repository": {"repository": "other/repository"},
+            "moved base": {"details": {**details, "pr_base_sha40": "9" * 40}},
+            "changed title": {"details": {**details, "pr_title_sha256": "9" * 64}},
+            "exception": {"details": {**details, "schema": "PASES_OWNER_EXCEPTION_MERGE_SCOPE_V1"}},
+            "another operation": {"operation": "ISSUE_CLOSE"},
+        }
+        for name, values in cases.items():
+            with self.subTest(name):
+                self.root = self.root / name.replace(" ", "-")
+                self.root.mkdir()
+                review, merge = self.merge_plans(**values)
+                self.approve(review)
+                approval_order.register_plan(self.root, merge, self.text(merge))
+                self.assertFalse(self.approved(merge))
+        with self.subTest("an earlier review that did not name the merge"):
+            self.root = self.root / "earlier"
+            self.root.mkdir()
+            review, merge = self.merge_plans()
+            review["details"] = {}
+            self.approve(review)
+            approval_order.register_plan(self.root, merge, self.text(merge))
+            self.assertFalse(self.approved(merge))
+        with self.subTest("an exception merge with an equal digest"):
+            self.root = self.root / "equal"
+            self.root.mkdir()
+            review, merge = self.merge_plans(details=cases["exception"]["details"])
+            review["details"] = {"merge_scope_sha256": approval_order.merge_scope_sha256(merge["details"])}
+            self.approve(review)
+            approval_order.register_plan(self.root, merge, self.text(merge))
+            self.assertFalse(self.approved(merge))
+        with self.subTest("a damaged approval"):
+            self.root = self.root / "damaged"
+            self.root.mkdir()
+            review, merge = self.merge_plans()
+            self.approve(review)
+            approval_order.register_plan(self.root, merge, self.text(merge))
+            self.assertTrue(self.approved(merge))
+            next(self.root.rglob(f"approval-{review['plan_sha256']}.json")).write_text("{}", encoding="utf-8")
+            self.assertFalse(self.approved(merge))
 
     def test_the_correct_order_is_accepted_and_stores_no_message_text(self):
         plan = self.plan()
@@ -2586,8 +2842,8 @@ class ApprovalOrderTests(unittest.TestCase):
             "another plan": lambda plan: (
                 self.present(self.plan("other", issue=102)), self.reply(self.APPROVE)),
             "two plans in one answer": lambda plan: (
-                self.answer(approval_order.presentation_text(plan)
-                            + approval_order.presentation_text(self.plan("other", issue=102))),
+                self.answer(self.text(plan)
+                            + self.text(self.plan("other", issue=102))),
                 self.reply(self.APPROVE)),
             "rejection, then approval": lambda plan: (
                 self.present(plan), self.reply("差し戻す"), self.reply(self.APPROVE)),
@@ -2615,8 +2871,7 @@ class ApprovalOrderTests(unittest.TestCase):
         self.reply("subagent report")
         blocked = self.answer("報告を確認しました。")
         self.assertEqual("block", blocked["decision"])
-        self.assertIn(plan["plan_sha256"], blocked["reason"])
-        self.assertIn(plan["approval_scope_sha256"], blocked["reason"])
+        self.assertIn(self.text(plan), blocked["reason"])
         self.assertNotIn(approval_order.normalized_reply(blocked["reason"]), approval_order.APPROVAL_PHRASES)
         self.assertIsNone(self.answer("報告を確認しました。", stop_hook_active=True))
         self.assertIsNone(self.present(plan, stop_hook_active=True))
@@ -2626,7 +2881,7 @@ class ApprovalOrderTests(unittest.TestCase):
 
     def test_two_plans_in_one_answer_are_returned_to_the_agent(self):
         first, second = self.plan("first"), self.plan("second", issue=102)
-        both = approval_order.presentation_text(first) + approval_order.presentation_text(second)
+        both = self.text(first) + self.text(second)
         self.assertIn("exactly one plan", self.answer(both)["reason"])
 
     def test_a_plan_stops_waiting_when_it_cannot_be_used(self):
@@ -2712,10 +2967,10 @@ class ApprovalOrderTests(unittest.TestCase):
         plan = self.plan()
         self.present(plan)
         self.reply(self.APPROVE)
-        approval_order.register_plan(self.root, plan)
+        approval_order.register_plan(self.root, plan, self.text(plan))
         self.assertTrue(self.approved(plan))
         self.reply("差し戻す")
-        approval_order.register_plan(self.root, plan)
+        approval_order.register_plan(self.root, plan, self.text(plan))
         self.assertFalse(self.approved(plan))
         self.present(plan)
         self.reply(self.APPROVE)
@@ -2757,7 +3012,7 @@ class ApprovalOrderTests(unittest.TestCase):
             self.assertEqual((1, b""), (result.returncode, result.stdout))
             self.assertIn(b"was not recorded", result.stderr)
         self.assertEqual(1, event("PreToolUse").returncode)
-        shown = event("Stop", stop_hook_active=False, last_assistant_message=approval_order.presentation_text(plan))
+        shown = event("Stop", stop_hook_active=False, last_assistant_message=self.text(plan))
         self.assertEqual((0, b""), (shown.returncode, shown.stdout), shown.stderr)
         replied = event("UserPromptSubmit", prompt=self.APPROVE)
         self.assertEqual((0, b""), (replied.returncode, replied.stdout), replied.stderr)
@@ -2769,7 +3024,7 @@ class ApprovalOrderTests(unittest.TestCase):
             screen = io.StringIO()
             self.assertIs(expected, approval_order.confirm_in_terminal(
                 self.root, plan, stdin=io.StringIO(typed), stdout=screen))
-            self.assertIn(plan["plan_sha256"], screen.getvalue())
+            self.assertIn(self.text(plan), screen.getvalue())
             self.assertIs(expected, self.approved(plan))
         with self.assertRaisesRegex(ApprovalOrderError, "not registered"):
             approval_order.confirm_in_terminal(self.root, self.plan("unknown", register=False),
@@ -2796,7 +3051,7 @@ class ApprovalOrderTests(unittest.TestCase):
         self.assertIsNone(self.answer("別の話です。"))
 
     def test_the_presentation_can_be_read_from_an_output_without_japanese_letters(self):
-        text = approval_order.presentation_text(self.plan())
+        text = self.text(self.plan())
         for encoding in ("cp1252", "ascii", "utf-8"):
             with self.subTest(encoding):
                 raw = io.BytesIO()
@@ -2816,6 +3071,463 @@ class ApprovalOrderTests(unittest.TestCase):
                     github, ROOT, plan, approval_check=Mock(side_effect=ApprovalOrderError("stopped")))
             with self.assertRaises(TypeError):
                 authorize_operator_reported_plan(github, ROOT, plan)
+
+
+SUMMARY = """# 本文
+
+## Approval summary
+
+### What changes
+
+- 依頼が読みやすくなります。
+- 取り込みの承認は
+  1回で済みます。
+
+### What stays the same
+
+- 契約の承認は残ります。
+
+### What to know
+
+- なし
+
+## Requirements
+"""
+
+
+class ApprovalSummaryTests(unittest.TestCase):
+    def test_the_three_lists_are_read_in_both_languages(self):
+        expected = (("依頼が読みやすくなります。", "取り込みの承認は1回で済みます。"), ("契約の承認は残ります。",), ("なし",))
+        japanese = SUMMARY
+        for english, name in (("Approval summary", "承認の要約"), ("What changes", "何が変わるか"),
+                              ("What stays the same", "変わらないこと"), ("What to know", "知っておくこと")):
+            japanese = japanese.replace(english, name)
+        for text in (SUMMARY, SUMMARY.replace("\n", "\r\n"), japanese):
+            summary = read_summary(text, "the contract")
+            self.assertEqual(expected, (summary.changes, summary.unchanged, summary.notes))
+
+    def test_an_incomplete_summary_is_refused(self):
+        cases = {
+            "no text": None, "no section": "# 本文\n", "two sections": SUMMARY + SUMMARY,
+            "in a fence": "```\n" + SUMMARY + "```\n",
+            "missing part": SUMMARY.replace("### What to know\n\n- なし\n", ""),
+            "empty part": SUMMARY.replace("- 契約の承認は残ります。\n", ""),
+            "repeated part": SUMMARY.replace("### What to know", "### What changes"),
+            "unknown part": SUMMARY.replace("### What to know", "### Other"),
+            "prose": SUMMARY.replace("- なし", "なし"),
+            "nested list": SUMMARY.replace("- なし", "- なし\n  - 詳細"),
+            "no change": SUMMARY.replace("- 依頼が読みやすくなります。\n- 取り込みの承認は\n  1回で済みます。", "- なし"),
+            "commit SHA": SUMMARY.replace("- なし", "- HEAD " + "a" * 40),
+            "digest": SUMMARY.replace("- なし", "- " + "a" * 64),
+            "upper case SHA": SUMMARY.replace("- なし", "- HEAD " + "A" * 40),
+            "short SHA": SUMMARY.replace("- なし", "- HEAD 2f6e7bb"),
+            "comment ID": SUMMARY.replace("- なし", "- comment #7253466549"),
+            "operation": SUMMARY.replace("- なし", "- ADC_APPROVE を実行"),
+        }
+        for name, text in cases.items():
+            with self.subTest(name), self.assertRaises(ApprovalRequestError):
+                read_summary(text, "the contract")
+
+
+    def test_normal_words_numbers_and_joined_lines_are_kept(self):
+        text = SUMMARY.replace("- なし", "- The list shows\n  new items.\n- 1,732 件、2027 年、feedback、#130、CODE_REVIEW")
+        self.assertEqual(("The list shows new items.", "1,732 件、2027 年、feedback、#130、CODE_REVIEW"),
+                         read_summary(text, "the contract").notes)
+
+
+class ApprovalTextTests(unittest.TestCase):
+    summary = read_summary(SUMMARY, "the contract")
+
+    def check(self, text: str, *parts: str) -> None:
+        for part in (*parts, "承認すると", REPLY):
+            self.assertIn(part, text)
+        self.assertTrue(text.endswith(REPLY))
+        self.assertNotRegex(text, r"[0-9a-f]{40}")
+        for operation in EFFECTS:
+            self.assertNotIn(operation, text)
+
+    def test_the_contract_request_shows_the_summary_and_the_complete_text(self):
+        for operation in ("ADC_APPROVE", "ADC_SUPERSEDE"):
+            self.check(contract_request(operation, issue=130, title="[P-ASES][P1] 読める依頼\n", link="https://x/1",
+                                        summary=self.summary, file_name="adc.md", number=2),
+                       "「読める依頼」（#130）", "依頼が読みやすくなります。", "契約の承認は残ります。", "](https://x/1)", "依頼の番号**：2")
+        text = contract_request("ADC_APPROVE", issue=130, title=None, link=None, summary=self.summary,
+                                file_name="adc.md", number=1)
+        self.check(text, "添付の `adc.md`")
+        self.assertNotIn("](", text)
+
+    def test_the_review_request_names_the_merge_the_checks_and_what_is_left(self):
+        values = {"issue": 130, "title": "依頼", "pr": 131, "pr_url": "https://x/131", "base": "main",
+                  "summary": self.summary, "checks": 12, "ci": ["ubuntu", "windows"],
+                  "number": 1}
+        text = review_request(**values, review_limited=False, explained=[])
+        self.check(text, "[PR #131](https://x/131)", "12件すべて合格", "ubuntu、windows", "直せる指摘は残っていません",
+                   "main に取り込み", "Issue #130 を閉じます", "改めて求めません", "**知っておくこと**\n- なし")
+        text = review_request(**values, review_limited=True, explained=["R-01（重大度 D）"])
+        self.check(text, "確認できていません", "直せない指摘が残っています：R-01（重大度 D）")
+        self.assertNotIn("- なし", text)
+
+    def test_every_other_operation_has_a_readable_request(self):
+        for operation in EFFECTS:
+            self.check(other_request(operation, issue=7, title="作業", pr=8, number=1,
+                                     facts=["理由 " + "a" * 64, "comment #7253466549 2f6e7bb\n次の行", "長" * 400]),
+                       "「作業」（#7、PR #8）", "- 理由 （識別子）", "- comment #（識別子） （識別子） 次の行",
+                       "長…", EFFECTS[operation])
+        self.assertNotIn("知っておくこと", other_request("ISSUE_CLOSE", issue=7, title="作業", pr=None, number=1))
+        self.assertIn("含みません", EFFECTS["USER_REVIEW"])
+
+
+class ApprovalRequestGitHub:
+    repo = REPOSITORY
+
+    def __init__(self):
+        self.comments: list[dict] = []
+        self.writes, self.fail, self.state, self.change = 0, False, "open", str
+        self.body = SUMMARY
+
+    def repository_metadata(self):
+        return {"id": 1, "full_name": REPOSITORY, "owner": {"id": 5, "login": "puchinya", "type": "User"}}
+
+    def authenticated_user(self):
+        return {"id": 5, "login": "puchinya", "type": "User"}
+
+    def issue(self, number):
+        return {"number": number, "title": "[x] 読める依頼", "state": self.state, "labels": [],
+                "repository_url": f"https://api.github.com/repos/{REPOSITORY}"}
+
+    def pull_request(self, number):
+        return {"number": number, "body": self.body, "base": {"ref": "main"}}
+
+    def collaborator_permission(self, login):
+        return {"permission": "none", "user": {"id": 6, "login": login, "type": "User"}}
+
+    def issue_comments(self, number):
+        return list(self.comments)
+
+    def create_issue_comment(self, number, body):
+        self.writes += 1
+        row = {"id": 900 + self.writes, "body": self.change(body), "user": {"id": 5, "login": "puchinya", "type": "User"}}
+        self.comments.append(row)
+        if self.fail:
+            raise GitHubError("timeout")
+        return row
+
+
+class ApprovalProposalTests(unittest.TestCase):
+    data = SUMMARY.encode("utf-8")
+
+    def setUp(self):
+        self.github = ApprovalRequestGitHub()
+        for target in ("p_ases.adc.parse_adc", "p_ases.adc._require_current_publisher"):
+            patcher = patch(target)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def propose(self):
+        return propose_adc(self.github, 130, self.data)
+
+    def test_the_same_contract_is_shown_once_with_a_link(self):
+        link = (901, f"https://github.com/{REPOSITORY}/issues/130#issuecomment-901")
+        self.assertIsNone(find_proposal(self.github, 130, self.data))
+        self.assertEqual(link, self.propose())
+        self.assertEqual(link, self.propose())
+        self.assertEqual(1, self.github.writes)
+        body = self.github.comments[0]["body"]
+        self.assertTrue(body.startswith("> **承認前の契約案です。**"))
+        self.assertEqual(self.data, body.removeprefix(PROPOSAL_HEADER).encode("utf-8"))
+
+    def test_a_proposal_does_not_start_the_phases_of_an_issue_without_a_label(self):
+        self.propose()
+        require_unstarted_issue(self.github, 130, "a" * 40)
+        self.github.comments.append({"id": 950, "body": "<!-- PASES_UNKNOWN_V1 -->\n"})
+        with self.assertRaisesRegex(PhaseEvidenceError, "already left requirements"):
+            require_unstarted_issue(self.github, 130, "a" * 40)
+
+    def test_only_an_unchanged_comment_of_the_owner_counts(self):
+        self.propose()
+        row = self.github.comments[0]
+        for change in ({"body": row["body"] + "x"}, {"user": {"id": 6, "login": "other", "type": "User"}}):
+            with self.subTest(change=list(change)):
+                self.github.comments = [{**row, **change}]
+                self.assertIsNone(find_proposal(self.github, 130, self.data))
+
+    def test_an_unconfirmed_write_is_read_back_and_not_repeated(self):
+        self.github.fail = True
+        self.assertEqual(901, self.propose()[0])
+        self.github.comments, self.github.change = [], lambda body: body + "x"
+        with self.assertRaisesRegex(ADCError, "no retry"):
+            self.propose()
+        self.github.fail = False
+        with self.assertRaisesRegex(ADCError, "differs"):
+            self.propose()
+        self.assertEqual(3, self.github.writes)
+
+    def test_a_closed_issue_is_refused_before_the_write(self):
+        self.github.state = "closed"
+        with self.assertRaisesRegex(ADCError, "open Issue"):
+            self.propose()
+        self.assertEqual(0, self.github.writes)
+
+    def test_a_person_without_the_permission_to_publish_writes_nothing(self):
+        with patch("p_ases.adc._require_current_publisher", side_effect=ADCError("no permission")) as check:
+            with self.assertRaisesRegex(ADCError, "no permission"):
+                self.propose()
+        check.assert_called_once()
+        self.assertEqual(0, self.github.writes)
+
+    def test_the_command_checks_the_summary_before_the_write(self):
+        with tempfile.TemporaryDirectory() as folder, patch("p_ases.cli.GitHub", return_value=self.github), \
+                patch("p_ases.cli.validate_approval_ready_adc"):
+            path = Path(folder) / "adc.md"
+            for text, status in (("# x\n", 2), (SUMMARY, 0)):
+                path.write_bytes(text.encode("utf-8"))
+                with contextlib.redirect_stdout(io.StringIO()) as output, contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(status, cli.main(["adc", "propose", "130", str(path), "--repo", REPOSITORY]))
+                self.assertEqual(0 if status else 1, self.github.writes)
+        value = json.loads(output.getvalue())
+        self.assertEqual((901, False), (value["comment_id"], value["approved"]))
+
+
+class ApprovalRequestTests(unittest.TestCase):
+    """The commands take the request from the subject and the records."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.github = ApprovalRequestGitHub()
+        self.path = self.root / "adc.md"
+        self.path.write_bytes(SUMMARY.encode("utf-8"))
+
+    def plan(self, operation, **values):
+        return {"repository": REPOSITORY, "operation": operation, "issue_number": 130, "target_issue_number": 130,
+                "pr_number": None, "pr_head_sha40": None, "details": {}, "plan_sha256": "1" * 64,
+                "approval_scope_sha256": "2" * 64, "source_head_sha40": "3" * 40, **values}
+
+    def text(self, plan):
+        return cli._request_text(SimpleNamespace(subject_file=self.path), REPOSITORY, self.root, self.github, plan)
+
+    def test_a_contract_request_has_a_link_or_names_the_file_to_attach(self):
+        text, attachment = self.text(self.plan("ADC_APPROVE", details={"proposal_comment_id": 901}))
+        self.assertIn(f"(https://github.com/{REPOSITORY}/issues/130#issuecomment-901)", text)
+        self.assertIsNone(attachment)
+        text, attachment = self.text(self.plan("ADC_APPROVE"))
+        self.assertIn("添付の `contract-130-request-1.md`", text)
+        # The saved file has the bytes of this plan, also when the working file changes later.
+        output = cli._approval_request(self.root, self.plan("ADC_APPROVE"), text, attachment)
+        self.path.write_bytes(b"later")
+        self.assertEqual(SUMMARY.encode("utf-8"), Path(output["attachment"]).read_bytes())
+        self.assertEqual("contract-130-request-1.md", Path(output["attachment"]).name)
+        self.path.write_bytes(SUMMARY.encode("utf-8"))
+        self.assertIn("contract-130-request-2.md", self.text(self.plan("ADC_APPROVE", plan_sha256="5" * 64))[0])
+
+    def test_no_contract_plan_exists_without_the_link_or_the_choice_to_attach(self):
+        raw = self.path.read_bytes()
+        args = SimpleNamespace(operation="ADC_APPROVE", target_issue=130, subject_file=self.path, ruleset_plan=None,
+                               attach_contract=False)
+
+        def build():
+            with patch("p_ases.cli.parse_adc", return_value=SimpleNamespace(sha256=hashlib.sha256(raw).hexdigest())), \
+                    patch("p_ases.cli.verify_adc", side_effect=ADCError(
+                        "Issue has no Agent Development Contract pointer")), \
+                    patch("p_ases.cli.validate_approval_ready_adc"), \
+                    patch("p_ases.cli.candidate_preflight", return_value={"status": "PASS", "source_head_sha40": "3" * 40}), \
+                    patch("p_ases.cli.bind_adc_candidate_preflight", side_effect=lambda details, _report: details), \
+                    patch("p_ases.cli.create_authorization_plan", side_effect=lambda *_args, **values: {
+                        **values, "source_head_sha40": "3" * 40}):
+                return cli._build_owner_authorization_plan(args, REPOSITORY, self.root, self.github)[0]["details"]
+
+        with self.assertRaisesRegex(OwnerAuthorizationError, "adc propose 130"):
+            build()
+        self.github.create_issue_comment(130, PROPOSAL_HEADER + SUMMARY)
+        self.assertEqual(901, build()["proposal_comment_id"])
+        args.attach_contract = True
+        self.assertNotIn("proposal_comment_id", build())
+        self.path.write_bytes(b"# x\n")
+        raw = b"# x\n"
+        with self.assertRaises(ApprovalRequestError):
+            build()
+
+    def test_the_contract_is_not_recorded_after_its_comment_changed(self):
+        raw = self.path.read_bytes()
+        plan = self.plan("ADC_APPROVE", subject_sha256=hashlib.sha256(raw).hexdigest(),
+                         details={"proposal_comment_id": 901})
+        args = SimpleNamespace(subject_file=self.path)
+        self.github.create_issue_comment(130, PROPOSAL_HEADER + SUMMARY)
+        with patch("p_ases.cli.parse_adc", return_value=SimpleNamespace(issue_number=130)), \
+                patch("p_ases.cli._validate_ordinary_adc_authorization_subject"), \
+                patch("p_ases.cli._verify_adc_candidate_preflight_binding") as last:
+            cli._validate_owner_authorization_source(args, plan, REPOSITORY, self.github)
+            last.assert_called_once()
+            for comments in ([], [{**self.github.comments[0], "body": "別の文"}], [{**self.github.comments[0], "id": 7}]):
+                self.github.comments = comments
+                with self.assertRaisesRegex(OwnerAuthorizationError, "changed after the request"):
+                    cli._validate_owner_authorization_source(args, plan, REPOSITORY, self.github)
+            last.assert_called_once()
+
+    def test_the_review_request_reads_the_checks_from_the_records(self):
+        finding = SimpleNamespace(finding_id="R-01", severity="D", resolved=False,
+                                  description="名前が長い\nCannot be fixed in this work: 外部の規則")
+        solved = SimpleNamespace(finding_id="R-02", severity="C", resolved=True, description="直した指摘")
+        review = SimpleNamespace(findings=(finding, solved), reviewer_id=None)
+        records = SimpleNamespace(value=lambda name: self.path)
+        with patch("p_ases.cli._record_search", return_value=records), \
+                patch("p_ases.cli.read_independent_review", return_value=review), \
+                patch("p_ases.cli.read_plan", return_value=SimpleNamespace(entries=(1, 2, 3))), \
+                patch("p_ases.cli.load_profile", return_value=SimpleNamespace(required_checks=(("linux", 1),))):
+            text, attachment = self.text(self.plan(
+                "USER_REVIEW", pr_number=131, details={"merge_scope_sha256": "4" * 64}))
+        for part in ("3件すべて合格", "linux", "名前が長い Cannot be fixed in this work: 外部の規則（重大度 D）", "main に取り込み"):
+            self.assertIn(part, text)
+        self.assertNotIn("直した指摘", text)
+        self.assertIsNone(attachment)
+
+    def test_the_other_requests_show_the_facts_of_their_plan(self):
+        cases = {
+            "OWNER_EXCEPTION_CONTINUE": ({"reason": "急ぐため", "gates": {"ci": {}}, "residual_risks": ["未確認"]},
+                                         ("急ぐため", "ci", "未確認")),
+            "OWNER_RECOVERY": ({"blockers": ["記録がない"], "target_phase": "execution"}, ("記録がない", "execution")),
+            "USER_REVIEW_REWORK": ({"remediation_targets": ["a", "b"]}, ("2件",)),
+            "PR_MERGE": ({"schema": "PASES_OWNER_EXCEPTION_MERGE_SCOPE_V1", "unmet_gates": {"ci": {}},
+                          "residual_risks": ["未確認"]}, ("ci", "未確認")),
+        }
+        for operation, (details, parts) in cases.items():
+            text = self.text(self.plan(operation, details=details))[0]
+            for part in parts:
+                self.assertIn(part, text)
+        merge = {"pr_number": 131, "details": {"pr_base_ref": "main", "association_mode": "auto_close"}}
+        text = self.text(self.plan("PR_MERGE", **merge))[0]
+        for part in ("使える承認が、手元の記録にありません", "PR #131 を main に取り込み、Issue #130 を閉じます。"):
+            self.assertIn(part, text)
+        text = self.text(self.plan("PR_MERGE", pr_number=131, details={
+            "schema": "PASES_CONSUMER_ACTIVATION_SKIP_MERGE_SCOPE_V1", "pr_base_ref": "main"}))[0]
+        for part in ("導入設定だけを変える PR", "PR #131 を main に取り込みます。Issue は閉じません。"):
+            self.assertIn(part, text)
+        self.assertNotIn("User Review", text)
+
+    def test_a_review_that_began_without_a_summary_asks_only_for_the_result(self):
+        self.assertTrue(cli._names_the_merge(self.github, 131))
+        self.github.body = "Closes #130"
+        self.assertFalse(cli._names_the_merge(self.github, 131))
+        text = self.text(self.plan("USER_REVIEW", pr_number=131))[0]
+        for part in ("要約がありません", "main への取り込みは含みません", "別にお願いします"):
+            self.assertIn(part, text)
+
+    def test_a_permitted_merge_returns_no_text_to_present(self):
+        state = {"pr_base_sha40": "5" * 40}
+        subject = {"pr_number": 131, "pr_head_sha40": "6" * 40}
+        review = self.plan("USER_REVIEW", **subject, plan_sha256="7" * 64,
+                           details={"merge_scope_sha256": approval_order.merge_scope_sha256(state)})
+        merge = self.plan("PR_MERGE", **subject, details={**state, "final_delivery_sha256": "8" * 64})
+        self.assertEqual((True, "依頼"), tuple(cli._approval_request(self.root, merge, "依頼")[key] for key in (
+            "approval_required", "presentation")))
+        self.assertEqual((True, "審査"), tuple(cli._approval_request(self.root, review, "審査")[key] for key in (
+            "approval_required", "presentation")))
+        with patch("p_ases.approval_order.head_sha40", return_value="3" * 40):
+            approval_order.record_answer(self.root, "one", "審査")
+            approval_order.record_reply(self.root, "one", "承認する")
+        self.assertEqual((False, None), tuple(cli._approval_request(self.root, merge, "依頼")[key] for key in (
+            "approval_required", "presentation")))
+        self.assertNotIn("記録にありません", self.text(merge)[0])
+
+    def merge_case(self):
+        """An open pull request, an approved User Review that named its merge, and the later merge plan."""
+        head, base = "6" * 40, "5" * 40
+        repo = {"full_name": REPOSITORY}
+        pull = {"number": 131, "state": "open", "draft": False, "merged": False, "title": "読める依頼",
+                "body": SUMMARY + "\nCloses #130\n", "head": {"sha": head, "repo": repo},
+                "base": {"ref": "main", "sha": base, "repo": repo}}
+        github = Mock(repo=REPOSITORY)
+        github.pull_request.side_effect = lambda _number: pull
+        github.repository_metadata.return_value = {"default_branch": "main"}
+        github.pull_request_commits.return_value = [{"sha": head, "commit": {"message": "Write the request"}}]
+        github.pull_request_closing_issues.return_value = [{"number": 130, "repository": REPOSITORY}]
+        github.issue_pull_request_cross_references.return_value = []
+        subject = {"pr_number": 131, "pr_head_sha40": head}
+        identity = {"issue_number": 130, **subject}
+        review = self.plan("USER_REVIEW", **subject, plan_sha256="7" * 64, details={
+            "merge_scope_sha256": approval_order.merge_scope_sha256(
+                owner_module.ordinary_merge_details(github, **identity))})
+        gate = {"final_delivery_sha256": "8" * 64, "subject": {"issue_number": 130}, "status": "READY"}
+        final = {"final_delivery_sha256": "8" * 64, "final_delivery_subject_sha256": hashlib.sha256(
+            _canonical(gate["subject"])).hexdigest()}
+        details = owner_module.ordinary_merge_details(github, **identity, **final)
+        merge = self.plan("PR_MERGE", **subject, owner_id=OWNER_ID, details=details,
+                          subject_sha256=owner_module.pr_merge_subject_sha256({
+                              "repository": REPOSITORY, "target_issue_number": 130, **subject, "details": details}))
+        cli._approval_request(self.root, review, "審査")
+        with patch("p_ases.approval_order.head_sha40", return_value="3" * 40):
+            approval_order.record_answer(self.root, "one", "審査")
+            approval_order.record_reply(self.root, "one", "承認する")
+        return github, pull, gate, merge
+
+    def commit(self, github, gate, merge):
+        """Run the real command. Only the record on GitHub and the Final Delivery gate are replaced."""
+        def record(_github, _root, plan, *, approval_check, source_validator, **_values):
+            approval_check(plan)
+            source_validator()
+            return {"status": "AUTHORIZED", "operation": "PR_MERGE", "evidence_type": "PASES_OWNER_DECISION_V4",
+                    "evidence_channel": "operator_reported_cli_v1", "chat_signature": False,
+                    "owner_decision_comment_id": 1}
+
+        args = SimpleNamespace(plan=self.root / "plan.json", subject_file=None, root=self.root)
+        with patch("p_ases.cli.read_authorization_plan", return_value=merge), \
+                patch("p_ases.cli.authorize_operator_reported_plan", side_effect=record), \
+                patch("p_ases.cli._owner_merge_gate", side_effect=gate if callable(gate) else lambda *_a, **_k: gate), \
+                patch("p_ases.cli._merge_readback", return_value={"issue_state": "closed"}), \
+                patch("p_ases.cli._json"):
+            return cli._owner_authorization_commit_command(args, REPOSITORY, self.root, github)
+
+    def test_one_approval_reaches_the_merge(self):
+        github, _pull, gate, merge = self.merge_case()
+        self.assertFalse(cli._approval_request(self.root, merge, "取り込み")["approval_required"])
+        self.assertEqual(0, self.commit(github, gate, merge))
+        github.merge_pull_request.assert_called_once_with(131, "6" * 40)
+        self.commit(github, gate, merge)
+        github.merge_pull_request.assert_called_once()
+
+    def test_every_change_after_the_approval_stops_the_merge(self):
+        def failed(*_args, **_values):
+            raise OwnerAuthorizationError("Final Delivery gates are not PASS")
+
+        def moved_gate(gate):
+            return {**gate, "final_delivery_sha256": "9" * 64}
+
+        changes = {
+            "HEAD": lambda _github, pull: pull["head"].update(sha="9" * 40),
+            "base": lambda _github, pull: pull["base"].update(sha="9" * 40),
+            "title": lambda _github, pull: pull.update(title="別の題名"),
+            "text": lambda _github, pull: pull.update(body=pull["body"] + "追加\n"),
+            "draft": lambda _github, pull: pull.update(draft=True),
+            "commits": lambda github, _pull: github.pull_request_commits.return_value.append(
+                {"sha": "9" * 40, "commit": {"message": "Later"}}),
+            "withdrawal": lambda _github, _pull: approval_order.record_reply(self.root, "one", "差し戻す"),
+            "check or finding": None, "other gate result": None,
+        }
+        for name, change in changes.items():
+            with self.subTest(name):
+                self.root = self.root / name.replace(" ", "-")
+                self.root.mkdir()
+                github, pull, gate, merge = self.merge_case()
+                cli._approval_request(self.root, merge, "取り込み")
+                if change is not None:
+                    change(github, pull)
+                with self.assertRaises((OwnerAuthorizationError, ApprovalOrderError)):
+                    self.commit(github, {"check or finding": failed, "other gate result": moved_gate(gate)}.get(
+                        name, gate), merge)
+                github.merge_pull_request.assert_not_called()
+
+    def test_a_review_cannot_start_without_a_request_that_can_be_written(self):
+        with patch("p_ases.cli.ordinary_merge_details") as details:
+            cli._require_review_request(self.github, REPOSITORY, 130, 131, "6" * 40)
+            details.assert_called_once()
+            self.github.body = "Closes #130"
+            with self.assertRaisesRegex(ApprovalRequestError, "the pull request needs exactly one"):
+                cli._require_review_request(self.github, REPOSITORY, 130, 131, "6" * 40)
+            details.side_effect = OwnerAuthorizationError("moved")
+            self.github.body = SUMMARY
+            with self.assertRaisesRegex(OwnerAuthorizationError, "moved"):
+                cli._require_review_request(self.github, REPOSITORY, 130, 131, "6" * 40)
 
 
 if __name__ == "__main__":

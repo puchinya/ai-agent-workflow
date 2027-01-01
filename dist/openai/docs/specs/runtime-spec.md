@@ -1172,7 +1172,7 @@ The request for User Review adds the results of the saved records: the number of
 <a id="req-apr-002"></a>
 ### 26.2 REQ-APR-002 The owner can open the complete contract
 
-The request for a contract has a link to its complete text. The link works on every device that can open GitHub. `adc propose ISSUE FILE` writes the text as a comment on the Issue. The comment starts with the statement that the contract is not approved. It is no carrier: it sets no pointer, and no gate reads it as an approval. The command writes the same text only once and reads it back. It writes nothing for a closed Issue, an invalid contract, or a contract without the approval summary. The contract is never committed to the Git repository for this purpose.
+The request for a contract has a link to its complete text. The link works on every device that can open GitHub. `adc propose ISSUE FILE` writes the text as a comment on the Issue. The comment starts with the statement that the contract is not approved. It is no carrier and no record: it has no record marker, sets no pointer, and shows no progress of the Issue, and no gate reads it as an approval. The command writes the same text only once and reads it back. It writes nothing for a closed Issue, an invalid contract, or a contract without the approval summary. The contract is never committed to the Git repository for this purpose.
 
 `delivery owner-authorize-plan` stops when no comment of a trusted publisher has exactly the bytes of the candidate. The plan names the comment. `delivery owner-authorize-commit` reads the comment again and stops when it is missing, was changed, or is another comment.
 

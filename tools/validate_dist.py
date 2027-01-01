@@ -26,7 +26,7 @@ ANTIGRAVITY_SCHEMA = "https://antigravity.google/schemas/v1/plugin.json"
 FORBIDDEN_PATH = re.compile(r"(?i)(?:update-template|refresh-template-manifest|template-manifest|update_template|refresh_template)")
 CLI_ROUTES = {
     "project": {"status", "guard"}, "context": {"show"},
-    "adc": {"validate", "publish", "verify", "restore", "preflight"},
+    "adc": {"validate", "publish", "verify", "restore", "preflight", "propose"},
     "issue": {"validate-split", "split", "advance", "phase-evidence", "phase-reissue",
               "scope-record", "phase-refresh-ready", "phase-restart",
               "phase-rebaseline", "integration-check"},

@@ -372,6 +372,7 @@ def _validate_user_review_subject(
     expected = {"review_session_sha256", "readiness_sha256", "adc_sha256",
                 "pr_head_sha40", "feedback_sha256", "project_profile_sha256",
                 "verifier_user_id"}
+    expected |= {"merge_scope_sha256"} & set(details)
     digests = expected - {"pr_head_sha40", "verifier_user_id"}
     if (not _positive(issue_number) or not _positive(pr_number)
             or not isinstance(pr_head_sha40, str) or SHA40.fullmatch(pr_head_sha40) is None
@@ -970,6 +971,11 @@ def _validate_plan(value: Any) -> dict[str, Any]:
         raise OwnerAuthorizationError("authorization plan digest or subject is invalid")
     details = plan["details"]
     preflight_fields = {"preflight_report_sha256", "preflight_source_head_sha40"}
+    if "proposal_comment_id" in details:
+        # The comment that shows the complete contract to the owner before the approval.
+        if plan["operation"] not in {"ADC_APPROVE", "ADC_SUPERSEDE"} or not _positive(details["proposal_comment_id"]):
+            raise OwnerAuthorizationError("only a contract plan may bind the comment of its proposal")
+        details = {key: value for key, value in details.items() if key != "proposal_comment_id"}
     if preflight_fields & set(details):
         if (not preflight_fields.issubset(details)
                 or not isinstance(details.get("preflight_report_sha256"), str)
@@ -1232,8 +1238,9 @@ def _validate_plan(value: Any) -> dict[str, Any]:
         common_fields = {"review_session_sha256", "readiness_sha256", "adc_sha256",
                          "pr_head_sha40", "feedback_sha256"}
         current_fields = common_fields | {"project_profile_sha256", "verifier_user_id"}
-        expected_fields = (common_fields, current_fields)
-        digest_fields = common_fields - {"pr_head_sha40"}
+        merge_fields = current_fields | {"merge_scope_sha256"}
+        expected_fields = (common_fields, current_fields, merge_fields)
+        digest_fields = (common_fields | {"merge_scope_sha256"} & set(details)) - {"pr_head_sha40"}
         if (set(details) not in expected_fields
                 or (plan["target_issue_number"] is not None and not ordinary_target)
                 or details.get("pr_head_sha40") != plan["pr_head_sha40"]
@@ -1241,7 +1248,7 @@ def _validate_plan(value: Any) -> dict[str, Any]:
                        for key in digest_fields)
                 or not isinstance(details.get("pr_head_sha40"), str)
                 or SHA40.fullmatch(details["pr_head_sha40"]) is None
-                or (set(details) == current_fields
+                or (set(details) in (current_fields, merge_fields)
                     and (not isinstance(details.get("project_profile_sha256"), str)
                          or SHA256.fullmatch(details["project_profile_sha256"]) is None
                          or not _positive(details.get("verifier_user_id"))))):

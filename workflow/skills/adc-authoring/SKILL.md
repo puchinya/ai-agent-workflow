@@ -16,13 +16,15 @@ Write ADC prose in the user's language for the current request, including the sc
 2. Read the current approved pointer before proposing a successor. Preserve immutable predecessor comments and their exact bytes.
 3. Draft requirement IDs and measurable outcomes without deriving the Oracle from the implementation.
    For a contract that leads to `ready`, name `docs/testing/traceability.md` in the Testing entry of Artifact impact, together with the test documents. This applies also when the work does not edit that file. Do not write `unchanged` or `not applicable` in an entry that names a path. The candidate preflight stops when the path is missing.
+   Write the section `## Approval summary` for the owner, in plain words and without a SHA: what changes, what stays the same, and what to know. The [ADC template](../../templates/adc-template.md) has its form. The request for the approval shows this section.
 4. Validate the local candidate. Structural validation does not approve content. For a new approved publication, also run the shared approval-ready preflight against the current verified pointer; it rejects draft/proposal titles, draft-only headers or status, malformed predecessor declarations, and stale predecessor IDs/SHAs.
-5. Present the complete final candidate for the user's decision. A file link, an excerpt, or a SHA alone is not enough. Publish only after explicit approval for those exact bytes; never normalize or edit the candidate after approval.
+5. Present the complete final candidate for the user's decision. Show the complete text through `adc propose`, which writes it as a comment before the approval, and keep the contract out of the Git repository. A summary or a SHA alone is not enough. Publish only after explicit approval for those exact bytes; never normalize or edit the candidate after approval.
 
 ## CLI
 
 ~~~sh
 python -m p_ases adc validate 123 path/to/contract.md --repo OWNER/REPO
+python -m p_ases adc propose 123 path/to/contract.md --repo OWNER/REPO
 python -m p_ases adc publish 123 path/to/contract.md --state draft --repo OWNER/REPO
 python -m p_ases adc publish 123 path/to/contract.md --state approved --repo OWNER/REPO
 ~~~

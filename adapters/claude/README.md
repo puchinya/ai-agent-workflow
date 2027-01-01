@@ -18,7 +18,7 @@ Main rules for each Issue:
 
 - Fix every Independent Review finding that the work can fix, of any severity, in `execution`; the same child reviews each changed HEAD.
 - Do not move `verification` back to `execution` implicitly.
-- ADC approval, User Review, and PR merge each need their own plan and decision.
+- The contract and User Review each need their own approval. The request for User Review also names the merge, so the merge of the unchanged pull request needs no other reply.
 
 Independent Review needs a dedicated subagent that Claude Code created and joined through its native delegation capability. Follow `skills/independent-review/SKILL.md`. Do not use a second prompt in the implementation context, a human fallback, or User Review as a substitute.
 

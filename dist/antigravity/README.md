@@ -18,7 +18,7 @@ Main rules for each Issue:
 
 - Fix every Independent Review finding that the work can fix, of any severity, in `execution`; the same child reviews each changed HEAD.
 - Do not move `verification` back to `execution` implicitly.
-- ADC approval, User Review, and PR merge each need their own plan and decision.
+- The contract and User Review each need their own approval. The request for User Review also names the merge, so the merge of the unchanged pull request needs no other reply.
 
 Independent Review needs a dedicated child that the Antigravity host spawned and joined. Follow `skills/independent-review/SKILL.md`. Do not substitute a second prompt in the implementation context, a human fallback, or User Review. Host support for delegation and for reporting the host IDs remains host-specific.
 

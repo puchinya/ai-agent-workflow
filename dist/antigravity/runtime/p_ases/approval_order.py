@@ -20,7 +20,7 @@ from typing import Any, TextIO
 from .git import GitError, head_sha40
 from .path_safety import path_has_symlink
 
-PLAN_SCHEMA = "PASES_APPROVAL_ORDER_PLAN_V1"
+PLAN_SCHEMA = "PASES_APPROVAL_ORDER_PLAN_V2"
 SESSION_SCHEMA = "PASES_APPROVAL_ORDER_SESSION_V1"
 APPROVAL_SCHEMA = "PASES_APPROVAL_ORDER_APPROVAL_V1"
 APPROVAL_PHRASES = frozenset({
@@ -30,24 +30,10 @@ APPROVAL_PHRASES = frozenset({
 REJECTION_PHRASES = frozenset({
     "reject", "rejected", "差し戻す", "差し戻し", "却下", "却下する", "直してほしい", "承認しない",
 })
-EFFECTS = {
-    "ADC_APPROVE": "Issue に承認記録を書き、契約（ADC）を承認済みとして公開します。",
-    "ADC_SUPERSEDE": "Issue に承認記録を書き、現在の契約（ADC）をこの内容に差し替えます。",
-    "ADC_POINTER_REPAIR": "Issue に承認記録を書き、契約（ADC）の参照を修復します。",
-    "RULESET_PLAN_APPLY": "承認記録を書き、repository の Ruleset をこの計画のとおりに変更します。",
-    "USER_REVIEW": "Issue に User Review の承認記録を書きます。merge は含みません。",
-    "USER_REVIEW_REWORK": "Issue に User Review の差し戻し記録を書き、修正の工程に戻します。",
-    "USER_REVIEW_REWORK_RECOVERY": "Issue に差し戻しの復旧記録を書きます。",
-    "PR_MERGE": "Issue に承認記録を書き、この HEAD の PR を merge します。",
-    "ISSUE_CLOSE": "Issue に承認記録を書き、Issue を close します。",
-    "OWNER_RECOVERY": "Issue に承認記録を書き、復旧の計画を適用します。",
-    "OWNER_EXCEPTION_CONTINUE": "Issue に例外の承認記録を書き、作業の続行を認めます。",
-    "OWNER_EXCEPTION_COMPLETE": "Issue に例外の承認記録を書き、完了の扱いを認めます。",
-    "EXECUTION_ADOPTION": "Issue に承認記録を書き、既存の作業を引き継ぎます。",
-}
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 _PLAN_FIELDS = {"schema", "repository", "issue_number", "operation", "plan_sha256",
-                "approval_scope_sha256", "source_head_sha40", "registered_at", "ended", "record_sha256"}
+                "approval_scope_sha256", "source_head_sha40", "number", "presentation", "merge_scope",
+                "registered_at", "ended", "record_sha256"}
 _SESSION_FIELDS = {"schema", "session_sha256", "presented", "waiting_plan_sha256",
                    "approved_plan_sha256", "record_sha256"}
 _PRESENTED_FIELDS = {"plan_sha256", "answer_sha256", "presented_at"}
@@ -55,6 +41,7 @@ _APPROVAL_FIELDS = {"schema", "repository", "issue_number", "operation", "plan_s
                     "approval_scope_sha256", "channel", "session_sha256", "presentation_sha256",
                     "presented_at", "reply_sha256", "approved_at", "record_sha256"}
 _CHANNELS = {"host_events", "owner_terminal"}
+_IDENTITY = ("repository", "issue_number", "operation", "plan_sha256", "approval_scope_sha256")
 
 
 class ApprovalOrderError(ValueError):
@@ -153,25 +140,22 @@ def _plans(root: Path) -> list[dict[str, Any]]:
     return rows
 
 
-def presentation_text(plan: dict[str, Any]) -> str:
-    """Return the request that the agent must include in its answer."""
-    operation = plan["operation"]
-    rows = [
-        ("操作", f"`{operation}`"),
-        ("対象", f"`{plan['repository']}` の Issue #{plan['issue_number']}"),
-        ("対象の SHA-256", f"`{plan['subject_sha256']}`"),
-        ("元の commit", f"`{plan['source_head_sha40']}`"),
-        ("計画の SHA", f"`{plan['plan_sha256']}`"),
-        ("承認範囲の SHA", f"`{plan['approval_scope_sha256']}`"),
-    ]
-    if plan.get("pr_number") is not None:
-        rows.insert(2, ("PR", f"#{plan['pr_number']}（HEAD `{plan['pr_head_sha40']}`）"))
-    return "\n".join([
-        "## 承認の計画", "", "| 項目 | 内容 |", "|---|---|",
-        *(f"| {name} | {value} |" for name, value in rows), "",
-        "承認すると、次のことを行います。", "", f"- {EFFECTS.get(operation, 'Issue に承認記録を書きます。')}", "",
-        "返答は「この計画を承認する」または「差し戻す」です。返答は、この文だけを送ってください。",
-    ])
+def _plain(text: str) -> str:
+    """Ignore only line ends and trailing spaces, which a host can change."""
+    return "\n".join(line.rstrip() for line in text.replace("\r\n", "\n").split("\n")).strip()
+
+
+def merge_scope(plan: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the pull request state that an ordinary merge needs or that a User Review permits, or None."""
+    details, digest = plan.get("details"), None
+    if isinstance(details, dict):
+        if plan["operation"] == "USER_REVIEW":
+            digest = details.get("merge_scope_sha256")
+        elif plan["operation"] == "PR_MERGE" and "schema" not in details:
+            digest = merge_scope_sha256(details)
+    if digest is None:
+        return None
+    return {"pr_number": plan["pr_number"], "pr_head_sha40": plan["pr_head_sha40"], "merge_scope_sha256": digest}
 
 
 def _end_plan(root: Path, plan_sha256: str, reason: str) -> None:
@@ -180,30 +164,107 @@ def _end_plan(root: Path, plan_sha256: str, reason: str) -> None:
         write_record(root, _path(root, "plan", plan_sha256), {**record, "ended": reason})
 
 
-def register_plan(root: Path, plan: dict[str, Any]) -> None:
-    """Register one plan and end every older plan for the same Issue and operation.
+def _reject(root: Path, plan_sha256: str) -> None:
+    """End a plan. A rejected merge also ends the User Reviews whose approval would permit it again.
 
-    An active plan keeps its record. An ended plan starts again without its approval.
+    An unreadable plan can be such a merge, so its rejection ends every User Review that permits one.
     """
-    plan_sha256 = plan["plan_sha256"]
-    for older in _plans(root):
-        if (older["plan_sha256"] != plan_sha256 and older["ended"] is None
-                and older["repository"] == plan["repository"]
-                and older["issue_number"] == plan["issue_number"]
-                and older["operation"] == plan["operation"]):
+    try:
+        record = _plan_record(root, plan_sha256)
+    except ApprovalOrderError:
+        _path(root, "approval", plan_sha256).unlink(missing_ok=True)
+        for review in _plans(root):
+            if review["operation"] == "USER_REVIEW" and review["merge_scope"] is not None:
+                _end_plan(root, review["plan_sha256"], "rejected")
+        raise
+    _end_plan(root, plan_sha256, "rejected")
+    if record is not None and record["operation"] == "PR_MERGE" and record["merge_scope"] is not None:
+        scope = record["merge_scope"]
+        for review in merge_reviews(root, record["issue_number"], scope["pr_number"], scope["pr_head_sha40"]):
+            _end_plan(root, review["plan_sha256"], "rejected")
+
+
+def _reject_all(root: Path, plans: set[str]) -> None:
+    """End every plan before a failure of one of them is reported."""
+    failures = []
+    for plan_sha256 in sorted(plans):
+        try:
+            _reject(root, plan_sha256)
+        except (ApprovalOrderError, OSError) as exc:
+            failures.append(str(exc))
+    if failures:
+        raise ApprovalOrderError("the rejection is recorded, but a record was damaged: " + "; ".join(failures))
+
+
+def _approved_in(root: Path, session_sha256: str) -> set[str]:
+    """Return every plan that was approved in this session. Some of them may be used already."""
+    rows = set()
+    for path in _folder(root).glob("approval-*.json"):
+        try:
+            approval = read_record(root, path, APPROVAL_SCHEMA, _APPROVAL_FIELDS)
+        except ApprovalOrderError:
+            continue
+        if approval is not None and approval["session_sha256"] == session_sha256:
+            rows.add(approval["plan_sha256"])
+    return rows
+
+
+def _same_kind(root: Path, plan: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return the other registered plans for the same Issue and operation."""
+    return [other for other in _plans(root) if other["plan_sha256"] != plan["plan_sha256"]
+            and all(other[name] == plan[name] for name in ("repository", "issue_number", "operation"))]
+
+
+def request_number(root: Path, plan: dict[str, Any]) -> int:
+    """Return the number of this request among all requests for its Issue in this checkout."""
+    try:
+        current = _plan_record(root, plan["plan_sha256"])
+    except ApprovalOrderError:
+        current = None
+    if current is not None:
+        return current["number"]
+    return max((other["number"] for other in _plans(root)
+                if all(other[name] == plan[name] for name in ("repository", "issue_number"))), default=0) + 1
+
+
+def save_attachment(root: Path, name: str, data: bytes) -> str:
+    """Save the exact bytes that the owner must see, and return the path for the agent."""
+    path = Path(os.path.abspath(root)) / ".p_ases" / "requests" / name
+    if path_has_symlink(path, root=Path(os.path.abspath(root))):
+        raise ApprovalOrderError("local records must not use symbolic links")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    except OSError as exc:
+        raise ApprovalOrderError("the file for the request could not be written") from exc
+    return str(path)
+
+
+def register_plan(root: Path, plan: dict[str, Any], presentation: str) -> None:
+    """Register one plan with its request text and end every older plan for the same Issue and operation.
+
+    An active plan keeps its record. An ended plan starts again without its approval. Two plans never
+    share one text, so a reply always belongs to exactly one plan.
+    """
+    plan_sha256, number, others = plan["plan_sha256"], request_number(root, plan), _same_kind(root, plan)
+    if any(_plain(other["presentation"]) == _plain(presentation) for other in others):
+        raise ApprovalOrderError("the request text is equal to the text of an earlier plan; it must differ")
+    for older in others:
+        if older["ended"] is None:
             _end_plan(root, older["plan_sha256"], "replaced")
     try:
         current = _plan_record(root, plan_sha256)
     except ApprovalOrderError:
         current = None
-    if current is not None and current["ended"] is None:
+    if current is not None and current["ended"] is None and current["presentation"] == presentation:
         return
     _path(root, "approval", plan_sha256).unlink(missing_ok=True)
     write_record(root, _path(root, "plan", plan_sha256), {
         "schema": PLAN_SCHEMA, "repository": plan["repository"], "issue_number": plan["issue_number"],
         "operation": plan["operation"], "plan_sha256": plan_sha256,
         "approval_scope_sha256": plan["approval_scope_sha256"],
-        "source_head_sha40": plan["source_head_sha40"], "registered_at": _now(), "ended": None,
+        "source_head_sha40": plan["source_head_sha40"], "number": number, "presentation": presentation,
+        "merge_scope": merge_scope(plan), "registered_at": _now(), "ended": None,
     })
 
 
@@ -258,8 +319,7 @@ def record_answer(root: Path, session_id: str, answer: Any, *, continued: bool =
     session_sha256 = _digest(session_id)
     state = _session(root, session_sha256)
     text = answer if isinstance(answer, str) else ""
-    shown = [plan for plan in plans
-             if plan["plan_sha256"] in text and plan["approval_scope_sha256"] in text]
+    shown = [plan for plan in plans if _plain(plan["presentation"]) in _plain(text)]
     presented = None
     if len(shown) == 1:
         presented = {"plan_sha256": shown[0]["plan_sha256"], "answer_sha256": _digest(text),
@@ -275,13 +335,12 @@ def record_answer(root: Path, session_id: str, answer: Any, *, continued: bool =
         return None
     if len(shown) > 1:
         return ("One answer presented more than one P-ASES approval plan, so no reply to it can count as an "
-                "approval. Present exactly one plan with its plan SHA and approval-scope SHA, and end the answer.")
+                "approval. Present exactly one plan with its unchanged presentation text, and end the answer.")
     if waiting is None:
         return None
     return ("A P-ASES approval plan still waits for the owner's reply, and this answer does not present it. "
-            "A reply counts only directly after the presentation. Present the plan again: "
-            f"{waiting['operation']} for Issue #{waiting['issue_number']}, plan SHA {waiting['plan_sha256']}, "
-            f"approval-scope SHA {waiting['approval_scope_sha256']}, its effects, and the accepted replies.")
+            f"A reply counts only directly after the presentation. End the answer with this unchanged text for "
+            f"{waiting['operation']} of Issue #{waiting['issue_number']}:\n\n{waiting['presentation']}")
 
 
 def record_reply(root: Path, session_id: str, reply: Any) -> bool:
@@ -289,11 +348,13 @@ def record_reply(root: Path, session_id: str, reply: Any) -> bool:
     state = _session(root, _digest(session_id))
     presented, waiting = state["presented"], state["waiting_plan_sha256"]
     earlier = state["approved_plan_sha256"]
-    if presented is None and waiting is None and earlier is None:
-        return False
     text = normalized_reply(reply)
     rejected = text in REJECTION_PHRASES
-    plan = None if presented is None else _plan_record(root, presented["plan_sha256"])
+    # The approvals themselves name their session, so a damaged session record hides none of them.
+    withdrawn = _approved_in(root, state["session_sha256"]) if rejected else set()
+    if presented is None and waiting is None and earlier is None and not withdrawn:
+        return False
+    plan = None if presented is None or rejected else _plan_record(root, presented["plan_sha256"])
     approved = plan is not None and plan["ended"] is None and text in APPROVAL_PHRASES
     # Clear the presentation first: a failure below can lose an approval but never create one.
     updated = {
@@ -304,9 +365,9 @@ def record_reply(root: Path, session_id: str, reply: Any) -> bool:
     if updated != {key: value for key, value in state.items() if key != "record_sha256"}:
         _save_session(root, updated)
     if rejected:
-        # A rejection also withdraws an approval that was not used yet.
-        for plan_sha256 in {waiting, earlier, None if presented is None else presented["plan_sha256"]} - {None}:
-            _end_plan(root, plan_sha256, "rejected")
+        # A rejection also withdraws every approval of this session. One may still wait for its merge.
+        _reject_all(root, {waiting, earlier, None if presented is None else presented["plan_sha256"]} - {None}
+                    | withdrawn)
     if not approved:
         return False
     _approve(root, plan, channel="host_events", session_sha256=state["session_sha256"],
@@ -321,14 +382,14 @@ def confirm_in_terminal(root: Path, plan: dict[str, Any], *, stdin: TextIO, stdo
         raise ApprovalOrderError("the plan is not registered in this checkout; create it with owner-authorize-plan")
     if record["ended"] is not None:
         raise ApprovalOrderError(f"the plan was {record['ended']}; create a new plan and confirm it")
-    text = presentation_text(plan)
+    text = record["presentation"]
     presented_at = _now()
     stdout.write(text + "\n\n> ")
     stdout.flush()
     reply = stdin.readline()
     if normalized_reply(reply) in REJECTION_PHRASES:
         # As with a host event, a rejection also withdraws an approval that was not used yet.
-        _end_plan(root, record["plan_sha256"], "rejected")
+        _reject(root, record["plan_sha256"])
     if normalized_reply(reply) not in APPROVAL_PHRASES:
         return False
     _approve(root, record, channel="owner_terminal", session_sha256=None,
@@ -336,8 +397,66 @@ def confirm_in_terminal(root: Path, plan: dict[str, Any], *, stdin: TextIO, stdo
     return True
 
 
+def _read_approval(root: Path, registered: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the verified approval of a registered plan, or None when it has none."""
+    approval = read_record(root, _path(root, "approval", registered["plan_sha256"]), APPROVAL_SCHEMA, _APPROVAL_FIELDS)
+    if approval is None:
+        return None
+    if (any(approval[name] != registered[name] for name in _IDENTITY)
+            or approval["channel"] not in _CHANNELS
+            or (approval["channel"] == "host_events") != isinstance(approval["session_sha256"], str)):
+        raise ApprovalOrderError("APPROVAL_ORDER_INVALID: the recorded approval belongs to another plan")
+    if not _time(registered["registered_at"]) <= _time(approval["presented_at"]) <= _time(approval["approved_at"]):
+        raise ApprovalOrderError("APPROVAL_ORDER_INVALID: the recorded steps are not in order")
+    return approval
+
+
+def merge_reviews(root: Path, issue_number: int, pr_number: int, pr_head_sha40: str) -> list[dict[str, Any]]:
+    """Return the approved User Reviews whose request named the merge of this pull request HEAD.
+
+    A damaged approval counts as no approval, so the merge then asks for its own.
+    """
+    rows = []
+    for plan in _plans(root):
+        scope = plan["merge_scope"]
+        if (plan["operation"] != "USER_REVIEW" or plan["ended"] is not None or scope is None
+                or plan["issue_number"] != issue_number or scope["pr_number"] != pr_number
+                or scope["pr_head_sha40"] != pr_head_sha40):
+            continue
+        try:
+            if _read_approval(root, plan) is not None:
+                rows.append(plan)
+        except ApprovalOrderError:
+            continue
+    return rows
+
+
+def covering_review(root: Path, plan: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the approved User Review that also permits this exact merge, or None.
+
+    Its request named the merge. The same HEAD, base, title, text, and commits of the pull request must
+    still be the subject. The saved User Review and every other merge gate are checked by the caller.
+    """
+    scope = merge_scope(plan) if plan["operation"] == "PR_MERGE" else None
+    if scope is None:
+        return None
+    return next((review for review in merge_reviews(root, plan["issue_number"], scope["pr_number"],
+                                                    scope["pr_head_sha40"])
+                 if review["repository"] == plan["repository"] and review["merge_scope"] == scope), None)
+
+
+def merge_scope_sha256(details: dict[str, Any]) -> str:
+    """Digest the pull request state of a merge plan without the later Final Delivery values."""
+    return _digest(json.dumps({key: value for key, value in details.items() if not key.startswith("final_delivery_")},
+                              sort_keys=True, separators=(",", ":"), ensure_ascii=True))
+
+
 def require_recorded_approval(root: Path, plan: dict[str, Any]) -> dict[str, Any]:
-    """Return the approval record of this exact plan or stop with the next step."""
+    """Return the approval record of this exact plan or stop with the next step.
+
+    A merge plan without its own approval may use the approval of the User Review whose request named
+    this merge. The merge plan itself must still be active, so a rejection of it always stops the merge.
+    """
     plan_sha256 = plan["plan_sha256"]
     help_text = ("present this exact plan as the last answer and wait for the owner's reply; without active host "
                  "hooks the owner runs `python -m p_ases delivery owner-authorize-confirm --plan PATH`")
@@ -346,17 +465,15 @@ def require_recorded_approval(root: Path, plan: dict[str, Any]) -> dict[str, Any
         raise ApprovalOrderError(f"APPROVAL_ORDER_MISSING: the plan is not registered in this checkout; {help_text}")
     if registered["ended"] is not None:
         raise ApprovalOrderError(f"APPROVAL_ORDER_ENDED: the plan was {registered['ended']}; create a new plan")
-    approval = read_record(root, _path(root, "approval", plan_sha256), APPROVAL_SCHEMA, _APPROVAL_FIELDS)
+    if any(registered[name] != plan[name] for name in _IDENTITY):
+        raise ApprovalOrderError("APPROVAL_ORDER_INVALID: the registration belongs to another plan")
+    approval = _read_approval(root, registered)
+    if approval is None:
+        review = covering_review(root, plan)
+        approval = None if review is None else _read_approval(root, review)
     if approval is None:
         raise ApprovalOrderError("APPROVAL_ORDER_MISSING: no owner approval directly after the presentation of "
                                  f"plan {plan_sha256} is recorded; {help_text}")
-    identity = ("repository", "issue_number", "operation", "plan_sha256", "approval_scope_sha256")
-    if (any(approval[name] != plan[name] or registered[name] != plan[name] for name in identity)
-            or approval["channel"] not in _CHANNELS
-            or (approval["channel"] == "host_events") != isinstance(approval["session_sha256"], str)):
-        raise ApprovalOrderError("APPROVAL_ORDER_INVALID: the recorded approval belongs to another plan")
-    if not _time(registered["registered_at"]) <= _time(approval["presented_at"]) <= _time(approval["approved_at"]):
-        raise ApprovalOrderError("APPROVAL_ORDER_INVALID: the recorded steps are not in order")
     return approval
 
 

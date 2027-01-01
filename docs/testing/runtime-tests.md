@@ -1578,7 +1578,7 @@ Requirement: [REQ-APR-002](../specs/runtime-spec.md#req-apr-002). Design: [DES-A
 <a id="ora-apr-002"></a>
 #### 13.2.1 ORA-APR-002 The link shows exactly the approved bytes
 
-One comment exists, and its text after the notice equals the bytes of the contract. Nothing is written for a refused contract. No plan exists without an equal comment or the explicit choice to attach the file. The attached copy keeps the bytes of its plan, and its name has the number of the request. A comment that changed after the request stops the publication.
+One comment exists, and its text after the notice equals the bytes of the contract. Nothing is written for a refused contract. No plan exists without an equal comment or the explicit choice to attach the file. The attached copy keeps the bytes of its plan, and its name has the number of the request. A comment that changed after the request stops the publication. An Issue without a `phase:*` label stays in `requirements` after its proposal.
 
 <a id="tst-apr-003"></a>
 ### 13.3 TST-APR-003 The approval of User Review permits its merge
