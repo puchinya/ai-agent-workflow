@@ -2151,6 +2151,127 @@ class PasesCLITests(unittest.TestCase):
         self.assertEqual(github.writes, 0)
         self.assertIn("--kind child differs from the Issue kind single", stderr.getvalue())
 
+    def test_advance_finds_the_newest_record_of_its_transition(self):
+        from test_phase_evidence import decision
+
+        class GitHub:
+            repo = "octo/repo"
+
+            def __init__(self):
+                self.record = {
+                    "id": 1, "number": 1, "repository_url": "https://api.github.com/repos/octo/repo",
+                    "state": "open", "body": "Issue body", "pull_request": None,
+                    "sub_issues_summary": {"total": 0}, "labels": [{"name": "phase:requirements"}],
+                }
+                self.comments, self.writes = [], 0
+
+            def issue(self, _number):
+                return copy.deepcopy(self.record)
+
+            def issue_comments(self, _number):
+                return copy.deepcopy(self.comments)
+
+            def replace_issue_labels(self, _number, _labels):
+                self.writes += 1
+
+        github = GitHub()
+        context = ordinary_context(github)
+        context.verified_adc.pointer = SimpleNamespace(comment_id=77, sha256="a" * 64)
+
+        def record(number, **changes):
+            payload = {**decision().payload, "repository": "octo/repo", "issue_number": 1, "adc_comment_id": 77,
+                       "adc_sha256": "a" * 64, **changes}
+            return {"id": number, "body": type(decision())(payload).body()}
+
+        design = {"from_phase": "specification", "to_phase": "design",
+                  "documents": [{"role": "design", "path": "docs/design/x.md", "sha256": "c" * 64}]}
+        others = [record(30, adc_comment_id=78), record(31, adc_sha256="b" * 64), record(32, issue_number=2),
+                  record(33, repository="octo/other"), record(34, **design), {"id": 35, "body": "Text"}]
+
+        def advance_issue():
+            stderr = io.StringIO()
+            with patch("p_ases.cli._repo_root", return_value=ROOT), \
+                    patch("p_ases.cli.GitHub", return_value=github), \
+                    patch("p_ases.cli.verify_ordinary_issue_context", return_value=context), \
+                    patch("p_ases.cli.verify_phase_evidence", side_effect=PhaseEvidenceError("not valid")) as verify, \
+                    contextlib.redirect_stderr(stderr):
+                status = main(["issue", "advance", "1", "specification", "--phase-evidence-comment-id", "auto",
+                               "--root", str(ROOT), "--repo", "octo/repo"])
+            return status, verify, stderr.getvalue()
+
+        github.comments = others
+        status, verify, text = advance_issue()
+        self.assertEqual(2, status)
+        self.assertIn("no phase evidence exists for requirements to specification", text)
+        verify.assert_not_called()
+        # The newest matching record is taken, and the same check as before decides about it.
+        github.comments = [record(21), *others, record(20)]
+        status, verify, text = advance_issue()
+        self.assertEqual((2, 21), (status, verify.call_args.args[3]))
+        self.assertIn('{"filled_from_records": {"phase_evidence_comment_id": 21}}', text)
+        self.assertIn("not valid", text)
+        self.assertEqual(0, github.writes)
+
+    def test_a_scope_record_is_finalized_for_its_newest_plan(self):
+        from p_ases import implementation_scope
+        rows = [(21, implementation_scope.PLAN_SCHEMA_V2, {}, ""), (30, implementation_scope.APPLIED_SCHEMA_V2, {}, ""),
+                (20, implementation_scope.PLAN_SCHEMA_V2, {}, "")]
+        # Each function opens the shared read context of its own command.
+        for name in ("newest_scope_plan_id", "finalize_scope_record", "prepare_scope_record", "verify_scope_records"):
+            self.assertTrue(hasattr(getattr(implementation_scope, name), "__wrapped__"), name)
+        for given, records, expected in (("auto", rows, 21), ("20", rows, 20), ("auto", rows[1:2], None)):
+            output, errors = io.StringIO(), io.StringIO()
+            with patch("p_ases.cli._repo_root", return_value=ROOT), patch("p_ases.cli.GitHub"), \
+                    patch("p_ases.cli._ScopeSnapshot", return_value=SimpleNamespace(refresh=None, output={})), \
+                    patch("p_ases.implementation_scope._read_record_comments", return_value=records), \
+                    patch("p_ases.cli.finalize_scope_record", return_value={"status": "FINALIZED"}) as finalize, \
+                    contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+                status = main(["issue", "scope-record", "finalize", "1", "--plan-comment-id", given,
+                               "--root", str(ROOT), "--repo", "octo/repo"])
+            if expected is None:
+                self.assertEqual(2, status)
+                self.assertIn("has no scope plan", output.getvalue())
+                finalize.assert_not_called()
+            else:
+                self.assertEqual((0, expected), (status, finalize.call_args.args[3]))
+                self.assertEqual(given == "auto", '"plan_comment_id": 21' in errors.getvalue())
+
+    def test_the_base_of_a_binding_comes_from_the_record_or_the_remote(self):
+        from p_ases.execution import ExecutionBinding, write_binding
+        from p_ases.work import execution_binding_path
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            pointer = SimpleNamespace(comment_id=77, sha256="a" * 64)
+            received = []
+
+            def work(*positional, **named):
+                received.append(named.get("expected_base_sha40", positional[2] if len(positional) > 2 else None))
+                raise CLIError("stop here")
+
+            def run(verb, sha):
+                args = _parser().parse_args(["work", verb, "40", "--base-ref", "main", "--base-sha", sha,
+                                             "--branch-ref", "work"])
+                with patch("p_ases.cli._approved_issue_adc", return_value=({}, SimpleNamespace(pointer=pointer))), \
+                        patch("p_ases.cli.remote_branch_sha", return_value="c" * 40) as remote, \
+                        patch("p_ases.cli.ensure_branch", side_effect=work), \
+                        patch("p_ases.cli.bind_work", side_effect=work), \
+                        contextlib.redirect_stderr(io.StringIO()) as errors, \
+                        self.assertRaisesRegex(CLIError, "stop here"):
+                    _work_command(args, "octo/repo", root, Mock())
+                self.assertEqual({"filled_from_records": {"base_sha": received[-1]}} if sha == "auto" else None,
+                                 json.loads(errors.getvalue() or "null"))
+                return received[-1], remote.called
+
+            for verb in ("branch", "bind"):
+                self.assertEqual(("c" * 40, True), run(verb, "auto"))
+                self.assertEqual(("d" * 40, False), run(verb, "d" * 40))
+            path = execution_binding_path(root, 40)
+            write_binding(path, ExecutionBinding("octo/repo", 40, 76, "b" * 64, "main", "e" * 40, "work", str(root),
+                                                 "e" * 40))
+            for verb in ("branch", "bind"):
+                self.assertEqual(("e" * 40, False), run(verb, "auto"))
+
     def test_advance_refuses_labels_changed_during_proof_readback_without_write(self):
         class GitHub:
             repo = "octo/repo"

@@ -133,7 +133,7 @@ def _refresh_command(root: Path, issue_number: int) -> str:
     try:
         rows = json.loads((_issue_folder(root, issue_number) / "execution-binding.json").read_text(encoding="utf-8"))
         row = rows["bindings"][-1] if "bindings" in rows else rows
-        arguments = f"--base-ref {row['base_ref']} --base-sha {row['base_sha']} --branch-ref {row['branch_ref']}"
+        arguments = f"--base-ref {row['base_ref']} --base-sha auto --branch-ref {row['branch_ref']}"
         return f"python -m p_ases work bind {issue_number} {arguments} --root ."
     except (OSError, UnicodeError, ValueError, KeyError, IndexError, TypeError):
         return f"python -m p_ases adc preflight {issue_number} --current-worktree --root ."

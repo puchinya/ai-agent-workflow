@@ -12,7 +12,7 @@ Owner: runtime/p_ases/verification_plan.py, oracle_trace.py, verification.py, ev
 
 1. Freeze requirement, source, Oracle, and test identities before collecting results.
 2. Require each normative requirement to map to a test and an independent Oracle. Freeze the test specifications that define the test items of the changed requirements. They need no line with a `REQ-ID` when the frozen `docs/testing/traceability.md` links their items to a required requirement.
-3. Collect observations only for the exact repository, Issue, PR, HEAD, and Plan.
+3. Name only `source_ref` in an Oracle or a test, and leave `output_sha256` out of an observation. The runtime calculates both digests from the files. Collect observations only for the exact repository, Issue, PR, HEAD, and Plan.
 4. When the repository has `docs/testing/test-map.json`, freeze it as the source kind `test_map`, and freeze `docs/testing/traceability.md`. Plan every test item that the matrix links to each requirement. Require `test_results` evidence for each mapped test item, run all tests once at the exact HEAD, and collect the same results file for each entry. Do not run the tests again for each requirement. Report which requirements are mapped, manual, and migrating.
 5. Re-evaluate final evidence after implementation changes. Empty plans and skipped checks remain non-passing.
 6. Publish only the recomputed exact-subject result and read it back.
@@ -36,10 +36,10 @@ The audit must also run before the normal transition to phase:verification and i
 
 ~~~sh
 python -m p_ases verification plan 123 path/to/plan-input.json --repo OWNER/REPO --root .
-python -m p_ases verification collect 123 456 HEAD40 path/to/plan.json path/to/observation.json --repo OWNER/REPO --root .
-python -m p_ases verification collect 123 456 HEAD40 path/to/plan.json path/to/observation.json --test-results path/to/results.json --repo OWNER/REPO --root .
-python -m p_ases verification validate 123 456 HEAD40 path/to/plan.json --repo OWNER/REPO --root .
-python -m p_ases verification final 123 456 HEAD40 path/to/plan.json --repo OWNER/REPO --root .
+python -m p_ases verification collect 123 auto path/to/observation.json --output-file path/to/output.log --repo OWNER/REPO --root .
+python -m p_ases verification collect 123 auto path/to/observation.json --test-results path/to/results.json --repo OWNER/REPO --root .
+python -m p_ases verification validate 123 auto --repo OWNER/REPO --root .
+python -m p_ases verification final 123 auto --repo OWNER/REPO --root .
 ~~~
 
 ## Failure handling and output

@@ -10,13 +10,14 @@ import io
 import json
 import os
 import re
+import stat
 import sys
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
-from typing import Any
+from typing import Any, NoReturn
 
 from .adc import (
     ADCError, adc_forward_generation_session, inspect_adc_pointer_repair,
@@ -50,6 +51,10 @@ from .owner_authorization import (
 )
 from .owner_authorization import capture_direct_chat_confirmation
 from .next_action import Readers as NextReaders, State as NextState, next_conditions
+from .record_refs import (
+    AUTO, FOUND, RUNS, RecordError, RecordReaders, Records, argument, expand_auto, fill_arguments, fill_options,
+    filled_text,
+)
 from .consumer_activation import (
     ConsumerActivationError, activation_checkpoint_path, activation_setup_requires_admin, activation_skip_requires_admin,
     activation_pr_requires_admin, activation_setting_inventory, read_activation_checkpoint,
@@ -134,6 +139,7 @@ from .issue_graph import (
 from .phase_evidence import (
     BOOTSTRAP_ISSUES as PHASE_EVIDENCE_BOOTSTRAP_ISSUES,
     PhaseEvidenceError,
+    newest_phase_evidence_id,
     publish_phase_evidence,
     reissue_phase_receipts,
     refresh_ready_phase_evidence,
@@ -144,7 +150,7 @@ from .phase_evidence import (
     verify_phase_evidence,
 )
 from .implementation_scope import (
-    ScopeRecordError, finalize_scope_record, prepare_scope_record, verify_scope_records,
+    ScopeRecordError, finalize_scope_record, newest_scope_plan_id, prepare_scope_record, verify_scope_records,
 )
 from .phase_restart import PhaseRestartError, restart_issue_phase
 from .epoch_lifecycle import EpochLifecycleError, reset_execution_epoch, restore_execution_epoch
@@ -311,6 +317,10 @@ def _positive_number(value: str) -> int:
     return int(value)
 
 
+def _number_or_auto(value: str) -> int | str:
+    return value if value in {AUTO, FOUND} else _positive_number(value)
+
+
 def _phase_skip_reasons(values: list[str]) -> dict[str, str]:
     reasons: dict[str, str] = {}
     for raw in values:
@@ -392,6 +402,7 @@ def _write_immutable(path: Path, data: bytes, *, root: Path | None = None) -> st
         except FileExistsError:
             if destination.is_symlink() or destination.read_bytes() != data:
                 raise CLIError("immutable artifact identity exists with different bytes")
+            os.utime(destination)  # The same result was recorded again, so it is the newest one.
         finally:
             temporary.unlink(missing_ok=True)
     except OSError as exc:
@@ -404,6 +415,15 @@ def _write_immutable(path: Path, data: bytes, *, root: Path | None = None) -> st
     if destination.read_bytes() != data:
         raise CLIError("immutable artifact readback changed")
     return hashlib.sha256(data).hexdigest()
+
+
+@contextlib.contextmanager
+def _newest_result(path: Path) -> Iterator[None]:
+    """Save one result. A result that is recorded again becomes the newest one, also with the same bytes."""
+    again = os.path.lexists(path)
+    yield
+    if again:
+        os.utime(path)
 
 
 def _source_path(root: Path, name: Any) -> Path:
@@ -692,11 +712,12 @@ def _exact_published(github: GitHub, issue_number: int, body: str) -> int | None
     return comment_id
 
 def _blocked_result(reasons: list[str] | tuple[str, ...], subject: VerificationSubject | None = None,
-                    *, comment_notice: str | None = None) -> int:
+                    *, comment_notice: str | None = None, record_problem: dict[str, Any] | None = None) -> int:
     _json({"status": "BLOCKED", "subject": None if subject is None else subject.as_dict(),
            "subject_sha256": None if subject is None else subject.sha256,
            "reasons": list(reasons) or ["required evidence is unavailable"],
-           **({} if comment_notice is None else {"comment_notice": comment_notice}), "evidence_refs": []})
+           **({} if comment_notice is None else {"comment_notice": comment_notice}),
+           **({} if record_problem is None else {"record_problem": record_problem}), "evidence_refs": []})
     return 2
 
 
@@ -727,6 +748,16 @@ def _test_evidence(root: Path, plan: VerificationPlan, records: tuple[EvidenceRe
     return TestEvidence(_frozen_test_map(root, plan), stored)
 
 
+def _with_source_digest(item: Any, source_rows: tuple[tuple[str, str, str], ...]) -> Any:
+    """Add the digest of a frozen source to an Oracle or a test that names only the source."""
+    if not isinstance(item, dict) or "source_sha256" in item:
+        return item
+    digests = {digest for _kind, name, digest in source_rows if name == item.get("source_ref")}
+    if len(digests) != 1:
+        raise PlanError(f"source_ref is not a source of this Plan, so its digest is unknown: {item.get('source_ref')}")
+    return {**item, "source_sha256": digests.pop()}
+
+
 def _verification_plan(args: argparse.Namespace, repository: str, root: Path, github: GitHub) -> int:
     verified_adc = verify_adc(github, args.issue)
     if verified_adc.pointer.state != "approved":
@@ -747,8 +778,8 @@ def _verification_plan(args: argparse.Namespace, repository: str, root: Path, gi
         sources.append((kind, name, hashlib.sha256(data).hexdigest()))
     source_rows = tuple(sorted(sources))
     entries = tuple(PlanEntry.from_dict(item) for item in value["entries"])
-    oracles = tuple(OracleDefinition.from_dict(item) for item in value["oracles"])
-    tests = tuple(TestDefinition.from_dict(item) for item in value["tests"])
+    oracles = tuple(OracleDefinition.from_dict(_with_source_digest(item, source_rows)) for item in value["oracles"])
+    tests = tuple(TestDefinition.from_dict(_with_source_digest(item, source_rows)) for item in value["tests"])
     trace_sha256 = _trace_digest(oracles, tests)
     required = _normative_req_ids(verified_adc.contract, source_rows, root)
     plan = create_plan(
@@ -781,6 +812,16 @@ def _verification_collect(args: argparse.Namespace, repository: str, root: Path,
     subject = _subject(repository, args.issue, args.pr, args.head, verified_adc, plan)
     pr_readback = _readback_current_pr(github, subject)
     value = _read_json(args.observation, "external execution observation", root=root)
+    output_file = args.test_results if args.test_results is not None else args.output_file
+    if args.output_file is not None:
+        if args.test_results is not None:
+            raise CLIError("give --output-file or --test-results, not both")
+        digest = hashlib.sha256(_safe_file_bytes(args.output_file, "output of the run", root=root)).hexdigest()
+        if isinstance(value, dict) and value.get("output_sha256", digest) != digest:
+            raise CLIError("output_sha256 must be the digest of the output file")
+    if isinstance(value, dict) and "output_sha256" not in value and output_file is not None:
+        value = {**value, "output_sha256": hashlib.sha256(
+            _safe_file_bytes(output_file, "output of the run", root=root)).hexdigest()}
     expected = {
         "command", "entry_key", "environment", "evidence_type", "exit_status", "manual_procedure",
         "observed_at", "outcome", "output_sha256", "runner_source",
@@ -902,7 +943,8 @@ def _verification_gate(args: argparse.Namespace, repository: str, root: Path, gi
     result_path = verification_result_path(root / ".p_ases" / "verification", result)
     if persist:
         _readback_current_pr(github, subject)
-        write_verification_result(result_path, result)
+        with _newest_result(result_path):
+            write_verification_result(result_path, result)
         body = _result_comment("verification", result.as_json())
         pr_before_publish = _readback_current_pr(github, subject)
         comment_id = _publish_once(github, args.issue, body)
@@ -1121,7 +1163,8 @@ def _acceptance_validate(args: argparse.Namespace, repository: str, root: Path, 
     result, evidence_refs = _calculate_acceptance(args, repository, root, github, template)
     _readback_current_pr(github, result.subject)
     path = acceptance_result_path(root / ".p_ases" / "acceptance", result)
-    write_acceptance_result(path, result)
+    with _newest_result(path):
+        write_acceptance_result(path, result)
     _readback_current_pr(github, result.subject)
     output = result.as_json()
     output["evidence_refs"] = [str(path), str(args.observations), str(args.verification), *evidence_refs]
@@ -1158,7 +1201,8 @@ def _acceptance_recompute_saved(args: argparse.Namespace, repository: str, root:
         if current_verification.subject != current_subject:
             raise CLIError("precomputed Verification does not match the current Acceptance subject")
     verification_path = verification_result_path(root / ".p_ases" / "verification", current_verification)
-    write_verification_result(verification_path, current_verification)
+    with _newest_result(verification_path):
+        write_verification_result(verification_path, current_verification)
     recompute_args.verification = verification_path
     fresh, _refs = _calculate_acceptance(recompute_args, repository, root, github, template)
     if fresh != result:
@@ -1622,6 +1666,12 @@ def _work_command(args: argparse.Namespace, repository: str, root: Path, github:
                "adc_comment_id": verified.pointer.comment_id, "adc_sha256": verified.pointer.sha256,
                "base_ref": base_ref, "base_sha40": selected, "reasons": [], "evidence_refs": []})
         return 0
+    if args.verb in {"branch", "bind"} and args.base_sha == AUTO:
+        # A frozen base stays. Without a binding, the remote branch names the base.
+        frozen = execution_binding_path(root, args.issue)
+        args.base_sha = (read_binding(frozen).base_sha if frozen.exists()
+                         else remote_branch_sha(root, args.base_ref))
+        print(filled_text({"base_sha": args.base_sha}), file=sys.stderr)
     if args.verb == "branch":
         result = ensure_branch(root, args.base_ref, args.base_sha, args.branch_ref)
         return _work_json(result, args.issue, repository)
@@ -1713,6 +1763,10 @@ def _advance_issue_with_adc_session(
                     github, root, args.issue, kind, verified_context=ordinary_context,
                 )
         if evidence_required:
+            if args.phase_evidence_comment_id == AUTO:
+                args.phase_evidence_comment_id = newest_phase_evidence_id(
+                    github, args.issue, phase, target, approved_adc.pointer)
+                print(filled_text({"phase_evidence_comment_id": args.phase_evidence_comment_id}), file=sys.stderr)
             if args.phase_evidence_comment_id is None:
                 raise CLIError("specification, design, and ready transitions require --phase-evidence-comment-id")
             verify_phase_evidence(github, root, args.issue, args.phase_evidence_comment_id,
@@ -1979,13 +2033,69 @@ def _audit_self(args: argparse.Namespace, repository: str, root: Path, github: G
         rows.append(AuditItem(row["item_id"], row["status"], refs).validate())
     audit = SelfAudit(subject, tuple(sorted(rows, key=lambda row: row.item_id))).validate(required)
     path = root / ".p_ases" / "audits" / str(args.issue) / subject.sha256 / f"self-{audit.sha256}.json"
-    write_self_audit(path, audit, required)
+    with _newest_result(path):
+        write_self_audit(path, audit, required)
     _json({"status": audit.status, "subject": subject.as_dict(), "subject_sha256": subject.sha256,
            "audit_sha256": audit.sha256, "path": str(path), "required_items": list(required),
            "checklist_labels": checklist_labels, "adc_comment_id": verified.pointer.comment_id,
            "reasons": [] if audit.status == "PASS" else ["self-audit contains non-PASS items"],
            "evidence_refs": [str(path), *[ref for row in audit.items for ref in row.evidence_refs]]})
     return 0 if audit.status == "PASS" else 2
+
+
+def _self_form(args: argparse.Namespace, repository: str, root: Path, github: GitHub) -> int:
+    """Write the self-audit input with the subject and every required item, without a result."""
+    _verified, subject, required, checklist_labels = _audit_subject(args, repository, root, github)
+    _readback_current_pr(github, subject)
+    form = {"schema": "PASES_SELF_AUDIT_INPUT_V1", "subject": subject.as_dict(),
+            "items": [{"item_id": item, "status": "", "evidence_refs": []} for item in required]}
+    _write_immutable(args.output, json.dumps(form, ensure_ascii=False, indent=2).encode("utf-8") + b"\n", root=root)
+    _json({"status": "FORM", "subject": subject.as_dict(), "subject_sha256": subject.sha256,
+           "path": str(args.output), "required_items": list(required), "checklist_labels": checklist_labels,
+           "reasons": [], "evidence_refs": [str(args.output)]})
+    return 0
+
+
+def _fill_digests(args: argparse.Namespace, root: Path) -> int:
+    """Complete ``path`` to ``path#sha256=digest`` for its author. A digest that exists is checked and kept."""
+    value = _read_json(args.input, "audit file", root=root)
+    rows = {"PASES_SELF_AUDIT_INPUT_V1": "items", "PASES_INDEPENDENT_REVIEW_CONTEXT_V2": "review_units"}
+    name = rows.get(str(value.get("schema"))) if isinstance(value, dict) else None
+    mode = stat.S_IMODE(args.input.stat().st_mode)
+    if name is None or not isinstance(value.get(name), list) or not isinstance(value.get("findings", []), list):
+        raise CLIError("the file is neither a self-audit input nor the output of a reviewer")
+    filled: list[str] = []
+
+    def complete(reference: Any) -> Any:
+        if isinstance(reference, str) and "#sha256=" not in reference:
+            path = root / reference
+            if path.exists() and path.samefile(args.input):
+                raise CLIError("the audit file cannot be its own evidence")
+            digest = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else "0" * 64
+            filled.append(reference)
+            reference = f"{reference}#sha256={digest}"
+        return _verified_file_evidence(root, reference)[0]
+
+    for row in value[name]:
+        if not isinstance(row, dict) or not isinstance(row.get("evidence_refs"), list):
+            raise CLIError("an item of the audit file has no list of evidence")
+        row["evidence_refs"] = [complete(reference) for reference in row["evidence_refs"]]
+    for finding in value.get("findings", []):
+        if not isinstance(finding, dict) or "evidence_ref" not in finding:
+            raise CLIError("a finding of the audit file has no evidence")
+        finding["evidence_ref"] = complete(finding["evidence_ref"])
+    if filled:
+        temporary = args.input.with_name(f"{args.input.name}.{os.getpid()}.tmp")
+        try:
+            with temporary.open("xb") as stream:
+                os.chmod(temporary, mode)
+                stream.write(json.dumps(value, ensure_ascii=False, indent=2).encode("utf-8") + b"\n")
+            os.replace(temporary, args.input)
+        finally:
+            temporary.unlink(missing_ok=True)
+    _json({"status": "FILLED" if filled else "UNCHANGED", "path": str(args.input), "filled": filled,
+           "output_sha256": hashlib.sha256(args.input.read_bytes()).hexdigest(), "reasons": [], "evidence_refs": []})
+    return 0
 
 
 def _review_form(args: argparse.Namespace, repository: str, root: Path, github: GitHub) -> int:
@@ -2218,7 +2328,8 @@ def _audit_independent(args: argparse.Namespace, repository: str, root: Path, gi
     comment_id = _published_review(github, review, review_comment(review, description))
     _write_immutable(context_path, raw, root=root)
     path = root / ".p_ases" / "audits" / str(args.issue) / subject.sha256 / f"independent-{review.sha256}.json"
-    write_independent_review(path, review)
+    with _newest_result(path):
+        write_independent_review(path, review)
     _json({"status": review.verdict, "subject": subject.as_dict(), "subject_sha256": subject.sha256,
            "review_sha256": review.sha256, "review_schema": "PASES_INDEPENDENT_REVIEW_V3",
            "reviewer_context_id": review.reviewer_context_id,
@@ -3026,7 +3137,8 @@ def _delivery_readiness(args: argparse.Namespace, repository: str, root: Path, g
     # The local result is saved only after the last reads were confirmed.
     renew_verification_reads()
     path = readiness_path(root, result)
-    write_readiness(path, result)
+    with _newest_result(path):
+        write_readiness(path, result)
     review_schema = ("PASES_INDEPENDENT_REVIEW_V3" if isinstance(independent_review, IndependentReviewV3)
                      else "PASES_INDEPENDENT_REVIEW_V2" if isinstance(independent_review, IndependentReviewV2)
                      else "PASES_INDEPENDENT_REVIEW_V1" if isinstance(independent_review, IndependentReview)
@@ -6148,7 +6260,8 @@ def _stop_reason(exc: Exception) -> str:
 def _user_review_blocked(args: argparse.Namespace, repository: str | None, exc: Exception) -> int:
     """Report a stopped command, with the comment notice when a start stopped after its review began."""
     started = args.verb == "start" and _user_review_session_saved(args, repository)
-    return _blocked_result((_stop_reason(exc),), comment_notice=COMMENT_NOTICE if started else None)
+    return _blocked_result((_stop_reason(exc),), comment_notice=COMMENT_NOTICE if started else None,
+                           record_problem=exc.details if isinstance(exc, RecordError) else None)
 
 
 def _user_review_session_saved(args: argparse.Namespace, repository: str | None) -> bool:
@@ -6159,6 +6272,9 @@ def _user_review_session_saved(args: argparse.Namespace, repository: str | None)
     """
     try:
         root = _runtime_root(args)
+        if str(args.readiness) == FOUND:
+            # The search stopped, so the requested Readiness is unknown. Any begun review of the Issue counts.
+            return any((root / ".p_ases/user-review" / str(args.issue)).glob("*/session.json"))
         readiness = read_readiness(args.readiness)
         subject = readiness.subject
         if ((subject.repository.casefold(), subject.issue_number, subject.pr_number, subject.pr_head_sha40)
@@ -6356,6 +6472,37 @@ def _user_review_record(args: argparse.Namespace) -> int:
     except UserReviewError as exc:
         return _blocked_result((str(exc),))
     return 2
+
+
+def _fill_from_records(args: argparse.Namespace, repository: str, root: Path, github: GitHub) -> None:
+    """Replace each `auto` with the value of its record, before the command makes its own checks."""
+    runs = RUNS.get((args.namespace, getattr(args, "verb", "")), ())
+    from_records = getattr(args, "from_records", False)
+    if not from_records and not any(
+            str(getattr(args, argument(args, name))) == FOUND for run in runs for name in run):
+        return
+    approved = None
+    if from_records:
+        approved = read_authorization_plan(args.plan) if args.verb == "owner-authorize-commit" else None
+        operation = args.operation if approved is None else approved["operation"]
+        issue = args.target_issue if approved is None else approved["target_issue_number"]
+        if issue is None:
+            raise CLIError("--from-records requires --target-issue" if approved is None
+                           else "--from-records needs a plan that names its target Issue")
+    else:
+        issue = args.issue
+    shared = shared_read_client(_read_only_github(github))
+    with shared_read_pass(shared, get_only=True):
+        records = Records(shared, repository, root, issue, RecordReaders(
+            approved_adc=lambda: _approved_issue_adc(shared, issue, repository)[1],
+            execution_identity=lambda adc: _read_execution_identity(shared, root, repository, issue, adc),
+            pr_binding=lambda: read_pr_binding(pr_binding_path(root, issue, github=shared)),
+            latest_snapshot=lambda subject: _latest_review_snapshot(root, subject),
+            review_record=_read_review_record,
+        ))
+        filled = (fill_options(args, operation, records, approved=approved) if from_records
+                  else fill_arguments(args, records))
+    print(filled_text(filled), file=sys.stderr)
 
 
 def _delivery_next(args: argparse.Namespace, repository: str, root: Path, github: GitHub) -> int:
@@ -7427,8 +7574,17 @@ def _sha256_argument(text: str) -> str:
     return text.lower()
 
 
+BASE_SHA_HELP = "exact base SHA-40, or `auto` for the bound base or, without a binding, the remote base"
+
+
+class _CommandParser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        """Show an expanded argument with the word that the caller wrote."""
+        super().error(message.replace(FOUND, AUTO).replace(repr(FOUND)[1:-1], AUTO))
+
+
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="python -m p_ases")
+    parser = _CommandParser(prog="python -m p_ases")
     namespaces = parser.add_subparsers(dest="namespace", required=True)
 
     project = namespaces.add_parser("project", help="read the local project profile")
@@ -7568,8 +7724,9 @@ def _parser() -> argparse.ArgumentParser:
     advance_issue.add_argument("--skip-phase", action="append", default=[], metavar="PHASE=REASON")
     advance_issue.add_argument("--root", type=Path,
                                help="repository root; required for ordinary Issue phase transitions")
-    advance_issue.add_argument("--phase-evidence-comment-id", type=_positive_number,
-                               help="exact PASES_PHASE_DECISION_V1 comment ID for specification/design/ready")
+    advance_issue.add_argument("--phase-evidence-comment-id", type=_number_or_auto,
+                               help="exact PASES_PHASE_DECISION_V1 comment ID for specification/design/ready, or `auto` "
+                                    "for the newest one of this transition")
     phase_evidence = issue_commands.add_parser(
         "phase-evidence", help="publish an ADC- and commit-bound specification/design/ready receipt"
     )
@@ -7598,7 +7755,8 @@ def _parser() -> argparse.ArgumentParser:
     scope_prepare.add_argument("--repo", help="repository owner/name; defaults to origin")
     scope_finalize = scope_record_commands.add_parser("finalize", help="append the exact post-commit applied record")
     scope_finalize.add_argument("issue", type=_positive_number)
-    scope_finalize.add_argument("--plan-comment-id", type=_positive_number, required=True)
+    scope_finalize.add_argument("--plan-comment-id", type=_number_or_auto, required=True,
+                                help="comment ID of the scope plan, or `auto` for the newest one")
     scope_finalize.add_argument("--root", type=Path, required=True, help="bound Issue worktree")
     scope_finalize.add_argument("--repo", help="repository owner/name; defaults to origin")
     scope_verify = scope_record_commands.add_parser("verify", help="read and validate the complete scope-record chain")
@@ -7631,18 +7789,20 @@ def _parser() -> argparse.ArgumentParser:
     plan.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
     collect = verification_commands.add_parser("collect", help="import a typed external execution observation")
     collect.add_argument("issue", type=_positive_number)
-    collect.add_argument("pr", type=_positive_number)
+    collect.add_argument("pr", type=_number_or_auto)
     collect.add_argument("head", help="exact PR HEAD SHA-40")
     collect.add_argument("plan", type=Path)
     collect.add_argument("observation", type=Path)
     collect.add_argument("--test-results", type=Path,
                          help="PASES_TEST_RESULTS_V1 file; required for test_results evidence")
+    collect.add_argument("--output-file", type=Path,
+                         help="saved output of the run; an observation without output_sha256 gets its digest")
     collect.add_argument("--repo", help="repository owner/name; defaults to origin")
     collect.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
     for verb in ("validate", "final"):
         command = verification_commands.add_parser(verb, help=f"re-evaluate exact-subject Verification ({verb})")
         command.add_argument("issue", type=_positive_number)
-        command.add_argument("pr", type=_positive_number)
+        command.add_argument("pr", type=_number_or_auto)
         command.add_argument("head", help="exact PR HEAD SHA-40")
         command.add_argument("plan", type=Path)
         command.add_argument("--repo", help="repository owner/name; defaults to origin")
@@ -7657,7 +7817,7 @@ def _parser() -> argparse.ArgumentParser:
     acceptance_commands = acceptance.add_subparsers(dest="verb", required=True)
     prepare = acceptance_commands.add_parser("prepare", help="create a subject-bound Acceptance observation template")
     prepare.add_argument("issue", type=_positive_number)
-    prepare.add_argument("pr", type=_positive_number)
+    prepare.add_argument("pr", type=_number_or_auto)
     prepare.add_argument("head")
     prepare.add_argument("plan", type=Path)
     prepare.add_argument("artifact_type", choices=sorted(ARTIFACT_TYPES))
@@ -7666,7 +7826,7 @@ def _parser() -> argparse.ArgumentParser:
     prepare.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
     validate_acceptance = acceptance_commands.add_parser("validate", help="evaluate artifact-specific Acceptance evidence")
     validate_acceptance.add_argument("issue", type=_positive_number)
-    validate_acceptance.add_argument("pr", type=_positive_number)
+    validate_acceptance.add_argument("pr", type=_number_or_auto)
     validate_acceptance.add_argument("head")
     validate_acceptance.add_argument("plan", type=Path)
     validate_acceptance.add_argument("artifact_type", choices=sorted(ARTIFACT_TYPES))
@@ -7689,12 +7849,12 @@ def _parser() -> argparse.ArgumentParser:
     branch = work_commands.add_parser("branch", help="create or reuse a branch from an exact base SHA")
     branch.add_argument("issue", type=_positive_number)
     branch.add_argument("--base-ref", required=True)
-    branch.add_argument("--base-sha", required=True)
+    branch.add_argument("--base-sha", required=True, help=BASE_SHA_HELP)
     branch.add_argument("--branch-ref", required=True)
     bind = work_commands.add_parser("bind", help="freeze the current clean worktree in ExecutionBinding")
     bind.add_argument("issue", type=_positive_number)
     bind.add_argument("--base-ref", required=True)
-    bind.add_argument("--base-sha", required=True)
+    bind.add_argument("--base-sha", required=True, help=BASE_SHA_HELP)
     bind.add_argument("--branch-ref", required=True)
     recover = work_commands.add_parser("recover", help="resume the same immutable work binding")
     recover.add_argument("issue", type=_positive_number)
@@ -7732,19 +7892,26 @@ def _parser() -> argparse.ArgumentParser:
     audit_commands = audit.add_subparsers(dest="verb", required=True)
     for verb, label in (("self", "evidence-backed requirement/checklist self-audit"),
                         ("independent", "ingest the unchanged output of the reviewer"),
+                        ("self-form", "write the form for the self-audit"),
                         ("review-form", "write the form that the reviewer completes"),
                         ("review-publish", "publish the unchanged output of the reviewer on the pull request")):
         command = audit_commands.add_parser(verb, help=label)
         command.add_argument("issue", type=_positive_number)
-        command.add_argument("pr", type=_positive_number)
+        command.add_argument("pr", type=_number_or_auto)
         command.add_argument("head", help="exact PR HEAD SHA-40")
         command.add_argument("plan", type=Path)
-        command.add_argument("output" if verb == "review-form" else "input", type=Path)
+        command.add_argument("output" if verb in {"self-form", "review-form"} else "input", type=Path)
         if verb == "independent":
             command.add_argument("--output-sha256", required=True, type=_sha256_argument,
                                  help="SHA-256 of the output file, as the reviewer reported it")
         command.add_argument("--repo", help="repository owner/name; defaults to origin")
         command.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
+
+    fill = audit_commands.add_parser(
+        "fill-digests", help="add the missing SHA-256 to each evidence file that an audit file names")
+    fill.add_argument("input", type=Path)
+    fill.add_argument("--repo", help="repository owner/name; defaults to origin")
+    fill.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
 
     delivery = namespaces.add_parser("delivery", help="aggregate exact-subject Review Readiness")
     delivery_commands = delivery.add_subparsers(dest="verb", required=True)
@@ -7755,7 +7922,7 @@ def _parser() -> argparse.ArgumentParser:
     next_step.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
     readiness = delivery_commands.add_parser("readiness", help="re-read every delivery gate and persist its result")
     readiness.add_argument("issue", type=_positive_number)
-    readiness.add_argument("pr", type=_positive_number)
+    readiness.add_argument("pr", type=_number_or_auto)
     readiness.add_argument("head", help="exact PR HEAD SHA-40")
     readiness.add_argument("plan", type=Path)
     readiness.add_argument("verification", type=Path)
@@ -7831,6 +7998,9 @@ def _parser() -> argparse.ArgumentParser:
                             help="current Independent Review for ordinary PR_MERGE")
     owner_plan.add_argument("--user-review-record", type=Path,
                             help="approved User Review result for ordinary PR_MERGE")
+    owner_plan.add_argument("--from-records", action="store_true",
+                            help="read the identifiers of USER_REVIEW, USER_REVIEW_REWORK, or PR_MERGE from the "
+                                 "records of --target-issue")
     owner_plan.add_argument("--output", required=True, type=Path, help="create-only canonical plan path")
     owner_plan.add_argument("--repo", help="repository owner/name; defaults to origin")
     owner_plan.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
@@ -7842,6 +8012,8 @@ def _parser() -> argparse.ArgumentParser:
     owner_commit = delivery_commands.add_parser(
         "owner-authorize-commit", help="commit one exact ordinary-Issue plan after standard-host owner approval")
     owner_commit.add_argument("--plan", required=True, type=Path, help="exact canonical owner authorization plan")
+    owner_commit.add_argument("--from-records", action="store_true",
+                              help="read the other files of a User Review or merge plan from the saved records")
     owner_commit.add_argument("--subject-file", type=Path, help="same ADC source used by ADC_SUPERSEDE plan")
     owner_commit.add_argument("--ruleset-plan", type=Path, help="same canonical Ruleset plan used for approval")
     owner_commit.add_argument("--adoption-plan", type=Path,
@@ -7918,7 +8090,7 @@ def _parser() -> argparse.ArgumentParser:
     bootstrap.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
     final = delivery_commands.add_parser("final", help="re-read User Review, GitHub review, checks, and branch protection")
     final.add_argument("issue", type=_positive_number)
-    final.add_argument("pr", type=_positive_number)
+    final.add_argument("pr", type=_number_or_auto)
     final.add_argument("head", help="exact current PR HEAD SHA-40")
     final.add_argument("plan", type=Path)
     final.add_argument("verification", type=Path)
@@ -7931,7 +8103,7 @@ def _parser() -> argparse.ArgumentParser:
     final.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
     finalize = delivery_commands.add_parser("finalize", help="verify ordinary closure or complete a deferred Issue close")
     finalize.add_argument("issue", type=_positive_number)
-    finalize.add_argument("pr", type=_positive_number)
+    finalize.add_argument("pr", type=_number_or_auto)
     finalize.add_argument("--repo", help="repository owner/name; defaults to origin")
     finalize.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
     parent_final = delivery_commands.add_parser("parent", help="evaluate parent integration and its User Review gates")
@@ -7963,7 +8135,7 @@ def _parser() -> argparse.ArgumentParser:
     for verb in ("start", "sync", "status"):
         command = user_review_commands.add_parser(verb)
         command.add_argument("issue", type=_positive_number)
-        command.add_argument("pr", type=_positive_number)
+        command.add_argument("pr", type=_number_or_auto)
         command.add_argument("head", help="exact current PR HEAD SHA-40")
         command.add_argument("plan", type=Path)
         command.add_argument("readiness", type=Path)
@@ -8086,7 +8258,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _main(argv: list[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    args = _parser().parse_args(expand_auto(sys.argv[1:] if argv is None else list(argv)))
     checkout = Path(getattr(args, "root", None) or ".")
     use_local_objects(checkout)
     words = (args.namespace, getattr(args, "verb", None), getattr(args, "scope_record_verb", None))
@@ -8112,6 +8284,7 @@ def _run(args: argparse.Namespace) -> int:
             root = _runtime_root(args)
             repository = args.repo or discover_repository(root)
             github = operation_client(GitHub(repository))
+            _fill_from_records(args, repository, root, github)
             if args.namespace == "recovery":
                 from .owner_recovery import (
                     apply_exception, apply_recovery, diagnose_recovery, plan_exception, plan_recovery,
@@ -8203,6 +8376,10 @@ def _run(args: argparse.Namespace) -> int:
             if args.namespace == "audit":
                 if args.verb == "self":
                     return _audit_self(args, repository, root, github)
+                if args.verb == "self-form":
+                    return _self_form(args, repository, root, github)
+                if args.verb == "fill-digests":
+                    return _fill_digests(args, root)
                 if args.verb == "review-form":
                     return _review_form(args, repository, root, github)
                 if args.verb == "review-publish":
@@ -8521,6 +8698,7 @@ def _run(args: argparse.Namespace) -> int:
                 root = root.resolve()
             repository = args.repo or discover_repository(root or _repo_root(None))
             github = operation_client(GitHub(repository))
+            _fill_from_records(args, repository, root or _repo_root(None), github)
             if args.namespace == "verification":
                 if args.verb == "plan":
                     return _verification_plan(args, repository, root, github)
@@ -8702,6 +8880,9 @@ def _run(args: argparse.Namespace) -> int:
                     result = prepare_scope_record(github, root, args.issue, args.plan, observer=snapshot.refresh)
                     result.update(snapshot.output)
                 elif args.scope_record_verb == "finalize":
+                    if args.plan_comment_id == AUTO:
+                        args.plan_comment_id = newest_scope_plan_id(github, args.issue)
+                        print(filled_text({"plan_comment_id": args.plan_comment_id}), file=sys.stderr)
                     result = finalize_scope_record(
                         github, root, args.issue, args.plan_comment_id, observer=snapshot.refresh,
                     )
@@ -8857,6 +9038,7 @@ def _run(args: argparse.Namespace) -> int:
         if args.namespace == "user-review":
             return _user_review_blocked(args, args.repo, exc)
         if args.namespace in {"verification", "acceptance", "work", "pr", "audit", "delivery", "recovery"}:
-            return _blocked_result((_stop_reason(exc),))
+            return _blocked_result((_stop_reason(exc),), record_problem=(
+                exc.details if isinstance(exc, RecordError) else None))
         print(f"p-ases: {_stop_reason(exc)}", file=sys.stderr)
         return 2

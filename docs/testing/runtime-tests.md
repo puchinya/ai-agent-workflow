@@ -176,6 +176,15 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [10.2.1 ORA-RVO-002 A difference stops the record](#1021-ora-rvo-002-a-difference-stops-the-record)
   - [10.3 TST-RVO-003 The result names the limits of its origin](#103-tst-rvo-003-the-result-names-the-limits-of-its-origin)
     - [10.3.1 ORA-RVO-003 An equal digest does not raise the confidence](#1031-ora-rvo-003-an-equal-digest-does-not-raise-the-confidence)
+- [11 Issue #84 Identifiers from records tests](#11-issue-84-identifiers-from-records-tests)
+  - [11.1 TST-AID-001 A command reads the identifiers from the records](#111-tst-aid-001-a-command-reads-the-identifiers-from-the-records)
+    - [11.1.1 ORA-AID-001 Both forms give the same values](#1111-ora-aid-001-both-forms-give-the-same-values)
+  - [11.2 TST-AID-002 A difference stops and names its cause](#112-tst-aid-002-a-difference-stops-and-names-its-cause)
+    - [11.2.1 ORA-AID-002 A difference stops before the command](#1121-ora-aid-002-a-difference-stops-before-the-command)
+  - [11.3 TST-AID-003 The runtime calculates digests and forms](#113-tst-aid-003-the-runtime-calculates-digests-and-forms)
+    - [11.3.1 ORA-AID-003 A calculated digest equals the digest of the bytes](#1131-ora-aid-003-a-calculated-digest-equals-the-digest-of-the-bytes)
+  - [11.4 TST-AID-004 The instructions need no copied identifier](#114-tst-aid-004-the-instructions-need-no-copied-identifier)
+    - [11.4.1 ORA-AID-004 No instruction asks for a copied identifier](#1141-ora-aid-004-no-instruction-asks-for-a-copied-identifier)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -336,6 +345,14 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
 - [ORA-RVO-002](#ora-rvo-002) — 10.2.1 ORA-RVO-002 A difference stops the record
 - [TST-RVO-003](#tst-rvo-003) — 10.3 TST-RVO-003 The result names the limits of its origin
 - [ORA-RVO-003](#ora-rvo-003) — 10.3.1 ORA-RVO-003 An equal digest does not raise the confidence
+- [TST-AID-001](#tst-aid-001) — 11.1 TST-AID-001 A command reads the identifiers from the records
+- [ORA-AID-001](#ora-aid-001) — 11.1.1 ORA-AID-001 Both forms give the same values
+- [TST-AID-002](#tst-aid-002) — 11.2 TST-AID-002 A difference stops and names its cause
+- [ORA-AID-002](#ora-aid-002) — 11.2.1 ORA-AID-002 A difference stops before the command
+- [TST-AID-003](#tst-aid-003) — 11.3 TST-AID-003 The runtime calculates digests and forms
+- [ORA-AID-003](#ora-aid-003) — 11.3.1 ORA-AID-003 A calculated digest equals the digest of the bytes
+- [TST-AID-004](#tst-aid-004) — 11.4 TST-AID-004 The instructions need no copied identifier
+- [ORA-AID-004](#ora-aid-004) — 11.4.1 ORA-AID-004 No instruction asks for a copied identifier
 <!-- heading-map:end -->
 
 
@@ -1405,3 +1422,53 @@ Requirement: [REQ-RVO-003](../specs/runtime-spec.md#req-rvo-003). Design: [DES-R
 #### 10.3.1 ORA-RVO-003 An equal digest does not raise the confidence
 
 A missing identifier gives `LIMITED`, also when the digest and the comment are equal, and the result and the comment name it. They say that the digest and the account do not show the author. With all identifiers, the result is `HIGH` as before and says that they were not verified. Saved reviews of all three formats are read as before.
+
+## 11 Issue #84 Identifiers from records tests
+
+<a id="tst-aid-001"></a>
+### 11.1 TST-AID-001 A command reads the identifiers from the records
+
+Requirement: [REQ-AID-001](../specs/runtime-spec.md#req-aid-001). Design: [DES-AID-001](../design/runtime-design.md#des-aid-001).
+
+**Setup and action:** Use complete records of one delivery. Run every command with `auto` and with the written values, and compare what the command receives. Do the same for the three approval operations and their commits. Add a failed newer result and a result of an older HEAD. Record failed, passed, and the same failed result in this order. Write the word too often, next to written values, as the value of an option, and as a file name. Find phase evidence among records of other contracts, Issues, repositories, and transitions. Bind a base with and without an earlier binding. Finalize a scope plan and a merged pull request, also after a main integration.
+
+<a id="ora-aid-001"></a>
+#### 11.1.1 ORA-AID-001 Both forms give the same values
+
+Each command receives the same arguments in both forms, and the error output names the found values. Only read requests are sent, and no file changes. The result that was recorded last is taken with its status, and an older HEAD never takes part. A wrong number of words is a usage error. An option value and `./auto` stay ordinary text. The newest phase evidence of the exact transition and contract is passed to the existing check. A bound base stays, and otherwise the remote base is used.
+
+<a id="tst-aid-002"></a>
+### 11.2 TST-AID-002 A difference stops and names its cause
+
+Requirement: [REQ-AID-002](../specs/runtime-spec.md#req-aid-002). Design: [DES-AID-002](../design/runtime-design.md#des-aid-002).
+
+**Setup and action:** Change one source at a time: the contract comment, the contract digest, the PRBinding, its Issue and repository, the local HEAD, the HEAD on GitHub, the state and branch of the pull request, a source file, the Plans, and the results. Damage records and make them unreadable. Remove each User Review file. Use the real readers with missing and unreadable files. Commit an approved plan with another pull request or HEAD, and change the pull request, the contract, and the results after the approval. Stop a `user-review start` after the review began. Use an unsupported operation and mixed values.
+
+<a id="ora-aid-002"></a>
+#### 11.2.1 ORA-AID-002 A difference stops before the command
+
+The command does not start, nothing is written, and the result is `BLOCKED`. `record_problem` names the identifier, the state, and the source, and for a HEAD also both values. Missing, stale, ambiguous, damaged, and unreadable records have different states. An older result never replaces a damaged one. Each state has a next step. A changed value after an approval requires a new approval, and a local difference does not. The stopped start still shows the comment notice.
+
+<a id="tst-aid-003"></a>
+### 11.3 TST-AID-003 The runtime calculates digests and forms
+
+Requirement: [REQ-AID-003](../specs/runtime-spec.md#req-aid-003). Design: [DES-AID-003](../design/runtime-design.md#des-aid-003).
+
+**Setup and action:** Create a Plan and evidence with and without the digests. Use a source that is not frozen, a wrong digest, no output file, and two output files. Write a self-audit form, record it without results, complete it, and record it. Complete references in an output with Japanese text, and use a missing file, an unsafe path, a symbolic link, a changed file, and the audit file itself. Stop the replacement of the file.
+
+<a id="ora-aid-003"></a>
+#### 11.3.1 ORA-AID-003 A calculated digest equals the digest of the bytes
+
+Both inputs give the same Plan digest and the same evidence digest. A wrong digest is refused and not replaced. The form contains the exact subject and each item once, and an unfinished form is refused. Only missing digests are added, other values stay, and after an error or without a missing digest the file keeps its bytes.
+
+<a id="tst-aid-004"></a>
+### 11.4 TST-AID-004 The instructions need no copied identifier
+
+Requirement: [REQ-AID-004](../specs/runtime-spec.md#req-aid-004). Design: [DES-AID-004](../design/runtime-design.md#des-aid-004).
+
+**Setup and action:** Read the next step and the reason of each condition, and the command that a missing scope snapshot shows. Read the commands of the Skills in the source and in each host package, in the examples and inside the paragraphs, and the lifecycle standard.
+
+<a id="ora-aid-004"></a>
+#### 11.4.1 ORA-AID-004 No instruction asks for a copied identifier
+
+Each example of a command that supports `auto` or `--from-records` uses it, and no example contains a place for a HEAD or a SHA of a base. No Skill tells an agent to pass the session or the feedback snapshot of a User Review, or the returned comment ID of a phase record. The list of `delivery next` and the local commit check have no SHA in their commands. The standard names the rule and the digest of the reviewer as the exception.

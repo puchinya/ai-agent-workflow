@@ -295,11 +295,11 @@ class EntryDocumentTests(unittest.TestCase):
             "only from owner-authored feedback created or last edited after the immutable session began",
             "If no such target remains, block",
             "Only after direct approval of that exact plan in this conversation, run "
-            "`delivery owner-authorize-commit` once; it records V5 `CHANGES_REQUESTED`, never an approval.",
+            "`delivery owner-authorize-commit` once, with `--from-records`; it records V5 `CHANGES_REQUESTED`, never an approval.",
             "Show the plan SHA, approval-scope SHA, feedback scope, source/remote HEAD relationship, and resulting "
             "action in the user's language.",
-            "Then run `user-review sync` or `status` with the same `--rework-plan`, `--session`, and "
-            "`--feedback-snapshot`.",
+            "Then run `python -m p_ases user-review sync ISSUE auto --rework-plan REWORK_PLAN_PATH --repo OWNER/REPO "
+            "--root .` with the same plan, or `status` in place of `sync`.",
             "Only exact evidence may return the Issue from `user-review` to `execution`.",
             "The runtime must re-read complete carrier history, feedback, unresolved threads, ADC, PR, Readiness, "
             "and Phase.",
@@ -482,6 +482,34 @@ class DistributionMigrationTests(unittest.TestCase):
         for name, text in (("README.md", "a review of that HEAD by the same native child"),
                            ("README.ja.md", "同じ子エージェントが新しいHEADを独立レビューします")):
             self.assertIn(text, (ROOT / name).read_text(encoding="utf-8"))
+
+    def test_no_skill_example_asks_for_a_copied_identifier(self):
+        from p_ases import record_refs
+
+        for base in (ROOT / "workflow", *(ROOT / "dist" / host for host in build_dist.HOSTS)):
+            paths = sorted(base.rglob("skills/*/SKILL.md"))
+            self.assertEqual(17, len(paths))
+            text = "\n".join(path.read_text(encoding="utf-8") for path in paths)
+            # A command can also stand inside a paragraph.
+            examples = re.findall(r"(?:^|`)python -m p_ases ([^`\n]+)", text, re.MULTILINE)
+            with self.subTest(base=base):
+                self.assertNotRegex("\n".join(examples), r"HEAD40|SHA40|--phase-evidence-comment-id (?!auto)")
+                self.assertNotRegex(text, r"--session\b|--feedback-snapshot\b|[Ss]upply all final gate|calculate the SHA")
+                # The integration of a parent Issue is the only step that still passes returned comment IDs.
+                self.assertEqual(["integration-validation"], [
+                    path.parent.name for path in paths if "returned comment ID" in path.read_text(encoding="utf-8")])
+                seen = set()
+                for words in map(str.split, examples):
+                    if tuple(words[:2]) in record_refs.RUNS:
+                        seen.add(tuple(words[:2]))
+                        self.assertEqual(len(record_refs.RUNS[tuple(words[:2])]), words.count("auto"), words)
+                    if words[1] in {"owner-authorize-plan", "owner-authorize-commit"} and "RULESET_PLAN_APPLY" not in words:
+                        self.assertIn("--from-records", words)
+                self.assertEqual(set(record_refs.RUNS) - {("verification", "published")}, seen)
+                standard = (base / "standards/lifecycle.md").read_text(encoding="utf-8")
+                self.assertIn("The digest that a reviewer reported is the exception", standard)
+                self.assertIn("`new_approval_required`", standard)
+                self.assertIn("by hand unless this step asks for it", standard)
 
     def test_the_reviewer_writes_and_publishes_its_own_output(self):
         for folder in ("workflow", *(f"dist/{host}" for host in build_dist.HOSTS)):

@@ -23,7 +23,9 @@ Follow the [lifecycle standard](../../standards/lifecycle.md) for the order, cor
 ## CLI
 
 ~~~sh
-python -m p_ases audit self 123 456 HEAD40 path/to/plan.json path/to/self-audit.json --repo OWNER/REPO --root .
+python -m p_ases audit self-form 123 auto path/to/self-audit.json --repo OWNER/REPO --root .
+python -m p_ases audit fill-digests path/to/self-audit.json --root .
+python -m p_ases audit self 123 auto path/to/self-audit.json --repo OWNER/REPO --root .
 ~~~
 
 ## Failure handling and output
