@@ -256,7 +256,7 @@ class NextConditionTests(unittest.TestCase):
         self.root = Path(temporary.name).resolve()
         self.phase, self.attention = Phase.USER_REVIEW, frozenset()
         self.binding = ExecutionBinding(REPOSITORY, 40, 77, ADC, "main", BASE, "issues/40", str(self.root), BASE)
-        self.adc = SimpleNamespace(contract=SimpleNamespace(sha256=ADC))
+        self.adc = SimpleNamespace(contract=SimpleNamespace(sha256=ADC), pointer=SimpleNamespace(comment_id=77))
         self.pr_binding = PRBinding(REPOSITORY, 40, 77, ADC, BASE, "issues/40", 64, HEAD)
         self.subject = VerificationSubject(REPOSITORY, 40, 64, 77, ADC, "2" * 64, HEAD).validate()
         self.head, self.clean = HEAD, True
@@ -273,6 +273,8 @@ class NextConditionTests(unittest.TestCase):
                                    ("readiness", "readiness", "1.json")):
             self.save(name, folder, file)
         self.review_subject = UserReviewSubject(self.subject, self.record("readiness", self.subject, "PASS").sha256)
+        if isinstance(self, NextConditionTests):  # The other class that uses this setup writes a complete Plan.
+            self.save_plan()
         session = review_session_path(self.root, self.review_subject.validate())
         session.parent.mkdir(parents=True)
         session.write_text("{}", encoding="utf-8")
@@ -320,7 +322,7 @@ class NextConditionTests(unittest.TestCase):
             return read("issue_state", (IssueKind.SINGLE, self.phase, self.attention))
 
         github = SimpleNamespace(
-            issue=lambda _number: read("issue", {
+            repo=REPOSITORY, issue=lambda _number: read("issue", {
                 "state": self.issue_state, "state_reason": self.state_reason}),
             pull_requests_for_refs=lambda **_refs: read("pulls", self.rows),
             pull_request=lambda _number: read("pull", {
@@ -565,6 +567,162 @@ class NextConditionTests(unittest.TestCase):
                     self.assertEqual(("UNKNOWN", "WAITING"),
                                      (rows["independent-review"]["status"], rows["merge"]["status"]))
 
+    def save_plan(self, plan="2" * 64):
+        path = self.root / ".p_ases/plans/40" / f"{plan}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}", encoding="utf-8")
+        return path
+
+    def review_folder(self, *, head=HEAD, plan="2" * 64):
+        """Return the folder of the reviews for this Plan and HEAD."""
+        folder = self.root / ".p_ases/audits/40" / replace(self.subject, pr_head_sha40=head, plan_sha256=plan).sha256
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
+
+    def review_status(self):
+        rows = self.evaluate()[1]
+        self.assertEqual("SATISFIED" if rows["independent-review"]["status"] == "SATISFIED" else "WAITING",
+                         "WAITING" if rows["phase-verification"]["status"] == "WAITING" else "SATISFIED")
+        return rows["independent-review"]["status"]
+
+    def test_records_with_the_same_time_never_let_a_pass_win_by_its_name(self):
+        for names in (("independent-1.json", "independent-2.json"), ("independent-2.json", "independent-1.json")):
+            for other, expected in (("CONCERNS", "UNKNOWN"), ("PASS", "SATISFIED")):
+                with self.subTest(names=names, other=other):
+                    self.setUp()
+                    for name, verdict in zip(names, (other, "PASS")):
+                        path = self.save("independent_review", "audits", name, status=verdict)
+                        os.utime(path, ns=(10**9, 10**9))
+                    self.assertEqual(expected, self.review_status())
+        # A result that is recorded again is the newest one, so it decides, as the reason says.
+        for verdict, expected in (("CONCERNS", "MISSING"), ("PASS", "SATISFIED")):
+            with self.subTest(again=verdict):
+                self.setUp()
+                saved = {status: self.save("independent_review", "audits", name, status=status)
+                         for name, status in (("independent-1.json", "CONCERNS"), ("independent-2.json", "PASS"))}
+                for path in saved.values():
+                    os.utime(path, ns=(10**9, 10**9))
+                self.assertIn("or record the correct result again", self.evaluate()[1]["independent-review"]["reason"])
+                with cli._newest_result(saved[verdict]):  # The writer keeps a file that has the same bytes.
+                    write_independent_review(saved[verdict], self.record("independent_review", self.subject, verdict))
+                self.assertEqual(expected, self.review_status())
+        # Two passing reviews of different Plans are different too.
+        self.setUp()
+        other = replace(self.subject, plan_sha256="3" * 64)
+        for name, subject in (("independent-1.json", self.subject), ("independent-2.json", other)):
+            os.utime(self.save("independent_review", "audits", name, subject=subject), ns=(10**9, 10**9))
+        self.assertEqual("UNKNOWN", self.review_status())
+        self.setUp()
+        for name, verdict in (("independent-1.json", "CONCERNS"), ("independent-2.json", "PASS")):
+            os.utime(self.save("independent_review", "audits", name, status=verdict), ns=(10**9, 10**9))
+        os.utime(self.save("independent_review", "audits", "independent-3.json"), ns=(2 * 10**9, 2 * 10**9))
+        self.assertEqual("SATISFIED", self.review_status())
+
+    def test_user_review_results_with_the_same_time_never_approve_by_their_name(self):
+        folder = next((self.root / ".p_ases").rglob("1.result.json")).parent
+        (folder / "2.result.json").write_text("{}", encoding="utf-8")
+        for approved in ("1.result.json", "2.result.json"):
+            with self.subTest(approved=approved):
+                for path in folder.glob("*.result.json"):
+                    os.utime(path, ns=(10**9, 10**9))
+                readers = next_action.Readers
+                with patch.object(next_action, "Readers", lambda **values: readers(**{**values, "review_record": lambda path: (
+                        self.review_subject, SimpleNamespace(status="APPROVED" if path.name == approved else "PENDING"), "")})):
+                    rows = self.evaluate()[1]
+                self.assertEqual(("UNKNOWN", "WAITING"), (rows["user-review"]["status"], rows["merge"]["status"]))
+
+    def test_a_cut_review_without_another_record_in_its_folder_is_unknown(self):
+        whole = self.save("independent_review", "audits", "independent-1.json").read_bytes()
+        for raw in (b"", whole[:20]):
+            with self.subTest(length=len(raw)):
+                for plan in ("2" * 64, "3" * 64):  # A folder of every saved Plan belongs to this HEAD.
+                    self.save_plan(plan)
+                    cut = self.review_folder(plan=plan) / "independent-2.json"
+                    cut.write_bytes(raw)
+                    self.assertEqual("UNKNOWN", self.review_status())
+                    cut.unlink()
+        # The same file of another HEAD decides nothing.
+        (self.review_folder(head="9" * 40) / "independent-2.json").write_bytes(whole[:20])
+        self.assertEqual("SATISFIED", self.review_status())
+
+    def test_an_unreadable_file_counts_only_in_a_folder_of_this_head(self):
+        old, current = self.review_folder(head="9" * 40), self.review_folder()
+        for name in ("independent-2.json", "review-context-2.json", "self-2.json"):
+            (old / name).mkdir()
+        self.assertEqual("SATISFIED", self.review_status())
+        self.assertEqual("SATISFIED", self.evaluate()[1]["self-audit"]["status"])
+        (current / "independent-2.json").mkdir()
+        self.assertEqual("UNKNOWN", self.review_status())
+
+    def test_a_missing_plan_file_never_hides_a_damaged_review(self):
+        for older_plan in (False, True):
+            for damage in (b"", b"{", None):
+                with self.subTest(older_plan=older_plan, damage=damage):
+                    self.setUp()
+                    self.save_plan().unlink()
+                    if older_plan:
+                        self.save_plan("3" * 64)
+                    self.assertEqual("SATISFIED", self.review_status())
+                    path = self.review_folder() / "independent-2.json"
+                    path.mkdir() if damage is None else path.write_bytes(damage)
+                    self.assertEqual("UNKNOWN", self.review_status())
+                    # To record the same result again does not help here, because its Plan file is still missing.
+                    self.assertIn("store the same Plan again, or make a new result with a new run or a new review: ",
+                                  self.evaluate()[1]["independent-review"]["reason"])
+                    # A record of another HEAD in the folder shows that the damaged file is old.
+                    (path.parent / "independent-1.json").write_text(
+                        json.dumps({"subject": {"pr_head_sha40": "9" * 40}}), encoding="utf-8")
+                    self.assertEqual("SATISFIED", self.review_status())
+
+    def test_the_context_of_a_review_shows_the_head_of_its_folder(self):
+        whole = self.save("independent_review", "audits", "independent-1.json").read_bytes()
+        folder = self.root / ".p_ases/audits/40/other"
+        folder.mkdir()
+        (folder / "independent-2.json").write_bytes(whole[:20])
+        self.assertEqual("SATISFIED", self.review_status())
+        (folder / "review-context-2.json").write_text(json.dumps({"head": HEAD}), encoding="utf-8")
+        self.assertEqual("UNKNOWN", self.review_status())
+
+    def test_a_review_of_another_head_that_names_this_head_does_not_count(self):
+        path = self.save("independent_review", "audits", "independent-1.json")
+        path.unlink()
+        other = replace(self.record("independent_review", replace(self.subject, pr_head_sha40="9" * 40), "PASS"),
+                        context_artifact_ref=f"{HEAD}.json")
+        write_independent_review(path, other)
+        self.assertIn(HEAD.encode(), path.read_bytes())
+        self.assertEqual("MISSING", self.review_status())
+
+    def test_a_cut_result_of_every_kind_is_unknown(self):
+        for folder, name, condition in (
+                ("verification", "2.json", "verification"), ("acceptance", "2.json", "acceptance"),
+                ("audits", "self-2.json", "self-audit"), ("audits", "independent-2.json", "independent-review"),
+                ("readiness", "2.json", "readiness")):
+            with self.subTest(condition=condition):
+                self.setUp()
+                self.assertEqual("SATISFIED", self.evaluate()[1][condition]["status"])
+                (self.root / ".p_ases" / folder / "40/x" / name).write_bytes(b"{")
+                rows = self.evaluate()[1]
+                self.assertEqual(("UNKNOWN", "WAITING"), (rows[condition]["status"], rows["merge"]["status"]))
+
+    def test_old_reviews_are_read_a_fixed_number_of_times(self):
+        reads, counts = [], []
+        for number in (10, 20):
+            folder = self.review_folder(head="9" * 40)
+            for index in range(number):
+                (folder / f"independent-{index}.json").write_bytes(b"{}")
+            original = Path.read_bytes
+
+            def read(path):
+                if path.parent == folder:
+                    reads.append(path)
+                return original(path)
+
+            reads.clear()
+            with patch.object(Path, "read_bytes", read):
+                self.assertEqual("SATISFIED", self.review_status())
+            counts.append(len(reads))
+        self.assertEqual(2 * counts[0], counts[1])
+
     def test_a_binding_of_an_older_adc_is_missing(self):
         self.binding = replace(self.binding, adc_sha256="9" * 64)
         rows = self.evaluate()[1]
@@ -685,7 +843,7 @@ class RecordedIdentifierTests(unittest.TestCase):
                                    contract=SimpleNamespace(sha256=ADC))
         self.binding_file = self.root / ".p_ases" / "state" / "40" / "pr-binding-000001.json"
         write_pr_binding(self.binding_file, self.pr_binding)
-        self.requests, self.real, self.review_subjects = [], set(), {}
+        self.requests, self.real, self.review_subjects, self.review_statuses = [], set(), {}, {}
 
     def add_plan(self, **changes):
         sources = tuple((kind, name, hashlib.sha256((self.root / name).read_bytes()).hexdigest()) for kind, name in (
@@ -740,7 +898,8 @@ class RecordedIdentifierTests(unittest.TestCase):
                                 ("read_pr_binding", lambda _path: self.pr_binding),
                                 ("read_authorization_plan", lambda _path: self.approved),
                                 ("_read_review_record", lambda path: (
-                                    self.review_subjects.get(path, self.review_subject), None, ""))):
+                                    self.review_subjects.get(path, self.review_subject),
+                                    SimpleNamespace(status=self.review_statuses.get(path, "APPROVED")), ""))):
                 if name not in self.real:
                     stack.enter_context(patch.object(cli, name, side_effect=value))
             stack.enter_context(patch("p_ases.record_refs.head_sha40", side_effect=lambda _root: self.head))
@@ -1084,6 +1243,24 @@ class RecordedIdentifierTests(unittest.TestCase):
         self.review_subjects = {foreign: other}
         self.assertEqual(newest, self.run_cli("delivery", "owner-authorize-plan", "PR_MERGE", "--target-issue", 40,
                                               "--from-records", "--output", "p.json")[1]["user_review_record"])
+
+    def test_user_review_results_with_the_same_time_and_different_results_stop_the_plan(self):
+        other = self.review_file.with_name(f"{'f' * 64}-{'2' * 64}.result.json")
+        other.write_text("{}", encoding="utf-8")
+        for path in (self.review_file, other):
+            os.utime(path, ns=(2**62, 2**62))
+        for status, stops in (("APPROVED", False), ("PENDING", True)):
+            with self.subTest(status=status):
+                self.review_statuses = {self.review_file: status}
+                code, received, output, _errors = self.run_cli(
+                    "delivery", "owner-authorize-plan", "PR_MERGE", "--target-issue", 40, "--from-records",
+                    "--output", "p.json")
+                self.assertEqual(2 if stops else 0, code)
+                if stops:
+                    self.assertEqual({}, received)
+                    problem = json.loads(output)["record_problem"]
+                    self.assertEqual(("user_review_record", "AMBIGUOUS"), (problem["identifier"], problem["state"]))
+                    self.assertEqual(next_action.NEW_RESULT, problem["next_step"])
 
     def test_a_rework_sync_also_finds_the_session_and_the_feedback(self):
         received = self.run_cli("user-review", "sync", 40, "auto", "--rework-plan", "p.json")[1]

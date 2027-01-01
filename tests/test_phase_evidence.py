@@ -6,6 +6,7 @@ import contextlib
 import copy
 import hashlib
 import io
+import itertools
 import json
 import re
 import shutil
@@ -1697,20 +1698,47 @@ class CombinedPassTests(unittest.TestCase):
         self.in_command(body)
 
     def test_a_new_comment_must_agree_in_its_list_and_its_direct_response(self):
-        for change in ({"body": "other"}, {"updated_at": "2026-12-01T00:00:59Z"},
-                       {"user": {"id": 9, "login": "x", "type": "User"}}):
-            with self.subTest(change):
+        for change, list_first in itertools.product((
+                {"body": "other"}, {"updated_at": "2026-12-01T00:00:59Z"},
+                {"user": {"id": 9, "login": "x", "type": "User"}}, {}), (True, False)):
+            with self.subTest(change, list_first=list_first):
                 self.server.direct_change = {}
 
-                def body(github, _state, change=change):
+                def body(github, _state, change=change, list_first=list_first):
                     self.pass_once(github)
                     created = github.create_issue_comment(7, "written")
                     self.server.direct_change = change
+                    reads = [lambda: github.issue_comments(7), lambda: github.issue_comment(7, created["id"])]
                     with self.shared(github):
+                        # The comparison at the end finds a difference that the second order cannot show earlier.
+                        for read in reads if list_first else reversed(reads):
+                            read()
+
+                if change:
+                    with self.assertRaisesRegex(GitHubError, "changed during verification"):
+                        self.in_command(body)
+                else:
+                    self.in_command(body)
+
+    def test_a_new_comment_is_compared_with_a_list_that_is_read_after_a_renewal(self):
+        for change in ({}, {"body": "other"}):
+            with self.subTest(change):
+                self.setUp()  # No earlier command saved the name of the list, so the list is read late.
+
+                def body(github, _state, change=change):
+                    created = github.create_issue_comment(7, "written")
+                    self.server.direct_change = change
+                    with self.shared(github):
+                        github.issue_comment(7, created["id"])
+                        verification_reads.renew_verification_reads()
+                        # The renewed direct response is not loaded again, so only the end compares it with the list.
                         github.issue_comments(7)
                         github.issue_comment(7, created["id"])
 
-                with self.assertRaisesRegex(GitHubError, "changed during verification"):
+                if change:
+                    with self.assertRaisesRegex(GitHubError, "changed during verification"):
+                        self.in_command(body)
+                else:
                     self.in_command(body)
 
     def test_a_deleted_new_comment_blocks(self):

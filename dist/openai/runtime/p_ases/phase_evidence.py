@@ -573,9 +573,11 @@ def _precedes_first_transition(marker: str, body: str, current_sha40: str | None
 def require_unstarted_issue(github: GitHub, issue_number: int, current_sha40: str | None) -> None:
     """Stop when an Issue without a phase:* label has already left requirements."""
     count, reader = github.issue(issue_number).get("comments"), getattr(github, "issue_comment_pages_newest", None)
-    # The ADC verification reads the same pages, so one check sends no additional request for them.
+    # The ADC verification reads the same pages, so one check sends no additional request for them. Only when the
+    # count fills its last page exactly, these pages cannot show a later comment. The complete list shows it.
+    full = type(count) is int and count > 0 and count % 100 == 0
     comments = ([row for page in reader(issue_number, count) for row in page]
-                if callable(reader) else github.issue_comments(issue_number))
+                if callable(reader) and not full else github.issue_comments(issue_number))
     for comment in comments:
         body = comment.get("body") if isinstance(comment, dict) else None
         marker = _RECORD_MARKER.match(body) if isinstance(body, str) else None

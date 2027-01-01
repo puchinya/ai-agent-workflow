@@ -10,7 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 from unittest.mock import patch
 
 ROOT = __import__("pathlib").Path(__file__).resolve().parents[1]
@@ -719,8 +719,19 @@ class CombinedReadTests(unittest.TestCase):
                 return value
             return result
 
+        def add_suites(suites, total):
+            """Add complete suites without a run, so only the number of suites differs."""
+            suites["nodes"] += [{**suites["nodes"][0], "checkRuns": self.server.connection([])}
+                                for _index in range(total - len(suites["nodes"]))]
+            suites["totalCount"] = total
+
+        pull_reviews = self.server.pulls[9]["reviews"]
+        pull_reviews.append({**pull_reviews[0], "id": pull_reviews[0]["id"] + 1})
         issue, pull = Unit("issue", (7,)), Unit("pull", (9,))
         comments = f"{self.PREFIX}/issues/7/comments?page=1&per_page=100"
+        self.server.graphql_result = altered(lambda data: add_suites(
+            data["u0"]["last"]["nodes"][0]["commit"]["checkSuites"], 50))
+        self.assertIn(f"{self.PREFIX}/check-runs/509", self.read(pull).values)
         cases = {
             "comment count": (issue, comments, lambda data: data["u0"]["comments"].update(totalCount=3)),
             "missing comment": (issue, comments, lambda data: data["u0"]["comments"]["nodes"].pop()),
@@ -736,6 +747,12 @@ class CombinedReadTests(unittest.TestCase):
                            lambda data: data["u0"]["last"]["nodes"][0]["commit"].update(oid=sha(5))),
             "check count": (pull, f"{self.PREFIX}/check-runs/509", lambda data: data["u0"]["last"]["nodes"][0][
                 "commit"]["checkSuites"]["nodes"][0]["checkRuns"].update(totalCount=1)),
+            "suite count": (pull, f"{self.PREFIX}/check-runs/509", lambda data: data["u0"]["last"]["nodes"][0][
+                "commit"]["checkSuites"].update(totalCount=2)),
+            "suite limit": (pull, f"{self.PREFIX}/check-runs/509", lambda data: add_suites(
+                data["u0"]["last"]["nodes"][0]["commit"]["checkSuites"], 51)),
+            "review order": (pull, f"{self.PREFIX}/pulls/9/reviews?page=1&per_page=100",
+                             lambda data: data["u0"]["reviews"]["nodes"].reverse()),
         }
         for name, (unit, resource, change) in cases.items():
             with self.subTest(name):
@@ -743,6 +760,34 @@ class CombinedReadTests(unittest.TestCase):
                 self.assertIn(resource, self.read(unit).values)
                 self.server.graphql_result = altered(change)
                 self.assertNotIn(resource, self.read(unit).values)
+
+    def test_a_list_of_pull_requests_has_none_of_a_fork_with_the_same_branch_name(self):
+        pull = self.server.pulls[9]
+        name = (f"{self.PREFIX}/pulls?state=all&base={pull['base']}&head=owner%3A{quote(pull['head'], safe='')}"
+                "&page=1&per_page=100")
+        unit = unit_of("owner/repo", name)
+        self.assertEqual([9], [row["number"] for row in self.read(unit).values[name]])
+
+        def fork(value):
+            row = value["data"]["repository"]["u0"]["nodes"][0]
+            row["headRepository"] = {**row["headRepository"], "nameWithOwner": "someone/repo",
+                                     "owner": {**row["headRepository"]["owner"], "login": "someone"}}
+            return value
+
+        self.server.graphql_result = fork
+        self.assertEqual([], self.read(unit).values[name])
+
+    def test_a_field_that_was_filled_later_is_compared_and_no_longer_absent(self):
+        name = f"{self.PREFIX}/check-runs/509"
+        row, full = self.read(Unit("pull", (9,))).values[name], self.server.rest(name)
+        filled = row.copy()
+        filled["created_at"] = "2026-10-11T00:00:00Z"
+        same = {**full, "created_at": "2026-10-11T00:00:00Z"}
+        self.assertTrue(filled == same and same == filled and same_evidence(filled, same))
+        for other in (full, {**same, "created_at": "2026-10-12T00:00:00Z"}):
+            self.assertFalse(filled == other or other == filled or same_evidence(filled, other))
+        # The first row does not change, and a field that REST omits stays absent.
+        self.assertTrue(row == full and "created_at" not in row)
 
     def test_comment_pages_must_agree(self):
         self.server.comments[8] = [self.server.comment(1000 + index, "text") for index in range(150)]

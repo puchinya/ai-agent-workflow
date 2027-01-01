@@ -5,6 +5,7 @@ import copy
 import hashlib
 import io
 import json
+import shutil
 import sys
 import subprocess
 import tempfile
@@ -2568,7 +2569,7 @@ class ScopeRecordCurrentHeadTests(unittest.TestCase):
     def _commit_file(root: Path, path: str, content: str, message: str) -> str:
         destination = root / path
         destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_text(content, encoding="utf-8")
+        destination.write_text(content, encoding="utf-8", newline="\n")
         subprocess.run(["git", "add", path], cwd=root, check=True, capture_output=True)
         subprocess.run(
             ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
@@ -2856,7 +2857,7 @@ class ScopeRecordCurrentHeadTests(unittest.TestCase):
 
         for path, content in evidence.items():
             (root / path).parent.mkdir(parents=True, exist_ok=True)
-            (root / path).write_text(content, encoding="utf-8")
+            (root / path).write_text(content, encoding="utf-8", newline="\n")
             subprocess.run(["git", "add", path], cwd=root, check=True, capture_output=True)
         if evidence:
             subprocess.run(
@@ -2942,6 +2943,14 @@ class ScopeRecordCurrentHeadTests(unittest.TestCase):
              {"docs/design/fixed.md": '<a id="des-wf-009"></a>\n# Fixed\n\n' + declares}, [module, fixed, matrix], {
                  self.MODULE: "VALUE = 1\n",
                  self.MATRIX: self._matrix(("fixed.md#des-wf-009", own_oracle, "test_feature.py"))}),
+            # Only the lists on the next lines differ, and the first section names another module.
+            ("a fixed design declares the module on the next line",
+             {"docs/design/fixed.md": '<a id="des-wf-008"></a>\n# First\n\nImplementation modules for REQ-01:\n\n'
+                                      '`runtime/p_ases/other.py`\n\n<a id="des-wf-009"></a>\n# Second\n\n'
+                                      f'Implementation modules for REQ-01:\n\n`{self.MODULE}`\n'},
+             [module, fixed, matrix], {
+                 self.MODULE: "VALUE = 1\n",
+                 self.MATRIX: self._matrix(("fixed.md#des-wf-009", own_oracle, "test_feature.py"))}),
             # Finalize asks for no module line when the link names a heading instead of an explicit anchor.
             ("a fixed design is linked by its heading",
              {"docs/design/fixed.md": '<a id="des-wf-009"></a>\n# Fixed design\n\nNo module line.\n'},
@@ -2963,26 +2972,189 @@ class ScopeRecordCurrentHeadTests(unittest.TestCase):
         outdated = ScopeRecordError("differs")
         for paths, current, refused in (
             ({"dist/a.md"}, None, True), ({"dist/a.md", "tests/test_a.py", self.MATRIX}, None, True),
-            ({"dist/a.md"}, outdated, False), ({"dist/a.md", "workflow/skills/a/SKILL.md"}, None, False),
-            ({"docs/status/note.md"}, None, False),
+            ({"dist/a.md"}, outdated, False), ({"docs/status/note.md"}, None, False),
         ):
             with self.subTest(paths=paths, current=current), patch.object(
+                    implementation_scope, "run_git", return_value="tools/build_dist.py"), patch.object(
                     implementation_scope, "verify_generated_distribution", side_effect=current):
                 if refused:
                     with self.assertRaisesRegex(ScopeRecordError, "already up to date"):
-                        _require_completable_distribution(Path("."), paths)
+                        _require_completable_distribution(Path("."), paths, "0" * 40)
                 else:
-                    _require_completable_distribution(Path("."), paths)
+                    _require_completable_distribution(Path("."), paths, "0" * 40)
 
         with tempfile.TemporaryDirectory() as temporary, patch.object(
                 implementation_scope, "boundary_allows", return_value=True), patch(
                 "p_ases.adc_preflight.boundary_allows", return_value=True), patch.object(
                 implementation_scope, "verify_generated_distribution"):
             github, _verified, _context, prepare = self._prepare_plan(
-                Path(temporary), {}, [self._plan_entry("distribution", "dist/openai/README.md")])
+                Path(temporary), {"tools/build_dist.py": "pass\n"},
+                [self._plan_entry("distribution", "dist/openai/README.md")])
             with self.assertRaisesRegex(ScopeRecordError, "already up to date"):
                 prepare()
             self.assertEqual(0, len(github.comments))
+
+    # A small generator: two copies of each Skill with a changed link and a banner, and one file that joins all Skills.
+    GENERATOR = """\
+import sys
+from pathlib import Path
+root = Path(__file__).resolve().parents[1]
+banner, files = root / "workflow/templates/banner.md", {}
+start = banner.read_bytes().strip() if banner.is_file() else b""
+for source in sorted(path for folder in ("skills", "standards") for path in (root / "workflow" / folder).rglob("*")):
+    if source.is_file():
+        data = (start if source != banner else b"") + source.read_bytes().replace(b"../../docs/", b"../docs/")
+        for host in ("claude", "openai"):
+            files[f"dist/{host}/skills/{source.parent.name}/{source.name}"] = data
+        files["dist/index.txt"] = files.get("dist/index.txt", b"") + data
+if "--check" in sys.argv:
+    actual = {path.relative_to(root).as_posix() for path in (root / "dist").rglob("*") if path.is_file()}
+    sys.exit(actual != set(files) or any((root / name).read_bytes() != data for name, data in files.items()))
+for name, data in files.items():
+    (root / name).parent.mkdir(parents=True, exist_ok=True)
+    (root / name).write_bytes(data)
+"""
+    SKILL, OTHER_SKILL = "workflow/skills/a/SKILL.md", "workflow/skills/b/SKILL.md"
+    COPIES = ["dist/claude/skills/a/SKILL.md", "dist/openai/skills/a/SKILL.md"]
+    OTHER_COPIES = ["dist/claude/skills/b/SKILL.md", "dist/openai/skills/b/SKILL.md"]
+    INDEX = "dist/index.txt"
+
+    def _generated_plan(self, root: Path, paths: list[str], changes: dict[str, str | None] | None = None):
+        """Prepare a plan with these paths at a basis with the generator, two Skills, and their current copies."""
+        basis = {"tools/build_dist.py": self.GENERATOR, "workflow/templates/banner.md": "", "workflow/templates/t.md": "T\n",
+                 "workflow/templates/d/x.md": "X\n"}
+        for name in ("a", "b"):
+            basis[f"workflow/skills/{name}/SKILL.md"] = f"# {name}\n\n[Link](../../docs/{name}.md)\n"
+            for host in ("claude", "openai"):
+                basis[f"dist/{host}/skills/{name}/SKILL.md"] = f"# {name}\n\n[Link](../docs/{name}.md)\n"
+        basis[self.INDEX] = "".join(f"# {name}\n\n[Link](../docs/{name}.md)\n" for name in ("a", "b"))
+        basis = {path: text for path, text in {**basis, **(changes or {})}.items() if text is not None}
+        for target in ("p_ases.implementation_scope.boundary_allows", "p_ases.adc_preflight.boundary_allows"):
+            patcher = patch(target, return_value=True)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        roles = {"dist": "distribution", "tools": "tool", "docs": "test-oracle"}
+        return self._prepare_plan(root, basis, [
+            self._plan_entry(roles.get(path.split("/")[0], "workflow-guidance"), path) for path in paths])
+
+    def test_a_plan_of_generated_files_that_cannot_be_complete_is_refused(self):
+        from p_ases.implementation_scope import ScopeRecordError
+
+        skill, copies, index = self.SKILL, self.COPIES, self.INDEX
+        missing = "does not contain them; add them to the plan: "
+        extra, added = "workflow/skills/a/extra", "dist/{}/skills/a/extra"
+        for name, changes, paths, expected in (
+            ("one copy is missing", {}, [skill, copies[0], index], missing + copies[1]),
+            *((f"one copy of a new {kind} file is missing", {}, [extra + kind, added.format("claude") + kind, index],
+               missing + added.format("openai") + kind) for kind in (".md", ".json", ".yaml")),
+            ("one copy is missing beside a moved Skill", {},
+             [skill, "workflow/standards/a/SKILL.md", self.OTHER_SKILL, self.OTHER_COPIES[0], index],
+             missing + self.OTHER_COPIES[1]),
+            # The generator stops without this Skill, so the new file cannot be its new place.
+            ("one copy of a required Skill is missing beside a new file", {"tools/build_dist.py": self.GENERATOR.replace(
+                "banner, files =", '(root / "workflow/skills/a/SKILL.md").read_bytes()\nbanner, files =')},
+             [skill, copies[0], extra + ".md", *(added.format(host) + ".md" for host in ("claude", "openai")), index],
+             missing + copies[1]),
+            # The generator does not read the matrix, so its edit does not hide the missing copy.
+            ("one copy is missing beside a new file and a test document", {},
+             [skill, copies[0], extra + ".md", *(added.format(host) + ".md" for host in ("claude", "openai")), index,
+              self.MATRIX], missing + copies[1]),
+            ("one copy is missing beside a file that becomes a folder", {},
+             [skill, copies[0], "workflow/templates/t.md", "workflow/templates/t.md/new.md", index], missing + copies[1]),
+            ("no generator", {"tools/build_dist.py": None}, [skill, *copies, index], "remove these files from the plan"),
+        ):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                github, _verified, _context, prepare = self._generated_plan(Path(temporary), paths, changes)
+                with self.assertRaisesRegex(ScopeRecordError, "could never complete.*" + expected) as raised:
+                    prepare()
+                # The correction belongs to the plan, so the message does not ask for a link or a module line.
+                self.assertNotIn("trace links", str(raised.exception))
+                self.assertEqual(0, len(github.comments))
+
+    def test_a_possible_plan_of_generated_files_can_really_be_finalized(self):
+        skill, new, banner = self.SKILL, "workflow/skills/a/extra.md", "workflow/templates/banner.md"
+        added = ["dist/claude/skills/a/extra.md", "dist/openai/skills/a/extra.md"]
+        moved, same = "workflow/standards/a/SKILL.md", "# a\n\n[Link](../../docs/a.md)\n"
+        listed, text = "workflow/templates/list.json", "# b\n\nChanged [Link](../../docs/b.md)\n"
+        # One generator skips a Skill without a link and reads each JSON file. The other one reads its inputs from a list.
+        selective = {"tools/build_dist.py": self.GENERATOR.replace("    if source.is_file():\n", """\
+    if source.suffix == ".json":
+        __import__("json").loads(source.read_bytes())
+    if source.is_file() and (source.suffix == ".json" or b"[Link]" in source.read_bytes()):
+""")}
+        start = self.GENERATOR.index("for source in sorted("), self.GENERATOR.index("    if source.is_file():")
+        from_list = {listed: json.dumps([skill, self.OTHER_SKILL]), "tools/build_dist.py": (
+            self.GENERATOR[:start[0]] + f'for source in map(root.joinpath, __import__("json").loads('
+            f'(root / "{listed}").read_bytes())):\n' + self.GENERATOR[start[1]:])}
+        for name, evidence, generated, *changes in (
+            ("every generated file", {skill: text}, self.COPIES),
+            ("every copy of a new file", {new: text}, added),
+            ("a deleted Skill", {skill: None}, self.COPIES),
+            ("an input without a copy changes every copy", {banner: "Banner\n"}, [*self.COPIES, *self.OTHER_COPIES]),
+            ("a moved Skill keeps its copies", {skill: None, moved: same, self.OTHER_SKILL: text}, self.OTHER_COPIES),
+            ("a moved Skill and a new file of another type", {
+                skill: None, moved: same, "workflow/standards/a/x.json": "{}\n", self.OTHER_SKILL: text},
+             [*self.OTHER_COPIES, "dist/claude/skills/a/x.json", "dist/openai/skills/a/x.json"], selective),
+            ("a moved Skill with its new place in a list", {
+                skill: None, moved: same, listed: json.dumps([moved, self.OTHER_SKILL]), self.OTHER_SKILL: text},
+             self.OTHER_COPIES, from_list),
+            ("a moved Skill and a file that becomes a folder", {
+                skill: None, moved: same, "workflow/templates/t.md": None, "workflow/templates/t.md/new.md": "New\n",
+                self.OTHER_SKILL: text}, self.OTHER_COPIES),
+            ("a folder becomes a file", {
+                "workflow/templates/d/x.md": None, "workflow/templates/d": "New\n", skill: text}, self.COPIES),
+            ("a file becomes a folder", {
+                "workflow/templates/t.md": None, "workflow/templates/t.md/new.md": "New\n", skill: text}, self.COPIES),
+        ):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                github, _verified, context, prepare = self._generated_plan(
+                    root, [*evidence, *generated, self.INDEX], *changes)
+                prepared = prepare()
+                for path, content in evidence.items():
+                    if content is None:
+                        subprocess.run(["git", "rm", "-q", path], cwd=root, check=True)
+                    else:
+                        (root / path).parent.mkdir(parents=True, exist_ok=True)
+                        (root / path).write_text(content, encoding="utf-8", newline="\n")
+                shutil.rmtree(root / "dist")
+                subprocess.run([sys.executable, "tools/build_dist.py"], cwd=root, check=True)
+                subprocess.run(["git", "add", "-A", "dist", "workflow"], cwd=root, check=True)
+                written = {path: content for path, content in evidence.items() if content is not None}
+                changed = {self.INDEX: (root / self.INDEX).read_text(encoding="utf-8")}
+                self.assertEqual("FINALIZED", self._finalize_plan(
+                    root, github, context, prepared, {**written, **changed})["status"])
+
+    def test_generated_files_that_prepare_cannot_decide_are_left_to_finalize(self):
+        from p_ases.implementation_scope import ScopeRecordError
+
+        refuses = self.GENERATOR + 'sys.exit((root / "workflow/skills/a/SKILL.md").read_bytes().startswith(b"\\n"))\n'
+        needs_name = self.GENERATOR + """\
+for source in (root / "workflow").rglob("*.json"):
+    __import__("json").loads(source.read_bytes())["name"]
+"""
+        complete = [self.SKILL, *self.COPIES, self.INDEX]
+        for name, changes, paths in (
+            ("a file that joins several inputs is missing", {}, [self.SKILL, *self.COPIES]),
+            ("the plan changes the generator", {}, ["tools/build_dist.py", self.SKILL, self.COPIES[0]]),
+            # The generator writes its files and then fails, so its output shows nothing.
+            ("the generator refuses the example", {"tools/build_dist.py": refuses}, [self.SKILL, self.COPIES[0], self.INDEX]),
+            ("the generator refuses the example of a new file", {"tools/build_dist.py": needs_name},
+             [self.SKILL, self.COPIES[0], self.INDEX, "workflow/skills/a/x.json"]),
+            ("a planned copy of an unplanned file", {}, [*complete, self.OTHER_COPIES[0]]),
+        ):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                github, _verified, context, prepare = self._generated_plan(root, paths, changes)
+                prepared = prepare()
+                self.assertEqual(1, len(github.comments))
+                self.assertEqual("", subprocess.run(["git", "status", "--porcelain", "dist", "workflow"], cwd=root,
+                                                    check=True, capture_output=True, text=True).stdout)
+                (root / self.SKILL).write_text("# b\n\nChanged\n", encoding="utf-8", newline="\n")
+                subprocess.run([sys.executable, "tools/build_dist.py"], cwd=root, check=True)
+                subprocess.run(["git", "add", "dist"], cwd=root, check=True)
+                with self.assertRaises(ScopeRecordError):
+                    self._finalize_plan(root, github, context, prepared, {self.SKILL: "# b\n\nChanged\n"})
 
     def test_scope_record_core_mapping_is_checked_at_evidence_before_applied_write(self):
         from contextlib import nullcontext

@@ -444,6 +444,11 @@ def _anchor_section(text: str, anchor: str) -> str | None:
     return following[start:end]
 
 
+def module_declarations(section: str, requirement: str) -> list[str]:
+    """Return the module lists that a design section declares. A list may begin on the line after its label."""
+    return re.findall(rf"(?im)^\s*[-*]?\s*Implementation modules for {re.escape(requirement)}:\s*(.*?)\s*$", section)
+
+
 def _repo_bytes(root: Path, path: str, content_reader: Callable[[str], bytes] | None = None) -> bytes:
     path = _safe_repo_path(path)
     if content_reader is not None:
@@ -655,8 +660,7 @@ def _validate_traceability(root: Path, requirement: str, mapping: Mapping[str, t
         section = _anchor_section(text, anchor)
         if section is None:
             continue
-        pattern = re.compile(rf"(?im)^\s*[-*]?\s*Implementation modules for {re.escape(requirement)}:\s*(.*?)\s*$")
-        lines = pattern.findall(section)
+        lines = module_declarations(section, requirement)
         if not lines:
             blockers.append(f"{requirement} design anchor has no implementation-module mapping: {target}")
         for line in lines:

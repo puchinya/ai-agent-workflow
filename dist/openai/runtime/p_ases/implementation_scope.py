@@ -8,6 +8,8 @@ import re
 import secrets
 import subprocess
 import sys
+import tarfile
+import tempfile
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
@@ -26,7 +28,7 @@ from .adc_preflight import (
     _normalize_matrix_link, _parse_implementation_boundaries, _parse_tables,
     _validate_traceability, effective_requirement_scope,
     artifact_role_matches_path,
-    _path_base, _path_class, _safe_repo_path, boundary_allows,
+    _path_base, _path_class, _safe_repo_path, boundary_allows, module_declarations,
 )
 from .execution import (
     ExecutionBinding, ExecutionError, ExecutionIdentity, execution_identity_digest, is_execution_epoch,
@@ -503,13 +505,11 @@ class _PlanExample:
             text = self.basis(path).decode("utf-8")
         except (ScopeRecordError, UnicodeError):
             return [EXAMPLE_ANCHOR]  # The validation names the missing file.
-        phrase = f"implementation modules for {requirement}:".casefold()
         found: dict[Any, str] = {}
         for anchor in sorted(_markdown_anchors(text)):
             if DOC_LINK.fullmatch(f"{path}#{anchor}"):
                 section = _anchor_section(text, anchor) if path.startswith("docs/design/") else None
-                found.setdefault(None if section is None else tuple(
-                    line.strip() for line in section.splitlines() if phrase in line.casefold()), anchor)
+                found.setdefault(None if section is None else tuple(module_declarations(section, requirement)), anchor)
         return list(found.values()) or [EXAMPLE_ANCHOR]
 
     @staticmethod
@@ -563,13 +563,15 @@ def _require_completable_plan(github: GitHub, root: Path, contract: Any, entries
     if failure is None:
         try:
             _validate_effective_entries(root, contract, entries, example.reader(chosen), "every possible evidence commit")
-            _require_completable_distribution(root, edits)
+            _require_completable_distribution(root, edits, basis_sha40)
             return
         except ScopeRecordError as exc:
             failure = exc
     if unreadable:
         raise ScopeRecordError("scope-record plan could not be checked, because these basis files are not readable: "
                                + ", ".join(sorted(unreadable))) from failure
+    if isinstance(failure, _GeneratedFilesError):
+        raise ScopeRecordError(f"finalize could never complete this scope-record plan: {failure}") from failure
     owners = sorted({TRACEABILITY_PATH, *(_path_base(target) for entry in planned_entries
                                           for target in example.maps[entry["requirement"]]["design"])} - edits)
     raise ScopeRecordError(
@@ -579,16 +581,104 @@ def _require_completable_plan(github: GitHub, root: Path, contract: Any, entries
     ) from failure
 
 
-def _require_completable_distribution(root: Path, edits: set[str]) -> None:
-    """Refuse planned generated files that cannot change, because no planned edit is a generator input."""
-    if (not any(path.startswith("dist/") for path in edits)
-            or not all(path.startswith(("dist/", "tests/", "docs/status/", "docs/testing/")) for path in edits)):
+GENERATOR = "tools/build_dist.py"
+# The generator does not read these files.
+NO_INPUT = ("tests/", "docs/status/", "docs/testing/")
+
+
+class _GeneratedFilesError(ScopeRecordError):
+    """The planned generated files do not fit. The message names the correction of the plan."""
+
+
+def _require_completable_distribution(root: Path, edits: set[str], basis_sha40: str) -> None:
+    """Refuse planned generated files that finalize can never accept with the other planned edits."""
+    planned = {path for path in edits if path.startswith("dist/")}
+    if not planned:
         return
-    try:
-        verify_generated_distribution(root)
-    except ScopeRecordError:
-        return  # The committed tree is outdated, so generating it changes files.
-    raise ScopeRecordError("the planned dist/** files are already up to date and no planned edit changes them")
+    if GENERATOR in edits:
+        return  # A new generator can give any result.
+    if not run_git(root, "ls-tree", "-r", "--name-only", basis_sha40, "--", GENERATOR):
+        raise _GeneratedFilesError(f"planned dist/** files need {GENERATOR}, which the repository does not have; "
+                                   "remove these files from the plan, or first commit and push the generator")
+    if all(path.startswith(("dist/", *NO_INPUT)) for path in edits):
+        try:
+            verify_generated_distribution(root)
+        except ScopeRecordError:
+            return  # The committed tree is outdated, so generating it changes files.
+        raise _GeneratedFilesError("the planned dist/** files are already up to date and no planned edit changes them; "
+                                   "remove them from the plan")
+    if missing := sorted(_missing_copies(root, edits, basis_sha40)):
+        raise _GeneratedFilesError("these generated files change with the planned edits, but the plan does not contain "
+                                   "them; add them to the plan: " + ", ".join(missing))
+
+
+def _missing_copies(root: Path, edits: set[str], basis_sha40: str) -> set[str]:
+    """Return the generated files that change with the planned edits and are not in the plan.
+
+    The generator of the basis runs in temporary copies of the basis. Each planned input has its own number of empty
+    lines before its text and one after it. A generated file that gets exactly these lines is a copy of that input.
+    A planned new input has its own text. Other generated files, and a generator that refuses these inputs, decide
+    nothing. The function assumes that each planned edit changes what the generator copies.
+    """
+    with tempfile.TemporaryDirectory(prefix="pases-scope-plan-") as temporary:
+        archive = Path(temporary) / "basis.tar"
+        run_git(root, "archive", "--format=tar", f"--output={archive}", basis_sha40)
+        with tarfile.open(archive) as rows:
+            files = {row.name: rows.extractfile(row).read() for row in rows if row.isreg()}  # type: ignore[union-attr]
+    sources = {path: content for path, content in files.items() if not path.startswith("dist/")}
+
+    def generate(inputs: Mapping[str, bytes | None]) -> dict[str, bytes]:
+        """Return the generated files for these changed, new, or deleted inputs, or nothing when it is not possible."""
+        with tempfile.TemporaryDirectory(prefix="pases-scope-plan-") as temporary:
+            tree = Path(temporary)
+            try:
+                for path, content in {**sources, **inputs}.items():
+                    if content is not None:
+                        _write_bytes(tree / path, content)
+                if subprocess.run([sys.executable, str(tree / GENERATOR)], cwd=tree, check=False,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+                    return {}
+                return {path.relative_to(tree).as_posix(): path.read_bytes()
+                        for path in (tree / "dist").rglob("*") if path.is_file()}
+            except OSError:  # For example, a planned file has the name of a folder of the basis.
+                return {}
+
+    inputs = {path for path in edits if not path.startswith("dist/")}
+    existing = sorted(inputs & set(sources))
+    lines = {path: b"\n" * number for number, path in enumerate(existing, 1)}
+    copies = {name: path for name, content in generate(
+        {path: lines[path] + files[path] + b"\n" for path in existing}).items() if name in files
+        for path in existing if content == lines[path] + files[name] + b"\n"}
+    missing = {name: path for name, path in copies.items() if name not in edits}
+    new = {path: (f'{{"planned": {number}}}\n' if path.endswith(".json") else f"# Planned file {number}\n").encode()
+           for number, path in enumerate(sorted(inputs - set(sources)), 1)}
+    if not new:
+        return set(missing)
+    # A planned file can need a folder where the basis has a planned file.
+    replaced = dict.fromkeys(path for path in existing if any(name.startswith(path + "/") for name in new))
+    added = generate({**new, **replaced})
+    if not added:
+        return set()
+    if any(path not in {*copies.values(), *replaced} and not path.startswith(NO_INPUT) for path in existing):
+        missing = {}  # An input without a copy can be a list that gives a moved file its new place.
+
+    def without(source: str) -> dict[str, bytes]:
+        """Generate without this file. Each new file of its type has its text, because the file can move there."""
+        return generate({**{path: files[source] if Path(path).suffix == Path(source).suffix else content
+                            for path, content in new.items()}, **replaced, source: None})
+
+    # A file that moves can keep its copy. Then the copy also exists without the old file.
+    sources_of_missing = sorted(set(missing.values()))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        moved = dict(zip(sources_of_missing, pool.map(without, sources_of_missing)))
+    missing = {name: path for name, path in missing.items() if name not in moved[path]}
+    return {*missing, *(name for name, content in added.items()
+                        if name not in files and name not in edits and content in new.values())}
+
+
+def _write_bytes(path: Path, content: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
 
 
 def _validate_plan_entries_at_basis(github: GitHub, root: Path, contract: Any,

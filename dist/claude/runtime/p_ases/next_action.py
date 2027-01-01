@@ -7,15 +7,17 @@ gate. A state that cannot be read is ``UNKNOWN`` and never counts as satisfied.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from .acceptance import read_acceptance_result
 from .approval_order import merge_reviews
 from .audits import IndependentReviewV3, read_independent_review, read_self_audit
 from .commit_guard import guard_status
 from .delivery import read_readiness
+from .evidence_store import VerificationSubject
 from .execution import execution_identity_base
 from .git import head_sha40, worktree_clean
 from .github import GitHubError
@@ -226,34 +228,99 @@ def _closes(state: State) -> Outcome:
     return refused or Outcome(True, f"the merge closes only Issue #{state.issue_number}")
 
 
-def _folder_names_head(folder: Path, head: bytes) -> bool:
-    """Tell whether a record in the folder names this HEAD. One folder holds the records of one exact subject."""
-    return any(head in path.read_bytes() for path in folder.glob("*.json"))
+NEW_RESULT = "make a new result with a new run or a new review, or record the correct result again"
 
 
-def newest_record(state: State, folder: str, pattern: str, reader: Callable[[Path], Any], *,
-                  whole_folder: bool = False) -> tuple[Path, Any] | None:
+class AmbiguousRecords(ValueError):
+    """Two saved records have different results, and nothing shows which one is newer."""
+
+
+def newest_saved(rows: Iterable[tuple[Path, Any, Any]]) -> Any:
+    """Return the value of the newest record. Each row has the file, its result, and its value.
+
+    Equal file times do not show which record is newer. Records with one outcome can replace each other, but
+    different outcomes stop here, so an older PASS never decides by its file name.
+    """
+    timed = [(path.stat().st_mtime_ns, str(path), outcome, value) for path, outcome, value in rows]
+    newest = max(row[0] for row in timed)
+    latest = [row for row in timed if row[0] == newest]
+    if any(row[2] != latest[0][2] for row in latest):
+        raise AmbiguousRecords("these records have different results and the same file time, so the newest one is not known: "
+                               + ", ".join(sorted(row[1] for row in latest)) + "; " + NEW_RESULT)
+    return max(latest, key=lambda row: row[1])[3]
+
+
+def _plan_path(state: State, plan_sha256: str) -> Path:
+    return state.root / ".p_ases" / "plans" / str(state.issue_number) / f"{plan_sha256}.json"
+
+
+def _subject_folders(state: State) -> set[str]:
+    """Name the record folders of this HEAD. A folder has the digest of its subject as its name.
+
+    Only the Plan can differ between the subjects of one HEAD and ADC, and each Plan file has its digest as its name.
+    """
+    pr, adc = state.values["pr"], state.values["adc"]
+    return {VerificationSubject(state.github.repo, state.issue_number, pr["number"], adc.pointer.comment_id,
+                                adc.contract.sha256, path.stem, pr["head"]["sha"]).sha256
+            for path in _plan_path(state, "").parent.glob("*.json") if re.fullmatch(r"[0-9a-f]{64}", path.stem)}
+
+
+_RECORD_HEAD = re.compile(rb'"pr_head_sha40"\s*:\s*"[0-9a-f]{40}"')
+
+
+def _folder_content(folder: Path, head: bytes) -> bool | None:
+    """Tell from its files whether a folder belongs to this HEAD. ``None`` means that no file shows it."""
+    contents = []
+    for path in folder.glob("*.json"):
+        try:
+            contents.append(path.read_bytes())
+        except OSError:
+            continue
+    if any(head in content for content in contents):
+        return True
+    return False if any(map(_RECORD_HEAD.search, contents)) else None
+
+
+def newest_record(state: State, folder: str, pattern: str, reader: Callable[[Path], Any]) -> tuple[Path, Any] | None:
     """Return the newest saved result for the exact pull request HEAD and ADC.
 
-    With ``whole_folder``, a record that lost the HEAD is also read when its folder belongs to this HEAD,
-    so the reader refuses a cut record and an older record cannot decide in its place.
+    A record that lost the HEAD is also read when its folder belongs to this HEAD, so the reader refuses a cut
+    record and an older record cannot decide in its place. The name of the folder or another record in it shows
+    this. A cut or unreadable file of another folder has no effect. When nothing shows the HEAD of its folder, the
+    found record decides only when its own Plan file exists, because the names of the folders come from these files.
     """
     pr, adc = state.values["pr"], state.values["adc"].contract.sha256
     head = pr["head"]["sha"].encode("ascii")
-    rows = []
+    rows, unknown, own = [], [], _subject_folders(state)
+    current: dict[Path, bool | None] = {}
     for path in (state.root / ".p_ases" / folder / str(state.issue_number)).glob(f"*/{pattern}"):
         # The record is read only when its bytes name this HEAD, so old records cost nothing.
-        if head not in path.read_bytes() and not (whole_folder and _folder_names_head(path.parent, head)):
-            continue
+        try:
+            named = head in path.read_bytes()
+        except OSError:
+            named = False
+        if not named:
+            if path.parent not in current:  # Each folder is read once, whatever number of records it has.
+                current[path.parent] = path.parent.name in own or _folder_content(path.parent, head)
+            if current[path.parent] is None:
+                unknown.append(path)
+            if not current[path.parent]:
+                continue
         value = reader(path)
         subject = value.subject
         if (subject.issue_number, subject.pr_number, subject.pr_head_sha40, subject.adc_sha256) == (
                 state.issue_number, pr["number"], pr["head"]["sha"], adc):
-            rows.append((path.stat().st_mtime_ns, path, value))
+            result = value.verdict if hasattr(value, "verdict") else value.status
+            rows.append((path, (type(value), result, subject.plan_sha256), (path, value)))
     if not rows:
         return None
-    _time, path, value = max(rows, key=lambda row: (row[0], str(row[1])))
-    return path, value
+    found = newest_saved(rows)
+    if unknown and not _plan_path(state, found[1].subject.plan_sha256).is_file():
+        raise ValueError("a damaged record can belong to this HEAD, because the Verification Plan file of the newest "
+                         "result is missing; store the same Plan again, or make a new result with a new run or a new "
+                         "review: "
+                         + ", ".join(sorted(map(str, unknown))))
+    return found
 
 
 def _status_refusal(value: Any) -> str:
@@ -272,9 +339,8 @@ def review_refusal(review: Any) -> str:
 
 
 def _saved(state: State, name: str, folder: str, pattern: str, reader: Callable[[Path], Any],
-           next_step: str, refusal: Callable[[Any], str] = _status_refusal, *,
-           whole_folder: bool = False) -> Outcome:
-    found = newest_record(state, folder, pattern, reader, whole_folder=whole_folder)
+           next_step: str, refusal: Callable[[Any], str] = _status_refusal) -> Outcome:
+    found = newest_record(state, folder, pattern, reader)
     if found is None:
         return Outcome(False, "no result exists for the current pull request HEAD", next_step)
     path, value = found
@@ -316,8 +382,7 @@ def _independent_review(state: State) -> Outcome:
     return _saved(state, "independent_review", "audits", "independent-*.json", read_independent_review,
                   "if a review did not pass, first fix its findings in a new commit; "
                   "let the same reviewer subagent (for the first review, a new one) review the current HEAD, then "
-                  f"{CLI} audit independent {state.subject_arguments} INPUT --output-sha256 DIGEST --root .", review_refusal,
-                  whole_folder=True)
+                  f"{CLI} audit independent {state.subject_arguments} INPUT --output-sha256 DIGEST --root .", review_refusal)
 
 
 def _verification_phase(state: State) -> Outcome:
@@ -355,8 +420,8 @@ def _user_review(state: State) -> Outcome:
     for record in path.parent.glob("*.result.json"):
         saved_subject, result, _snapshot_sha256 = state.readers.review_record(record)
         if saved_subject == subject:
-            rows.append((record.stat().st_mtime_ns, str(record), result.status))
-    status = max(rows)[2] if rows else "missing"
+            rows.append((record, result.status, result.status))
+    status = newest_saved(rows) if rows else "missing"
     if status == "APPROVED":
         return Outcome(True, "the owner approved this HEAD")
     return Outcome(

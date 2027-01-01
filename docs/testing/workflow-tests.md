@@ -264,12 +264,12 @@ The results with and without the matching label are equal, and the label set cha
 
 Requirement: [REQ-KIND-003](../specs/workflow-spec.md#req-kind-003). Design: [DES-KIND-003](../design/workflow-design.md#des-kind-003).
 
-**Setup and action:** Start an Issue without labels and advance it through its phases. Then remove the label in each later phase, with the records that exist at that time, and run `issue advance`, `issue phase-evidence`, and `delivery next`. Repeat with an Issue that goes from `requirements` directly to `ready`, before and after its first implementation commit. Include owner decisions about the ADC and about a merge. Include a phase restart record. Use two phase labels and an unknown one. Count the GitHub reads and writes.
+**Setup and action:** Start an Issue without labels and advance it through its phases. Then remove the label in each later phase, with the records that exist at that time, and run `issue advance`, `issue phase-evidence`, and `delivery next`. Repeat with an Issue that goes from `requirements` directly to `ready`, before and after its first implementation commit. Include owner decisions about the ADC and about a merge. Include a phase restart record. Add such a record after the Issue was read, with a full and with a partly filled last comment page. Use two phase labels and an unknown one. Count the GitHub reads and writes.
 
 <a id="ora-kind-003"></a>
 #### 4.3.1 ORA-KIND-003 Only a new Issue starts at requirements
 
-The first transition writes one label, the phase that it enters. The only labels that P-ASES adds are `phase:*` labels. An Issue with a later record stops with 0 writes, and the message asks for the label of the current phase. The number of reads is equal with and without labels.
+The first transition writes one label, the phase that it enters. The only labels that P-ASES adds are `phase:*` labels. An Issue with a later record stops with 0 writes, and the message asks for the label of the current phase. The number of reads is equal with and without labels. A record that arrives after the Issue was read is never missed.
 
 <a id="tst-kind-004"></a>
 ### 4.4 TST-KIND-004 Approval without labels
