@@ -2269,7 +2269,7 @@ def _read_child_review(args: argparse.Namespace, repository: str, root: Path, gi
         raise CLIError("independent-review units must be in canonical ID order")
     context_dir = root / ".p_ases" / "audits" / str(args.issue) / subject.sha256
     context_path = context_dir / f"review-context-{output_sha256}.json"
-    context_ref = str(context_path.relative_to(root))
+    context_ref = context_path.relative_to(root).as_posix()
     confidence = "HIGH" if all(identity is not None for identity in host_ids.values()) else "LIMITED"
     review = IndependentReviewV3(
         subject=subject, reviewer_context_id=value["context_id"],

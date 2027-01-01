@@ -1569,7 +1569,7 @@ The second result.
         self.assertIn("verification-rework", steps["readiness"]["next_step"])
         self.refuse = None
         self.assertEqual("READY", self.go(*arguments)[1])
-        (self.root / "spec.md").write_bytes(self.files["spec.md"].encode())
+        (self.root / "spec.md").write_text(self.files["spec.md"], encoding="utf-8")
         form, = (self.root / ".p_ases/runs/29").glob("*/self-audit.json")
         form.write_text("{}", encoding="utf-8")
         row = self.go()[2]["self-audit"]
