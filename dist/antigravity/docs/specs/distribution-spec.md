@@ -82,7 +82,7 @@ Install Antigravity locally/manual from `dist/antigravity` or its versioned Rele
 
 `python tools/build_dist.py` deterministically regenerates all package files. `python tools/build_dist.py --check` compares the complete expected path/content map and fails for missing, extra, or edited generated files. No hand edits under `dist/**` are allowed.
 
-Each host package MUST contain the complete `runtime/p_ases/`, standards, templates, specification and design sources, license and host README. Its Skills directory MUST match the exact 16 canonical directories in `workflow-spec.md` §3.4, with no retired Skills or import/command shims. The three packages are independent copies of the same runtime and Skill set, with only their provider manifests and host instructions differing.
+Each host package MUST contain the complete `runtime/p_ases/`, standards, templates, specification and design sources, license and host README. Its Skills directory MUST match the exact 17 canonical directories in `workflow-spec.md` §3.4, with no retired Skills or import/command shims. The three packages are independent copies of the same runtime and Skill set, with only their provider manifests and host instructions differing.
 
 CI MUST run `python tools/build_dist.py --check` before unit tests or generation can rewrite committed outputs. After tests and generation, it MUST prove the generated paths remain identical to the checkout. Executable Skill examples MUST use `python -m p_ases <namespace> <verb>`; distribution validation rejects retired command examples and bare runtime command examples.
 

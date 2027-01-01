@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import sys
 import tempfile
 import unittest
@@ -341,6 +342,34 @@ class UserReviewTests(unittest.TestCase):
             self.assertEqual(write_review_session(path, retry), session)
             self.assertEqual(read_review_session(path), session)
             self.assertEqual(UserReviewSession.from_bytes(session.to_bytes()), session)
+
+    def test_every_damaged_saved_record_stops_with_the_user_review_error(self):
+        records = (
+            UserReviewSession(USER_SUBJECT, CREATED),
+            FeedbackSnapshot(USER_SUBJECT, rows(reviews=(github_review(),)), ("thread",), CREATED),
+            PARENT_SESSION,
+            ParentFeedbackSnapshot(PARENT_SUBJECT, parent_events(comments=(parent_issue_comment(),)), CREATED),
+        )
+
+        def damaged(value):
+            """Yield the value with each of its parts replaced by values of other types."""
+            yield from (wrong for wrong in (1, 1.5, True, None, [], {}, [[]], [{}], "x", "\ud800") if wrong != value)
+            if isinstance(value, dict):
+                for key, item in value.items():
+                    yield from ({**value, key: wrong} for wrong in damaged(item))
+                yield {**value, "unknown": 1}
+            if isinstance(value, list):
+                for index, item in enumerate(value):
+                    yield from ([*value[:index], wrong, *value[index + 1:]] for wrong in damaged(item))
+
+        for record in records:
+            good = record.to_bytes()
+            self.assertEqual(record, type(record).from_bytes(good))
+            raws = [b"", b"\xff", b"[" * 200000, b'{"a":' * 200000, b"9" * 5000]
+            raws.extend(json.dumps(value).encode() for value in damaged(json.loads(good)))
+            for raw in raws:
+                with self.subTest(record=type(record).__name__, raw=raw[:80]), self.assertRaises(UserReviewError):
+                    type(record).from_bytes(raw)
 
     def test_old_approval_cannot_cross_adc_or_readiness_subject_change(self):
         approval = rows(reviews=(github_review(),))

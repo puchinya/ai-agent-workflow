@@ -12,8 +12,9 @@ import re
 import tempfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import wraps
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from .delivery import ReadinessResult
 from .evidence_store import VerificationSubject
@@ -77,6 +78,21 @@ def _comment_decision(row: dict[str, Any], channel: str, body: str) -> tuple[str
     return "questions", row.get("commit_id") if channel == "diff-comment" else None, None
 
 
+def _saved_record(label: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """Report every damaged record as a UserReviewError, also a value of a wrong type or too many nested levels."""
+    def decorate(read: Callable[..., Any]) -> Callable[..., Any]:
+        @wraps(read)
+        def checked(cls: type, raw: bytes) -> Any:
+            try:
+                return read(cls, raw)
+            except UserReviewError:
+                raise
+            except (AttributeError, KeyError, RecursionError, TypeError, ValueError) as exc:
+                raise UserReviewError(f"{label} is damaged: {exc}") from exc
+        return checked
+    return decorate
+
+
 @dataclass(frozen=True)
 class UserReviewSubject:
     verification_subject: VerificationSubject
@@ -126,6 +142,7 @@ class UserReviewSession:
         return _canonical(value) + b"\n"
 
     @classmethod
+    @_saved_record("User Review session")
     def from_bytes(cls, raw: bytes) -> "UserReviewSession":
         try:
             value = json.loads(raw.decode("utf-8", errors="strict"))
@@ -971,6 +988,7 @@ class FeedbackSnapshot:
         return _canonical(value) + b"\n"
 
     @classmethod
+    @_saved_record("feedback snapshot")
     def from_bytes(cls, raw: bytes) -> "FeedbackSnapshot":
         try:
             value = json.loads(raw.decode("utf-8", errors="strict"))
@@ -1210,6 +1228,7 @@ class ParentUserReviewSession:
         return _canonical({**self.as_dict(), "session_sha256": self.sha256}) + b"\n"
 
     @classmethod
+    @_saved_record("parent User Review session")
     def from_bytes(cls, raw: bytes) -> "ParentUserReviewSession":
         try:
             value = json.loads(raw.decode("utf-8", errors="strict"))
@@ -1258,6 +1277,7 @@ class ParentFeedbackSnapshot:
         return _canonical({**self.payload(), "snapshot_sha256": self.sha256}) + b"\n"
 
     @classmethod
+    @_saved_record("parent User Review feedback")
     def from_bytes(cls, raw: bytes) -> "ParentFeedbackSnapshot":
         try:
             value = json.loads(raw.decode("utf-8", errors="strict"))

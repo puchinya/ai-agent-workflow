@@ -162,14 +162,23 @@ class DistributionMigrationTests(unittest.TestCase):
                     self.assertIn(text, packaged, (host, relative))
 
     def test_no_skill_limits_the_fixes_to_blocking_findings(self):
-        old_rule = r"blocking [^.;|]{0,60}findings? (is|are) fixed|fix (the |all )?blocking"
+        old_rule = r"blocking [^.;|]{0,60}findings? (is|are) fixed|fix(es)? (for |the |all )?blocking|別issueに戻す"
         for folder in ("workflow", *(f"dist/{host}" for host in build_dist.HOSTS)):
             files = sorted((ROOT / folder).rglob("skills/*/SKILL.md"))
             self.assertEqual(len(SKILLS), len(files), folder)
             for path in files:
                 with self.subTest(path=path.relative_to(ROOT).as_posix()):
                     self.assertNotRegex(path.read_text(encoding="utf-8").lower(), old_rule)
-        for relative in ("docs/specs/workflow-spec.md", "docs/design/workflow-design.md",
+        for source, copied in (
+                *((f"adapters/{name}/README.md", f"dist/{name}/README.md") for name in build_dist.HOSTS),
+                *(("workflow/templates/chat-project-instructions-template.md", path.relative_to(ROOT).as_posix())
+                  for path in sorted((ROOT / "dist").rglob("chat-project-instructions-template.md")))):
+            for relative in (source, copied):
+                text = (ROOT / relative).read_text(encoding="utf-8")
+                self.assertNotRegex(text.lower(), old_rule, relative)
+                self.assertRegex(text, "Fix every Independent Review finding that the work can fix"
+                                       "|直せる指摘は、重大度にかかわらずUser Reviewの前に直す", relative)
+        for relative in ("README.md", "README.ja.md", "docs/specs/workflow-spec.md", "docs/design/workflow-design.md",
                          "docs/testing/pases-lifecycle-tests.md"):
             self.assertNotRegex((ROOT / relative).read_text(encoding="utf-8").lower(), old_rule, relative)
 
