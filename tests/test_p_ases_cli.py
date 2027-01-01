@@ -83,6 +83,15 @@ def child_review_context(root, subject, provenance=""):
     }
 
 
+def record_child_review(args, root):
+    """Record the unchanged child output for the current pull request, without a published result."""
+    args.output_sha256 = hashlib.sha256(Path(args.input).read_bytes()).hexdigest()
+    github = Mock()
+    github.pull_conversation_comments.return_value = []
+    with patch("p_ases.cli._readback_current_pr"):
+        return _audit_independent(args, "octo/repo", root, github)
+
+
 def native_issue(kind, repository="octo/repo"):
     """Return the relation fields that GitHub sends for an Issue of this kind."""
     url = f"https://api.github.com/repos/{repository}"
@@ -579,7 +588,7 @@ class PasesCLITests(unittest.TestCase):
                     patch("p_ases.cli._read_execution_identity", return_value=object()), \
                     patch("p_ases.cli.execution_identity_context_id", return_value="execution-binding:current"), \
                     contextlib.redirect_stdout(output):
-                status = _audit_independent(args, "octo/repo", root, object())
+                status = record_child_review(args, root)
             self.assertEqual(status, 0)
             result = json.loads(output.getvalue())
             self.assertEqual(result["status"], "PASS")
@@ -614,7 +623,7 @@ class PasesCLITests(unittest.TestCase):
                     patch("p_ases.cli._read_execution_identity", return_value=object()), \
                     patch("p_ases.cli.execution_identity_context_id", return_value="execution-binding:current"), \
                     contextlib.redirect_stdout(output):
-                self.assertEqual(_audit_independent(args, "octo/repo", root, object()), 0)
+                self.assertEqual(record_child_review(args, root), 0)
             review = read_independent_review(Path(json.loads(output.getvalue())["path"]))
             self.assertEqual(review.provenance_confidence, "HIGH")
             self.assertEqual(review.implementation_binding_id, "execution-binding:current")
@@ -632,7 +641,7 @@ class PasesCLITests(unittest.TestCase):
                     patch("p_ases.cli._read_execution_identity", return_value=object()), \
                     patch("p_ases.cli.execution_identity_context_id", return_value="execution-binding:current"):
                 with self.assertRaisesRegex(CLIError, "does not match the current execution"):
-                    _audit_independent(args, "octo/repo", root, object())
+                    record_child_review(args, root)
 
     def test_independent_audit_rejects_missing_child_authored_review_unit(self):
         subject = VerificationSubject("octo/repo", 30, 55, 123, "a" * 64, "b" * 64, "c" * 40)
@@ -649,7 +658,7 @@ class PasesCLITests(unittest.TestCase):
                     patch("p_ases.cli._read_execution_identity", return_value=object()), \
                     patch("p_ases.cli.execution_identity_context_id", return_value="execution-binding:current"):
                 with self.assertRaisesRegex(AuditError, "cover every required review unit exactly"):
-                    _audit_independent(args, "octo/repo", root, object())
+                    record_child_review(args, root)
             self.assertFalse((root / ".p_ases" / "audits").exists())
 
     def test_independent_audit_rejects_legacy_context_without_review_units(self):
@@ -666,7 +675,7 @@ class PasesCLITests(unittest.TestCase):
                                                                    ("REQ-F01-016", "checklist:01"),
                                                                    {"checklist:01": "Independent review"})):
                 with self.assertRaisesRegex(CLIError, "unknown/missing fields"):
-                    _audit_independent(args, "octo/repo", root, object())
+                    record_child_review(args, root)
             self.assertFalse((root / ".p_ases" / "audits").exists())
 
     def test_independent_audit_blocks_reviewer_designated_unresolved_c_finding(self):
@@ -690,7 +699,7 @@ class PasesCLITests(unittest.TestCase):
                     patch("p_ases.cli._read_execution_identity", return_value=object()), \
                     patch("p_ases.cli.execution_identity_context_id", return_value="execution-binding:current"):
                 with self.assertRaisesRegex(AuditError, "unresolved blocking findings"):
-                    _audit_independent(args, "octo/repo", root, object())
+                    record_child_review(args, root)
             self.assertFalse((root / ".p_ases" / "audits").exists())
 
     def test_a_passing_review_records_an_unresolved_finding_only_with_a_reason(self):
@@ -719,7 +728,7 @@ class PasesCLITests(unittest.TestCase):
                         patch("p_ases.cli.execution_identity_context_id", return_value="execution-binding:current"), \
                         contextlib.redirect_stdout(output):
                     try:
-                        status = _audit_independent(args, "octo/repo", root, object())
+                        status = record_child_review(args, root)
                     except (AuditError, CLIError) as exc:
                         self.assertFalse((root / ".p_ases").exists())
                         return str(exc)
@@ -813,7 +822,7 @@ class PasesCLITests(unittest.TestCase):
                         patch("p_ases.cli._read_execution_identity", return_value=object()), \
                         patch("p_ases.cli.execution_identity_context_id", return_value="execution-binding:current"), \
                         contextlib.redirect_stdout(output):
-                    self.assertEqual(0, _audit_independent(args, "octo/repo", root, object()))
+                    self.assertEqual(0, record_child_review(args, root))
                 paths.append(Path(json.loads(output.getvalue())["path"]))
             saved = [read_independent_review(path) for path in paths]
             self.assertEqual({"fresh-child-context"}, {review.reviewer_context_id for review in saved})

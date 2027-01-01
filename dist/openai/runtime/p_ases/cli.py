@@ -107,7 +107,8 @@ from .work import (
 from .audits import (
     AuditError, AuditItem, IndependentReview, IndependentReviewV2, IndependentReviewV3,
     ReviewFindingV3, ReviewUnitResult, SelfAudit, UNFIXABLE_REASON,
-    read_independent_review, read_self_audit, unexplained_findings, write_independent_review,
+    provenance_limits, published_digests, read_independent_review, read_self_audit, review_comment,
+    unexplained_findings, write_independent_review,
     write_self_audit,
 )
 from .delivery import (
@@ -354,8 +355,15 @@ def _read_json(path: Path, label: str, *, root: Path | None = None) -> Any:
         raise CLIError(f"{label} must be a regular non-symlink file")
     try:
         raw = location.read_bytes()
+    except OSError as exc:
+        raise CLIError(f"{label} is not readable UTF-8 JSON") from exc
+    return _decode_json(raw, label)
+
+
+def _decode_json(raw: bytes, label: str) -> Any:
+    try:
         return json.loads(raw.decode("utf-8", errors="strict"), object_pairs_hook=_unique_object)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         raise CLIError(f"{label} is not readable UTF-8 JSON") from exc
 
 
@@ -1980,18 +1988,70 @@ def _audit_self(args: argparse.Namespace, repository: str, root: Path, github: G
     return 0 if audit.status == "PASS" else 2
 
 
-def _audit_independent(args: argparse.Namespace, repository: str, root: Path, github: GitHub) -> int:
+def _review_form(args: argparse.Namespace, repository: str, root: Path, github: GitHub) -> int:
+    """Write the file that the reviewer completes: the subject and every required item, without a result."""
+    verified, subject, required, checklist_labels = _audit_subject(args, repository, root, github)
+    _readback_current_pr(github, subject)
+    binding_id = execution_identity_context_id(
+        _read_execution_identity(github, root, repository, args.issue, verified))
+    form = {
+        "schema": "PASES_INDEPENDENT_REVIEW_CONTEXT_V2", "subject": subject.as_dict(),
+        "reviewed_head_sha40": subject.pr_head_sha40, "context_id": "", "session_description": "",
+        "verdict": "", "findings": [],
+        "review_units": [{"item_id": item, "status": "", "evidence_refs": []} for item in required],
+        "provenance": _canonical({"implementation_binding_id": binding_id, "reviewer_id": None,
+                                  "spawn_session_id": None}).decode("utf-8"),
+    }
+    raw = json.dumps(form, ensure_ascii=False, indent=2).encode("utf-8") + b"\n"
+    _write_immutable(args.output, raw, root=root)
+    _json({"status": "FORM", "subject": subject.as_dict(), "subject_sha256": subject.sha256,
+           "path": str(args.output), "required_items": list(required), "checklist_labels": checklist_labels,
+           "reasons": [], "evidence_refs": [str(args.output)]})
+    return 0
+
+
+UNSUPPORTED_CHARACTER = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff]")
+
+
+def _has_unsupported_character(value: Any) -> bool:
+    """Find a character that a pull request comment or a UTF-8 record cannot keep, in any text of the output."""
+    if isinstance(value, dict):
+        return any(map(_has_unsupported_character, (*value, *value.values())))
+    if isinstance(value, list):
+        return any(map(_has_unsupported_character, value))
+    return isinstance(value, str) and UNSUPPORTED_CHARACTER.search(value) is not None
+
+
+def _read_child_review(args: argparse.Namespace, repository: str, root: Path, github: GitHub,
+                       expected_sha256: str | None = None) -> tuple[bytes, str, IndependentReviewV3, Path]:
+    """Read the unchanged output of the reviewer and check it against the current subject. Nothing is written."""
+    label = "independent-review context artifact"
     _verified, subject, required, _checklist_labels = _audit_subject(args, repository, root, github)
-    value = _read_json(args.input, "independent-review context artifact", root=root)
+    raw = _safe_file_bytes(args.input, label, root=root)
+    output_sha256 = hashlib.sha256(raw).hexdigest()
+    if expected_sha256 is not None and output_sha256 != expected_sha256:
+        raise CLIError(
+            f"independent-review output changed: the reviewer reported {expected_sha256}, but the file has "
+            f"{output_sha256}; get the unchanged file from the reviewer"
+        )
+    value = _decode_json(raw, label)
+    if _has_unsupported_character(value):
+        raise CLIError("independent-review output contains a control character or an incomplete Unicode character; "
+                       "let the reviewer remove it")
     expected = {"context_id", "findings", "provenance", "reviewed_head_sha40", "schema",
                 "review_units", "session_description", "subject", "verdict"}
     if (not isinstance(value, dict) or set(value) != expected
             or value.get("schema") != "PASES_INDEPENDENT_REVIEW_CONTEXT_V2"
-            or VerificationSubject.from_dict(value.get("subject")) != subject
-            or value.get("reviewed_head_sha40") != subject.pr_head_sha40
             or not isinstance(value.get("findings"), list)
             or not isinstance(value.get("review_units"), list)):
-        raise CLIError("independent-review artifact is stale or has unknown/missing fields")
+        raise CLIError("independent-review artifact has unknown/missing fields or schema")
+    reviewed = VerificationSubject.from_dict(value["subject"]).as_dict()
+    different = [name for name, current in subject.as_dict().items() if reviewed[name] != current]
+    if value["reviewed_head_sha40"] != subject.pr_head_sha40:
+        different.append("reviewed_head_sha40")
+    if different:
+        raise CLIError(f"independent-review artifact is stale or for another subject: {', '.join(different)}")
+    _readback_current_pr(github, subject)
     if any(not isinstance(value.get(field), str) or not value[field].strip()
            for field in ("context_id", "session_description", "verdict")):
         raise CLIError("independent-review child result is incomplete")
@@ -2050,19 +2110,103 @@ def _audit_independent(args: argparse.Namespace, repository: str, root: Path, gi
         review_units.append(ReviewUnitResult(row["item_id"], row["status"], refs).validate())
     if tuple(item.item_id for item in review_units) != tuple(sorted(item.item_id for item in review_units)):
         raise CLIError("independent-review units must be in canonical ID order")
-    raw = _safe_file_bytes(args.input, "independent-review context artifact", root=root)
     context_dir = root / ".p_ases" / "audits" / str(args.issue) / subject.sha256
-    context_path = context_dir / f"review-context-{hashlib.sha256(raw).hexdigest()}.json"
+    context_path = context_dir / f"review-context-{output_sha256}.json"
     context_ref = str(context_path.relative_to(root))
     confidence = "HIGH" if all(identity is not None for identity in host_ids.values()) else "LIMITED"
     review = IndependentReviewV3(
         subject=subject, reviewer_context_id=value["context_id"],
         implementation_context_id=implementation_context, context_artifact_ref=context_ref,
-        context_artifact_sha256=hashlib.sha256(raw).hexdigest(), review_units=tuple(review_units),
+        context_artifact_sha256=output_sha256, review_units=tuple(review_units),
         findings=tuple(findings), verdict=value["verdict"],
         provenance_confidence=confidence, spawn_session_id=host_ids["spawn_session_id"],
         reviewer_id=host_ids["reviewer_id"], implementation_binding_id=host_ids["implementation_binding_id"],
     ).validate(required)
+    return raw, value["session_description"], review, context_path
+
+
+TRUSTED_COMMENT_ROLES = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
+MAX_COMMENT_CHARACTERS = 65536
+
+
+def _published_results(github: GitHub, review: IndependentReviewV3, body: str) -> list[tuple[int, str]]:
+    """Compare each published result for this subject with the output, newest first. Outsiders do not count."""
+    rows = github.pull_conversation_comments(review.subject.pr_number)
+    if any(not isinstance(row, dict) or type(row.get("id")) is not int for row in rows):
+        raise CLIError("pull request comment readback is malformed")
+    results = []
+    for row in sorted(rows, key=lambda item: item["id"], reverse=True):
+        text = row.get("body")
+        if not isinstance(text, str) or row.get("author_association") not in TRUSTED_COMMENT_ROLES:
+            continue
+        try:
+            digests = published_digests(text)
+        except AuditError:
+            results.append((row["id"], "UNREADABLE"))
+            continue
+        if digests is not None and digests[1] == review.subject.sha256:
+            results.append((row["id"], "MATCH" if text.replace("\r\n", "\n").rstrip() == body else "DIFFERENT"))
+    return results
+
+
+def _published_review(github: GitHub, review: IndependentReviewV3, body: str) -> int | None:
+    """Return the newest published result for this subject. Stop when it is not the one of this output."""
+    results = _published_results(github, review, body)
+    if not results:
+        return None
+    comment_id, state = results[0]
+    if state == "UNREADABLE":
+        raise CLIError(f"pull request comment {comment_id}: the first line of a published Independent Review cannot "
+                       "be read; let the reviewer publish the result again")
+    if state == "DIFFERENT":
+        raise CLIError(
+            f"independent-review output differs from the newest result on the pull request (comment {comment_id}); "
+            "use the output that the reviewer published, or let the reviewer publish the new result"
+        )
+    return comment_id
+
+
+def _publish_review_comment(github: GitHub, review: IndependentReviewV3, body: str) -> int:
+    """Publish the output unless it is already the newest result. A replaced output is refused."""
+    results = _published_results(github, review, body)
+    if results and results[0][1] == "MATCH":
+        return results[0][0]
+    readable = [state for _comment_id, state in results if state != "UNREADABLE"]
+    if readable and readable[0] == "DIFFERENT" and "MATCH" in readable:
+        raise CLIError("a newer result replaced this independent-review output; let the reviewer write a new result")
+    failure: GitHubError | None = None
+    try:
+        github.create_issue_comment(review.subject.pr_number, body)
+    except GitHubError as exc:
+        # The comment can exist although the answer was lost.
+        failure = exc
+    results = _published_results(github, review, body)
+    if results and results[0][1] == "MATCH":
+        return results[0][0]
+    if failure is not None:
+        raise failure
+    raise CLIError("the independent review was posted, but it is not the newest result of a repository member on "
+                   "the pull request; check the comments before you publish again")
+
+
+def _review_publish(args: argparse.Namespace, repository: str, root: Path, github: GitHub) -> int:
+    _raw, description, review, _path = _read_child_review(args, repository, root, github)
+    body = review_comment(review, description)
+    if len(body) > MAX_COMMENT_CHARACTERS:
+        raise CLIError(f"independent-review comment has {len(body)} characters, but GitHub accepts at most "
+                       f"{MAX_COMMENT_CHARACTERS}; let the reviewer shorten the descriptions")
+    comment_id = _publish_review_comment(github, review, body)
+    _json({"status": "PUBLISHED", "verdict": review.verdict, "subject": review.subject.as_dict(),
+           "subject_sha256": review.subject.sha256, "output_sha256": review.context_artifact_sha256,
+           "comment_id": comment_id, "provenance_confidence": review.provenance_confidence,
+           "provenance_limits": list(provenance_limits(review)), "reasons": [],
+           "evidence_refs": [str(args.input), f"issue-comment:{comment_id}"]})
+    return 0
+
+
+def _audit_independent(args: argparse.Namespace, repository: str, root: Path, github: GitHub) -> int:
+    raw, description, review, context_path = _read_child_review(
+        args, repository, root, github, args.output_sha256)
     unexplained = unexplained_findings(review.findings) if review.verdict == "PASS" else ()
     if unexplained:
         raise CLIError(
@@ -2070,6 +2214,8 @@ def _audit_independent(args: argparse.Namespace, repository: str, root: Path, gi
             "finding and review the new HEAD, or let the reviewer write "
             f"{UNFIXABLE_REASON + '<reason>'!r} on a line of its own in the description"
         )
+    subject = review.subject
+    comment_id = _published_review(github, review, review_comment(review, description))
     _write_immutable(context_path, raw, root=root)
     path = root / ".p_ases" / "audits" / str(args.issue) / subject.sha256 / f"independent-{review.sha256}.json"
     write_independent_review(path, review)
@@ -2078,12 +2224,15 @@ def _audit_independent(args: argparse.Namespace, repository: str, root: Path, gi
            "reviewer_context_id": review.reviewer_context_id,
            "implementation_context_id": review.implementation_context_id,
            "provenance_confidence": review.provenance_confidence,
+           "provenance_limits": list(provenance_limits(review)),
+           "output_sha256": review.context_artifact_sha256,
+           "publication": "NOT_PUBLISHED" if comment_id is None else "MATCH", "publication_comment_id": comment_id,
            "review_unit_count": len(review.review_units),
            "spawn_session_id": review.spawn_session_id, "reviewer_id": review.reviewer_id,
            "implementation_binding_id": review.implementation_binding_id,
            "path": str(path), "context_artifact": str(context_path),
            "reasons": [] if review.verdict == "PASS" else ["independent review did not PASS"],
-           "evidence_refs": [str(path), str(args.input), str(context_path), *[row.evidence_ref for row in findings]]})
+           "evidence_refs": [str(path), str(args.input), str(context_path), *[row.evidence_ref for row in review.findings]]})
     return 0 if review.verdict == "PASS" and not review.blocking_findings else 2
 
 
@@ -7271,6 +7420,13 @@ def _delivery_parent(args: argparse.Namespace, repository: str, root: Path,
         return _blocked_result((str(exc),))
 
 
+def _sha256_argument(text: str) -> str:
+    """Accept a complete SHA-256 in either case, because some tools print upper case."""
+    if re.fullmatch(r"[0-9a-fA-F]{64}", text) is None:
+        raise argparse.ArgumentTypeError("must be a complete SHA-256 with 64 hexadecimal digits")
+    return text.lower()
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m p_ases")
     namespaces = parser.add_subparsers(dest="namespace", required=True)
@@ -7575,13 +7731,18 @@ def _parser() -> argparse.ArgumentParser:
     audit = namespaces.add_parser("audit", help="record subject-bound self-audit and separate review evidence")
     audit_commands = audit.add_subparsers(dest="verb", required=True)
     for verb, label in (("self", "evidence-backed requirement/checklist self-audit"),
-                        ("independent", "ingest a separately supplied review-context artifact")):
+                        ("independent", "ingest the unchanged output of the reviewer"),
+                        ("review-form", "write the form that the reviewer completes"),
+                        ("review-publish", "publish the unchanged output of the reviewer on the pull request")):
         command = audit_commands.add_parser(verb, help=label)
         command.add_argument("issue", type=_positive_number)
         command.add_argument("pr", type=_positive_number)
         command.add_argument("head", help="exact PR HEAD SHA-40")
         command.add_argument("plan", type=Path)
-        command.add_argument("input", type=Path)
+        command.add_argument("output" if verb == "review-form" else "input", type=Path)
+        if verb == "independent":
+            command.add_argument("--output-sha256", required=True, type=_sha256_argument,
+                                 help="SHA-256 of the output file, as the reviewer reported it")
         command.add_argument("--repo", help="repository owner/name; defaults to origin")
         command.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
 
@@ -8042,6 +8203,10 @@ def _run(args: argparse.Namespace) -> int:
             if args.namespace == "audit":
                 if args.verb == "self":
                     return _audit_self(args, repository, root, github)
+                if args.verb == "review-form":
+                    return _review_form(args, repository, root, github)
+                if args.verb == "review-publish":
+                    return _review_publish(args, repository, root, github)
                 return _audit_independent(args, repository, root, github)
             if args.namespace == "delivery" and args.verb == "owner-authorize-plan":
                 return _owner_authorization_plan_command(args, repository, root, github)
