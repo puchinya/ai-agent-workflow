@@ -97,6 +97,10 @@
   - [16.2 DES-TEV-002 Results of one test run](#162-des-tev-002-results-of-one-test-run)
   - [16.3 DES-TEV-003 A requirement passes only with its own tests](#163-des-tev-003-a-requirement-passes-only-with-its-own-tests)
   - [16.4 DES-TEV-004 Requirements of a test specification](#164-des-tev-004-requirements-of-a-test-specification)
+- [17 Issue #113 Output of the reviewer design](#17-issue-113-output-of-the-reviewer-design)
+  - [17.1 DES-RVO-001 The reviewer writes the output](#171-des-rvo-001-the-reviewer-writes-the-output)
+  - [17.2 DES-RVO-002 The record belongs to the unchanged output](#172-des-rvo-002-the-record-belongs-to-the-unchanged-output)
+  - [17.3 DES-RVO-003 The result names the limits of its origin](#173-des-rvo-003-the-result-names-the-limits-of-its-origin)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -174,6 +178,9 @@
 - [DES-TEV-002](#des-tev-002) — 16.2 DES-TEV-002 Results of one test run
 - [DES-TEV-003](#des-tev-003) — 16.3 DES-TEV-003 A requirement passes only with its own tests
 - [DES-TEV-004](#des-tev-004) — 16.4 DES-TEV-004 Requirements of a test specification
+- [DES-RVO-001](#des-rvo-001) — 17.1 DES-RVO-001 The reviewer writes the output
+- [DES-RVO-002](#des-rvo-002) — 17.2 DES-RVO-002 The record belongs to the unchanged output
+- [DES-RVO-003](#des-rvo-003) — 17.3 DES-RVO-003 The result names the limits of its origin
 <!-- heading-map:end -->
 
 
@@ -1006,3 +1013,37 @@ Most test specifications use the IDs of Oracles and test items in their headings
 `cli.py` collects the required set as before. It reads the matrix only when no test specification declares a requirement, so a repository that declares them sees no change. `test_evidence.py` finds the test items in the headings outside code blocks and comments, and reuses the reader of the matrix links. The result only answers whether a test specification covers a required requirement; it is never added to the required set. `_load_plan` uses the same function, so a saved Plan is judged by the same rule.
 
 - Implementation modules for REQ-TEV-004: `runtime/p_ases/test_evidence.py`; `runtime/p_ases/cli.py`.
+
+<a id="issue-113-output-of-the-reviewer-design"></a>
+## 17 Issue #113 Output of the reviewer design
+
+| Requirement | Design | Verification |
+|---|---|---|
+| [REQ-RVO-001](../specs/runtime-spec.md#req-rvo-001) | [DES-RVO-001](#des-rvo-001) | `ORA-RVO-001`; `TST-RVO-001` |
+| [REQ-RVO-002](../specs/runtime-spec.md#req-rvo-002) | [DES-RVO-002](#des-rvo-002) | `ORA-RVO-002`; `TST-RVO-002` |
+| [REQ-RVO-003](../specs/runtime-spec.md#req-rvo-003) | [DES-RVO-003](#des-rvo-003) | `ORA-RVO-003`; `TST-RVO-003` |
+
+<a id="des-rvo-001"></a>
+### 17.1 DES-RVO-001 The reviewer writes the output
+
+The existing input format already contains everything that the reviewer decides, so it stays. The missing part was a way to start it without the implementation agent: the subject digests and the item IDs are long, and agents copied them by script. `cli.py` writes the form from the same function that later checks the result. Empty values make an unfinished form invalid without a new state.
+
+- Implementation modules for REQ-RVO-001: `runtime/p_ases/cli.py`.
+
+<a id="des-rvo-002"></a>
+### 17.2 DES-RVO-002 The record belongs to the unchanged output
+
+`cli.py` reads the file once and uses these bytes for the digest, the checks, and the saved copy. One function reads and checks the output for both commands, so a published result has passed the checks of the record. The only exception is the check for unresolved findings without a reason, which belongs to the record. `audits.py` renders the comment from the checked review. It has no access to GitHub. The same output always gives the same comment, so the comparison needs no parser for the visible text, and it also finds a change of the visible text. The first line carries the two digests, and only this line is parsed. A search over the line starts finds a moved first line, and such a comment counts as unreadable. Reviewer text stands in a code block whose fence is longer than every run of backticks in the text. It therefore cannot mention an account or change the layout.
+
+The existing function for evidence comments searches for an equal comment of any author and any age. This is wrong here: a copy of an outsider must not count, and an unreadable newest comment needs a new one. The publication therefore decides from the newest results of members, posts at most once, and reads the comments again. This also finds a comment whose answer from GitHub was lost. Each command reads the pull request once more, and the record also reads its comments. All requests use the existing functions of `github.py`.
+
+- Implementation modules for REQ-RVO-002: `runtime/p_ases/audits.py`; `runtime/p_ases/cli.py`; `runtime/p_ases/next_action.py`.
+
+<a id="des-rvo-003"></a>
+### 17.3 DES-RVO-003 The result names the limits of its origin
+
+`audits.py` makes the list of limits from the identifiers of the record. The digest and the comparison are no input of this function or of the confidence. The record already contains the digest of the output as `context_artifact_sha256`, so its format does not change.
+
+A signature or a separate account could show the author. Both need credentials that the host must give to the reviewer only, so they are not part of this work.
+
+- Implementation modules for REQ-RVO-003: `runtime/p_ases/audits.py`; `runtime/p_ases/cli.py`.
