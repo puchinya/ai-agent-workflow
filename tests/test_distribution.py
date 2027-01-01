@@ -161,6 +161,15 @@ class DistributionMigrationTests(unittest.TestCase):
                 for text in expected:
                     self.assertIn(text, packaged, (host, relative))
 
+    def test_no_skill_limits_the_fixes_to_blocking_findings(self):
+        for folder in ("workflow", *(f"dist/{host}" for host in build_dist.HOSTS)):
+            files = sorted((ROOT / folder).rglob("skills/*/SKILL.md"))
+            self.assertEqual(len(SKILLS), len(files), folder)
+            for path in files:
+                with self.subTest(path=path.relative_to(ROOT).as_posix()):
+                    self.assertNotRegex(path.read_text(encoding="utf-8").lower(),
+                                        r"blocking (review )?findings are fixed|fix (the |all )?blocking")
+
     def test_canonical_and_all_three_host_skill_and_runtime_sets_are_exact(self):
         self.assertEqual(tuple(build_dist.EXPECTED_SKILLS), SKILLS)
         self.assertEqual({path.name for path in (ROOT / "workflow/skills").iterdir() if path.is_dir()}, set(SKILLS))

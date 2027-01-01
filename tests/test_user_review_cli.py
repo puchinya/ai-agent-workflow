@@ -1037,9 +1037,13 @@ class UserReviewCliRegressionTests(unittest.TestCase):
                 self.assertTrue(run("start"))
                 self.assertFalse(run("start", head="9" * 40))
                 self.assertFalse(run("sync"))
-            readiness.write_bytes(b"{}")
-            with patch("p_ases.cli.discover_repository", side_effect=GitError("no origin")):
-                self.assertFalse(run("start"))
+            wrong_type = READINESS.to_bytes().replace(b'"' + b"e" * 64 + b'"', b"1")
+            self.assertNotEqual(READINESS.to_bytes(), wrong_type)
+            for damaged in (b"{}", b"[" * 200000, wrong_type):
+                readiness.write_bytes(damaged)
+                with self.subTest(damaged=damaged[:20]), \
+                        patch("p_ases.cli.discover_repository", side_effect=GitError("no origin")):
+                    self.assertFalse(run("start"))
 
     def test_the_notice_adds_no_github_request(self):
         requests = []
