@@ -36,9 +36,11 @@ For `user-review start`, `sync`, and `status`, the native parent and Sub-issue r
 ## CLI
 
 ~~~sh
-python -m p_ases user-review start 123 456 HEAD40 path/to/plan.json path/to/readiness.json --repo OWNER/REPO --root .
-python -m p_ases user-review sync 123 456 HEAD40 path/to/plan.json path/to/readiness.json --repo OWNER/REPO --root .
-python -m p_ases user-review status 123 456 HEAD40 path/to/plan.json path/to/readiness.json --repo OWNER/REPO --root .
+python -m p_ases user-review start 123 auto --repo OWNER/REPO --root .
+python -m p_ases delivery owner-authorize-plan USER_REVIEW --target-issue ISSUE --from-records --output path/to/review-plan.json --repo OWNER/REPO --root .
+python -m p_ases delivery owner-authorize-commit --plan path/to/review-plan.json --from-records --repo OWNER/REPO --root .
+python -m p_ases user-review sync 123 auto --repo OWNER/REPO --root .
+python -m p_ases user-review status 123 auto --repo OWNER/REPO --root .
 python -m p_ases user-review record 123 456 path/to/host-event.json --repo OWNER/REPO --root .
 ~~~
 

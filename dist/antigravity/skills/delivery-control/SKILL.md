@@ -117,9 +117,11 @@ Follow the [lifecycle standard](../../standards/lifecycle.md) for the order, cor
 ## CLI
 
 ~~~sh
-python -m p_ases delivery readiness 123 456 HEAD40 path/to/plan.json path/to/verification.json path/to/acceptance.json path/to/self-audit.json path/to/independent-review.json --repo OWNER/REPO --root .
-python -m p_ases delivery final 123 456 HEAD40 path/to/plan.json path/to/verification.json path/to/acceptance.json path/to/self-audit.json path/to/independent-review.json path/to/readiness.json path/to/user-review.json --repo OWNER/REPO --root .
-python -m p_ases delivery finalize 123 456 --repo OWNER/REPO --root .
+python -m p_ases delivery readiness 123 auto --repo OWNER/REPO --root .
+python -m p_ases delivery final 123 auto --repo OWNER/REPO --root .
+python -m p_ases delivery owner-authorize-plan PR_MERGE --target-issue ISSUE --from-records --output path/to/merge-plan.json --repo OWNER/REPO --root .
+python -m p_ases delivery owner-authorize-commit --plan path/to/merge-plan.json --from-records --repo OWNER/REPO --root .
+python -m p_ases delivery finalize 123 auto --repo OWNER/REPO --root .
 ~~~
 
 ## Failure handling and output

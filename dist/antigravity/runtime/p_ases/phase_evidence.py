@@ -967,6 +967,24 @@ def _find_receipt(github: GitHub, issue_number: int, *, source: Phase, target: P
     return comment_id, parsed
 
 
+def newest_phase_evidence_id(github: GitHub, issue_number: int, source: Phase, target: Phase, pointer: Any) -> int:
+    """Return the newest record of one transition for the approved contract. The caller still verifies it."""
+    found: list[int] = []
+    for row in github.issue_comments(issue_number):
+        body = row.get("body") if isinstance(row, dict) else None
+        if not isinstance(body, str) or not body.startswith(tuple(f"{item}\n" for item in PHASE_DECISION_SENTINELS)):
+            continue
+        payload = PhaseDecision.from_body(body).payload
+        if (payload["repository"].casefold(), payload["issue_number"], payload["from_phase"], payload["to_phase"],
+                payload["adc_comment_id"], payload["adc_sha256"]) == (
+                github.repo.casefold(), issue_number, source.value, target.value, pointer.comment_id, pointer.sha256):
+            found.append(row["id"])
+    if not found:
+        raise PhaseEvidenceError(f"no phase evidence exists for {source.value} to {target.value} and the approved "
+                                 "contract; run `issue phase-evidence`")
+    return max(found)
+
+
 def _decision_phase_generation(decision: PhaseDecision) -> tuple[int, str] | None:
     if decision.payload["schema"] not in {SENTINEL_V2, SENTINEL_V3}:
         return None

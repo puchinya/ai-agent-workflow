@@ -42,6 +42,12 @@ CLI commands are one-shot mutations and readbacks. Skills and host guides own th
 - `context show` reports the identity of the work. An ordinary Issue has an ExecutionBinding, and a review names it as `execution-binding:<digest>`.
 - When `context show` reports `ACTIVE_EPOCH`, use only that active epoch, its verified attachment, and the Phase receipts of that generation. A review names it as `execution-epoch:<digest>`. Do not run `work base`, `work branch`, `work bind`, or `work recover` to create or rebuild this identity. `pr ensure` records the epoch digest in the PRBinding and the WorkCheckpoint, and Readiness and delivery verify it. Earlier epochs and Bindings are immutable history, and their evidence cannot produce PASS.
 
+## Identifiers
+
+- Do not type, copy, or calculate a SHA, a digest, a comment ID, or the path of a saved result for a command. Write `auto`, or use `--from-records` for a User Review or merge plan. The runtime reads the value from its record and checks it.
+- When the result contains `record_problem`, follow its `next_step`. Do not replace the value by hand unless this step asks for it, and do not change a record. When `new_approval_required` is true, create a new plan and ask the owner again.
+- The digest that a reviewer reported is the exception. Pass it unchanged, as the [independent-review Skill](../skills/independent-review/SKILL.md) states.
+
 ## Live Admin and Activation commands
 
 - Run them only from an owner-controlled local interactive terminal, for example local Codex, local Claude Code, or an owner-controlled local VM. Hosted, cloud, CI, SSH, remote, noninteractive, and unconfirmed contexts stop before any write.

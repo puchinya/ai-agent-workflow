@@ -39,7 +39,7 @@ Follow the [lifecycle standard](../../standards/lifecycle.md) for every child Is
 python -m p_ases issue validate-split path/to/split-plan.json --repo OWNER/REPO
 python -m p_ases issue split path/to/split-plan.json --dry-run --repo OWNER/REPO
 python -m p_ases issue phase-evidence 123 requirements specification --repo OWNER/REPO --root .
-python -m p_ases issue advance 123 specification --phase-evidence-comment-id COMMENT_ID --root . --repo OWNER/REPO
+python -m p_ases issue advance 123 specification --phase-evidence-comment-id auto --root . --repo OWNER/REPO
 python -m p_ases issue phase-refresh-ready 123 --repo OWNER/REPO --root .
 python -m p_ases issue advance 123 execution --root . --repo OWNER/REPO
 ~~~

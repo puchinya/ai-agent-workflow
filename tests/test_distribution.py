@@ -483,6 +483,29 @@ class DistributionMigrationTests(unittest.TestCase):
                            ("README.ja.md", "同じ子エージェントが新しいHEADを独立レビューします")):
             self.assertIn(text, (ROOT / name).read_text(encoding="utf-8"))
 
+    def test_no_skill_example_asks_for_a_copied_identifier(self):
+        from p_ases import record_refs
+
+        for base in (ROOT / "workflow", *(ROOT / "dist" / host for host in build_dist.HOSTS)):
+            paths = sorted(base.rglob("skills/*/SKILL.md"))
+            self.assertEqual(17, len(paths))
+            text = "\n".join(path.read_text(encoding="utf-8") for path in paths)
+            examples = re.findall(r"^python -m p_ases (.+)$", text, re.MULTILINE)
+            with self.subTest(base=base):
+                self.assertNotRegex("\n".join(examples), r"HEAD40|SHA40|--phase-evidence-comment-id (?!auto)")
+                seen = set()
+                for words in map(str.split, examples):
+                    if tuple(words[:2]) in record_refs.RUNS:
+                        seen.add(tuple(words[:2]))
+                        self.assertEqual(len(record_refs.RUNS[tuple(words[:2])]), words.count("auto"), words)
+                    if words[1].startswith("owner-authorize-") and "RULESET_PLAN_APPLY" not in words:
+                        self.assertIn("--from-records", words)
+                self.assertEqual(set(record_refs.RUNS) - {("verification", "published")}, seen)
+                standard = (base / "standards/lifecycle.md").read_text(encoding="utf-8")
+                self.assertIn("The digest that a reviewer reported is the exception", standard)
+                self.assertIn("`new_approval_required`", standard)
+                self.assertIn("by hand unless this step asks for it", standard)
+
     def test_the_reviewer_writes_and_publishes_its_own_output(self):
         for folder in ("workflow", *(f"dist/{host}" for host in build_dist.HOSTS)):
             path, = (ROOT / folder).rglob("skills/independent-review/SKILL.md")

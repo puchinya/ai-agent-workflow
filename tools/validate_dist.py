@@ -34,7 +34,7 @@ CLI_ROUTES = {
     "work": {"base", "branch", "bind", "recover", "adoption-refresh"},
     "pr": {"ensure"}, "verification": {"plan", "collect", "validate", "final", "published"},
     "acceptance": {"prepare", "validate", "publish", "verify"},
-    "audit": {"self", "independent", "review-form", "review-publish"},
+    "audit": {"self", "self-form", "fill-digests", "independent", "review-form", "review-publish"},
     "user-review": {"start", "sync", "record", "status"},
     "delivery": {"readiness", "gate-policy", "bootstrap-check", "final", "finalize", "parent",
                  "parent-evidence", "parent-migrate-labels", "consumer-activation-setup",

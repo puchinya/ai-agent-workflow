@@ -596,6 +596,68 @@ class TestEvidenceCommandTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("frozen Plan source changed: docs/testing/test-map.json", " ".join(output["reasons"]))
 
+    def test_the_digest_of_a_source_or_an_output_is_calculated_from_its_file(self):
+        self.write_map(mapped={key: [name] for key, name in self.NAMES.items()})
+        code, written = self.plan()
+        path = self.root / "plan-input.json"
+        value = json.loads(path.read_bytes())
+        for row in (*value["oracles"], *value["tests"]):
+            del row["source_sha256"]
+        path.write_text(json.dumps(value), encoding="utf-8")
+        code, output = self.run_cli("verification", "plan", 29, path)
+        self.assertEqual((0, written["plan_sha256"]), (code, output["plan_sha256"]))
+        for change, reason in (({"source_ref": "other.md"}, "is not a source of this Plan"),
+                               ({"source_sha256": "0" * 64}, "")):
+            changed = json.loads(json.dumps(value))
+            changed["tests"][0].update(change)
+            path.write_text(json.dumps(changed), encoding="utf-8")
+            code, refused = self.run_cli("verification", "plan", 29, path)
+            self.assertEqual(2, code, refused)
+            self.assertIn(reason, json.dumps(refused))
+        self.assertEqual(2, len(self.stored("plans")))
+        plan = output["plan_path"]
+        results = self.results({name: "PASS" for name in self.NAMES.values()})
+        observation = self.root / "observation.json"
+
+        def collect(*options, **changes):
+            self.collect(plan, "TST-AA-001", results)
+            row = {**json.loads(observation.read_bytes()), **changes}
+            observation.write_text(json.dumps({key: item for key, item in row.items() if item is not None}),
+                                   encoding="utf-8")
+            return self.run_cli("verification", "collect", 29, 83, "b" * 40, plan, observation, *options)
+
+        code, same = self.collect(plan, "TST-AA-001", results)
+        code, output = collect("--test-results", results, output_sha256=None)
+        self.assertEqual((0, same["evidence_sha256"]), (code, output["evidence_sha256"]))
+        log = self.root / "run.log"
+        log.write_bytes("結果\r\n".encode("utf-8"))
+        for options, changes, reason in (
+                (("--output-file", log), {"output_sha256": "0" * 64}, "must be the digest of the output file"),
+                (("--output-file", log, "--test-results", results), {"output_sha256": None}, "not both"),
+                (("--test-results", results), {"output_sha256": "0" * 64}, "digest of the test results"),
+                ((), {"output_sha256": None}, "unknown or missing fields"),
+                (("--output-file", self.root / "none.log"), {"output_sha256": None}, "regular non-symlink file")):
+            with self.subTest(reason=reason):
+                code, output = collect(*options, **changes)
+                self.assertEqual(2, code)
+                self.assertIn(reason, output["reasons"][0])
+
+    def test_the_digest_of_a_saved_output_is_stored(self):
+        code, output = self.plan("result", frozen=False)
+        self.assertEqual(0, code, output)
+        log = self.root / "run.log"
+        log.write_bytes("結果\r\n".encode("utf-8"))
+        self.collect(output["plan_path"], "TST-AA-001", evidence="result")
+        observation = self.root / "observation.json"
+        value = {**json.loads(observation.read_bytes()), "observed_at": "2026-10-11T00:00:01Z"}
+        del value["output_sha256"]
+        observation.write_text(json.dumps(value), encoding="utf-8")
+        code, result = self.run_cli("verification", "collect", 29, 83, "b" * 40, output["plan_path"], observation,
+                                    "--output-file", log)
+        self.assertEqual(0, code, result)
+        self.assertEqual(hashlib.sha256(log.read_bytes()).hexdigest(),
+                         json.loads(Path(result["evidence_refs"][0]).read_bytes())["output_sha256"])
+
     def write_test_specification(self, text="### 2.1 TST-AA-001 One\n\n### 2.2 TST-AA-002 Two\n"):
         (self.root / "tests.md").write_text(text, encoding="utf-8")
 

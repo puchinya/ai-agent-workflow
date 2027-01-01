@@ -5,6 +5,8 @@ import copy
 import hashlib
 import io
 import json
+import os
+import re
 import sys
 import tempfile
 import time
@@ -371,6 +373,131 @@ class ReviewOutputTests(unittest.TestCase):
                         with self.assertRaisesRegex(cli.CLIError, "differs from the newest result.*comment 900"):
                             self.record(changed)
                     self.assert_nothing_recorded()
+
+    def fill(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            status = cli._fill_digests(SimpleNamespace(input=self.file), self.root)
+        return status, json.loads(output.getvalue())
+
+    def test_the_author_of_an_audit_file_names_only_the_evidence_files(self):
+        written = self.complete(findings=[self.finding()])
+        expected = json.loads(self.file.read_bytes())
+        self.assertEqual((0, "UNCHANGED", written), (lambda row: (row[0], row[1]["status"], row[1]["output_sha256"]))(
+            self.fill()))
+        self.assertEqual(written, digest(self.file.read_bytes()))
+        units = [{**unit, "evidence_refs": ["evidence.txt", self.evidence]} for unit in expected["review_units"]]
+        text = "確認した。"
+        self.complete(review_units=units, findings=[self.finding(evidence_ref="evidence.txt", description=text)])
+        status, result = self.fill()
+        self.assertEqual((0, "FILLED", ["evidence.txt"] * (len(units) + 1)), (status, result["status"], result["filled"]))
+        self.assertEqual(result["output_sha256"], digest(self.file.read_bytes()))
+        value = json.loads(self.file.read_bytes())
+        self.assertEqual({**expected, "findings": [self.finding(description=text)], "review_units": [
+            {**unit, "evidence_refs": [self.evidence] * 2} for unit in units]}, value)
+        self.assertIn(text.encode(), self.file.read_bytes())
+        self.assertEqual("UNCHANGED", self.fill()[1]["status"])
+        self.assertEqual([], [path.name for path in self.root.iterdir() if path.name.endswith(".tmp")])
+
+    def test_a_wrong_or_unsafe_evidence_file_changes_nothing(self):
+        (self.root / "linked.txt").symlink_to(self.root / "evidence.txt")
+        self.complete()
+        units = json.loads(self.file.read_bytes())["review_units"]
+        for reference, reason in (("missing.txt", "missing"), ("../evidence.txt", "canonical"),
+                                  (str(self.root / "evidence.txt"), "canonical"), ("linked.txt", "symbolic link"),
+                                  (f"evidence.txt#sha256={'0' * 64}", "digest changed"), (5, "must be text"),
+                                  (self.file.name, "cannot be its own evidence")):
+            with self.subTest(reference=reference):
+                # The first reference is complete-able, so a partial change would be visible.
+                self.complete(review_units=[{**units[0], "evidence_refs": ["evidence.txt", reference]}, *units[1:]])
+                before = self.file.read_bytes()
+                with self.assertRaisesRegex(cli.CLIError, reason):
+                    self.fill()
+                self.assertEqual(before, self.file.read_bytes())
+        self.complete()
+        value = json.loads(self.file.read_bytes())
+        for change in ({"schema": "OTHER"}, {"schema": ["OTHER"]}, {"review_units": None}, {"review_units": [{}]}, {"findings": [{}]}):
+            self.file.write_text(json.dumps({**value, **change}), encoding="utf-8")
+            with self.subTest(change=change), self.assertRaises(cli.CLIError):
+                self.fill()
+
+    def test_the_completed_file_replaces_the_old_one_in_one_step(self):
+        self.complete()
+        units = json.loads(self.file.read_bytes())["review_units"]
+        self.complete(review_units=[{**unit, "evidence_refs": ["evidence.txt"]} for unit in units])
+        self.file.chmod(0o600)
+        before = self.file.read_bytes()
+        with patch("p_ases.cli.os.replace", side_effect=OSError("full")), self.assertRaises(OSError):
+            self.fill()
+        self.assertEqual(before, self.file.read_bytes())
+        self.assertEqual([], [path.name for path in self.root.iterdir() if path.name.endswith(".tmp")])
+        self.fill()
+        self.assertEqual(0o600, self.file.stat().st_mode & 0o777)
+
+    def test_a_result_that_is_recorded_again_is_the_newest_one(self):
+        """A failed result must win again when it is the last one, also with the bytes of an earlier one."""
+        from p_ases.audits import read_self_audit
+        from p_ases.next_action import newest_record
+
+        args = cli._parser().parse_args(["audit", "self", *map(str, (30, 55, self.subject.pr_head_sha40, "plan.json",
+                                                                     self.file))])
+        state = SimpleNamespace(root=self.root, issue_number=30, values={
+            "pr": {"number": 55, "head": {"sha": self.subject.pr_head_sha40}},
+            "adc": SimpleNamespace(contract=SimpleNamespace(sha256=self.subject.adc_sha256))})
+        for number, status in enumerate(("FAIL", "PASS", "FAIL", "PASS"), 1):
+            self.file.write_text(json.dumps({
+                "schema": "PASES_SELF_AUDIT_INPUT_V1", "subject": self.subject.as_dict(), "items": [
+                    {"item_id": item, "status": status, "evidence_refs": [self.evidence]} for item in REQUIRED]}))
+            with contextlib.redirect_stdout(io.StringIO()), patch("p_ases.cli._audit_subject", return_value=(
+                    SimpleNamespace(pointer=SimpleNamespace(comment_id=1)), self.subject, REQUIRED, {})):
+                cli._audit_self(args, REPO, self.root, self.github)
+            path, value = newest_record(state, "audits", "self-*.json", read_self_audit)
+            self.assertEqual(status, value.status)
+            # Keep the order of the steps visible on a file system with coarse times.
+            self.assertGreater(path.stat().st_mtime_ns, number)
+            os.utime(path, ns=(number, number))
+        # Each result that `auto` can find is saved through the function that keeps this order.
+        source = Path(cli.__file__).read_text(encoding="utf-8")
+        for name in ("verification_result", "acceptance_result", "self_audit", "independent_review", "readiness"):
+            calls = re.findall(rf"(.*)\n +write_{name}\((\w+), ", source)
+            self.assertTrue(calls, name)
+            for before, path in calls:
+                self.assertEqual(f"with _newest_result({path}):", before.strip())
+        record = self.root / "review.result.json"
+        cli._write_immutable(record, b"{}")
+        os.utime(record, ns=(1, 1))
+        cli._write_immutable(record, b"{}")
+        self.assertGreater(record.stat().st_mtime_ns, 1)
+
+    def test_the_self_audit_form_has_the_subject_and_no_result(self):
+        args = cli._parser().parse_args(["audit", "self-form", "30", "55", self.subject.pr_head_sha40, "plan.json",
+                                         str(self.file)])
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(0, cli._self_form(args, REPO, self.root, self.github))
+        self.assertEqual({"checklist:01": "The Oracle is checked"}, json.loads(output.getvalue())["checklist_labels"])
+        form = json.loads(self.file.read_bytes())
+        self.assertEqual({"schema": "PASES_SELF_AUDIT_INPUT_V1", "subject": REVIEWED.as_dict(), "items": [
+            {"item_id": item, "status": "", "evidence_refs": []} for item in REQUIRED]}, form)
+        args = cli._parser().parse_args(["audit", "self", *map(str, (30, 55, self.subject.pr_head_sha40, "plan.json",
+                                                                     self.file))])
+        with self.assertRaises(ValueError):
+            cli._audit_self(args, REPO, self.root, self.github)
+        self.assert_nothing_recorded()
+        for row in form["items"]:
+            row.update(status="PASS", evidence_refs=["evidence.txt"])
+        self.file.write_text(json.dumps(form), encoding="utf-8")
+        self.fill()
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), patch("p_ases.cli._audit_subject", return_value=(
+                SimpleNamespace(pointer=SimpleNamespace(comment_id=1)), self.subject, REQUIRED, {})):
+            self.assertEqual(0, cli._audit_self(args, REPO, self.root, self.github))
+        self.assertEqual("PASS", json.loads(output.getvalue())["status"])
+        self.github.head = "f" * 40
+        args.output = self.root / "other.json"
+        with self.assertRaisesRegex(cli.CLIError, "differs from the current GitHub PR HEAD"):
+            cli._self_form(args, REPO, self.root, self.github)
+        self.assertFalse(args.output.exists())
 
     def test_a_review_of_another_subject_is_refused(self):
         other = {"pr_number": 56, "pr_head_sha40": "e" * 40, "adc_comment_id": 124, "adc_sha256": "e" * 64,

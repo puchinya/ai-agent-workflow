@@ -1085,6 +1085,15 @@ def prepare_scope_record(github: GitHub, root: Path, issue_number: int,
 
 
 @scoped_reads
+def newest_scope_plan_id(github: GitHub, issue_number: int) -> int:
+    """Return the newest scope plan of the Issue. ``finalize_scope_record`` still decides whether it is current."""
+    found = [row[0] for row in _read_record_comments(github, issue_number) if row[1] in {PLAN_SCHEMA, PLAN_SCHEMA_V2}]
+    if not found:
+        raise ScopeRecordError("the Issue has no scope plan; run `issue scope-record prepare`")
+    return max(found)
+
+
+@scoped_reads
 def finalize_scope_record(github: GitHub, root: Path, issue_number: int,
                           plan_comment_id: int, *, observer: ScopeObserver | None = None) -> dict[str, Any]:
     root = Path(root).resolve()

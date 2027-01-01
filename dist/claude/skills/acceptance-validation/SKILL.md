@@ -21,10 +21,10 @@ When `context show` reports `ACTIVE_EPOCH`, require that active epoch and a PRBi
 ## CLI
 
 ~~~sh
-python -m p_ases acceptance prepare 123 456 HEAD40 path/to/plan.json spec_change path/to/observations.json --repo OWNER/REPO --root .
-python -m p_ases acceptance validate 123 456 HEAD40 path/to/plan.json spec_change path/to/observations.json path/to/verification.json --repo OWNER/REPO --root .
-python -m p_ases acceptance publish 123 path/to/result.json --repo OWNER/REPO --root .
-python -m p_ases acceptance verify 123 path/to/result.json --repo OWNER/REPO --root .
+python -m p_ases acceptance prepare 123 auto spec_change path/to/observations.json --repo OWNER/REPO --root .
+python -m p_ases acceptance validate 123 auto spec_change path/to/observations.json auto --repo OWNER/REPO --root .
+python -m p_ases acceptance publish 123 auto --repo OWNER/REPO --root .
+python -m p_ases acceptance verify 123 auto --repo OWNER/REPO --root .
 ~~~
 
 ## Failure handling and output

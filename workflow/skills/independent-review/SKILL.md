@@ -24,12 +24,13 @@ Follow the [lifecycle standard](../../standards/lifecycle.md) for the order, cor
 
 ## CLI
 
-The child runs the first two commands. The host runs the last one.
+The child runs the first three commands. In the form, it can name an evidence file by its path, and `audit fill-digests` adds the digest before the child reports the digest of the complete file. The host runs the last one.
 
 ~~~sh
-python -m p_ases audit review-form 123 456 HEAD40 path/to/plan.json path/to/independent-review.json --repo OWNER/REPO --root .
-python -m p_ases audit review-publish 123 456 HEAD40 path/to/plan.json path/to/independent-review.json --repo OWNER/REPO --root .
-python -m p_ases audit independent 123 456 HEAD40 path/to/plan.json path/to/independent-review.json --output-sha256 DIGEST --repo OWNER/REPO --root .
+python -m p_ases audit review-form 123 auto path/to/independent-review.json --repo OWNER/REPO --root .
+python -m p_ases audit fill-digests path/to/independent-review.json --root .
+python -m p_ases audit review-publish 123 auto path/to/independent-review.json --repo OWNER/REPO --root .
+python -m p_ases audit independent 123 auto path/to/independent-review.json --output-sha256 DIGEST --repo OWNER/REPO --root .
 ~~~
 
 ## Failure handling and output

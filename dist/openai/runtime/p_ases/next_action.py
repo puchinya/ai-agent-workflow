@@ -59,9 +59,8 @@ class State:
 
     @property
     def subject_arguments(self) -> str:
-        pr = self.values.get("pr")
-        return (f"{self.issue_number} PR HEAD" if pr is None
-                else f"{self.issue_number} {pr['number']} {pr['head']['sha']}")
+        """The command reads the pull request, the HEAD, and the Plan from the records."""
+        return f"{self.issue_number} auto"
 
 
 def _unreadable(error: BaseException) -> bool:
@@ -118,7 +117,7 @@ def _adc(state: State) -> Outcome:
 
 def _binding(state: State) -> Outcome:
     command = (f"{CLI} work base {state.issue_number} --root ., then "
-               f"{CLI} work bind {state.issue_number} --base-ref BASE --base-sha SHA --branch-ref BRANCH --root .")
+               f"{CLI} work bind {state.issue_number} --base-ref BASE --base-sha auto --branch-ref BRANCH --root .")
     value, refused = _attempt(lambda: state.readers.execution_identity(state.values["adc"]), command)
     if refused is not None:
         return refused
@@ -139,7 +138,8 @@ def _execution_phase(state: State) -> Outcome:
     evidence = "" if target is Phase.EXECUTION else (
         f"{CLI} issue phase-evidence {state.issue_number} {phase.value} {target.value} --root ., then ")
     return Outcome(False, f"phase {phase.value}",
-                   f"{evidence}{CLI} issue advance {state.issue_number} {target.value} --root .")
+                   f"{evidence}{CLI} issue advance {state.issue_number} {target.value} "
+                   + ("" if target is Phase.EXECUTION else "--phase-evidence-comment-id auto ") + "--root .")
 
 
 def _hooks(state: State) -> Outcome:
@@ -230,8 +230,8 @@ def _folder_names_head(folder: Path, head: bytes) -> bool:
     return any(head in path.read_bytes() for path in folder.glob("*.json"))
 
 
-def _newest(state: State, folder: str, pattern: str, reader: Callable[[Path], Any], *,
-            whole_folder: bool = False) -> tuple[Path, Any] | None:
+def newest_record(state: State, folder: str, pattern: str, reader: Callable[[Path], Any], *,
+                  whole_folder: bool = False) -> tuple[Path, Any] | None:
     """Return the newest saved result for the exact pull request HEAD and ADC.
 
     With ``whole_folder``, a record that lost the HEAD is also read when its folder belongs to this HEAD,
@@ -273,7 +273,7 @@ def _review_refusal(review: Any) -> str:
 def _saved(state: State, name: str, folder: str, pattern: str, reader: Callable[[Path], Any],
            next_step: str, refusal: Callable[[Any], str] = _status_refusal, *,
            whole_folder: bool = False) -> Outcome:
-    found = _newest(state, folder, pattern, reader, whole_folder=whole_folder)
+    found = newest_record(state, folder, pattern, reader, whole_folder=whole_folder)
     if found is None:
         return Outcome(False, "no result exists for the current pull request HEAD", next_step)
     path, value = found
@@ -285,37 +285,37 @@ def _saved(state: State, name: str, folder: str, pattern: str, reader: Callable[
 
 def _verification(state: State) -> Outcome:
     result = _saved(state, "verification", "verification", "*.json", read_verification_result,
-                    f"{CLI} verification final {state.subject_arguments} PLAN --root .")
+                    f"{CLI} verification final {state.subject_arguments} --root .")
     if result.satisfied:
-        path, value = state.values["verification"]
+        _path, value = state.values["verification"]
         if not state.readers.published("verification", value.as_json()):
             return Outcome(False, "the result is not published on the Issue",
-                           f"{CLI} verification published {state.issue_number} {path} --root .")
+                           f"{CLI} verification published {state.issue_number} auto --root .")
     return result
 
 
 def _acceptance(state: State) -> Outcome:
     result = _saved(state, "acceptance", "acceptance", "*.json", read_acceptance_result,
-                    f"{CLI} acceptance prepare {state.subject_arguments} PLAN TYPE OBSERVATIONS --root ., then "
-                    f"{CLI} acceptance validate {state.subject_arguments} PLAN TYPE OBSERVATIONS VERIFICATION --root .")
+                    f"{CLI} acceptance prepare {state.subject_arguments} TYPE OBSERVATIONS --root ., then "
+                    f"{CLI} acceptance validate {state.subject_arguments} TYPE OBSERVATIONS auto --root .")
     if result.satisfied:
-        path, value = state.values["acceptance"]
+        _path, value = state.values["acceptance"]
         if not state.readers.published("acceptance", value.as_json()):
             return Outcome(False, "the result is not published on the Issue",
-                           f"{CLI} acceptance publish {state.issue_number} {path} --root .")
+                           f"{CLI} acceptance publish {state.issue_number} auto --root .")
     return result
 
 
 def _self_audit(state: State) -> Outcome:
     return _saved(state, "self_audit", "audits", "self-*.json", read_self_audit,
-                  f"{CLI} audit self {state.subject_arguments} PLAN INPUT --root .")
+                  f"{CLI} audit self {state.subject_arguments} INPUT --root .")
 
 
 def _independent_review(state: State) -> Outcome:
     return _saved(state, "independent_review", "audits", "independent-*.json", read_independent_review,
                   "if a review did not pass, first fix its findings in a new commit; "
                   "let the same reviewer subagent (for the first review, a new one) review the current HEAD, then "
-                  f"{CLI} audit independent {state.subject_arguments} PLAN INPUT --output-sha256 DIGEST --root .", _review_refusal,
+                  f"{CLI} audit independent {state.subject_arguments} INPUT --output-sha256 DIGEST --root .", _review_refusal,
                   whole_folder=True)
 
 
@@ -328,10 +328,8 @@ def _verification_phase(state: State) -> Outcome:
 
 
 def _readiness(state: State) -> Outcome:
-    files = " ".join(str(state.values[name][0]) for name in
-                     ("verification", "acceptance", "self_audit", "independent_review"))
     return _saved(state, "readiness", "readiness", "*.json", read_readiness,
-                  f"{CLI} delivery readiness {state.subject_arguments} PLAN {files} --root .")
+                  f"{CLI} delivery readiness {state.subject_arguments} --root .")
 
 
 def _review_folder(state: State) -> tuple[Path, Any]:
@@ -346,7 +344,7 @@ def _user_review_session(state: State) -> Outcome:
         return Outcome(True, "the User Review session exists for this HEAD")
     return Outcome(False, "User Review was not started for this HEAD",
                    "first finish every report on the pull request and the Issue; then "
-                   f"{CLI} user-review start {state.subject_arguments} PLAN {state.values['readiness'][0]} --root .; "
+                   f"{CLI} user-review start {state.subject_arguments} --root .; "
                    f"after the start, {COMMENT_NOTICE}")
 
 
@@ -360,20 +358,17 @@ def _user_review(state: State) -> Outcome:
     status = max(rows)[2] if rows else "missing"
     if status == "APPROVED":
         return Outcome(True, "the owner approved this HEAD")
-    readiness = state.values["readiness"][0]
     return Outcome(
         False, f"the newest User Review result is {status}; {COMMENT_NOTICE}",
-        f"{CLI} delivery owner-authorize-plan USER_REVIEW --session {path} --readiness {readiness} "
-        "--feedback-snapshot SNAPSHOT --output PLAN_PATH; after the approval, "
-        f"{CLI} user-review sync {state.subject_arguments} PLAN {readiness} --root .", owner_approval=True)
+        f"{CLI} delivery owner-authorize-plan USER_REVIEW --target-issue {state.issue_number} "
+        "--from-records --output PLAN_PATH; after the approval, "
+        f"{CLI} user-review sync {state.subject_arguments} --root .", owner_approval=True)
 
 
 def _merge(state: State) -> Outcome:
-    pr = state.values["pr"]
     return Outcome(False, f"the pull request is open; {COMMENT_NOTICE}",
                    f"{CLI} delivery owner-authorize-plan PR_MERGE --target-issue {state.issue_number} "
-                   f"--pr {pr['number']} --head {pr['head']['sha']} --output PLAN_PATH "
-                   "with all final gate files", owner_approval=True)
+                   "--from-records --output PLAN_PATH", owner_approval=True)
 
 
 # Name, conditions that must be satisfied before this one can be read, function.

@@ -42,8 +42,8 @@ For an explicitly approved recovery, use the generic `recovery plan` and `recove
 ~~~sh
 python -m p_ases context show 123 --root . --repo OWNER/REPO
 python -m p_ases work base 123 --base-ref main --repo OWNER/REPO --root .
-python -m p_ases work branch 123 --base-ref main --base-sha SHA40 --branch-ref pases/distribution-migration --repo OWNER/REPO --root .
-python -m p_ases work bind 123 --base-ref main --base-sha SHA40 --branch-ref pases/distribution-migration --repo OWNER/REPO --root .
+python -m p_ases work branch 123 --base-ref main --base-sha auto --branch-ref pases/distribution-migration --repo OWNER/REPO --root .
+python -m p_ases work bind 123 --base-ref main --base-sha auto --branch-ref pases/distribution-migration --repo OWNER/REPO --root .
 python -m p_ases pr ensure 123 --branch-ref pases/distribution-migration --base-ref main --title 'P-ASES change' --body-file path/to/pr-body.md --repo OWNER/REPO --root .
 ~~~
 
