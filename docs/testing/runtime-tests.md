@@ -160,6 +160,13 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [8.7.1 ORA-GRD-007 A finding without a reason is not recorded](#871-ora-grd-007-a-finding-without-a-reason-is-not-recorded)
   - [8.8 TST-GRD-008 The same reviewer reviews every HEAD](#88-tst-grd-008-the-same-reviewer-reviews-every-head)
     - [8.8.1 ORA-GRD-008 The texts and the next step name one reviewer](#881-ora-grd-008-the-texts-and-the-next-step-name-one-reviewer)
+- [9 Issue #111 Test evidence tests](#9-issue-111-test-evidence-tests)
+  - [9.1 TST-TEV-001 Test map](#91-tst-tev-001-test-map)
+    - [9.1.1 ORA-TEV-001 Each test item has one state](#911-ora-tev-001-each-test-item-has-one-state)
+  - [9.2 TST-TEV-002 Results of one test run](#92-tst-tev-002-results-of-one-test-run)
+    - [9.2.1 ORA-TEV-002 The file names what one run executed](#921-ora-tev-002-the-file-names-what-one-run-executed)
+  - [9.3 TST-TEV-003 A requirement passes only with its own tests](#93-tst-tev-003-a-requirement-passes-only-with-its-own-tests)
+    - [9.3.1 ORA-TEV-003 Other tests do not replace a mapped test](#931-ora-tev-003-other-tests-do-not-replace-a-mapped-test)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -306,6 +313,12 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
 - [ORA-GRD-007](#ora-grd-007) — 8.7.1 ORA-GRD-007 A finding without a reason is not recorded
 - [TST-GRD-008](#tst-grd-008) — 8.8 TST-GRD-008 The same reviewer reviews every HEAD
 - [ORA-GRD-008](#ora-grd-008) — 8.8.1 ORA-GRD-008 The texts and the next step name one reviewer
+- [TST-TEV-001](#tst-tev-001) — 9.1 TST-TEV-001 Test map
+- [ORA-TEV-001](#ora-tev-001) — 9.1.1 ORA-TEV-001 Each test item has one state
+- [TST-TEV-002](#tst-tev-002) — 9.2 TST-TEV-002 Results of one test run
+- [ORA-TEV-002](#ora-tev-002) — 9.2.1 ORA-TEV-002 The file names what one run executed
+- [TST-TEV-003](#tst-tev-003) — 9.3 TST-TEV-003 A requirement passes only with its own tests
+- [ORA-TEV-003](#ora-tev-003) — 9.3.1 ORA-TEV-003 Other tests do not replace a mapped test
 <!-- heading-map:end -->
 
 
@@ -1279,3 +1292,48 @@ Requirement: [REQ-GRD-008](../specs/runtime-spec.md#req-grd-008). Design: [DES-G
 #### 8.8.1 ORA-GRD-008 The texts and the next step name one reviewer
 
 Both reviews are recorded with the same `context_id`, each for its own HEAD. The next step for the Independent Review names the same reviewer, and the other fields do not change. No text asks for a new reviewer for each HEAD. The `independent-review` Skill names the complete diff, the earlier findings, and the only case for another reviewer. The three packages have the same text.
+
+<a id="issue-111-test-evidence-tests"></a>
+## 9 Issue #111 Test evidence tests
+
+<a id="tst-tev-001"></a>
+<a id="tst-tev-001-test-map"></a>
+### 9.1 TST-TEV-001 Test map
+
+Requirement: [REQ-TEV-001](../specs/runtime-spec.md#req-tev-001). Design: [DES-TEV-001](../design/runtime-design.md#des-tev-001).
+
+**Setup and action:** Parse correct and damaged maps. Create Plans with items of each state, with an entry that does not fit its state, with an item that the map does not contain, with another item than the matrix links, with only some of the linked items, without freezing the map, and in a repository without the map. Change the map after the Plan. Run the traceability check, and read the Skills and the standard in the source and in each host package. Use a missing item, an unknown item, a deleted or renamed test function, and a function in a file that the matrix does not link.
+
+<a id="ora-tev-001"></a>
+<a id="ora-tev-001-each-test-item-has-one-state"></a>
+#### 9.1.1 ORA-TEV-001 Each test item has one state
+
+Only a map that gives each item one state is accepted. A Plan that does not fit the map, or that does not freeze it, is refused, and no Plan is stored. A changed map makes the Plan stale. The output lists mapped, manual, and migrating requirements separately, and a requirement with several items has its weakest state. Without the map, a Plan is created as before and its requirements are migrating. A Plan that names another item or leaves out a linked one is refused. The traceability check names each item and function that does not agree. The Skills and the standard state the rules for the map, and the three packages have the same text.
+
+<a id="tst-tev-002"></a>
+<a id="tst-tev-002-results-of-one-test-run"></a>
+### 9.2 TST-TEV-002 Results of one test run
+
+Requirement: [REQ-TEV-002](../specs/runtime-spec.md#req-tev-002). Design: [DES-TEV-002](../design/runtime-design.md#des-tev-002).
+
+**Setup and action:** Run the tool on test files with passing, failing, and skipped tests, a skipped class, a class that skips itself in its setup, a test file in a subfolder, a group that does not end, failing and skipped subtests, an expected failure, an unexpected success, a failing class setup, an import error, and a process that stops early. Start it in a changed checkout, and change the checkout during the run. Collect one results file for two requirements. Collect with a damaged file, another digest, commit, command, environment, time, or exit status, without the file, and with the file for another evidence type.
+
+<a id="ora-tev-002"></a>
+<a id="ora-tev-002-the-file-names-what-one-run-executed"></a>
+#### 9.2.1 ORA-TEV-002 The file names what one run executed
+
+Each test has its real outcome, and no test that did not run is `PASS`. The run fails when a test fails or has no result. A changed checkout gives no file. Both requirements use one stored file with unchanged bytes. Each mismatch is refused, and no evidence is stored.
+
+<a id="tst-tev-003"></a>
+<a id="tst-tev-003-a-requirement-passes-only-with-its-own-tests"></a>
+### 9.3 TST-TEV-003 A requirement passes only with its own tests
+
+Requirement: [REQ-TEV-003](../specs/runtime-spec.md#req-tev-003). Design: [DES-TEV-003](../design/runtime-design.md#des-tev-003).
+
+**Setup and action:** Evaluate a mapped requirement with results where its test passed, failed, was skipped, was renamed, or was deleted while the other tests passed. Remove and change the stored results. Use results of another HEAD. Evaluate a migrating and a manual requirement, and saved records from before the map. Calculate the digests of fixed records.
+
+<a id="ora-tev-003"></a>
+<a id="ora-tev-003-other-tests-do-not-replace-a-mapped-test"></a>
+#### 9.3.1 ORA-TEV-003 Other tests do not replace a mapped test
+
+Only the passing mapped test gives `PASS`. A failed one gives `FAIL` with its name, also when the run has the outcome `FAIL`, and every other case gives `BLOCKED` with the names of the item and the test. Migrating and manual requirements keep the earlier rule. Saved records are read as before, and their digests do not change.
