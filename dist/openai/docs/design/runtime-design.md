@@ -1100,6 +1100,6 @@ The digests were calculated by scripts of the agents before. The runtime reads t
 <a id="des-aid-004"></a>
 ### 18.4 DES-AID-004 The instructions need no copied identifier
 
-`next_action.py` prints the short forms, and the Skills show the same forms. The rule and its exceptions stand in the specification, and the lifecycle standard contains one short rule with a link to the independent-review Skill. The steps between the commands stay as they are. A command that runs all steps is another task.
+`next_action.py` prints the short forms, and the Skills show the same forms. `commit_guard.py` shows the rebind command with `--base-sha auto`, which keeps the bound base. The rule and its exceptions stand in the specification, and the lifecycle standard contains one short rule with a link to the independent-review Skill. The steps between the commands stay as they are. A command that runs all steps is another task.
 
-- Implementation modules for REQ-AID-004: `runtime/p_ases/next_action.py`.
+- Implementation modules for REQ-AID-004: `runtime/p_ases/next_action.py`; `runtime/p_ases/commit_guard.py`.
