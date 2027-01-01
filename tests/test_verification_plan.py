@@ -425,10 +425,19 @@ class TestMapTests(unittest.TestCase):
                     with self.assertRaises(PlanError):
                         selected.validate()
 
+    def test_a_plan_still_needs_each_source_kind(self):
+        digests = plan().source_digests
+        for kind in ("specification", "test_specification", "oracle"):
+            for extra in ((), (("test_map", "map.json", "a" * 64),)):
+                rows = tuple(sorted((*(row for row in digests if row[0] != kind), *extra)))
+                with self.subTest(kind=kind, extra=extra), self.assertRaisesRegex(PlanError, f"missing.*: {kind}$"):
+                    replace(plan(), source_digests=rows).validate()
+
     def test_a_plan_needs_exactly_the_items_of_the_matrix(self):
         matrix = (b"| [REQ-AA-001](a#b) | [DES-AA-001](a#b) | [ORA-AA-001](a#b) | [TST-AA-001](a#b) | [t](x) |\n"
                   b"| [REQ-AA-001](a#b) | [DES-AA-001](a#b) | [ORA-AA-002](a#b) | [TST-AA-002](a#b) | [t](x) |\n"
                   b"text [REQ-AA-001](a#b) [TST-AA-003](a#b)\n"
+                  b"text | [REQ-AA-001](a#b) | [TST-AA-003](a#b) |\n"
                   b"  | [REQ-01](a#b) | see [REQ-AA-001](a#b) | [TEST-core](a#b) |\n")
         names = ["TST-AA-001", "TST-AA-002", "TST-AA-003"]
         test_map = parse_test_map(map_bytes(migrating=names), matrix)

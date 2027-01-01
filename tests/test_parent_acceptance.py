@@ -237,6 +237,28 @@ class Broken(unittest.TestCase):
             self.assertEqual(run_tests.run_all(Path(directory), 2), (1, {}))
         self.assertIn("sub/test_more.py", output.getvalue())
 
+    def test_a_file_that_runs_alone_starts_after_the_others(self):
+        waits = ("import time\nimport unittest\nfrom pathlib import Path\n\n\nclass Waits(unittest.TestCase):\n"
+                 "    def test_one(self):\n        time.sleep(1)\n        Path(__file__).with_name('done').mkdir()\n")
+        alone = ("import unittest\nfrom pathlib import Path\n\n\nclass Alone(unittest.TestCase):\n"
+                 "    def test_one(self):\n        self.assertTrue(Path(__file__).with_name('done').is_dir())\n")
+        with patch.object(run_tests, "ALONE", ("test_alone.py",)):
+            self.assertEqual(self.run_files(alone=alone, waits=waits), (0, {
+                "test_alone.Alone.test_one": "PASS", "test_waits.Waits.test_one": "PASS"}))
+            # A file without a list of tests is a failure and is not started again.
+            self.assertEqual(self.run_files(alone="import os\nos._exit(3)\n"), (1, {}))
+
+    def test_a_listing_that_fails_once_is_a_failure(self):
+        source = ("import os\nimport unittest\nfrom pathlib import Path\n\n"
+                  "mark = Path(__file__).with_name('listed')\nif not mark.exists():\n    mark.mkdir()\n    os._exit(3)\n\n\n"
+                  "class Alone(unittest.TestCase):\n    def test_one(self):\n        pass\n")
+        with patch.object(run_tests, "ALONE", ("test_alone.py",)):
+            self.assertEqual(self.run_files(alone=source), (1, {}))
+
+    def test_a_failure_message_is_printable_on_every_console(self):
+        self.assertEqual(run_tests.ascii_text("\u5931\u6557 x".encode()), "\\u5931\\u6557 x")
+        self.assertEqual(run_tests.ascii_text(b"\xff"), "\\ufffd")
+
     def test_a_module_that_skips_itself_is_skipped(self):
         source = ("import unittest\n\n\ndef setUpModule():\n    raise unittest.SkipTest('x')\n\n\n"
                   "class Any(unittest.TestCase):\n    def test_one(self):\n        pass\n")

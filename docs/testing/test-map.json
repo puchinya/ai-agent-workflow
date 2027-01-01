@@ -87,7 +87,8 @@
   "TST-GRD-008": [
    "test_p_ases_cli.PasesCLITests.test_the_same_reviewer_records_a_review_for_each_head",
    "test_cli_work_readiness.NextConditionTests.test_a_head_without_a_review_asks_for_the_same_reviewer",
-   "test_distribution.DistributionMigrationTests.test_no_text_asks_for_a_new_reviewer_for_each_head"
+   "test_distribution.DistributionMigrationTests.test_no_text_asks_for_a_new_reviewer_for_each_head",
+   "test_cli_work_readiness.NextConditionTests.test_the_verdict_of_a_real_review_decides_its_condition"
   ],
   "TST-TEV-001": [
    "test_verification_plan.TestMapTests.test_only_a_map_with_one_state_for_each_item_is_accepted",
@@ -99,7 +100,8 @@
    "test_verification_cli.TestEvidenceCommandTests.test_a_plan_cannot_leave_out_a_linked_test_item",
    "test_distribution.DistributionMigrationTests.test_source_and_packages_state_the_test_map_rules",
    "test_verification_plan.TestMapTests.test_a_plan_needs_exactly_the_items_of_the_matrix",
-   "test_verification_plan.TestMapTests.test_a_plan_accepts_the_map_as_its_only_other_source_kind"
+   "test_verification_plan.TestMapTests.test_a_plan_accepts_the_map_as_its_only_other_source_kind",
+   "test_verification_plan.TestMapTests.test_a_plan_still_needs_each_source_kind"
   ],
   "TST-TEV-002": [
    "test_parent_acceptance.RunTestsTests.test_each_test_has_its_real_outcome",
@@ -111,7 +113,10 @@
    "test_verification_cli.TestEvidenceCommandTests.test_results_that_do_not_match_the_observation_are_refused",
    "test_parent_acceptance.RunTestsTests.test_files_in_subfolders_fail_the_run",
    "test_parent_acceptance.RunTestsTests.test_a_group_that_hangs_fails_the_run",
-   "test_parent_acceptance.RunTestsTests.test_a_module_that_skips_itself_is_skipped"
+   "test_parent_acceptance.RunTestsTests.test_a_module_that_skips_itself_is_skipped",
+   "test_parent_acceptance.RunTestsTests.test_a_file_that_runs_alone_starts_after_the_others",
+   "test_parent_acceptance.RunTestsTests.test_a_listing_that_fails_once_is_a_failure",
+   "test_parent_acceptance.RunTestsTests.test_a_failure_message_is_printable_on_every_console"
   ],
   "TST-TEV-003": [
    "test_verification_plan.JudgeTests.test_only_a_passing_mapped_test_gives_pass",

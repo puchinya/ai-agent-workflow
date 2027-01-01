@@ -133,7 +133,7 @@ def run_all(tests: Path, jobs: int) -> tuple[int, dict[str, str]]:
         found = dict(zip(files, pool.map(start, files)))
         rows = list(pool.map(run, [(name, first, GROUP) for name, (_passed, ids) in found.items()
                                    if name not in ALONE for first in range(0, len(ids or ()), GROUP)]))
-    rows += [run((name, 0, len(ids or ()))) for name, (_passed, ids) in found.items() if name in ALONE]
+    rows += [run((name, 0, len(ids))) for name, (_passed, ids) in found.items() if name in ALONE and ids]
     results = {name: outcome for _passed, part in rows for name, outcome in part.items()}
     missing = sorted({name for _passed, ids in found.values() for name in ids or ()} - set(results))
     if missing:

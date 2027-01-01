@@ -533,12 +533,12 @@ class TestEvidenceCommandTests(unittest.TestCase):
         (path.parent / "traceability.md").write_text("".join(
             f"| [REQ-AA-00{number}](a#b) | [TST-AA-00{number}](a#b) |\n" for number in (1, 2)), encoding="utf-8")
 
-    def plan(self, evidence="test_results", *, frozen=True, matrix=True, tests=("TST-AA-001", "TST-AA-002")):
+    def plan(self, evidence="test_results", *, frozen=True, matrix=True, map_name="docs/testing/test-map.json", tests=("TST-AA-001", "TST-AA-002")):
         sha = {name: hashlib.sha256((self.root / name).read_bytes()).hexdigest() for name in ("tests.md", "oracle.md")}
         sources = [{"kind": kind, "name": name} for kind, name in (
             ("specification", "spec.md"), ("test_specification", "tests.md"), ("oracle", "oracle.md"))]
         if frozen:
-            sources.append({"kind": "test_map", "name": "docs/testing/test-map.json"})
+            sources.append({"kind": "test_map", "name": map_name})
         if frozen and matrix:
             sources.append({"kind": "oracle", "name": "docs/testing/traceability.md"})
         rows = [(f"REQ-AA-00{number}", test) for number, test in enumerate(tests, 1)]
@@ -580,7 +580,9 @@ class TestEvidenceCommandTests(unittest.TestCase):
 
     def test_a_plan_must_freeze_an_existing_map(self):
         self.write_map(mapped={key: [name] for key, name in self.NAMES.items()})
-        for arguments, reason in (({"frozen": False}, "must freeze it"), ({"evidence": "result"}, "one entry must require"),
+        (self.root / "other.json").write_bytes((self.root / "docs/testing/test-map.json").read_bytes())
+        for arguments, reason in (({"map_name": "other.json"}, "the test map must be docs/testing/test-map.json"),
+                                  ({"frozen": False}, "must freeze it"), ({"evidence": "result"}, "one entry must require"),
                                   ({"matrix": False}, "must also freeze docs/testing/traceability.md")):
             code, output = self.plan(**arguments)
             self.assertEqual((code, output["status"]), (2, "BLOCKED"))
