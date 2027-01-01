@@ -1190,7 +1190,7 @@ The earlier rule searched an answer for two SHAs. The registration now stores th
 <a id="des-apr-002"></a>
 ### 20.2 DES-APR-002 The owner can open the complete contract
 
-A draft publication was rejected, because it sets a pointer and the first approval requires that none exists. A file in the repository was rejected by the owner. A comment on the Issue needs no new permission and opens on a phone. `owner-authorize-plan` stays read-only, so the write is a command of its own. The marker of the comment is not one of the carrier markers, and the publisher never reuses this comment, because its bytes differ from those of the contract.
+A draft publication was rejected, because it sets a pointer and the first approval requires that none exists. A file in the repository was rejected by the owner. A comment on the Issue needs no new permission and opens on a phone. `owner-authorize-plan` stays read-only, so the write is a command of its own. The comment has no `PASES_` marker, because the phase check reads a comment with such a marker as a record of started work, and no carrier reader finds the comment.
 
 - Implementation modules for REQ-APR-002: `runtime/p_ases/adc.py`; `runtime/p_ases/owner_authorization.py`; `runtime/p_ases/cli.py`.
 
