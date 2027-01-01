@@ -187,6 +187,39 @@ class DistributionMigrationTests(unittest.TestCase):
                 ("README.ja.md", "この作業で直せる指摘は、重大度にかかわらずUser Reviewの前に直します")):
             self.assertIn(text, (ROOT / relative).read_text(encoding="utf-8"), relative)
 
+    def test_no_text_asks_for_a_new_reviewer_for_each_head(self):
+        old_rule = (r"fresh (host-native |native )?(child|subagent|reviewer)|(new|another|newly spawned) child( review)?[.;,)]"
+                    r"|same-(agent|context) second prompt|freshな子エージェント")
+        texts = [ROOT / name for name in (
+            "README.md", "README.ja.md", "docs/specs/workflow-spec.md", "docs/specs/runtime-spec.md",
+            "docs/design/workflow-design.md", "docs/design/runtime-design.md", "docs/testing/pases-lifecycle-tests.md")]
+        for folder in ("workflow", *(f"dist/{host}" for host in build_dist.HOSTS)):
+            skills = {path.parent.name: path for path in (ROOT / folder).rglob("skills/*/SKILL.md")}
+            self.assertEqual(set(SKILLS), set(skills), folder)
+            texts.extend(skills.values())
+            for name, expected in {
+                    "independent-review": (
+                        "Use one reviewer for the whole Issue.", "let the same child review every later HEAD",
+                        "Start a new child only when the same child cannot continue",
+                        "Give the new child the earlier findings", "reads the complete source diff of the new HEAD again"),
+                    "work-execution": ("push a new HEAD, then let the same child review it",),
+                    "integration-validation": ("at a new HEAD that the same child reviews",),
+                    **{name: ("the same child reviews every changed HEAD",) for name in (
+                        "contract-audit", "delivery-control", "issue-decomposition", "user-review", "work-checkpoint")},
+            }.items():
+                for text in expected:
+                    self.assertIn(text, skills[name].read_text(encoding="utf-8"), (folder, name))
+        for folder in ("adapters", "dist"):
+            for host in build_dist.HOSTS:
+                texts.append(ROOT / folder / host / "README.md")
+                self.assertIn("the same child reviews each changed HEAD", texts[-1].read_text(encoding="utf-8"))
+        for path in texts:
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                self.assertNotRegex(line, old_rule, f"{path.relative_to(ROOT)}:{number}")
+        for name, text in (("README.md", "a review of that HEAD by the same native child"),
+                           ("README.ja.md", "同じ子エージェントが新しいHEADを独立レビューします")):
+            self.assertIn(text, (ROOT / name).read_text(encoding="utf-8"))
+
     def test_the_documents_name_the_current_number_of_skills(self):
         self.assertEqual(17, len(SKILLS))
         for relative, text in (

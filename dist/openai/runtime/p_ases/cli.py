@@ -470,7 +470,7 @@ def _load_plan(root: Path, repository: str, issue_number: int, plan_path: Path, 
                ) -> tuple[VerificationPlan, tuple[str, ...], tuple[OracleDefinition, ...], tuple[TestDefinition, ...]]:
     try:
         plan = read_plan(_safe_file_bytes(Path(plan_path), "frozen Verification Plan", root=root))
-    except (OSError, PlanError, RecursionError, ValueError) as exc:
+    except (AttributeError, KeyError, OSError, PlanError, RecursionError, TypeError, ValueError) as exc:
         raise PlanError(f"frozen Verification Plan is missing or invalid: {exc}") from exc
     pointer = verified_adc.pointer
     if (plan.repository != repository or plan.issue_number != issue_number
@@ -2976,6 +2976,15 @@ def _review_record_path(root: Path, issue_number: int, subject: UserReviewSubjec
 
 
 def _read_review_record(path: Path) -> tuple[UserReviewSubject, UserReviewResult, str]:
+    try:
+        return _checked_review_record(path)
+    except UserReviewError:
+        raise
+    except (AttributeError, KeyError, RecursionError, TypeError, ValueError) as exc:
+        raise UserReviewError(f"User Review result record is damaged: {exc}") from exc
+
+
+def _checked_review_record(path: Path) -> tuple[UserReviewSubject, UserReviewResult, str]:
     value = _read_json(path, "User Review result")
     expected = {"result", "result_sha256", "schema", "snapshot_sha256", "subject"}
     if (not isinstance(value, dict) or set(value) != expected
@@ -5889,12 +5898,16 @@ def _user_review_run(args: argparse.Namespace, repository: str, root: Path, gith
         return _user_review_blocked(args, repository, exc)
 
 
+def _stop_reason(exc: Exception) -> str:
+    """Name the type of an error that no reader or command raises on purpose, such as one of a damaged record."""
+    expected = isinstance(exc, (RuntimeError, OSError, ValueError)) and not isinstance(exc, RecursionError)
+    return str(exc) if expected else f"unexpected {type(exc).__name__}: {exc}"
+
+
 def _user_review_blocked(args: argparse.Namespace, repository: str | None, exc: Exception) -> int:
     """Report a stopped command, with the comment notice when a start stopped after its review began."""
     started = args.verb == "start" and _user_review_session_saved(args, repository)
-    expected = isinstance(exc, (RuntimeError, OSError, ValueError)) and not isinstance(exc, RecursionError)
-    reason = str(exc) if expected else f"unexpected {type(exc).__name__}: {exc}"
-    return _blocked_result((reason,), comment_notice=COMMENT_NOTICE if started else None)
+    return _blocked_result((_stop_reason(exc),), comment_notice=COMMENT_NOTICE if started else None)
 
 
 def _user_review_session_saved(args: argparse.Namespace, repository: str | None) -> bool:
@@ -8580,10 +8593,11 @@ def _run(args: argparse.Namespace) -> int:
             DocumentError, DocumentFormatError, EvidenceError, GitError, GitHubError,
             IntegrationError, IssueGraphError, OracleTraceError, PhaseError, PlanError, ProfileError,
             PhaseEvidenceError, ReadinessError, UserReviewError, VerificationError,
-            PhaseRestartError, WorkError, CLIError, OSError, RecursionError, UnicodeError, ValueError) as exc:
+            PhaseRestartError, WorkError, CLIError, OSError, RecursionError, UnicodeError, ValueError,
+            ArithmeticError, AttributeError, LookupError, TypeError) as exc:  # A damaged record raises the last four.
         if args.namespace == "user-review":
             return _user_review_blocked(args, args.repo, exc)
         if args.namespace in {"verification", "acceptance", "work", "pr", "audit", "delivery", "recovery"}:
-            return _blocked_result((str(exc),))
-        print(f"p-ases: {exc}", file=sys.stderr)
+            return _blocked_result((_stop_reason(exc),))
+        print(f"p-ases: {_stop_reason(exc)}", file=sys.stderr)
         return 2

@@ -457,6 +457,7 @@ class NextConditionTests(unittest.TestCase):
                 self.assertEqual("MISSING", row["status"], row)
                 self.assertIn(reason, row["reason"])
                 self.assertRegex(row["next_step"], r"fix its findings in a new commit.*audit independent 40 64")
+                self.assertIn("let the same reviewer subagent (for the first review, a new one) review", row["next_step"])
                 self.assertEqual("independent-review", result["next"])
                 self.assertEqual("WAITING", rows["phase-verification"]["status"])
 

@@ -33,11 +33,12 @@ from p_ases.user_review_relay import (
     user_review_decision_v4_body, user_review_decision_v5_body,
 )
 from p_ases.cli import (
-    CLIError, _latest_review_snapshot, _merge_readback, _parser, _read_only_github,
+    CLIError, _latest_review_snapshot, _merge_readback, _parser, _read_only_github, _read_review_record,
     _readiness_phase_blocker, _review_participant_ids, _review_payload_from_github, _review_phase_transition, _review_repository_owner_id, _solo_owner_identity,
     _user_review_owner_context, _user_review_rework_recovery_run, _user_review_run, _user_review_session_saved,
     PhaseRestartError, main,
 )
+from p_ases.verification_plan import PlanEntry, create_plan
 from p_ases.work import WorkError
 
 
@@ -1039,13 +1040,45 @@ class UserReviewCliRegressionTests(unittest.TestCase):
                     self.assertEqual((2, "BLOCKED"), (status, result["status"]))
                     self.assertIn("comment_notice", result)
 
+    def test_a_damaged_result_record_is_reported_as_one(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _status, result, _transition = self._run_review(root, self.FakeGitHub(phase="verification"), "start")
+            self.assertEqual("PENDING", result["status"])
+            path = next(root.rglob("*.result.json"))
+            raw = path.read_bytes()
+            self.assertEqual(3, len(_read_review_record(path)))
+            for value in ([], {}, None, 1, "x"):
+                record = json.loads(raw)
+                variants = [{**record, name: value} for name in record]
+                variants += [{**record, "result": {**record["result"], name: value}} for name in record["result"]]
+                for variant in variants:
+                    if variant == record:
+                        continue
+                    path.write_text(json.dumps(variant), encoding="utf-8")
+                    with self.assertRaises(UserReviewError):
+                        _read_review_record(path)
+            path.write_bytes(raw.replace(b'{"', b'{"a":' + b"[" * 200000 + b',"', 1))
+            with self.assertRaisesRegex(CLIError, "User Review result is not readable"):
+                _read_review_record(path)
+
     def test_a_damaged_plan_blocks_a_repeated_start_with_the_notice(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             github = self.FakeGitHub(phase="verification")
             _status, result, _transition = self._run_review(root, github, "start")
             self.assertEqual("PENDING", result["status"])
-            for damaged in (None, b"", b"[]", b"[" * 200000, b"9" * 5000):
+            plan = create_plan(
+                repository="octo/repo", issue_number=31, adc_comment_id=1, adc_sha256="a" * 64,
+                source_digests=(("specification", "spec.md", "c" * 64), ("test_specification", "test.md", "d" * 64),
+                                ("oracle", "docs/specs/core.md", "e" * 64)),
+                entries=(PlanEntry(
+                    "REQ-01", "ORACLE-core", "TEST-core", "linux", "python", ("/usr/bin/python",), risk="high",
+                    acceptance="the result", evidence_required=("result",)),), required_req_ids=("REQ-01",))
+            value = json.loads(plan.to_bytes())
+            value["entries"][0]["manual_procedure"] = None
+            wrong_type = json.dumps(value).encode("utf-8")
+            for damaged in (None, b"", b"[]", b"[" * 200000, b"9" * 5000, wrong_type):
                 if damaged is not None:
                     (root / "plan.json").write_bytes(damaged)
                 for verb in ("start", "sync"):
@@ -1085,7 +1118,8 @@ class UserReviewCliRegressionTests(unittest.TestCase):
                     self.assertFalse(run("start", "--repo", "octo/other"))
                     self.assertFalse(run("sync", "--repo", "octo/repo"))
                     self.assertFalse(run("status", "--repo", "octo/repo"))
-            for error, text in ((KeyError("row"), "unexpected KeyError: 'row'"), (WorkError("stopped"), "stopped")):
+            for error, text in ((KeyError("row"), "unexpected KeyError: 'row'"), (WorkError("stopped"), "stopped"),
+                                (RecursionError("deep"), "unexpected RecursionError: deep")):
                 for function, options in (("_user_review_evaluation", ()),
                                           ("_user_review_rework_run", ("--rework-plan", str(root / "plan.json")))):
                     with patch(f"p_ases.cli.{function}", side_effect=error):

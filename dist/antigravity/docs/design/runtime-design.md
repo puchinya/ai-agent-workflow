@@ -91,6 +91,7 @@
   - [15.5 DES-GRD-005 No comment edits during User Review](#155-des-grd-005-no-comment-edits-during-user-review)
   - [15.6 DES-GRD-006 Traceability in the contract before approval](#156-des-grd-006-traceability-in-the-contract-before-approval)
   - [15.7 DES-GRD-007 No fixable problem is left behind](#157-des-grd-007-no-fixable-problem-is-left-behind)
+  - [15.8 DES-GRD-008 One reviewer for all reviews of an Issue](#158-des-grd-008-one-reviewer-for-all-reviews-of-an-issue)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -163,6 +164,7 @@
 - [DES-GRD-005](#des-grd-005) — 15.5 DES-GRD-005 No comment edits during User Review
 - [DES-GRD-006](#des-grd-006) — 15.6 DES-GRD-006 Traceability in the contract before approval
 - [DES-GRD-007](#des-grd-007) — 15.7 DES-GRD-007 No fixable problem is left behind
+- [DES-GRD-008](#des-grd-008) — 15.8 DES-GRD-008 One reviewer for all reviews of an Issue
 <!-- heading-map:end -->
 
 
@@ -857,6 +859,7 @@ The V3 setup merge scope is derived from the live marked Activation Issue and sa
 | [REQ-GRD-005](../specs/runtime-spec.md#req-grd-005) | [DES-GRD-005](#des-grd-005) | `ORA-GRD-005`; `TST-GRD-005` |
 | [REQ-GRD-006](../specs/runtime-spec.md#req-grd-006) | [DES-GRD-006](#des-grd-006) | `ORA-GRD-006`; `TST-GRD-006` |
 | [REQ-GRD-007](../specs/runtime-spec.md#req-grd-007) | [DES-GRD-007](#des-grd-007) | `ORA-GRD-007`; `TST-GRD-007` |
+| [REQ-GRD-008](../specs/runtime-spec.md#req-grd-008) | [DES-GRD-008](#des-grd-008) | `ORA-GRD-008`; `TST-GRD-008` |
 
 <a id="des-grd-001"></a>
 <a id="des-grd-001-recorded-approval-order"></a>
@@ -908,7 +911,7 @@ Verification, Acceptance, Self-Audit, and Readiness records have a `status`. Ind
 <a id="des-grd-005-no-comment-edits-during-user-review"></a>
 ### 15.5 DES-GRD-005 No comment edits during User Review
 
-`user_review.py` holds the text of the notice, because it owns the rule that refuses an edited comment. `cli.py` adds the text as `comment_notice` to the output of `user-review start` after the evaluation succeeds. When a start stops, `cli.py` computes the session path from the local Readiness file and looks for the session. The place where the start stopped does not matter: the handler of the command and the last handler of the CLI use the same function. The handler of the command, also for the rework and recovery options, catches every exception, because a damaged local record can raise any type. It names an unexpected type in the reason. When the command stopped before it knew the repository, the Readiness file names it. `read_readiness` in `delivery.py` and the session and snapshot readers in `user_review.py` report a damaged file, also one with a value of a wrong type or with too many nested levels, as their own error type. A Readiness file that cannot be read, or that belongs to another repository, Issue, pull request, or HEAD, counts as no session. This step reads no GitHub data. Without a session, the blocked output has no notice. The saved result, the feedback snapshot, and their digests do not contain the field.
+`user_review.py` holds the text of the notice, because it owns the rule that refuses an edited comment. `cli.py` adds the text as `comment_notice` to the output of `user-review start` after the evaluation succeeds. When a start stops, `cli.py` computes the session path from the local Readiness file and looks for the session. The place where the start stopped does not matter: the handler of the command and the last handler of the CLI use the same function. The handler of the command, also for the rework and recovery options, catches every exception, because a damaged local record can raise any type. It names an unexpected type in the reason. The last handler of the CLI also catches the types that a damaged record raises in the other commands, and both handlers use the same text. When the command stopped before it knew the repository, the Readiness file names it. `read_readiness` in `delivery.py` and the session and snapshot readers in `user_review.py` report a damaged file, also one with a value of a wrong type or with too many nested levels, as their own error type. A Readiness file that cannot be read, or that belongs to another repository, Issue, pull request, or HEAD, counts as no session. This step reads no GitHub data. Without a session, the blocked output has no notice. The saved result, the feedback snapshot, and their digests do not contain the field.
 
 `next_action.py` puts the same text in the `next_step` of the missing session, and in the `reason` of the pending User Review and the open merge. The names, the order, and the fields of the conditions stay the same. The Skills give the procedure in their own words, because an agent reads them before it runs a command.
 
@@ -934,6 +937,16 @@ The approval plan, the check before its write, and an approved publication alrea
 
 `audit independent` in `cli.py` calls the function for the verdict `PASS`. It calls it after the existing checks and before the first write, so the existing errors and their order stay the same, and a refused result leaves no file. The function that reads a saved review and the Readiness evaluation do not call it, because an older record has no reason and must stay readable.
 
-A result with another verdict is recorded without this check. Its findings are fixed next, and the new HEAD gets a new review.
+A result with another verdict is recorded without this check. Its findings are fixed next, and the same reviewer reviews the new HEAD.
 
 - Implementation modules for REQ-GRD-007: `runtime/p_ases/audits.py`; `runtime/p_ases/cli.py`.
+
+<a id="des-grd-008"></a>
+<a id="des-grd-008-one-reviewer-for-all-reviews-of-an-issue"></a>
+### 15.8 DES-GRD-008 One reviewer for all reviews of an Issue
+
+The Skills hold the procedure, because only the host starts a subagent and sends it messages. The `independent-review` Skill describes how the same subagent continues and when another one starts. The other Skills and the host READMEs name the rule in one sentence.
+
+`next_action.py` names the same reviewer in the step for the Independent Review. It adds no condition and no read. `audits.py` and `cli.py` already accept the same `context_id` for several HEADs, because each record is bound to its own subject.
+
+- Implementation modules for REQ-GRD-008: `runtime/p_ases/next_action.py`.

@@ -720,7 +720,7 @@ class PasesCLITests(unittest.TestCase):
                         contextlib.redirect_stdout(output):
                     try:
                         status = _audit_independent(args, "octo/repo", root, object())
-                    except CLIError as exc:
+                    except (AuditError, CLIError) as exc:
                         self.assertFalse((root / ".p_ases").exists())
                         return str(exc)
                 saved = read_independent_review(Path(json.loads(output.getvalue())["path"]))
@@ -743,9 +743,16 @@ class PasesCLITests(unittest.TestCase):
             for description in (f"A small problem.\n{reason}the owner must decide", f"{reason}a limit",
                                 f"A small problem\r\n  - {reason}`x` is missing", f"> {reason}a limit\nMore text",
                                 f"小さな問題\n{reason}所有者が決める", f"{reason}<reason> needs the owner",
-                                f"{reason}<https://github.com/octo/repo/issues/120>"):
+                                f"{reason}<https://github.com/octo/repo/issues/120>",
+                                f"* {reason}a limit", f"\t{reason}a limit"):
                 self.assertEqual(0, record((severity, False, description)))
             self.assertEqual(0, record((severity, True, "A small problem")))
+        # A reason does not excuse an unresolved A or B finding.
+        for severity in ("A", "B"):
+            for description in ("A violation", reason, f"{reason}a limit"):
+                with self.subTest(severity=severity, description=description):
+                    self.assertIn("unresolved blocking findings cannot PASS", record((severity, False, description)))
+            self.assertEqual(0, record((severity, True, "A violation")))
         message = record(("D", False, "One"), ("A", True, "Two"), ("D", False, f"{reason}a limit"), ("C", False, "Four"))
         self.assertIn("without a reason: F-1, F-4;", message)
         # Another verdict keeps its result: the findings are fixed before the next review.
@@ -763,13 +770,26 @@ class PasesCLITests(unittest.TestCase):
         # A time that grows with the square of the length needs more than ten seconds here.
         self.assertLess(time.process_time() - started, 5)
 
-    def test_too_much_nesting_blocks_a_command_outside_user_review(self):
-        output = io.StringIO()
-        with tempfile.TemporaryDirectory() as temporary, contextlib.redirect_stdout(output), \
-                patch("p_ases.cli._delivery_gate_policy", side_effect=RecursionError("too deep")):
-            status = main(["delivery", "gate-policy", "30", "--repo", "octo/repo", "--root", temporary])
-        self.assertEqual((2, "BLOCKED", ["too deep"]),
-                         (status, *map(json.loads(output.getvalue()).get, ("status", "reasons"))))
+    def test_a_damaged_record_blocks_a_command_outside_user_review(self):
+        for error, text in ((RecursionError("too deep"), "unexpected RecursionError: too deep"),
+                            (TypeError("a list"), "unexpected TypeError: a list"),
+                            (AttributeError("no strip"), "unexpected AttributeError: no strip"),
+                            (KeyError("row"), "unexpected KeyError: 'row'"),
+                            (IndexError("no row"), "unexpected IndexError: no row"),
+                            (OverflowError("a date"), "unexpected OverflowError: a date"),
+                            (CLIError("stopped"), "stopped")):
+            with self.subTest(error=text), tempfile.TemporaryDirectory() as temporary:
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output), \
+                        patch("p_ases.cli._delivery_gate_policy", side_effect=error):
+                    status = main(["delivery", "gate-policy", "30", "--repo", "octo/repo", "--root", temporary])
+                self.assertEqual((2, "BLOCKED", [text]),
+                                 (status, *map(json.loads(output.getvalue()).get, ("status", "reasons"))))
+                message = io.StringIO()
+                with contextlib.redirect_stderr(message), \
+                        patch("p_ases.cli.discover_repository", side_effect=error):
+                    self.assertEqual(2, main(["adc", "verify", "30"]))
+                self.assertEqual(f"p-ases: {text}\n", message.getvalue())
 
     def test_deeply_nested_json_is_reported_as_unreadable(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -777,6 +797,27 @@ class PasesCLITests(unittest.TestCase):
             path.write_bytes(b"[" * 200000)
             with self.assertRaisesRegex(CLIError, "input is not readable UTF-8 JSON"):
                 _read_json(path, "input")
+
+    def test_the_same_reviewer_records_a_review_for_each_head(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root, paths = Path(temporary), []
+            for head in ("c" * 40, "d" * 40):
+                subject = VerificationSubject("octo/repo", 30, 55, 123, "a" * 64, "b" * 64, head)
+                source = root / "child-review.json"
+                source.write_text(json.dumps(child_review_context(root, subject)), encoding="utf-8")
+                args = SimpleNamespace(input=source, issue=30, plan=Path("plan.json"), pr=55, head=head)
+                output = io.StringIO()
+                with patch("p_ases.cli._audit_subject", return_value=(
+                        object(), subject, ("REQ-F01-016", "checklist:01"),
+                        {"checklist:01": "Independent review"})), \
+                        patch("p_ases.cli._read_execution_identity", return_value=object()), \
+                        patch("p_ases.cli.execution_identity_context_id", return_value="execution-binding:current"), \
+                        contextlib.redirect_stdout(output):
+                    self.assertEqual(0, _audit_independent(args, "octo/repo", root, object()))
+                paths.append(Path(json.loads(output.getvalue())["path"]))
+            saved = [read_independent_review(path) for path in paths]
+            self.assertEqual({"fresh-child-context"}, {review.reviewer_context_id for review in saved})
+            self.assertEqual(["c" * 40, "d" * 40], [review.subject.pr_head_sha40 for review in saved])
 
     def test_a_saved_review_with_an_unexplained_finding_stays_readable(self):
         from p_ases.audits import ReviewFindingV3, ReviewUnitResult, unexplained_findings, write_independent_review

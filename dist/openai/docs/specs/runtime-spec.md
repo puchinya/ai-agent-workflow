@@ -69,6 +69,7 @@
   - [21.5 REQ-GRD-005 No comment edits during User Review](#215-req-grd-005-no-comment-edits-during-user-review)
   - [21.6 REQ-GRD-006 Traceability in the contract before approval](#216-req-grd-006-traceability-in-the-contract-before-approval)
   - [21.7 REQ-GRD-007 No fixable problem is left behind](#217-req-grd-007-no-fixable-problem-is-left-behind)
+  - [21.8 REQ-GRD-008 One reviewer for all reviews of an Issue](#218-req-grd-008-one-reviewer-for-all-reviews-of-an-issue)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -117,6 +118,7 @@
 - [REQ-GRD-005](#req-grd-005) — 21.5 REQ-GRD-005 No comment edits during User Review
 - [REQ-GRD-006](#req-grd-006) — 21.6 REQ-GRD-006 Traceability in the contract before approval
 - [REQ-GRD-007](#req-grd-007) — 21.7 REQ-GRD-007 No fixable problem is left behind
+- [REQ-GRD-008](#req-grd-008) — 21.8 REQ-GRD-008 One reviewer for all reviews of an Issue
 <!-- heading-map:end -->
 
 
@@ -820,6 +822,8 @@ The Skills `user-review`, `delivery-control`, and `independent-review` give this
 
 The notice changes no gate, no saved record, and no GitHub request. P-ASES cannot prevent an edit that a person makes in GitHub. The existing checks still refuse an edited or deleted comment.
 
+A damaged local record ends no command with an unhandled exception. This also applies to a value of a wrong type and to too many nested levels. A command that cannot continue because of the record stops with `BLOCKED` or an error message and exit status 2, and the message names an unexpected error type. `delivery next` still reports such a condition as `UNKNOWN` ([REQ-GRD-004](#req-grd-004)), and a damaged Readiness still counts as no session.
+
 <a id="req-grd-006"></a>
 <a id="req-grd-006-traceability-in-the-contract-before-approval"></a>
 ### 21.6 REQ-GRD-006 Traceability in the contract before approval
@@ -836,10 +840,22 @@ A contract can declare Testing as `not applicable` or `unchanged` with a reason.
 
 A finding of the Independent Review and a problem that is noticed during the work are fixed before User Review starts. This applies to every severity, also to an optional improvement (D), an unstable test, and a missing test. The cost of a new review or a new test run is not a reason to leave a problem.
 
-A problem may stay only when this work cannot fix it. Examples are a missing permission, an external limit, and a decision that only the owner can make. A place outside the approved edit scope is not a reason by itself: record the change as the contract allows, or ask the owner for a wider contract. When the owner decides to use another Issue, the reason names that Issue. The implementation agent gives the reason to the reviewer. The reviewer checks it and writes it into the `description` of the finding after the text `Cannot be fixed in this work: `. The text and the reason stand on a line of their own. Only spaces and the marks of a list or a quotation (`-`, `*`, `>`) may precede the text. An empty reason and placeholders in angle brackets are no reason. A link in angle brackets is. The implementation agent does not edit a finding.
+A problem may stay only when this work cannot fix it. Examples are a missing permission, an external limit, and a decision that only the owner can make. A place outside the approved edit scope is not a reason by itself: record the change as the contract allows, or ask the owner for a wider contract. When the owner decides to use another Issue, the reason names that Issue. The implementation agent gives the reason to the reviewer. The reviewer checks it and writes it into the `description` of the finding after the text `Cannot be fixed in this work: `. The text and the reason stand on a line of their own. Only spaces, tabs, and the marks of a list or a quotation (`-`, `*`, `>`) may precede the text. An empty reason and placeholders in angle brackets are no reason. A link in angle brackets is. The implementation agent does not edit a finding.
 
-When all units pass and only findings remain that the work can fix, the reviewer returns `PASS` with these findings unresolved. This result is not recorded: the findings are fixed, and a fresh reviewer reviews the new HEAD. When the work cannot fix a finding, the same reviewer checks the reason and returns an amended result for the same HEAD.
+When all units pass and only findings remain that the work can fix, the reviewer returns `PASS` with these findings unresolved. This result is not recorded: the findings are fixed, and the same reviewer reviews the new HEAD ([REQ-GRD-008](#req-grd-008)). When the work cannot fix a finding, the same reviewer checks the reason and returns an amended result for the same HEAD.
 
 `audit independent` refuses a result with the verdict `PASS` that contains an unresolved finding without this reason. The message names each finding and the two ways to continue: fix it and review the new HEAD, or let the reviewer write the reason. Nothing is recorded in this case.
 
 The severity keeps its meaning. A D finding does not make a review fail and does not set `blocks_readiness`. The record formats do not change. Saved reviews stay readable, and Readiness does not apply this rule to them again. P-ASES cannot decide whether a reason is true. The reviewer and the owner decide that.
+
+<a id="req-grd-008"></a>
+<a id="req-grd-008-one-reviewer-for-all-reviews-of-an-issue"></a>
+### 21.8 REQ-GRD-008 One reviewer for all reviews of an Issue
+
+One subagent performs all Independent Reviews of an Issue. Its first review starts in a new context apart from the implementation. After a fix, the same subagent reviews the new HEAD. It keeps its `context_id`, reads the complete source diff again, not only the fix, checks each of its earlier findings, and returns a complete result for the new HEAD.
+
+The host starts another reviewer only when the same subagent cannot continue, for example because its session ended or the host cannot send it another message. The new reviewer also starts apart from the implementation. It receives the earlier findings. The report of the review names the change of the reviewer and its cause.
+
+The reviewer stays apart from the implementation. The implementation agent does not review its own work, and it gives the reviewer no verdict of its own. It sends the review inputs, the changes, the reasons for findings that the work cannot fix, and the earlier findings when the reviewer changes.
+
+The runtime cannot observe which subagent the host uses, so it does not refuse a result of another reviewer. `delivery next` names the rule in the step for the Independent Review. The record formats and the result bound to one exact HEAD do not change.
