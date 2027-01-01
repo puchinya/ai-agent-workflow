@@ -70,6 +70,10 @@
   - [21.6 REQ-GRD-006 Traceability in the contract before approval](#216-req-grd-006-traceability-in-the-contract-before-approval)
   - [21.7 REQ-GRD-007 No fixable problem is left behind](#217-req-grd-007-no-fixable-problem-is-left-behind)
   - [21.8 REQ-GRD-008 One reviewer for all reviews of an Issue](#218-req-grd-008-one-reviewer-for-all-reviews-of-an-issue)
+- [22 Issue #111 Test evidence for each requirement](#22-issue-111-test-evidence-for-each-requirement)
+  - [22.1 REQ-TEV-001 Test map](#221-req-tev-001-test-map)
+  - [22.2 REQ-TEV-002 Results of one test run](#222-req-tev-002-results-of-one-test-run)
+  - [22.3 REQ-TEV-003 A requirement passes only with its own tests](#223-req-tev-003-a-requirement-passes-only-with-its-own-tests)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -119,6 +123,9 @@
 - [REQ-GRD-006](#req-grd-006) — 21.6 REQ-GRD-006 Traceability in the contract before approval
 - [REQ-GRD-007](#req-grd-007) — 21.7 REQ-GRD-007 No fixable problem is left behind
 - [REQ-GRD-008](#req-grd-008) — 21.8 REQ-GRD-008 One reviewer for all reviews of an Issue
+- [REQ-TEV-001](#req-tev-001) — 22.1 REQ-TEV-001 Test map
+- [REQ-TEV-002](#req-tev-002) — 22.2 REQ-TEV-002 Results of one test run
+- [REQ-TEV-003](#req-tev-003) — 22.3 REQ-TEV-003 A requirement passes only with its own tests
 <!-- heading-map:end -->
 
 
@@ -859,3 +866,48 @@ The host starts another reviewer only when the same subagent cannot continue, fo
 The reviewer stays apart from the implementation. The implementation agent does not review its own work, and it gives the reviewer no verdict of its own. It sends the review inputs, the changes, the reasons for findings that the work cannot fix, and the earlier findings when the reviewer changes.
 
 The runtime cannot observe which subagent the host uses, so it does not refuse a result of another reviewer. `delivery next` names the rule in the step for the Independent Review. The record formats and the result bound to one exact HEAD do not change.
+
+<a id="issue-111-test-evidence-for-each-requirement"></a>
+## 22 Issue #111 Test evidence for each requirement
+
+<a id="req-tev-001"></a>
+<a id="req-tev-001-test-map"></a>
+### 22.1 REQ-TEV-001 Test map
+
+A repository can keep `docs/testing/test-map.json` with the schema `PASES_TEST_MAP_V1`. It gives each test item (`TST-*`) exactly one state:
+
+| State | Content | Evidence that counts |
+|---|---|---|
+| `mapped` | The names of the test functions | `test_results` ([REQ-TEV-002](#req-tev-002)) |
+| `manual` | The reason why a person checks it | A Plan entry with a manual procedure |
+| `migrating` | No names yet | The evidence that the Plan names, as before |
+
+When the file exists, `verification plan` requires it as the source kind `test_map` and freezes its digest. The Plan must also freeze `docs/testing/traceability.md`. The Plan is refused when an entry does not fit the state of its test item, or when the map does not contain the item. For each requirement, the Plan must contain exactly the test items that the matrix links to it, so an entry cannot name another item. Every entry of a `manual` item names a manual procedure, and every entry of a `migrating` item names a command. Only a `mapped` item can have both, beside its `test_results` evidence.
+
+A new test item is `mapped` or `manual`. `migrating` is only for items that are older than the map. The Independent Review checks every change of the map: an item that moves to `migrating` or `manual`, a removed or replaced test name, and a deleted map. It also checks every change of the links between a requirement and its test items in the matrix. The runtime compares nothing with an earlier map.
+
+`verification plan`, `verification validate`, and `verification final` list the requirements of the Plan by state in `test_evidence`. A requirement with several test items gets its weakest state: `migrating`, then `manual`, then `mapped`. In a repository without the file, every requirement is listed as `migrating`, and the evidence type `test_results` is refused, because that name is now reserved. Nothing else changes.
+
+In this repository, the `test-oracle` traceability check requires the file. It fails when an item of the matrix has no state, when the map contains an unknown item, or when a mapped function is not defined in a test file that the matrix links for the item.
+
+<a id="req-tev-002"></a>
+<a id="req-tev-002-results-of-one-test-run"></a>
+### 22.2 REQ-TEV-002 Results of one test run
+
+One run of all tests gives one file with the schema `PASES_TEST_RESULTS_V1`. The file names the commit, the command, the environment, the time in UTC, the exit status, and the outcome of each executed test: `PASS`, `FAIL`, or `SKIPPED`. A test with a failed subtest is `FAIL`. An expected failure is `SKIPPED`, because it proves no requirement. Any test runner can write this format.
+
+`verification collect --test-results FILE` is required for evidence of the type `test_results` and refused for other types. The observation must name the same digest, commit, command, environment, time, and exit status, whatever its outcome is. A file that does not match is refused. A matching file is stored without changes under its digest. Several requirements can use the same file, so the tests run once.
+
+`tools/run_tests.py` writes the file for this repository. It runs every test once, at the same time in small groups. It starts only in a clean checkout, and it writes nothing when the commit or the checkout changes during the run. It fails when a test that it found has no result, when a group does not end, and when a subfolder contains a test file. The setup of a class or a module runs once for each group. A local run of this tool takes the place of `python -m unittest discover -s tests -p "test_*.py"`, because both run the same tests. CI keeps the `unittest` command.
+
+The file is reported by the person or agent who ran the tests, like other local evidence. The required CI checks stay a separate condition.
+
+<a id="req-tev-003"></a>
+<a id="req-tev-003-a-requirement-passes-only-with-its-own-tests"></a>
+### 22.3 REQ-TEV-003 A requirement passes only with its own tests
+
+For a mapped test item, Verification reads each mapped test in the stored results of the newest evidence. Verification is `FAIL` when a mapped test failed. When another test of the run failed, the exit status of the run is not zero, so no requirement that uses this run passes, as before. The reasons then name only the mapped tests that failed. It is `BLOCKED` when a mapped test was skipped or not executed, or when the results are missing, changed, or from another run or another HEAD. The reason names the test item and the test. The success of other tests does not replace a mapped test. Acceptance and Readiness calculate Verification again, so the same rule applies to them.
+
+The record formats `PASES_VERIFICATION_PLAN_V1`, `PASES_VERIFICATION_TRACE_V1`, `PASES_VERIFICATION_EVIDENCE_V1`, and the Verification result do not change. Saved records stay readable. In a repository with the map, a Plan that does not freeze the map cannot give a new `PASS`.
+
+The map proves which tests ran. It does not prove that they check enough. The Independent Review compares the mapped tests with the Oracle.
