@@ -2569,7 +2569,7 @@ class ScopeRecordCurrentHeadTests(unittest.TestCase):
     def _commit_file(root: Path, path: str, content: str, message: str) -> str:
         destination = root / path
         destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_text(content, encoding="utf-8")
+        destination.write_text(content, encoding="utf-8", newline="\n")
         subprocess.run(["git", "add", path], cwd=root, check=True, capture_output=True)
         subprocess.run(
             ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
@@ -2857,7 +2857,7 @@ class ScopeRecordCurrentHeadTests(unittest.TestCase):
 
         for path, content in evidence.items():
             (root / path).parent.mkdir(parents=True, exist_ok=True)
-            (root / path).write_text(content, encoding="utf-8")
+            (root / path).write_text(content, encoding="utf-8", newline="\n")
             subprocess.run(["git", "add", path], cwd=root, check=True, capture_output=True)
         if evidence:
             subprocess.run(
