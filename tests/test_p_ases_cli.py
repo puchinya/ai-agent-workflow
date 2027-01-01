@@ -2208,15 +2208,14 @@ class PasesCLITests(unittest.TestCase):
         github.comments = [record(21), *others, record(20)]
         status, verify, text = advance_issue()
         self.assertEqual((2, 21), (status, verify.call_args.args[3]))
-        self.assertIn('{"filled_from_records": {"phase_evidence_comment_id": "21"}}'.replace('"21"', "21"), text)
+        self.assertIn('{"filled_from_records": {"phase_evidence_comment_id": 21}}', text)
         self.assertIn("not valid", text)
         self.assertEqual(0, github.writes)
 
     def test_a_scope_record_is_finalized_for_its_newest_plan(self):
-        rows = [(21, "PASES_SCOPE_RECORD_PLAN_V2", {}, ""), (30, "applied", {}, ""), (20, "PASES_SCOPE_RECORD_PLAN_V2", {}, "")]
         from p_ases import implementation_scope
-        rows = [(number, implementation_scope.PLAN_SCHEMA_V2 if name.startswith("PASES") else
-                 implementation_scope.APPLIED_SCHEMA_V2, value, time) for number, name, value, time in rows]
+        rows = [(21, implementation_scope.PLAN_SCHEMA_V2, {}, ""), (30, implementation_scope.APPLIED_SCHEMA_V2, {}, ""),
+                (20, implementation_scope.PLAN_SCHEMA_V2, {}, "")]
         # Each function opens the shared read context of its own command.
         for name in ("newest_scope_plan_id", "finalize_scope_record", "prepare_scope_record", "verify_scope_records"):
             self.assertTrue(hasattr(getattr(implementation_scope, name), "__wrapped__"), name)

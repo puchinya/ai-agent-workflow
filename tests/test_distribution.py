@@ -298,8 +298,8 @@ class EntryDocumentTests(unittest.TestCase):
             "`delivery owner-authorize-commit` once; it records V5 `CHANGES_REQUESTED`, never an approval.",
             "Show the plan SHA, approval-scope SHA, feedback scope, source/remote HEAD relationship, and resulting "
             "action in the user's language.",
-            "Then run `user-review sync` or `status` with the same `--rework-plan`, `--session`, and "
-            "`--feedback-snapshot`.",
+            "Then run `python -m p_ases user-review sync ISSUE auto --rework-plan REWORK_PLAN_PATH --repo OWNER/REPO "
+            "--root .` with the same plan, or `status` in place of `sync`.",
             "Only exact evidence may return the Issue from `user-review` to `execution`.",
             "The runtime must re-read complete carrier history, feedback, unresolved threads, ADC, PR, Readiness, "
             "and Phase.",
@@ -490,15 +490,17 @@ class DistributionMigrationTests(unittest.TestCase):
             paths = sorted(base.rglob("skills/*/SKILL.md"))
             self.assertEqual(17, len(paths))
             text = "\n".join(path.read_text(encoding="utf-8") for path in paths)
-            examples = re.findall(r"^python -m p_ases (.+)$", text, re.MULTILINE)
+            # A command can also stand inside a paragraph.
+            examples = re.findall(r"(?:^|`)python -m p_ases ([^`\n]+)", text, re.MULTILINE)
             with self.subTest(base=base):
                 self.assertNotRegex("\n".join(examples), r"HEAD40|SHA40|--phase-evidence-comment-id (?!auto)")
+                self.assertNotRegex(text, r"--session\b|--feedback-snapshot\b")
                 seen = set()
                 for words in map(str.split, examples):
                     if tuple(words[:2]) in record_refs.RUNS:
                         seen.add(tuple(words[:2]))
                         self.assertEqual(len(record_refs.RUNS[tuple(words[:2])]), words.count("auto"), words)
-                    if words[1].startswith("owner-authorize-") and "RULESET_PLAN_APPLY" not in words:
+                    if words[1] in {"owner-authorize-plan", "owner-authorize-commit"} and "RULESET_PLAN_APPLY" not in words:
                         self.assertIn("--from-records", words)
                 self.assertEqual(set(record_refs.RUNS) - {("verification", "published")}, seen)
                 standard = (base / "standards/lifecycle.md").read_text(encoding="utf-8")

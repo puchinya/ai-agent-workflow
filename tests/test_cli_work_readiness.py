@@ -687,7 +687,7 @@ class RecordedIdentifierTests(unittest.TestCase):
         path.write_bytes(plan.to_bytes())
         return path, plan
 
-    def run_cli(self, *arguments, handler=None):
+    def run_cli(self, *arguments):
         """Run the real command line with the records of this test, and return what the command received."""
         received = {}
 

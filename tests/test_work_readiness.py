@@ -426,13 +426,14 @@ class ReviewOutputTests(unittest.TestCase):
         units = json.loads(self.file.read_bytes())["review_units"]
         self.complete(review_units=[{**unit, "evidence_refs": ["evidence.txt"]} for unit in units])
         self.file.chmod(0o600)
-        before = self.file.read_bytes()
+        # Windows has no owner-only mode, so the test compares with the mode that the system really set.
+        mode, before = self.file.stat().st_mode, self.file.read_bytes()
         with patch("p_ases.cli.os.replace", side_effect=OSError("full")), self.assertRaises(OSError):
             self.fill()
         self.assertEqual(before, self.file.read_bytes())
         self.assertEqual([], [path.name for path in self.root.iterdir() if path.name.endswith(".tmp")])
         self.fill()
-        self.assertEqual(0o600, self.file.stat().st_mode & 0o777)
+        self.assertEqual(mode, self.file.stat().st_mode)
 
     def test_a_result_that_is_recorded_again_is_the_newest_one(self):
         """A failed result must win again when it is the last one, also with the bytes of an earlier one."""

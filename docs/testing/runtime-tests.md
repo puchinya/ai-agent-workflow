@@ -1466,9 +1466,9 @@ Both inputs give the same Plan digest and the same evidence digest. A wrong dige
 
 Requirement: [REQ-AID-004](../specs/runtime-spec.md#req-aid-004). Design: [DES-AID-004](../design/runtime-design.md#des-aid-004).
 
-**Setup and action:** Read the next step of each condition. Read the command examples of the Skills in the source and in each host package, and the lifecycle standard.
+**Setup and action:** Read the next step of each condition. Read the commands of the Skills in the source and in each host package, in the examples and inside the paragraphs, and the lifecycle standard.
 
 <a id="ora-aid-004"></a>
 #### 11.4.1 ORA-AID-004 No instruction asks for a copied identifier
 
-Each example of a command that supports `auto` or `--from-records` uses it, and no example contains a place for a HEAD or a SHA of a base. The list of `delivery next` has no SHA in its commands. The standard names the rule and the digest of the reviewer as the exception.
+Each example of a command that supports `auto` or `--from-records` uses it, and no example contains a place for a HEAD or a SHA of a base. No Skill tells an agent to pass the session or the feedback snapshot of a User Review. The list of `delivery next` has no SHA in its commands. The standard names the rule and the digest of the reviewer as the exception.
