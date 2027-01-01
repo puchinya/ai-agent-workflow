@@ -17,7 +17,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
-from typing import Any, NoReturn
+from typing import Any, Callable, NoReturn
 
 from .adc import (
     ADCError, adc_forward_generation_session, inspect_adc_pointer_repair,
@@ -50,7 +50,11 @@ from .owner_authorization import (
     _check_owner_local_tty, _read_history as _verified_owner_history,
 )
 from .owner_authorization import capture_direct_chat_confirmation
-from .next_action import Readers as NextReaders, State as NextState, next_conditions
+from .delivery_run import DeliveryRun, Saved as SavedResult, Tools as RunTools
+from .next_action import (
+    Readers as NextReaders, State as NextState, newest_record, next_conditions, review_refusal,
+)
+from .plan_form import build_plan_input, check_option, command_words
 from .record_refs import (
     AUTO, FOUND, RUNS, RecordError, RecordReaders, Records, argument, expand_auto, fill_arguments, fill_options,
     filled_text,
@@ -758,7 +762,9 @@ def _with_source_digest(item: Any, source_rows: tuple[tuple[str, str, str], ...]
     return {**item, "source_sha256": digests.pop()}
 
 
-def _verification_plan(args: argparse.Namespace, repository: str, root: Path, github: GitHub) -> int:
+def _verification_plan(args: argparse.Namespace, repository: str, root: Path, github: GitHub,
+                       *, check: bool = False) -> int:
+    """Create the immutable Plan. With ``check``, every check runs and nothing is saved."""
     verified_adc = verify_adc(github, args.issue)
     if verified_adc.pointer.state != "approved":
         raise CLIError("Verification Plan requires the current approved ADC")
@@ -794,14 +800,40 @@ def _verification_plan(args: argparse.Namespace, repository: str, root: Path, gi
         raise PlanError("the Plan does not match the test map: " + "; ".join(problems))
     plan_path = _plans_root(root, args.issue) / f"{plan.sha256}.json"
     trace_path = _trace_path(root, plan)
-    _write_immutable(plan_path, plan.to_bytes(), root=root)
-    _write_immutable(trace_path, _trace_payload(plan, oracles, tests), root=root)
+    if not check:
+        _write_immutable(plan_path, plan.to_bytes(), root=root)
+        _write_immutable(trace_path, _trace_payload(plan, oracles, tests), root=root)
     _json({"status": "READY_FOR_EVIDENCE", "issue": args.issue, "adc_comment_id": plan.adc_comment_id,
            "adc_sha256": plan.adc_sha256, "plan_sha256": plan.sha256,
            "plan_path": str(plan_path), "required_req_ids": list(required),
            "source_digests": [{"kind": k, "name": n, "sha256": d} for k, n, d in plan.source_digests],
            "test_evidence": state_report(plan, test_map),
            "evidence_refs": [str(plan_path), str(trace_path)], "reasons": []})
+    return 0
+
+
+def _verification_plan_form(args: argparse.Namespace, repository: str, root: Path, github: GitHub) -> int:
+    """Write the input of a Plan from the traceability matrix. The author checks it before the Plan is frozen."""
+    verified_adc = verify_adc(github, args.issue)
+    if verified_adc.pointer.state != "approved":
+        raise CLIError("the input of a Plan requires the current approved ADC")
+
+    @functools.cache
+    def read(name: str) -> str:
+        if name == MATRIX_PATH:
+            return _matrix_bytes(root, "not read yet").decode("utf-8", errors="strict")
+        return _source_path(root, name).read_text(encoding="utf-8", errors="strict")
+
+    test_map = (parse_test_map(_source_path(root, TEST_MAP_PATH).read_bytes(), read(MATRIX_PATH).encode("utf-8"))
+                if os.path.lexists(root / TEST_MAP_PATH) else None)
+    value = build_plan_input(
+        verified_adc.contract.requirement_ids, read, _DECLARED_REQ.findall, test_map, environment=args.environment,
+        target=args.target or args.environment, test_command=command_words(args.test_command),
+        checks=args.check, manual_checks=args.manual_check)
+    _write_immutable(args.output, json.dumps(value, ensure_ascii=False, indent=1).encode("utf-8") + b"\n", root=root)
+    _json({"status": "FORM", "issue": args.issue, "path": str(args.output), "sources": value["sources"],
+           "entries": len(value["entries"]), "contract_requirements": sorted(verified_adc.contract.requirement_ids),
+           "reasons": [], "evidence_refs": [str(args.output)]})
     return 0
 
 
@@ -822,6 +854,16 @@ def _verification_collect(args: argparse.Namespace, repository: str, root: Path,
     if isinstance(value, dict) and "output_sha256" not in value and output_file is not None:
         value = {**value, "output_sha256": hashlib.sha256(
             _safe_file_bytes(output_file, "output of the run", root=root)).hexdigest()}
+    record, digest, refs = _store_observation(root, plan, subject, value, args.test_results)
+    _require_same_pr_readback(github, subject, pr_readback)
+    _json({"status": "EVIDENCE_RECORDED", "subject": subject.as_dict(), "subject_sha256": subject.sha256,
+           "outcome": record.outcome, "evidence_sha256": digest, "evidence_refs": refs, "reasons": []})
+    return 0 if record.outcome == "PASS" else 2
+
+
+def _store_observation(root: Path, plan: VerificationPlan, subject: VerificationSubject, value: Any,
+                       test_results: Path | None) -> tuple[EvidenceRecord, str, list[str]]:
+    """Check one observation against the Plan and its test results, and save it as Evidence."""
     expected = {
         "command", "entry_key", "environment", "evidence_type", "exit_status", "manual_procedure",
         "observed_at", "outcome", "output_sha256", "runner_source",
@@ -839,11 +881,11 @@ def _verification_collect(args: argparse.Namespace, repository: str, root: Path,
     if (entry is None or record.environment != entry.environment or record.command != entry.command
             or record.manual_procedure != entry.manual_procedure or record.evidence_type not in entry.evidence_required):
         raise CLIError("external observation identity does not match the frozen Plan entry")
-    if (record.evidence_type == TEST_RESULTS_TYPE) != (args.test_results is not None):
+    if (record.evidence_type == TEST_RESULTS_TYPE) != (test_results is not None):
         raise CLIError(f"--test-results is required for {TEST_RESULTS_TYPE} evidence and for no other type")
     refs = []
-    if args.test_results is not None:
-        data = _safe_file_bytes(args.test_results, "test results", root=root)
+    if test_results is not None:
+        data = _safe_file_bytes(test_results, "test results", root=root)
         if hashlib.sha256(data).hexdigest() != record.output_sha256:
             raise CLIError("output_sha256 must be the digest of the test results")
         if not results_match(record, parse_test_results(data)):
@@ -852,7 +894,7 @@ def _verification_collect(args: argparse.Namespace, repository: str, root: Path,
             record, entry.test_id, TestEvidence(_frozen_test_map(root, plan), {record.output_sha256: data}))
         if record.outcome == "PASS" and (failed or unproven):
             raise CLIError("the test results do not support PASS: " + "; ".join(failed + unproven))
-        results_path = _test_results_path(root, args.issue, record.output_sha256)
+        results_path = _test_results_path(root, plan.issue_number, record.output_sha256)
         _write_immutable(results_path, data, root=root)
         refs.append(str(results_path))
     path = evidence_path(root / ".p_ases" / "evidence", record)
@@ -860,10 +902,7 @@ def _verification_collect(args: argparse.Namespace, repository: str, root: Path,
     readback = read_evidence(path)
     if readback != record:
         raise CLIError("Evidence readback changed")
-    _require_same_pr_readback(github, subject, pr_readback)
-    _json({"status": "EVIDENCE_RECORDED", "subject": subject.as_dict(), "subject_sha256": subject.sha256,
-           "outcome": record.outcome, "evidence_sha256": digest, "evidence_refs": [str(path), *refs], "reasons": []})
-    return 0 if record.outcome == "PASS" else 2
+    return record, digest, [str(path), *refs]
 
 
 @verified_reads
@@ -936,12 +975,12 @@ def _calculate_verification(args: argparse.Namespace, repository: str, root: Pat
 
 
 def _verification_gate(args: argparse.Namespace, repository: str, root: Path, github: GitHub,
-                       *, persist: bool) -> int:
+                       *, persist: bool, only_pass: bool = False) -> int:
     args.test_state_report = {}
     result, evidence_refs = _calculate_verification(args, repository, root, github)
     subject = result.subject
     result_path = verification_result_path(root / ".p_ases" / "verification", result)
-    if persist:
+    if persist and not (only_pass and result.status != "PASS"):
         _readback_current_pr(github, subject)
         with _newest_result(result_path):
             write_verification_result(result_path, result)
@@ -980,7 +1019,9 @@ def _verification_published(args: argparse.Namespace, repository: str, root: Pat
     return 0
 
 
-def _acceptance_template(args: argparse.Namespace, repository: str, root: Path, github: GitHub) -> int:
+def _acceptance_template(args: argparse.Namespace, repository: str, root: Path, github: GitHub,
+                         *, folder: Path | None = None) -> int:
+    """Write the Acceptance input from the stored Evidence. With ``folder``, its digest names the file."""
     verified_adc = verify_adc(github, args.issue)
     _require_current_adopted_generation(github, root, repository, args.issue, verified_adc)
     plan, _required, _oracles, _tests = _load_plan(root, repository, args.issue, args.plan, verified_adc)
@@ -997,6 +1038,8 @@ def _acceptance_template(args: argparse.Namespace, repository: str, root: Path, 
         args.artifact_type, subject, [row.as_dict() for row in observations],
         baseline if args.artifact_type == "bug_fix" else None)
     data = _canonical(template) + b"\n"
+    if folder is not None:
+        args.output = folder / f"acceptance-{hashlib.sha256(data).hexdigest()}.json"
     _write_immutable(args.output, data, root=root)
     _require_same_pr_readback(github, subject, pr_readback)
     _json({"status": "PREPARED", "subject": subject.as_dict(), "subject_sha256": subject.sha256,
@@ -1977,20 +2020,24 @@ def _audit_subject(args: argparse.Namespace, repository: str, root: Path,
     _require_current_adopted_generation(github, root, repository, args.issue, verified)
     plan, _required, _oracles, _tests = _load_plan(root, repository, args.issue, args.plan, verified)
     subject = _subject(repository, args.issue, args.pr, args.head, verified, plan)
+    checklist_labels = _checklist_labels(verified.contract)
+    required = tuple(sorted((*verified.contract.requirement_ids, *checklist_labels)))
+    if len(set(required)) != len(required):
+        raise CLIError("ADC requirement and checklist identifiers are not unique")
+    return verified, subject, required, checklist_labels
+
+
+def _checklist_labels(contract: Any) -> dict[str, str]:
+    """Return the text of each item of the reviewer checklist by its identifier."""
     try:
-        checklist_text = verified.contract.section("reviewer_checklist")
+        checklist_text = contract.section("reviewer_checklist")
     except (KeyError, ValueError) as exc:
         raise CLIError("ADC reviewer checklist is missing") from exc
     checklist_rows = [match.group(1) for line in checklist_text.splitlines()
                       if line.strip() and (match := CHECKLIST_LINE.fullmatch(line))]
     if not checklist_rows:
         raise CLIError("ADC reviewer checklist has no valid checklist entries")
-    checklist_labels = {f"checklist:{index:02d}": label
-                        for index, label in enumerate(checklist_rows, start=1)}
-    required = tuple(sorted((*verified.contract.requirement_ids, *checklist_labels)))
-    if len(set(required)) != len(required):
-        raise CLIError("ADC requirement and checklist identifiers are not unique")
-    return verified, subject, required, checklist_labels
+    return {f"checklist:{index:02d}": label for index, label in enumerate(checklist_rows, start=1)}
 
 
 def _verified_file_evidence(root: Path, reference: Any) -> tuple[str, str]:
@@ -6493,21 +6540,33 @@ def _fill_from_records(args: argparse.Namespace, repository: str, root: Path, gi
         issue = args.issue
     shared = shared_read_client(_read_only_github(github))
     with shared_read_pass(shared, get_only=True):
-        records = Records(shared, repository, root, issue, RecordReaders(
-            approved_adc=lambda: _approved_issue_adc(shared, issue, repository)[1],
-            execution_identity=lambda adc: _read_execution_identity(shared, root, repository, issue, adc),
-            pr_binding=lambda: read_pr_binding(pr_binding_path(root, issue, github=shared)),
-            latest_snapshot=lambda subject: _latest_review_snapshot(root, subject),
-            review_record=_read_review_record,
-        ))
+        records = _record_search(issue, repository, root, shared)
         filled = (fill_options(args, operation, records, approved=approved) if from_records
                   else fill_arguments(args, records))
     print(filled_text(filled), file=sys.stderr)
 
 
+def _record_search(issue: int, repository: str, root: Path, shared: Any) -> Records:
+    return Records(shared, repository, root, issue, RecordReaders(
+        approved_adc=lambda: _approved_issue_adc(shared, issue, repository)[1],
+        execution_identity=lambda adc: _read_execution_identity(shared, root, repository, issue, adc),
+        pr_binding=lambda: read_pr_binding(pr_binding_path(root, issue, github=shared)),
+        latest_snapshot=lambda subject: _latest_review_snapshot(root, subject),
+        review_record=_read_review_record,
+    ))
+
+
 def _delivery_next(args: argparse.Namespace, repository: str, root: Path, github: GitHub) -> int:
     """List the missing conditions before the merge. This command writes nothing."""
     shared = shared_read_client(_read_only_github(github))
+    with shared_read_pass(shared, get_only=True):
+        result = next_conditions(_next_state(args, repository, root, shared))
+    _json(result)
+    return 2 if result["status"] == "UNKNOWN" else 0
+
+
+def _next_state(args: argparse.Namespace, repository: str, root: Path, shared: Any) -> NextState:
+    """Give the conditions of an ordinary Issue the read-only functions that they use."""
 
     def issue_state(row: Any) -> tuple[IssueKind, Phase, frozenset[Attention]]:
         state = _issue_kind_phase(row, args.issue)
@@ -6515,21 +6574,174 @@ def _delivery_next(args: argparse.Namespace, repository: str, root: Path, github
             require_unstarted_issue(shared, args.issue, head_sha40(root))
         return state
 
-    with shared_read_pass(shared, get_only=True):
-        result = next_conditions(NextState(shared, root, args.issue, NextReaders(
-            issue_state=issue_state,
-            approved_adc=lambda: _approved_issue_adc(shared, args.issue, repository)[1],
-            execution_identity=lambda adc: _read_execution_identity(shared, root, repository, args.issue, adc),
-            path_scope=lambda adc, identity: approved_path_scope(root, adc, identity, shared),
-            pr_binding=lambda: read_pr_binding(pr_binding_path(root, args.issue, github=shared)),
-            merge_details=lambda pr, head: ordinary_merge_details(
-                shared, issue_number=args.issue, pr_number=pr, pr_head_sha40=head),
-            published=lambda kind, value: _exact_published(
-                shared, args.issue, _result_comment(kind, value)) is not None,
-            review_record=_read_review_record,
-        )))
+    return NextState(shared, root, args.issue, NextReaders(
+        issue_state=issue_state,
+        approved_adc=lambda: _approved_issue_adc(shared, args.issue, repository)[1],
+        execution_identity=lambda adc: _read_execution_identity(shared, root, repository, args.issue, adc),
+        path_scope=lambda adc, identity: approved_path_scope(root, adc, identity, shared),
+        pr_binding=lambda: read_pr_binding(pr_binding_path(root, args.issue, github=shared)),
+        merge_details=lambda pr, head: ordinary_merge_details(
+            shared, issue_number=args.issue, pr_number=pr, pr_head_sha40=head),
+        published=lambda kind, value: _exact_published(
+            shared, args.issue, _result_comment(kind, value)) is not None,
+        review_record=_read_review_record,
+    ))
+
+
+def _captured(command: Callable[[], int]) -> dict[str, Any]:
+    """Run one command inside `delivery run` and return the result that it prints."""
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        command()
+    return json.loads(output.getvalue())
+
+
+def _delivery_run(args: argparse.Namespace, repository: str, root: Path, github: GitHub) -> int:
+    """Run the mechanical steps up to Readiness with the functions of the separate commands (REQ-RUN-002)."""
+    if (args.independent_review is None) != (args.output_sha256 is None):
+        raise CLIError("give --independent-review and --output-sha256 together")
+    shared = shared_read_client(_read_only_github(github))
+    state = _next_state(args, repository, root, shared)
+    records = _record_search(args.issue, repository, root, shared)
+    evidence_root = root / ".p_ases" / "evidence"
+    current: dict[str, Any] = {}
+
+    def command(plan_path: Path | None = None, **values: Any) -> argparse.Namespace:
+        """Return the arguments that the separate command gets for the same subject."""
+        exact = {} if plan_path is None else {
+            "pr": current["subject"].pr_number, "head": current["subject"].pr_head_sha40, "plan": plan_path}
+        return argparse.Namespace(issue=args.issue, root=root, repo=repository, **exact, **values)
+
+    def conditions() -> dict[str, Any]:
+        with shared_read_pass(shared, get_only=True):
+            report = next_conditions(state, until="closes")
+            phase = state.values.get("phase")
+            run.phase = "" if phase is None else phase.value
+            # The session is saved before the phase label, so a start that stopped between them also counts.
+            run.review_started = phase is Phase.USER_REVIEW or (phase is Phase.VERIFICATION and _review_session_exists(
+                root, args.issue, state.values.get("pr")))
+        return report
+
+    def plan() -> tuple[Path, VerificationPlan] | None:
+        with shared_read_pass(shared, get_only=True):
+            try:
+                path = records.value("plan")
+            except RecordError as exc:
+                if exc.details["state"] in {"MISSING", "STALE"}:
+                    return None
+                raise
+            return path, read_plan(path.read_bytes())
+
+    def subject(_path: Path, value: VerificationPlan) -> VerificationSubject:
+        with shared_read_pass(shared, get_only=True):
+            current["subject"] = _subject(repository, args.issue, records.value("pr"), records.value("head"),
+                                          state.values["adc"], value)
+        return current["subject"]
+
+    def evidence(value: VerificationPlan, exact: VerificationSubject) -> tuple[tuple[EvidenceRecord, ...], TestEvidence]:
+        rows = tuple(read_evidence_set(evidence_root, exact))
+        return rows, _test_evidence(root, value, rows)
+
+    def record(plan_path: Path, observations: tuple[tuple[dict[str, Any], Path | None], ...]) -> list[str]:
+        # A planned command can run for minutes. This empty pass drops the values that were read before it, so a
+        # comment that arrived in the meantime does not look like a change during the next check.
+        with shared_read_pass(github, get_only=True):
+            pass
+        verified_adc = verify_adc(github, args.issue)
+        _require_current_adopted_generation(github, root, repository, args.issue, verified_adc)
+        value, *_rest = _load_plan(root, repository, args.issue, plan_path, verified_adc)
+        exact = _subject(repository, args.issue, current["subject"].pr_number, current["subject"].pr_head_sha40,
+                         verified_adc, value)
+        readback = _readback_current_pr(github, exact)
+        problems: list[str] = []
+        for observation, results in observations:
+            try:
+                _store_observation(root, value, exact, observation, results)
+            except (CLIError, PlanError) as exc:
+                problems.append(f"{observation['entry_key']}: {exc}")
+        _require_same_pr_readback(github, exact, readback)
+        return problems
+
+    def saved(name: str) -> SavedResult:
+        """Return the newest result of the exact subject when it is PASS and its evidence files are unchanged."""
+        pattern, reader, refusal = {
+            "self_audit": ("self-*.json", read_self_audit, lambda value: "" if value.status == "PASS" else "it is not PASS"),
+            "independent_review": ("independent-*.json", read_independent_review, review_refusal)}[name]
+        found = newest_record(state, "audits", pattern, reader, whole_folder=True)
+        if found is None:
+            return SavedResult(None, "no result exists for the current pull request HEAD")
+        path, value = found
+        saved_ns = path.stat().st_mtime_ns
+        if value.subject != current["subject"]:
+            return SavedResult(None, "the newest result belongs to another Plan", saved_ns=saved_ns)
+        if reason := refusal(value):
+            return SavedResult(None, f"the newest result does not count: {reason}", True, saved_ns)
+        try:
+            _read_audit_references(root, value)
+        except (AuditError, CLIError, OSError) as exc:
+            return SavedResult(None, f"an evidence file of the newest result changed: {exc}", saved_ns=saved_ns)
+        return SavedResult(path, saved_ns=saved_ns)
+
+    def acceptance_input(plan_path: Path, folder: Path) -> tuple[Path, list[dict[str, str]]]:
+        arguments = command(plan_path, artifact_type=args.artifact_type, output=None)
+        result = _captured(lambda: _acceptance_template(arguments, repository, root, github, folder=folder))
+        return arguments.output, result["missing_observations"]
+
+    def self_audit(plan_path: Path, form: Path) -> dict[str, Any]:
+        _captured(lambda: _fill_digests(command(input=form), root))
+        return _captured(lambda: _audit_self(command(plan_path, input=form), repository, root, github))
+
+    def write_form(path: Path, value: Any) -> None:
+        if not os.path.lexists(path):  # A form that exists may already contain the work of its author.
+            _write_immutable(path, json.dumps(value, ensure_ascii=False, indent=2).encode("utf-8") + b"\n", root=root)
+
+    def readiness(plan_path: Path, results: dict[str, Path]) -> dict[str, Any]:
+        with adc_forward_generation_session(github, args.issue):
+            return _captured(lambda: _delivery_readiness(command(plan_path, **results), repository, root, github))
+
+    def requests(*names: str) -> int:
+        metrics = current_metrics()
+        counts = {} if metrics is None else metrics.report()["counts"]
+        return sum(counts.get(name, 0) for name in names or ("remote_rest", "remote_graphql", "remote_write"))
+
+    run = DeliveryRun(
+        args.issue, root, RunTools(
+            conditions=conditions, plan=plan, subject=subject, evidence=evidence, record=record, saved=saved,
+            checklist=lambda: _checklist_labels(state.values["adc"].contract),
+            create_plan=lambda check=False: _captured(lambda: _verification_plan(
+                command(input=args.plan_input), repository, root, github, check=check)),
+            unchanged=lambda head: head_sha40(root) == head and worktree_clean(root), write_form=write_form,
+            verification=lambda path: _captured(lambda: _verification_gate(
+                command(path), repository, root, github, persist=True, only_pass=True)),
+            acceptance_input=acceptance_input,
+            acceptance=lambda path, observations, verification: _captured(lambda: _acceptance_validate(
+                command(path, artifact_type=args.artifact_type, observations=observations, verification=verification),
+                repository, root, github)),
+            publish_acceptance=lambda path: _captured(lambda: _acceptance_publish(
+                command(result=path), repository, root, github)),
+            self_form=lambda path, form: _captured(lambda: _self_form(
+                command(path, output=form), repository, root, github)),
+            self_audit=self_audit,
+            import_review=lambda path: _captured(lambda: _audit_independent(
+                command(path, input=args.independent_review, output_sha256=args.output_sha256), repository, root, github)),
+            advance=lambda: _captured(lambda: _advance_issue_with_adc_session(
+                command(target=Phase.VERIFICATION.value, kind=None, skip_phase=[], phase_evidence_comment_id=None),
+                repository, github)),
+            readiness=readiness),
+        environments=tuple(args.environment), artifact_type=args.artifact_type, plan_input=args.plan_input,
+        review_file=args.independent_review, dry_run=args.dry_run,
+        announce=lambda text: print(f"p-ases: {text}", file=sys.stderr, flush=True), requests=requests,
+        written=lambda: requests("remote_write"))
+    result = run.run()
     _json(result)
-    return 2 if result["status"] == "UNKNOWN" else 0
+    return 2 if result["status"] == "STOPPED" else 0
+
+
+def _review_session_exists(root: Path, issue: int, pr: Any) -> bool:
+    """Tell whether a User Review session of this pull request HEAD was saved."""
+    folder = root / ".p_ases" / "user-review" / str(issue)
+    return pr is not None and any(
+        pr["head"]["sha"].encode("ascii") in path.read_bytes() for path in folder.glob("*/session.json"))
 
 
 def _delivery_final(args: argparse.Namespace, repository: str, root: Path, github: GitHub) -> int:
@@ -7787,6 +7999,20 @@ def _parser() -> argparse.ArgumentParser:
     plan.add_argument("input", type=Path, help="JSON object with sources, entries, oracles, and tests")
     plan.add_argument("--repo", help="repository owner/name; defaults to origin")
     plan.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
+    plan_form = verification_commands.add_parser(
+        "plan-form", help="write the input of a Plan from the traceability matrix")
+    plan_form.add_argument("issue", type=_positive_number)
+    plan_form.add_argument("output", type=Path)
+    plan_form.add_argument("--environment", required=True, help="name of the environment that runs the commands")
+    plan_form.add_argument("--target", help="name of the target; defaults to the environment")
+    plan_form.add_argument("--test-command", required=True,
+                           help="one command for all tests; a mapped test needs --output PATH in it")
+    plan_form.add_argument("--check", type=check_option, action="append", default=[], metavar="KIND=COMMAND",
+                           help="a command that gives evidence of this kind for each requirement of the contract")
+    plan_form.add_argument("--manual-check", type=check_option, action="append", default=[], metavar="KIND=PROCEDURE",
+                           help="a procedure that a person follows for each requirement of the contract")
+    plan_form.add_argument("--repo", help="repository owner/name; defaults to origin")
+    plan_form.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
     collect = verification_commands.add_parser("collect", help="import a typed external execution observation")
     collect.add_argument("issue", type=_positive_number)
     collect.add_argument("pr", type=_number_or_auto)
@@ -7920,6 +8146,19 @@ def _parser() -> argparse.ArgumentParser:
     next_step.add_argument("issue", type=_positive_number)
     next_step.add_argument("--repo", help="repository owner/name; defaults to origin")
     next_step.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
+    delivery_run = delivery_commands.add_parser(
+        "run", help="run the mechanical steps from the Verification Plan to Readiness, and continue them")
+    delivery_run.add_argument("issue", type=_positive_number)
+    delivery_run.add_argument("--plan-input", type=Path, help="input of the Verification Plan when none is frozen yet")
+    delivery_run.add_argument("--environment", action="append", default=[], metavar="NAME",
+                              help="an environment of the Plan that this machine is; its commands run here")
+    delivery_run.add_argument("--artifact-type", choices=sorted(ARTIFACT_TYPES), help="type of the produced artifact")
+    delivery_run.add_argument("--independent-review", type=Path, help="unchanged output file of the reviewer")
+    delivery_run.add_argument("--output-sha256", type=_sha256_argument,
+                              help="SHA-256 of the output file, as the reviewer reported it")
+    delivery_run.add_argument("--dry-run", action="store_true", help="show the steps and write nothing")
+    delivery_run.add_argument("--repo", help="repository owner/name; defaults to origin")
+    delivery_run.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
     readiness = delivery_commands.add_parser("readiness", help="re-read every delivery gate and persist its result")
     readiness.add_argument("issue", type=_positive_number)
     readiness.add_argument("pr", type=_number_or_auto)
@@ -8647,6 +8886,8 @@ def _run(args: argparse.Namespace) -> int:
                 return _delivery_bootstrap_check(args, repository, root, github)
             if args.verb == "next":
                 return _delivery_next(args, repository, root, github)
+            if args.verb == "run":
+                return _delivery_run(args, repository, root, github)
             if args.verb == "readiness":
                 with adc_forward_generation_session(github, args.issue):
                     return _delivery_readiness(args, repository, root, github)
@@ -8702,6 +8943,8 @@ def _run(args: argparse.Namespace) -> int:
             if args.namespace == "verification":
                 if args.verb == "plan":
                     return _verification_plan(args, repository, root, github)
+                if args.verb == "plan-form":
+                    return _verification_plan_form(args, repository, root, github)
                 if args.verb == "collect":
                     return _verification_collect(args, repository, root, github)
                 if args.verb in {"validate", "final"}:

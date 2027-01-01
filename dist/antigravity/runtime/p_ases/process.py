@@ -115,16 +115,29 @@ def run_process(
         except (OSError, ProcessLookupError):
             pass
 
-    while child.poll() is None:
-        if cancel_event is not None and cancel_event.is_set():
-            status, reason = "cancelled", "process cancelled by caller"
+    try:
+        while child.poll() is None:
+            if cancel_event is not None and cancel_event.is_set():
+                status, reason = "cancelled", "process cancelled by caller"
+                terminate_group(force=False)
+                break
+            if time.monotonic() >= deadline:
+                status, reason = "timed_out", "process exceeded its time limit"
+                terminate_group(force=False)
+                break
+            time.sleep(min(0.025, max(0.0, deadline - time.monotonic())))
+    except BaseException:
+        # An interrupted caller must not leave the command running alone.
+        # The soft signal reaches the whole group on Windows too; the forced end reaches only the child there.
+        try:
             terminate_group(force=False)
-            break
-        if time.monotonic() >= deadline:
-            status, reason = "timed_out", "process exceeded its time limit"
-            terminate_group(force=False)
-            break
-        time.sleep(min(0.025, max(0.0, deadline - time.monotonic())))
+            child.wait(timeout=1.0)
+        except subprocess.TimeoutExpired:
+            pass
+        finally:
+            terminate_group(force=True)
+            child.wait()
+        raise
     if child.poll() is None:
         try:
             child.wait(timeout=1.0)

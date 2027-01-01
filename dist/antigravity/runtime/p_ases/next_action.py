@@ -263,7 +263,7 @@ def _status_refusal(value: Any) -> str:
     return f"the newest result is {value.status}" + (f": {reasons}" if reasons else "")
 
 
-def _review_refusal(review: Any) -> str:
+def review_refusal(review: Any) -> str:
     """Say why an Independent Review does not pass. It has a verdict and no status."""
     if not isinstance(review, IndependentReviewV3):
         return "the newest review has an older format without review units, which Readiness does not accept"
@@ -315,7 +315,7 @@ def _independent_review(state: State) -> Outcome:
     return _saved(state, "independent_review", "audits", "independent-*.json", read_independent_review,
                   "if a review did not pass, first fix its findings in a new commit; "
                   "let the same reviewer subagent (for the first review, a new one) review the current HEAD, then "
-                  f"{CLI} audit independent {state.subject_arguments} INPUT --output-sha256 DIGEST --root .", _review_refusal,
+                  f"{CLI} audit independent {state.subject_arguments} INPUT --output-sha256 DIGEST --root .", review_refusal,
                   whole_folder=True)
 
 
@@ -395,8 +395,8 @@ CONDITIONS: tuple[tuple[str, tuple[str, ...], Callable[[State], Outcome]], ...] 
 )
 
 
-def next_conditions(state: State) -> dict[str, Any]:
-    """Evaluate every condition in order. No condition hides a later one."""
+def next_conditions(state: State, *, until: str | None = None) -> dict[str, Any]:
+    """Evaluate every condition in order, or only those up to ``until``. No condition hides a later one."""
     rows: list[dict[str, Any]] = []
     satisfied: set[str] = set()
     for name, needs, function in CONDITIONS:
@@ -415,7 +415,7 @@ def next_conditions(state: State) -> dict[str, Any]:
         rows.append({"condition": name, **row})
         if row["status"] == "SATISFIED":
             satisfied.add(name)
-        if {"closed", "merged"} & set(state.values):
+        if {"closed", "merged"} & set(state.values) or name == until:
             break
     statuses = {row["status"] for row in rows}
     status = ("CLOSED" if "closed" in state.values else "MERGED" if "merged" in state.values else

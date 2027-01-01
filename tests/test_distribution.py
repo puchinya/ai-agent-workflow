@@ -21,7 +21,7 @@ sys.path[:0] = [str(ROOT / "runtime"), str(ROOT / "tools")]
 import build_dist  # noqa: E402
 import package_release  # noqa: E402
 import validate_dist  # noqa: E402
-from p_ases import __version__  # noqa: E402
+from p_ases import __version__, cli  # noqa: E402
 from p_ases.document_format import format_tree  # noqa: E402
 from validate_pases_traceability import validate as validate_traceability  # noqa: E402
 
@@ -510,6 +510,24 @@ class DistributionMigrationTests(unittest.TestCase):
                 self.assertIn("The digest that a reviewer reported is the exception", standard)
                 self.assertIn("`new_approval_required`", standard)
                 self.assertIn("by hand unless this step asks for it", standard)
+
+    def test_the_skills_use_the_run_and_the_plan_form_in_place_of_scripts(self):
+        for base in (ROOT / "workflow", *(ROOT / "dist" / host for host in build_dist.HOSTS)):
+            texts = {path.parent.name: path.read_text(encoding="utf-8") for path in base.rglob("skills/*/SKILL.md")}
+            with self.subTest(base=base):
+                for skill in ("verification-evidence", "acceptance-validation", "contract-audit", "delivery-control",
+                              "work-execution", "independent-review"):
+                    self.assertIn("`delivery run`", texts[skill], skill)
+                self.assertIn("python -m p_ases verification plan-form 123", texts["verification-evidence"])
+                self.assertIn("python -m p_ases delivery run 123 --dry-run", texts["delivery-control"])
+                self.assertIn("only after you checked that no fixable problem is left", texts["delivery-control"])
+                standard = (base / "standards/lifecycle.md").read_text(encoding="utf-8")
+                self.assertIn("It does not review, approve, start User Review, or merge.", standard)
+                # An example must be a command line that the parser accepts.
+                for text in texts.values():
+                    for words in re.findall(r"^python -m p_ases ((?:delivery run|verification plan-form) .+)$", text, re.M):
+                        line = words.replace("TYPE", "feature_e2e").replace("DIGEST", "0" * 64)
+                        cli._parser().parse_args(shlex.split(line))
 
     def test_the_reviewer_writes_and_publishes_its_own_output(self):
         for folder in ("workflow", *(f"dist/{host}" for host in build_dist.HOSTS)):

@@ -310,7 +310,7 @@ class NextConditionTests(unittest.TestCase):
              "independent_review": write_independent_review, "readiness": write_readiness}[name](path, value)
         return path
 
-    def evaluate(self):
+    def evaluate(self, **options):
         def read(name, value):
             if name in self.unreadable:
                 raise self.unreadable[name]
@@ -339,7 +339,7 @@ class NextConditionTests(unittest.TestCase):
                 "guard", self.guard)))
             stack.enter_context(patch.object(next_action, "head_sha40", side_effect=lambda _root: self.head))
             stack.enter_context(patch.object(next_action, "worktree_clean", side_effect=lambda _root: self.clean))
-            result = next_action.next_conditions(next_action.State(github, self.root, 40, readers))
+            result = next_action.next_conditions(next_action.State(github, self.root, 40, readers), **options)
         return result, {row["condition"]: row for row in result["conditions"]}
 
     def test_only_the_merge_remains_when_every_gate_is_current(self):
@@ -348,6 +348,11 @@ class NextConditionTests(unittest.TestCase):
         self.assertEqual({"merge"}, {name for name, row in rows.items() if row["status"] != "SATISFIED"})
         self.assertTrue(rows["merge"]["owner_approval_required"])
         self.assertEqual([name for name, _needs, _function in next_action.CONDITIONS], list(rows))
+
+    def test_the_list_can_end_at_one_condition(self):
+        names = [name for name, _needs, _function in next_action.CONDITIONS]
+        _result, rows = self.evaluate(until="closes")
+        self.assertEqual(names[:names.index("closes") + 1], list(rows))
 
     def test_each_missing_condition_is_named_with_a_command_and_hides_no_other(self):
         def attribute(name, value):
