@@ -1,6 +1,19 @@
 {
  "schema": "PASES_TEST_MAP_V1",
  "mapped": {
+  "TST-DIST-009": [
+   "test_distribution.EntryDocumentTests.test_entry_documents_name_no_finished_issue",
+   "test_distribution.EntryDocumentTests.test_the_record_of_retired_procedures_is_not_normative"
+  ],
+  "TST-DIST-010": [
+   "test_distribution.EntryDocumentTests.test_no_long_paragraph_occurs_in_two_documents",
+   "test_distribution.EntryDocumentTests.test_skills_and_adapters_reach_the_lifecycle_standard",
+   "test_distribution.EntryDocumentTests.test_the_lifecycle_standard_keeps_the_strict_rules",
+   "test_distribution.EntryDocumentTests.test_the_skills_keep_the_rework_and_handoff_rules"
+  ],
+  "TST-DIST-011": [
+   "test_distribution.EntryDocumentTests.test_both_readmes_state_the_limits_without_a_ruleset"
+  ],
   "TST-GRD-001": [
    "test_owner_authorization.ApprovalOrderTests.test_the_correct_order_is_accepted_and_stores_no_message_text",
    "test_owner_authorization.ApprovalOrderTests.test_every_other_order_is_rejected",

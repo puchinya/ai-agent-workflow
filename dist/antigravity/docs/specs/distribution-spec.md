@@ -17,6 +17,9 @@
   - [3.3 REQ-DIST-003 Antigravity package](#33-req-dist-003-antigravity-package)
   - [3.4 REQ-DIST-004 Generation and validation](#34-req-dist-004-generation-and-validation)
   - [3.5 REQ-DIST-005 GitHub Release assets](#35-req-dist-005-github-release-assets)
+  - [3.6 REQ-DIST-009 Entry documents describe current work only](#36-req-dist-009-entry-documents-describe-current-work-only)
+  - [3.7 REQ-DIST-010 Shared rules have one source](#37-req-dist-010-shared-rules-have-one-source)
+  - [3.8 REQ-DIST-011 The README states the limits without a Ruleset](#38-req-dist-011-the-readme-states-the-limits-without-a-ruleset)
 - [4 REQ-DIST-006 Observable behavior](#4-req-dist-006-observable-behavior)
 - [5 REQ-DIST-007 Security and privacy](#5-req-dist-007-security-and-privacy)
 - [6 REQ-DIST-008 Error and boundary behavior](#6-req-dist-008-error-and-boundary-behavior)
@@ -29,6 +32,9 @@
 - [REQ-DIST-003](#req-dist-003) — 3.3 REQ-DIST-003 Antigravity package
 - [REQ-DIST-004](#req-dist-004) — 3.4 REQ-DIST-004 Generation and validation
 - [REQ-DIST-005](#req-dist-005) — 3.5 REQ-DIST-005 GitHub Release assets
+- [REQ-DIST-009](#req-dist-009) — 3.6 REQ-DIST-009 Entry documents describe current work only
+- [REQ-DIST-010](#req-dist-010) — 3.7 REQ-DIST-010 Shared rules have one source
+- [REQ-DIST-011](#req-dist-011) — 3.8 REQ-DIST-011 The README states the limits without a Ruleset
 - [REQ-DIST-006](#req-dist-006) — 4 REQ-DIST-006 Observable behavior
 - [REQ-DIST-007](#req-dist-007) — 5 REQ-DIST-007 Security and privacy
 - [REQ-DIST-008](#req-dist-008) — 6 REQ-DIST-008 Error and boundary behavior
@@ -108,6 +114,27 @@ These Release ZIP and checksum assets are version-fixed/manual/offline downloads
 Each ZIP MUST contain the corresponding `dist/<host>/` contents at archive root without a `dist/` prefix. Root manifests are `plugin.json` for OpenAI/Antigravity and `.claude-plugin/plugin.json` for Claude. Sorted member paths, `/` separators, fixed timestamps and permissions MUST make identical inputs yield identical ZIP bytes. `SHA256SUMS` MUST contain lowercase SHA-256 hashes, two spaces, and ZIP filenames in filename order, one LF-terminated entry per ZIP.
 
 Only `publish` MUST receive `contents: write`. Publication MUST use `GITHUB_TOKEN` through `gh release`, package into runner temporary storage, create a Release only if absent using the existing tag, and replace the four expected assets on same-tag reruns. Invalid tags, version mismatch, non-main commits, drift, validation failures, or failed matrix jobs MUST prevent publication. Failed `gh` operations MUST report failure without changing source or tags. This workflow MUST NOT bump versions, auto-commit, push source/tags, publish to PyPI, or submit to OpenAI/Anthropic/Google publication services. OpenAI public Plugins Directory submission and Claude Enterprise Plugins API publication remain outside scope.
+
+<a id="req-dist-009"></a>
+### 3.6 REQ-DIST-009 Entry documents describe current work only
+
+The entry documents are `README.md`, `README.ja.md`, `adapters/*/README.md`, and `workflow/skills/*/SKILL.md`. They MUST describe the steps for current work. They MUST NOT contain a step that applies only to one finished Issue, pull request, or comment, and MUST NOT describe a finished Issue as unfinished. `workflow/standards/lifecycle.md` follows the same rules.
+
+An entry document may name a fixed Issue number only when the current runtime accepts only that number. The document MUST state this reason next to the number, and MUST say so when the steps cannot pass any more. An example command uses a neutral number.
+
+A procedure that is removed but still useful as history MUST be listed in a record under `docs/status/` that says it is not normative and names the commit that holds the full text.
+
+<a id="req-dist-010"></a>
+### 3.7 REQ-DIST-010 Shared rules have one source
+
+A rule that several Skills or adapters use MUST have one source. `workflow/standards/lifecycle.md` is the source of the order of the work, corrections, Readiness, the User Review session, the execution identity, live Admin commands, and the commit and push guard. The `user-review` Skill is the source of the `USER_REVIEW_REWORK` steps.
+
+Each Skill that uses a shared rule MUST link to its source, and the link MUST resolve in the repository and in every host package. An adapter MUST name the packaged path of the source. A Skill or adapter MUST NOT repeat a long paragraph of another Skill, adapter, or standard, also not with small changes. The only exception is the paragraph on the packaged approval hooks in the OpenAI and Claude guides, because each of them describes its own host. Moving a rule to its source MUST NOT weaken an approval, evidence, or fail-closed rule.
+
+<a id="req-dist-011"></a>
+### 3.8 REQ-DIST-011 The README states the limits without a Ruleset
+
+`README.md` and `README.ja.md` MUST state the same facts: a GitHub Ruleset needs administrator permission and is therefore not required in `solo_owner` mode; what P-ASES checks before an ordinary merge in this mode; that `external_reviewer` mode needs branch protection; that an exception merge does not claim these checks; and that P-ASES cannot stop a push or merge that does not go through it.
 
 <a id="req-dist-006"></a>
 <a id="req-dist-006-observable-behavior"></a>

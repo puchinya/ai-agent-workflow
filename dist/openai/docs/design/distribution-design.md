@@ -17,7 +17,8 @@
 - [5 DES-DIST-003 Package boundaries](#5-des-dist-003-package-boundaries)
   - [5.1 DES-DIST-004 Release flow](#51-des-dist-004-release-flow)
 - [6 DES-DIST-005 Failure handling](#6-des-dist-005-failure-handling)
-- [7 Alternatives considered](#7-alternatives-considered)
+- [7 DES-DIST-006 Entry documents and shared rules](#7-des-dist-006-entry-documents-and-shared-rules)
+- [8 Alternatives considered](#8-alternatives-considered)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -27,6 +28,7 @@
 - [DES-DIST-003](#des-dist-003) — 5 DES-DIST-003 Package boundaries
 - [DES-DIST-004](#des-dist-004) — 5.1 DES-DIST-004 Release flow
 - [DES-DIST-005](#des-dist-005) — 6 DES-DIST-005 Failure handling
+- [DES-DIST-006](#des-dist-006) — 7 DES-DIST-006 Entry documents and shared rules
 <!-- heading-map:end -->
 
 
@@ -107,8 +109,28 @@ Marketplace validation rejects absolute paths, traversal, paths that resolve out
 
 The packager checks tag syntax and version before reading distributions and checks drift before host validation; each failure has a distinct diagnostic and creates no artifacts. Failed main ancestry or any matrix job blocks publication. Shell failure propagation reports failed creation/upload operations; lookup errors also name the failed operation. Publication cannot modify source or tags. A failed upload can leave a partial Release asset set; a same-tag rerun replaces expected assets to converge on the four intended outputs.
 
+<a id="des-dist-006"></a>
+## 7 DES-DIST-006 Entry documents and shared rules
+
+The builder already copies every file of `workflow/standards/` to `standards/` of each package. A Skill is two levels below the parent of `standards/` in the repository and in a package, so `../../standards/lifecycle.md` resolves in both without a rewrite. An adapter README moves from `adapters/<host>/` to the package root. It therefore names `standards/lifecycle.md` as a packaged path and not as a link.
+
+Each Skill that hands over a lifecycle step links to the standard. Most of them also keep the short statement that findings are fixed in `execution` and that the same child reviews every changed HEAD. A reader of one Skill therefore sees the main rule and reaches the complete rule with one link.
+
+Two fixed numbers stay. The parent commands accept only parent Issue #26 and its children, and the Activation commands accept only Activation Issue #57 in this repository. The text names the reason. The numbers leave the text when the runtime accepts other Issues.
+
+`docs/status/retired-issue-procedures.md` lists the removed procedures. It holds a summary and a commit, not a copy, so that no reader follows an old step by mistake.
+
+The tests read the sources and the packages. They search for Issue, pull request, and comment numbers, for paragraphs that occur in more than one document with equal or almost equal words, for the links to the standard, and for the Ruleset statements in both languages. They cannot decide whether a shorter text keeps the meaning of the longer one. The Independent Review compares each removed rule with its source.
+
+No runtime module changes for these requirements. The lines below name the module whose commands and fixed numbers the documents describe.
+
+- Implementation modules for REQ-DIST-009: `runtime/p_ases/cli.py`.
+- Implementation modules for REQ-DIST-010: `runtime/p_ases/cli.py`.
+- Implementation modules for REQ-DIST-011: `runtime/p_ases/cli.py`.
+
 <a id="alternatives-considered"></a>
-## 7 Alternatives considered
+<a id="7-alternatives-considered"></a>
+## 8 Alternatives considered
 
 - A shared OpenAI/Antigravity manifest cannot satisfy both schemas.
 - A separate registry, marketplace server, Release-asset source, or install-time API lookup would duplicate GitHub marketplace hosting and violate the repository-contained source contract.
