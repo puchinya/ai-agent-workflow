@@ -185,6 +185,15 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [11.3.1 ORA-AID-003 A calculated digest equals the digest of the bytes](#1131-ora-aid-003-a-calculated-digest-equals-the-digest-of-the-bytes)
   - [11.4 TST-AID-004 The instructions need no copied identifier](#114-tst-aid-004-the-instructions-need-no-copied-identifier)
     - [11.4.1 ORA-AID-004 No instruction asks for a copied identifier](#1141-ora-aid-004-no-instruction-asks-for-a-copied-identifier)
+- [12 Issue #112 One command from the Plan to Readiness tests](#12-issue-112-one-command-from-the-plan-to-readiness-tests)
+  - [12.1 TST-RUN-001 The Plan input comes from the traceability matrix](#121-tst-run-001-the-plan-input-comes-from-the-traceability-matrix)
+    - [12.1.1 ORA-RUN-001 The form gives a complete Plan](#1211-ora-run-001-the-form-gives-a-complete-plan)
+  - [12.2 TST-RUN-002 One command runs the mechanical steps](#122-tst-run-002-one-command-runs-the-mechanical-steps)
+    - [12.2.1 ORA-RUN-002 Both ways give the same results](#1221-ora-run-002-both-ways-give-the-same-results)
+  - [12.3 TST-RUN-003 The command stops for another role and continues later](#123-tst-run-003-the-command-stops-for-another-role-and-continues-later)
+    - [12.3.1 ORA-RUN-003 A run continues and repeats nothing](#1231-ora-run-003-a-run-continues-and-repeats-nothing)
+  - [12.4 TST-RUN-004 The actions are visible before and after the run](#124-tst-run-004-the-actions-are-visible-before-and-after-the-run)
+    - [12.4.1 ORA-RUN-004 The preview writes nothing](#1241-ora-run-004-the-preview-writes-nothing)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -353,6 +362,14 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
 - [ORA-AID-003](#ora-aid-003) — 11.3.1 ORA-AID-003 A calculated digest equals the digest of the bytes
 - [TST-AID-004](#tst-aid-004) — 11.4 TST-AID-004 The instructions need no copied identifier
 - [ORA-AID-004](#ora-aid-004) — 11.4.1 ORA-AID-004 No instruction asks for a copied identifier
+- [TST-RUN-001](#tst-run-001) — 12.1 TST-RUN-001 The Plan input comes from the traceability matrix
+- [ORA-RUN-001](#ora-run-001) — 12.1.1 ORA-RUN-001 The form gives a complete Plan
+- [TST-RUN-002](#tst-run-002) — 12.2 TST-RUN-002 One command runs the mechanical steps
+- [ORA-RUN-002](#ora-run-002) — 12.2.1 ORA-RUN-002 Both ways give the same results
+- [TST-RUN-003](#tst-run-003) — 12.3 TST-RUN-003 The command stops for another role and continues later
+- [ORA-RUN-003](#ora-run-003) — 12.3.1 ORA-RUN-003 A run continues and repeats nothing
+- [TST-RUN-004](#tst-run-004) — 12.4 TST-RUN-004 The actions are visible before and after the run
+- [ORA-RUN-004](#ora-run-004) — 12.4.1 ORA-RUN-004 The preview writes nothing
 <!-- heading-map:end -->
 
 
@@ -1472,3 +1489,53 @@ Requirement: [REQ-AID-004](../specs/runtime-spec.md#req-aid-004). Design: [DES-A
 #### 11.4.1 ORA-AID-004 No instruction asks for a copied identifier
 
 Each example of a command that supports `auto` or `--from-records` uses it, and no example contains a place for a HEAD or a SHA of a base. No Skill tells an agent to pass the session or the feedback snapshot of a User Review, or the returned comment ID of a phase record. The list of `delivery next` and the local commit check have no SHA in their commands. The standard names the rule and the digest of the reviewer as the exception.
+
+## 12 Issue #112 One command from the Plan to Readiness tests
+
+<a id="tst-run-001"></a>
+### 12.1 TST-RUN-001 The Plan input comes from the traceability matrix
+
+Requirement: [REQ-RUN-001](../specs/runtime-spec.md#req-run-001). Design: [DES-RUN-001](../design/runtime-design.md#des-run-001).
+
+**Setup and action:** Make a form for a contract with one requirement, a mapped item, an item that is not mapped, and a manual item. Add a command and a manual check. Create the Plan from the unchanged form. Remove a row, an Oracle link, and the text of an Oracle, and give a command that cannot be split, an unknown program, and a kind twice. Put a code block and a comment into a procedure.
+
+<a id="ora-run-001"></a>
+#### 12.1.1 ORA-RUN-001 The form gives a complete Plan
+
+The form contains each requirement of the changed specification once for each linked test item, with the evidence type of its state, the text of its Oracle, and the sources of the matrix. A requirement of another specification is not in it. The Plan is created without a change. An incomplete matrix or option is refused, and no file is written.
+
+<a id="tst-run-002"></a>
+### 12.2 TST-RUN-002 One command runs the mechanical steps
+
+Requirement: [REQ-RUN-002](../specs/runtime-spec.md#req-run-002). Design: [DES-RUN-002](../design/runtime-design.md#des-run-002).
+
+**Setup and action:** Deliver one Issue only with the form and the run, with real planned commands. Record the files and comments. Do the same steps with the separate commands for the same evidence. Let a command fail, let a mapped test fail or skip, and let it write no result, an old result, an invalid result, or the result of another HEAD, command, environment, or exit status. Cut its output. Plan one command in two environments, and name only one. Count the readings of GitHub for both ways. Change the checkout while a command runs.
+
+<a id="ora-run-002"></a>
+#### 12.2.1 ORA-RUN-002 Both ways give the same results
+
+The run reaches Readiness, and each step is done once. All saved results and comments have the same bytes in both ways. One command gives the records of all its entries. Each faulty command stops the run before the gates and with its reason, and a changed checkout or a missing result records nothing. A command runs only in the named environment. The saved output is named in the reason. The run reads GitHub less often when one command gives several records.
+
+<a id="tst-run-003"></a>
+### 12.3 TST-RUN-003 The command stops for another role and continues later
+
+Requirement: [REQ-RUN-003](../specs/runtime-spec.md#req-run-003). Design: [DES-RUN-003](../design/runtime-design.md#des-run-003).
+
+**Setup and action:** Stop at each step that needs another role, complete it, and run again. Interrupt the publication of a comment and a running command, also with a signal that is already ignored. Let a required check wait. Change the HEAD, a source of the Plan, and the contract. Refuse the phase change and Readiness. Use a failed self-audit and review, a failure that is newer than the form, a failed manual observation, a wrong digest of the reviewer, a damaged form, and a changed evidence file. Run after User Review started, and after the close and the merge.
+
+<a id="ora-run-003"></a>
+#### 12.3.1 ORA-RUN-003 A run continues and repeats nothing
+
+Each stop names the missing result and the next step. A second run repeats no passing command and adds no comment. Nothing of an older HEAD, Plan, or contract is used, and no older pass replaces a newer failure. Each open condition of the start stops the run. The phase does not move without all four results, and a refused phase change or Readiness is not `READY`. In the phase `verification`, each stop names the rework command first. An interrupted command does not continue alone, and an ignored signal stays ignored. After User Review started, nothing changes.
+
+<a id="tst-run-004"></a>
+### 12.4 TST-RUN-004 The actions are visible before and after the run
+
+Requirement: [REQ-RUN-004](../specs/runtime-spec.md#req-run-004). Design: [DES-RUN-004](../design/runtime-design.md#des-run-004).
+
+**Setup and action:** Preview the run without a Plan, with a Plan, and with completed forms, and compare all files before and after. Run it normally and read the error output and the result.
+
+<a id="ora-run-004"></a>
+#### 12.4.1 ORA-RUN-004 The preview writes nothing
+
+The preview names each command and each write, and no file, comment, or phase changes. A normal run names each command before it starts. The result contains the seconds and the requests of each step, and the references of its new comments only.

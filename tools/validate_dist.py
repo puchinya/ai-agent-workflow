@@ -32,7 +32,7 @@ CLI_ROUTES = {
               "phase-rebaseline", "integration-check"},
     "docs": {"validate", "format"},
     "work": {"base", "branch", "bind", "recover", "adoption-refresh"},
-    "pr": {"ensure"}, "verification": {"plan", "collect", "validate", "final", "published"},
+    "pr": {"ensure"}, "verification": {"plan-form", "plan", "collect", "validate", "final", "published"},
     "acceptance": {"prepare", "validate", "publish", "verify"},
     "audit": {"self", "self-form", "fill-digests", "independent", "review-form", "review-publish"},
     "user-review": {"start", "sync", "record", "status"},
@@ -42,7 +42,7 @@ CLI_ROUTES = {
                  "consumer-activation-ruleset-plan", "consumer-activation-ruleset-apply",
                  "consumer-activation-admin-plan", "consumer-activation-admin-apply",
                  "owner-authorize-plan", "owner-authorize-confirm", "owner-authorize-commit",
-                 "owner-authorize-resume", "next"},
+                 "owner-authorize-resume", "next", "run"},
 }
 HOOK_ROOTS = {"openai": "PLUGIN_ROOT", "claude": "CLAUDE_PLUGIN_ROOT"}
 HOOK_COMMAND = (

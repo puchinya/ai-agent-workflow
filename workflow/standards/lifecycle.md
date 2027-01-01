@@ -18,6 +18,8 @@ The host runs one sequence:
 
 CLI commands are one-shot mutations and readbacks. Skills and host guides own the orchestration.
 
+`delivery run ISSUE` performs the mechanical part of steps 5 and 6: the Plan, the planned commands, Verification, Acceptance, the saved self-audit and review, the phase, and Readiness. Use it in place of a script of your own. Show its steps first with `--dry-run`. When a step is `NEEDED` or `BLOCKED`, follow its `next_step` and run the same command again. It does not review, approve, start User Review, or merge. The separate commands stay available and give the same results.
+
 ## Corrections
 
 - Fix review findings while the phase is `execution`. The same child reviews every changed HEAD.

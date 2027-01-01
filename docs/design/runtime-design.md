@@ -106,6 +106,11 @@
   - [18.2 DES-AID-002 A difference stops and names its cause](#182-des-aid-002-a-difference-stops-and-names-its-cause)
   - [18.3 DES-AID-003 The runtime calculates digests and forms](#183-des-aid-003-the-runtime-calculates-digests-and-forms)
   - [18.4 DES-AID-004 The instructions need no copied identifier](#184-des-aid-004-the-instructions-need-no-copied-identifier)
+- [19 Issue #112 One command from the Plan to Readiness design](#19-issue-112-one-command-from-the-plan-to-readiness-design)
+  - [19.1 DES-RUN-001 The Plan input comes from the traceability matrix](#191-des-run-001-the-plan-input-comes-from-the-traceability-matrix)
+  - [19.2 DES-RUN-002 One command runs the mechanical steps](#192-des-run-002-one-command-runs-the-mechanical-steps)
+  - [19.3 DES-RUN-003 The command stops for another role and continues later](#193-des-run-003-the-command-stops-for-another-role-and-continues-later)
+  - [19.4 DES-RUN-004 The actions are visible before and after the run](#194-des-run-004-the-actions-are-visible-before-and-after-the-run)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -190,6 +195,10 @@
 - [DES-AID-002](#des-aid-002) — 18.2 DES-AID-002 A difference stops and names its cause
 - [DES-AID-003](#des-aid-003) — 18.3 DES-AID-003 The runtime calculates digests and forms
 - [DES-AID-004](#des-aid-004) — 18.4 DES-AID-004 The instructions need no copied identifier
+- [DES-RUN-001](#des-run-001) — 19.1 DES-RUN-001 The Plan input comes from the traceability matrix
+- [DES-RUN-002](#des-run-002) — 19.2 DES-RUN-002 One command runs the mechanical steps
+- [DES-RUN-003](#des-run-003) — 19.3 DES-RUN-003 The command stops for another role and continues later
+- [DES-RUN-004](#des-run-004) — 19.4 DES-RUN-004 The actions are visible before and after the run
 <!-- heading-map:end -->
 
 
@@ -1103,3 +1112,52 @@ The digests were calculated by scripts of the agents before. The runtime reads t
 `next_action.py` prints the short forms, and the Skills show the same forms. `commit_guard.py` shows the rebind command with `--base-sha auto`, which keeps the bound base. The rule and its exceptions stand in the specification, and the lifecycle standard contains one short rule with a link to the independent-review Skill. The steps between the commands stay as they are. A command that runs all steps is another task.
 
 - Implementation modules for REQ-AID-004: `runtime/p_ases/next_action.py`; `runtime/p_ases/commit_guard.py`.
+
+## 19 Issue #112 One command from the Plan to Readiness design
+
+| Requirement | Design | Verification |
+|---|---|---|
+| [REQ-RUN-001](../specs/runtime-spec.md#req-run-001) | [DES-RUN-001](#des-run-001) | `ORA-RUN-001`; `TST-RUN-001` |
+| [REQ-RUN-002](../specs/runtime-spec.md#req-run-002) | [DES-RUN-002](#des-run-002) | `ORA-RUN-002`; `TST-RUN-002` |
+| [REQ-RUN-003](../specs/runtime-spec.md#req-run-003) | [DES-RUN-003](#des-run-003) | `ORA-RUN-003`; `TST-RUN-003` |
+| [REQ-RUN-004](../specs/runtime-spec.md#req-run-004) | [DES-RUN-004](#des-run-004) | `ORA-RUN-004`; `TST-RUN-004` |
+
+<a id="des-run-001"></a>
+### 19.1 DES-RUN-001 The Plan input comes from the traceability matrix
+
+`plan_form.py` turns matrix rows into Plan entries and reads no GitHub state and no project file itself: the CLI gives it the readers. It only searches the `PATH` for a program. The scripts of earlier deliveries made the same input from the same table. For Issue #84, the form gives the same 63 entries and the same expected behavior as the script of that Issue.
+
+The form is a separate file, and `delivery run` does not make it silently. The Plan decides what is tested, so its author must be able to read and change it before it is frozen. The commands come from options and not from a new project setting, because the evidence for Acceptance differs between Issues.
+
+- Implementation modules for REQ-RUN-001: `runtime/p_ases/plan_form.py`; `runtime/p_ases/cli.py`.
+
+<a id="des-run-002"></a>
+### 19.2 DES-RUN-002 One command runs the mechanical steps
+
+`delivery_run.py` contains the order of the steps and the rule for usable evidence. `cli.py` gives it the functions of the separate commands and reads the JSON result that each one prints. There is no second calculation of a result, so the two ways cannot differ. Each function also keeps its readbacks before and after a write.
+
+Two functions got an addition. The gate of `verification final` can leave out a result that is not `PASS`, and the input of Acceptance can get its digest as its name. Two different inputs therefore never meet in one file. `verification collect` and the run share the function that checks and saves one observation. The run reads the pull request once before and once after all records of one command, and not once for each record. It drops earlier read values first, because a command can run for minutes and an unrelated comment can arrive.
+
+Planned commands run through `process.py`, without a shell, with a time limit and a limit for the output. They run one after another. The Plan does not state that two commands are independent, and a test suite already uses several processors.
+
+The runtime did not run planned commands before, because it cannot know whether the machine is the environment of an entry. `--environment` keeps this statement with the agent, as in an observation that an agent writes.
+
+- Implementation modules for REQ-RUN-002: `runtime/p_ases/delivery_run.py`; `runtime/p_ases/cli.py`.
+
+<a id="des-run-003"></a>
+### 19.3 DES-RUN-003 The command stops for another role and continues later
+
+A file with the progress was rejected. It would be a second source next to the records, and a stop between two writes could leave it wrong. Every record already names its exact subject, so the next step follows from the records.
+
+Only the evidence, the self-audit, and the review are reused, because their work is slow or belongs to another role. The gates are calculated again: this is cheap, finds a changed check, and repairs an old result without a special case. The time of a form is compared with the newest saved result and not only with a passing one. Publication was already safe to repeat, because it searches for the equal comment first.
+
+The folder in `.p_ases/runs/` has the digest of the subject as its name. A new HEAD therefore gets new forms. `process.py` now ends its command when the caller is interrupted: it first sends the soft signal to the group, waits for one second, and then forces the end. A termination request and a closed terminal count as an interruption. A forced kill of the process cannot be handled.
+
+- Implementation modules for REQ-RUN-003: `runtime/p_ases/delivery_run.py`; `runtime/p_ases/process.py`; `runtime/p_ases/next_action.py`; `runtime/p_ases/cli.py`.
+
+<a id="des-run-004"></a>
+### 19.4 DES-RUN-004 The actions are visible before and after the run
+
+The preview follows the same path as the run, and each step stops before its action. It cannot know a result that does not exist yet, so it states the condition. The seconds and the requests come from the existing command diagnostics.
+
+- Implementation modules for REQ-RUN-004: `runtime/p_ases/delivery_run.py`; `runtime/p_ases/cli.py`.

@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import os
+import signal
+import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
@@ -37,6 +42,52 @@ class ProcessExecutionTests(unittest.TestCase):
                                     cancel_event=cancelled_event)
             self.assertEqual(cancelled.status, "cancelled")
             self.assertIsNone(cancelled.exit_status)
+
+    def test_an_interrupted_caller_leaves_no_running_command(self):
+        started = []
+        real = subprocess.Popen
+
+        def start(*arguments, **options):
+            started.append(real(*arguments, **options))
+            return started[-1]
+
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch("p_ases.process.subprocess.Popen", side_effect=start), \
+                patch("p_ases.process.time.sleep", side_effect=[KeyboardInterrupt, *[None] * 9**4]), \
+                self.assertRaises(KeyboardInterrupt):
+            run_process((sys.executable, "-c", "import time; time.sleep(60)"), cwd=Path(temporary), timeout_seconds=60)
+        child, = started
+        self.assertIsNotNone(child.returncode)
+        child.stdout.close()
+        child.stderr.close()
+
+    @unittest.skipIf(os.name == "nt", "a Windows runner may have no console that delivers the break signal")
+    def test_an_interrupted_command_can_end_its_own_work_first(self):
+        real_sleep, real_start = time.sleep, subprocess.Popen
+        for handler, status in (("lambda *_: (pathlib.Path('ended').touch(), sys.exit(0))", 0),
+                                ("signal.SIG_IGN", -signal.SIGKILL)):
+            code = (f"import pathlib, signal, sys, time\nsignal.signal(signal.SIGTERM, {handler})\n"
+                    "pathlib.Path('ready').touch()\ntime.sleep(60)\n")
+            interrupted, started = [], []
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as temporary:
+                def sleep(seconds):
+                    if not interrupted and (Path(temporary) / "ready").exists():
+                        interrupted.append(True)
+                        raise KeyboardInterrupt
+                    real_sleep(seconds)
+
+                def start(*arguments, **options):
+                    started.append(real_start(*arguments, **options))
+                    return started[-1]
+
+                with patch("p_ases.process.time.sleep", side_effect=sleep), \
+                        patch("p_ases.process.subprocess.Popen", side_effect=start), \
+                        self.assertRaises(KeyboardInterrupt):
+                    run_process((sys.executable, "-c", code), cwd=Path(temporary), timeout_seconds=60)
+                child, = started
+                self.assertEqual((status, status == 0), (child.returncode, (Path(temporary) / "ended").exists()))
+                child.stdout.close()
+                child.stderr.close()
 
     def test_shell_strings_and_invalid_bounds_are_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:

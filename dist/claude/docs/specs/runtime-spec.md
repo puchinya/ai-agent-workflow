@@ -84,6 +84,11 @@
   - [24.2 REQ-AID-002 A difference stops and names its cause](#242-req-aid-002-a-difference-stops-and-names-its-cause)
   - [24.3 REQ-AID-003 The runtime calculates digests and forms](#243-req-aid-003-the-runtime-calculates-digests-and-forms)
   - [24.4 REQ-AID-004 The instructions need no copied identifier](#244-req-aid-004-the-instructions-need-no-copied-identifier)
+- [25 Issue #112 One command from the Plan to Readiness](#25-issue-112-one-command-from-the-plan-to-readiness)
+  - [25.1 REQ-RUN-001 The Plan input comes from the traceability matrix](#251-req-run-001-the-plan-input-comes-from-the-traceability-matrix)
+  - [25.2 REQ-RUN-002 One command runs the mechanical steps](#252-req-run-002-one-command-runs-the-mechanical-steps)
+  - [25.3 REQ-RUN-003 The command stops for another role and continues later](#253-req-run-003-the-command-stops-for-another-role-and-continues-later)
+  - [25.4 REQ-RUN-004 The actions are visible before and after the run](#254-req-run-004-the-actions-are-visible-before-and-after-the-run)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -144,6 +149,10 @@
 - [REQ-AID-002](#req-aid-002) — 24.2 REQ-AID-002 A difference stops and names its cause
 - [REQ-AID-003](#req-aid-003) — 24.3 REQ-AID-003 The runtime calculates digests and forms
 - [REQ-AID-004](#req-aid-004) — 24.4 REQ-AID-004 The instructions need no copied identifier
+- [REQ-RUN-001](#req-run-001) — 25.1 REQ-RUN-001 The Plan input comes from the traceability matrix
+- [REQ-RUN-002](#req-run-002) — 25.2 REQ-RUN-002 One command runs the mechanical steps
+- [REQ-RUN-003](#req-run-003) — 25.3 REQ-RUN-003 The command stops for another role and continues later
+- [REQ-RUN-004](#req-run-004) — 25.4 REQ-RUN-004 The actions are visible before and after the run
 <!-- heading-map:end -->
 
 
@@ -155,7 +164,7 @@ Define observable behavior for the Python 3.10+ P-ASES runtime, invoked as `pyth
 <a id="scope"></a>
 ## 2 Scope
 
-The public CLI namespaces are `project`, `context`, `adc`, `issue`, `docs`, `work`, `pr`, `verification`, `acceptance`, `audit`, `user-review`, `delivery`, and `recovery`. Their verbs are defined by `python -m p_ases --help` and the canonical Skills. The route set includes `project status`, `project guard install/status/uninstall`, `context show`, ADC validate/publish/verify/restore, Issue validate-split/split/advance/integration-check/execution-epoch-restart inspect/apply/phase-epoch-rebaseline/phase-rework/verification-rework, docs validate/format, work base/branch/bind/recover, PR ensure, verification plan/collect/validate/final/published, acceptance prepare/validate/publish/verify, audit self/independent, user-review start/sync/record/status, `recovery plan/apply`, and delivery readiness/final/finalize/parent/gate-policy/bootstrap-check/parent-evidence/parent-migrate-labels/consumer-activation-setup/consumer-activation-verify/consumer-activation-preflight/consumer-activation-ruleset-plan/consumer-activation-ruleset-apply/consumer-activation-admin-plan/consumer-activation-admin-apply/owner-authorize-plan/owner-authorize-confirm/owner-authorize-commit/owner-authorize-push/owner-authorize-resume/next.
+The public CLI namespaces are `project`, `context`, `adc`, `issue`, `docs`, `work`, `pr`, `verification`, `acceptance`, `audit`, `user-review`, `delivery`, and `recovery`. Their verbs are defined by `python -m p_ases --help` and the canonical Skills. The route set includes `project status`, `project guard install/status/uninstall`, `context show`, ADC validate/publish/verify/restore, Issue validate-split/split/advance/integration-check/execution-epoch-restart inspect/apply/phase-epoch-rebaseline/phase-rework/verification-rework, docs validate/format, work base/branch/bind/recover, PR ensure, verification plan-form/plan/collect/validate/final/published, acceptance prepare/validate/publish/verify, audit self/independent, user-review start/sync/record/status, `recovery plan/apply`, and delivery next/run/readiness/final/finalize/parent/gate-policy/bootstrap-check/parent-evidence/parent-migrate-labels/consumer-activation-setup/consumer-activation-verify/consumer-activation-preflight/consumer-activation-ruleset-plan/consumer-activation-ruleset-apply/consumer-activation-admin-plan/consumer-activation-admin-apply/owner-authorize-plan/owner-authorize-confirm/owner-authorize-commit/owner-authorize-push/owner-authorize-resume.
 
 The detailed command semantics retained in Sections 3.3–7 below are the explicitly legacy `agent-workflow` runtime specification. They preserve historical requirement identifiers for traceability; their retired command names, profile schema, and data contracts do not define the current P-ASES interface.
 
@@ -1050,7 +1059,7 @@ These values are still passed by hand, for these reasons:
 - `user-review record` is reserved for a host and always stops.
 - The parent Integration commands and the finished procedures of single Issues keep their forms.
 - The plan file of an owner approval is named by the path that the agent chose. Its content and the recorded approval are checked as before.
-- The command, the environment, the time, and the outcome in an observation describe one run. The person or agent that ran it supplies them. `verification collect` compares the command and the environment with the Plan, and a `PASS` with the test results when the Plan requires them.
+- The command, the environment, the time, and the outcome in an observation describe one run. The person or agent that ran it supplies them. `delivery run` writes this observation when it runs the command itself ([REQ-RUN-002](#req-run-002)). `verification collect` compares the command and the environment with the Plan, and a `PASS` with the test results when the Plan requires them.
 - `issue verification-rework` names the failed evidence that permits the correction. An agent selects it on purpose. The pull request and the Plan belong to this evidence, and the command compares them with the current subject.
 - The input file of `issue scope-record prepare` states in `basis_head_sha40` the commit on which the entries were planned. `prepare` refuses every value other than the current HEAD.
 - `delivery owner-authorize-resume` takes the session, the Readiness, and the feedback snapshot of the approved plan. It only reconciles a write with an unclear result, and it compares the files with that plan.
@@ -1058,3 +1067,61 @@ These values are still passed by hand, for these reasons:
 - The optional `Predecessor ADC:` line is a part of the text of a contract. The author writes it, and the preflight compares it with the approved pointer.
 
 P-ASES does not control the free text of a chat. It therefore does not guarantee that a SHA in such a text is correct. Only the records and the output of the commands count.
+
+## 25 Issue #112 One command from the Plan to Readiness
+
+<a id="req-run-001"></a>
+### 25.1 REQ-RUN-001 The Plan input comes from the traceability matrix
+
+`verification plan-form ISSUE OUTPUT` writes the input of a Verification Plan, so an agent does not write a script for it. The traceability matrix names the specification, the Oracles, and the test items of each requirement. The form contains every requirement of each specification that contains a requirement of the contract. The expected behavior of an Oracle is the text under its heading.
+
+The test map decides how each test item is shown. A mapped item needs `test_results` from the command in `--test-command`. An item with the state `manual` needs the procedure under its heading, and every other item needs `unit_suite`. `--check KIND=COMMAND` and `--manual-check KIND=PROCEDURE` add evidence of another kind, for example for Acceptance, for each requirement of the contract. `--environment` names the environment of all entries. The options are split into words as a POSIX shell does. The Plan needs the absolute path of the program, so a name is searched on the `PATH`, and `python` or `python3` is the interpreter that runs the form. A program that is not found, and a second check of the same kind, are refused. A code block belongs to the text of an Oracle or a procedure, and a comment does not.
+
+A requirement without an Oracle or a test item in the matrix, and an Oracle without text, stop the command. Nothing is written then. The form is an input and not a Plan: its author checks it and can change it. `verification plan` makes all its checks as for an input that was written by hand.
+
+<a id="req-run-002"></a>
+### 25.2 REQ-RUN-002 One command runs the mechanical steps
+
+`delivery run ISSUE` runs these steps in this order, for an ordinary Issue with an open pull request:
+
+| Step | Action |
+|---|---|
+| State | Read the conditions of `delivery next` up to the `Closes` line. The Git hooks and the scope snapshot do not stop the command |
+| Plan | Use the frozen Plan, or freeze the input of `--plan-input` |
+| Evidence | Run each planned command once, and record the result for every entry that names it |
+| Verification | Calculate the result. Save and publish it when it is `PASS` |
+| Acceptance | Fill the input from the evidence for `--artifact-type`. Save the result, and publish it when it is `PASS` |
+| Self-Audit | Check and save the form that the agent completed |
+| Independent Review | Check and save the unchanged file of the reviewer from `--independent-review` and `--output-sha256` |
+| Phase | Move the Issue to `verification` when the four results are `PASS` |
+| Readiness | Read every gate again and save the result |
+
+Each step calls the function of the separate command, with the same checks. The saved results and the published comments are the same bytes as those of the separate commands. The separate commands stay available. A Verification result that is not `PASS` appears only in the output, so a waiting check adds no comment. `verification final` still publishes each result when this is necessary.
+
+A command runs only when `--environment` names its environment. The option is the statement of the agent that this machine is that environment. The checkout must be the clean HEAD of the pull request before and after the command. Git must therefore ignore the Plan input, the result file, and every other file that a command writes, for example below `.p_ases/`. The time and the outcome come from this run: exit status 0 is `PASS`, and every other status is `FAIL`. The saved output or the test results give the digest. A command for `test_results` names its result file with `--output`. The file must belong to this run, this HEAD, this command, and this environment. A test runner that writes the name of its environment needs the same name as the Plan. When a mapped test failed or did not run, the `test_results` record is refused also after the exit status 0, and the command stops. The other records of this command keep the outcome of the exit status. A command gets at most 600 seconds. A command that gives no exit status or no valid result file records nothing and stops the run. The person or agent runs a longer command and records it with `verification collect`.
+
+The command does not approve, review, start User Review, merge, or change a contract. It starts no subagent.
+
+<a id="req-run-003"></a>
+### 25.3 REQ-RUN-003 The command stops for another role and continues later
+
+A step has the status `DONE`, `REUSED`, `NEEDED`, `BLOCKED`, `WOULD_RUN`, or `NOTHING_TO_DO`. `NEEDED` names a decision or a result that the command cannot make: the Plan input, a manual observation, a command of another environment, the artifact type, the self-audit, or the Independent Review. `BLOCKED` names a check or a saved result that did not pass, also a failed manual observation. Both have a next step. For a manual observation and for the self-audit, the command writes a form without a result into `.p_ases/runs/`. It never writes over a form.
+
+The same command continues the work. It keeps no state of its own and reads the records again:
+
+- Evidence counts only when the newest record of an entry is `PASS` for the exact HEAD, contract, and Plan, and when its test results still prove the mapped tests. When an entry has no such record, its command runs again, and the result is recorded for all entries of this command. A record that does not pass stays saved, and the output always states how many exist.
+- The self-audit and the Independent Review count only for the exact HEAD, contract, and Plan, with the result `PASS` and with unchanged evidence files. A completed form is checked and saved only when it is newer than the newest saved self-audit, whatever the result of that one is. An old form therefore never replaces a newer failure.
+- Verification, Acceptance, and Readiness are calculated again in each run, because the required checks and the records can change. An equal result is saved and published only once.
+
+A failed or missing check is never passed over. When a planned command fails, the gates do not start. The phase and Readiness need all four results. When the Issue already has the phase `verification`, the next step of each `BLOCKED` step first names `issue verification-rework`, because a correction needs it before the first edit. A waiting required check does not hide that the self-audit and the review are needed.
+
+When the command is interrupted, by the keyboard, by a termination request, or by a closed terminal, the running command of the Plan ends too. A signal that is already ignored stays ignored, so `nohup` works as usual. A forced end of `delivery run` itself cannot be handled. On Windows, a process that the planned command started and that ignores the break signal can stay. After User Review started, and for a closed or merged work, the command changes nothing. Its overall status is `READY` after a passing Readiness, `STOPPED` with the exit code 2, `PREVIEW`, or `NOTHING_TO_DO`.
+
+<a id="req-run-004"></a>
+### 25.4 REQ-RUN-004 The actions are visible before and after the run
+
+`delivery run ISSUE --dry-run` shows each step, each planned command with its number of records, and each write to GitHub. It sends only read requests and writes no file. A step that depends on a later result shows the condition for its action.
+
+A normal run names each step and each command on the error output before it starts. The result lists the steps with their seconds and their number of requests to GitHub, so a slow step is visible. The references of new comments stand under `writes`. An equal comment that existed before is not named there.
+
+An agent still writes the text of the pull request. The runtime already publishes the results of Verification, Acceptance, and the review as comments, so a generated status text would be a second copy that can become old.
