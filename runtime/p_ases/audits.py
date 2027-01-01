@@ -467,7 +467,7 @@ class ReviewFindingV3:
 
 
 UNFIXABLE_REASON = "Cannot be fixed in this work: "
-_PLACEHOLDER = re.compile(r"[\W_]*<[^<>]*>[\W_]*")
+_PLACEHOLDER = re.compile(r"<(?!https?://)[^<>]*>")
 
 
 def _gives_reason(description: str) -> bool:
@@ -475,7 +475,7 @@ def _gives_reason(description: str) -> bool:
     for line in description.splitlines():
         text = line.lstrip(" \t>*-")
         reason = text[len(UNFIXABLE_REASON):] if text.startswith(UNFIXABLE_REASON) else ""
-        if any(map(str.isalnum, reason)) and not _PLACEHOLDER.fullmatch(reason):
+        if any(map(str.isalnum, _PLACEHOLDER.sub("", reason))):
             return True
     return False
 

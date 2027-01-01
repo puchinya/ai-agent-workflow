@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import hashlib
 import io
 import json
@@ -995,6 +996,14 @@ class UserReviewCliRegressionTests(unittest.TestCase):
                 same = {"issue": 31, "pr": 37, "head": HEAD}
                 self.assertTrue(_user_review_session_saved(
                     SimpleNamespace(root=root, readiness=root / "readiness.json", **same), "octo/repo"))
+                upper = dataclasses.replace(READINESS, subject=dataclasses.replace(
+                    VERIFICATION_SUBJECT, repository="Octo/Repo"))
+                write_review_session(review_session_path(root, UserReviewSubject(upper.subject, upper.sha256)),
+                                     UserReviewSession(UserReviewSubject(upper.subject, upper.sha256),
+                                                       "2026-08-01T00:00:00Z"))
+                with patch("p_ases.cli.read_readiness", return_value=upper):
+                    self.assertTrue(_user_review_session_saved(
+                        SimpleNamespace(root=root, readiness=root / "readiness.json", **same), "octo/repo"))
                 # The saved session belongs to another HEAD, pull request, Issue, or repository.
                 for other, repository in (({"head": "9" * 40}, "octo/repo"), ({"pr": 38}, "octo/repo"),
                                           ({"issue": 32}, "octo/repo"), ({}, "octo/other")):
@@ -1035,6 +1044,7 @@ class UserReviewCliRegressionTests(unittest.TestCase):
             self.assertEqual("PENDING", result["status"])
             readiness = root / "readiness.json"
             readiness.write_bytes(READINESS.to_bytes())
+            reasons = []
 
             def run(verb, *options, head=HEAD):
                 output = io.StringIO()
@@ -1044,6 +1054,7 @@ class UserReviewCliRegressionTests(unittest.TestCase):
                 self.assertEqual(2, status)
                 result = json.loads(output.getvalue())
                 self.assertEqual("BLOCKED", result["status"])
+                reasons.append(result["reasons"])
                 return "comment_notice" in result
 
             for error in (WorkError, GitError, GitHubError, CLIError, OSError, ValueError, PhaseRestartError,
@@ -1056,6 +1067,12 @@ class UserReviewCliRegressionTests(unittest.TestCase):
                     self.assertFalse(run("start", "--repo", "octo/other"))
                     self.assertFalse(run("sync", "--repo", "octo/repo"))
                     self.assertFalse(run("status", "--repo", "octo/repo"))
+            for error, text in ((KeyError("row"), "unexpected KeyError: 'row'"), (WorkError("stopped"), "stopped")):
+                for function, options in (("_user_review_evaluation", ()),
+                                          ("_user_review_rework_run", ("--rework-plan", str(root / "plan.json")))):
+                    with patch(f"p_ases.cli.{function}", side_effect=error):
+                        self.assertFalse(run("sync", "--repo", "octo/repo", *options))
+                    self.assertEqual([text], reasons[-1])
             with patch("p_ases.cli.discover_repository", side_effect=GitError("no origin")):
                 self.assertTrue(run("start"))
                 self.assertFalse(run("start", head="9" * 40))

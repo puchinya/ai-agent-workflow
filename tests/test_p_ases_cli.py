@@ -732,6 +732,7 @@ class PasesCLITests(unittest.TestCase):
                     "A small problem", reason, f"A small problem.\n{reason}   ", "Cannot be fixed", f"{reason}.",
                     f"{reason}\u200b", f"{reason}\nEvidence: a.py:1", f"{reason}\n\nSuggested fix: add a test",
                     f"{reason}<reason>", f"{reason}`<reason>`", f"- {reason}<Reason>.", f"{reason}<理由>",
+                    f"{reason}<reason>, <issue>",
                     f"The text `{reason}` is missing in the Skill", f"The Skill says {reason}a limit"):
                 with self.subTest(severity=severity, description=description):
                     message = record((severity, False, description))
@@ -741,7 +742,8 @@ class PasesCLITests(unittest.TestCase):
                     self.assertIn(reason + "<reason>", message)
             for description in (f"A small problem.\n{reason}the owner must decide", f"{reason}a limit",
                                 f"A small problem\r\n  - {reason}`x` is missing", f"> {reason}a limit\nMore text",
-                                f"小さな問題\n{reason}所有者が決める", f"{reason}<reason> needs the owner"):
+                                f"小さな問題\n{reason}所有者が決める", f"{reason}<reason> needs the owner",
+                                f"{reason}<https://github.com/octo/repo/issues/120>"):
                 self.assertEqual(0, record((severity, False, description)))
             self.assertEqual(0, record((severity, True, "A small problem")))
         message = record(("D", False, "One"), ("A", True, "Two"), ("D", False, f"{reason}a limit"), ("C", False, "Four"))
@@ -753,11 +755,21 @@ class PasesCLITests(unittest.TestCase):
     def test_a_long_description_is_checked_in_a_short_time(self):
         from p_ases.audits import ReviewFindingV3, unexplained_findings
         started = time.process_time()
-        for part in ("\n", "  \n", "- ", "<", "Cannot be fixed in this work: \n"):
-            finding = ReviewFindingV3("D-1", "D", False, "x" + part * 50000, "a.txt#sha256=" + "d" * 64, False)
-            self.assertEqual(("D-1",), unexplained_findings((finding,)))
+        for part in ("\n", "  \n", "- ", "<", "<>", "<->", "_", "Cannot be fixed in this work: \n"):
+            for start in ("x", "Cannot be fixed in this work: "):
+                finding = ReviewFindingV3("D-1", "D", False, start + part * 50000, "a.txt#sha256=" + "d" * 64, False)
+                expected = () if start != "x" and "Cannot" in part else ("D-1",)
+                self.assertEqual(expected, unexplained_findings((finding,)))
         # A time that grows with the square of the length needs more than ten seconds here.
         self.assertLess(time.process_time() - started, 5)
+
+    def test_too_much_nesting_blocks_a_command_outside_user_review(self):
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as temporary, contextlib.redirect_stdout(output), \
+                patch("p_ases.cli._delivery_gate_policy", side_effect=RecursionError("too deep")):
+            status = main(["delivery", "gate-policy", "30", "--repo", "octo/repo", "--root", temporary])
+        self.assertEqual((2, "BLOCKED", ["too deep"]),
+                         (status, *map(json.loads(output.getvalue()).get, ("status", "reasons"))))
 
     def test_deeply_nested_json_is_reported_as_unreadable(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -5836,11 +5836,11 @@ def _user_review_rework_recovery_run(
 
 
 def _user_review_run(args: argparse.Namespace, repository: str, root: Path, github: GitHub) -> int:
-    if getattr(args, "recovery_plan", None) is not None:
-        return _user_review_rework_recovery_run(args, repository, root, github)
-    if getattr(args, "rework_plan", None) is not None:
-        return _user_review_rework_run(args, repository, root, github)
     try:
+        if getattr(args, "recovery_plan", None) is not None:
+            return _user_review_rework_recovery_run(args, repository, root, github)
+        if getattr(args, "rework_plan", None) is not None:
+            return _user_review_rework_run(args, repository, root, github)
         broker = github
         reader = _read_only_github(github)
         # Every read ends, and is confirmed, before evidence is saved or a phase label changes.
