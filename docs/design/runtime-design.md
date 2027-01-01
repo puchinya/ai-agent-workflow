@@ -101,6 +101,11 @@
   - [17.1 DES-RVO-001 The reviewer writes the output](#171-des-rvo-001-the-reviewer-writes-the-output)
   - [17.2 DES-RVO-002 The record belongs to the unchanged output](#172-des-rvo-002-the-record-belongs-to-the-unchanged-output)
   - [17.3 DES-RVO-003 The result names the limits of its origin](#173-des-rvo-003-the-result-names-the-limits-of-its-origin)
+- [18 Issue #84 Identifiers from records design](#18-issue-84-identifiers-from-records-design)
+  - [18.1 DES-AID-001 A command reads the identifiers from the records](#181-des-aid-001-a-command-reads-the-identifiers-from-the-records)
+  - [18.2 DES-AID-002 A difference stops and names its cause](#182-des-aid-002-a-difference-stops-and-names-its-cause)
+  - [18.3 DES-AID-003 The runtime calculates digests and forms](#183-des-aid-003-the-runtime-calculates-digests-and-forms)
+  - [18.4 DES-AID-004 The instructions need no copied identifier](#184-des-aid-004-the-instructions-need-no-copied-identifier)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -181,6 +186,10 @@
 - [DES-RVO-001](#des-rvo-001) — 17.1 DES-RVO-001 The reviewer writes the output
 - [DES-RVO-002](#des-rvo-002) — 17.2 DES-RVO-002 The record belongs to the unchanged output
 - [DES-RVO-003](#des-rvo-003) — 17.3 DES-RVO-003 The result names the limits of its origin
+- [DES-AID-001](#des-aid-001) — 18.1 DES-AID-001 A command reads the identifiers from the records
+- [DES-AID-002](#des-aid-002) — 18.2 DES-AID-002 A difference stops and names its cause
+- [DES-AID-003](#des-aid-003) — 18.3 DES-AID-003 The runtime calculates digests and forms
+- [DES-AID-004](#des-aid-004) — 18.4 DES-AID-004 The instructions need no copied identifier
 <!-- heading-map:end -->
 
 
@@ -1047,3 +1056,50 @@ The existing function for evidence comments searches for an equal comment of any
 A signature or a separate account could show the author. Both need credentials that the host must give to the reviewer only, so they are not part of this work.
 
 - Implementation modules for REQ-RVO-003: `runtime/p_ases/audits.py`; `runtime/p_ases/cli.py`.
+
+## 18 Issue #84 Identifiers from records design
+
+| Requirement | Design | Verification |
+|---|---|---|
+| [REQ-AID-001](../specs/runtime-spec.md#req-aid-001) | [DES-AID-001](#des-aid-001) | `ORA-AID-001`; `TST-AID-001` |
+| [REQ-AID-002](../specs/runtime-spec.md#req-aid-002) | [DES-AID-002](#des-aid-002) | `ORA-AID-002`; `TST-AID-002` |
+| [REQ-AID-003](../specs/runtime-spec.md#req-aid-003) | [DES-AID-003](#des-aid-003) | `ORA-AID-003`; `TST-AID-003` |
+| [REQ-AID-004](../specs/runtime-spec.md#req-aid-004) | [DES-AID-004](#des-aid-004) | `ORA-AID-004`; `TST-AID-004` |
+
+<a id="des-aid-001"></a>
+### 18.1 DES-AID-001 A command reads the identifiers from the records
+
+`record_refs.py` finds values and has no other task. It has no access to GitHub or Git of its own: the CLI gives it the existing readers and a client that can only read. The command line is expanded before it is parsed, so each command still has its usual arguments, and no gate knows the word `auto`. One table names the arguments of each command. After the search, the command runs as if the values had been written. This keeps one path for both forms and keeps all later readbacks, which also find a change between the search and the use.
+
+The pull request number comes from the PRBinding, so one request reads the pull request. A search by branch would need another one. `delivery finalize` needs only the number, and after the merge nothing can prove again that a main integration is current. It therefore reads the number directly from the saved PRBindings, which all name the same pull request. The search also reads the approved contract, which each command reads again for its own check. The Plan is chosen by the bytes of its sources and not by its time, because an older Plan can be the correct one again after a revert. `newest_record` of `next_action.py` already finds the newest result for the exact HEAD and stops at a damaged one, so both use it. "Newest" is the time of the file. Results have the name of their content, so saving an equal result again left the old time. Each way in which the CLI saves a result now renews the time, which needs no change of the record format.
+
+An expanded argument is a marker that no command line can contain. A path with the name `auto` therefore never looks like a value to find.
+
+One shared object for all identifiers was rejected. It would be a second copy of values that the records already own.
+
+- Implementation modules for REQ-AID-001: `runtime/p_ases/record_refs.py`; `runtime/p_ases/cli.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/implementation_scope.py`.
+
+<a id="des-aid-002"></a>
+### 18.2 DES-AID-002 A difference stops and names its cause
+
+Each comparison has an expected value, an observed value, and a source, so the error can name all three. A read that failed is separated from a record that is absent, because only the second one has a known next step. The readers wrap an error in their own type, so the search looks for the first error behind it. Two matching Plans stop the search: they can contain different tests, and the newest one is not always the intended one.
+
+For a commit, the values of the approved plan are the expected ones, and the current values are only compared with them. This comparison comes before the comparison of the records with each other. Otherwise a new HEAD would look like an old record that `pr ensure` can correct. The digests in the approved plan then protect the files. The search therefore cannot move an approval to a new subject.
+
+- Implementation modules for REQ-AID-002: `runtime/p_ases/record_refs.py`; `runtime/p_ases/cli.py`.
+
+<a id="des-aid-003"></a>
+### 18.3 DES-AID-003 The runtime calculates digests and forms
+
+The digests were calculated by scripts of the agents before. The runtime reads the same files for its checks, so it can calculate them without a new trust. A missing field is filled, but a wrong one is never corrected, because a wrong digest can show that a file changed.
+
+`audit fill-digests` is a separate command, so `audit independent` still receives the unchanged output of the reviewer. It checks every reference before it writes, and it replaces the file in one step. The saved formats need no new version.
+
+- Implementation modules for REQ-AID-003: `runtime/p_ases/cli.py`.
+
+<a id="des-aid-004"></a>
+### 18.4 DES-AID-004 The instructions need no copied identifier
+
+`next_action.py` prints the short forms, and the Skills show the same forms. The rule and its exceptions stand in the specification, and the lifecycle standard contains one short rule with a link to the independent-review Skill. The steps between the commands stay as they are. A command that runs all steps is another task.
+
+- Implementation modules for REQ-AID-004: `runtime/p_ases/next_action.py`.

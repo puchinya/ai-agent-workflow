@@ -1,6 +1,40 @@
 {
  "schema": "PASES_TEST_MAP_V1",
  "mapped": {
+  "TST-AID-001": [
+   "test_cli_work_readiness.RecordedIdentifierTests.test_auto_gives_each_command_the_same_values_as_the_written_form",
+   "test_cli_work_readiness.RecordedIdentifierTests.test_the_newest_result_is_taken_and_its_status_is_left_to_the_gate",
+   "test_cli_work_readiness.RecordedIdentifierTests.test_auto_is_one_word_in_the_place_of_all_values",
+   "test_cli_work_readiness.RecordedIdentifierTests.test_from_records_fills_an_approval_plan_and_its_commit",
+   "test_cli_work_readiness.RecordedIdentifierTests.test_a_rework_sync_also_finds_the_session_and_the_feedback",
+   "test_p_ases_cli.PasesCLITests.test_advance_finds_the_newest_record_of_its_transition",
+   "test_p_ases_cli.PasesCLITests.test_the_base_of_a_binding_comes_from_the_record_or_the_remote",
+   "test_p_ases_cli.PasesCLITests.test_a_scope_record_is_finalized_for_its_newest_plan",
+   "test_work_readiness.ReviewOutputTests.test_a_result_that_is_recorded_again_is_the_newest_one",
+   "test_cli_work_readiness.RecordedIdentifierTests.test_a_merged_pull_request_is_found_without_a_new_proof"
+  ],
+  "TST-AID-002": [
+   "test_cli_work_readiness.RecordedIdentifierTests.test_a_record_that_differs_stops_before_the_command",
+   "test_cli_work_readiness.RecordedIdentifierTests.test_an_unreadable_state_is_not_called_missing",
+   "test_cli_work_readiness.RecordedIdentifierTests.test_an_approved_plan_is_never_adapted_to_new_values",
+   "test_cli_work_readiness.RecordedIdentifierTests.test_from_records_refuses_other_operations_and_mixed_values",
+   "test_cli_work_readiness.RecordedIdentifierTests.test_the_review_files_must_belong_to_the_newest_readiness",
+   "test_cli_work_readiness.RecordedIdentifierTests.test_the_error_of_a_real_reader_names_its_cause",
+   "test_cli_work_readiness.RecordedIdentifierTests.test_a_stopped_start_still_shows_the_comment_notice",
+   "test_cli_work_readiness.RecordedIdentifierTests.test_a_change_on_github_after_the_approval_needs_a_new_approval"
+  ],
+  "TST-AID-003": [
+   "test_verification_cli.TestEvidenceCommandTests.test_the_digest_of_a_source_or_an_output_is_calculated_from_its_file",
+   "test_verification_cli.TestEvidenceCommandTests.test_the_digest_of_a_saved_output_is_stored",
+   "test_work_readiness.ReviewOutputTests.test_the_author_of_an_audit_file_names_only_the_evidence_files",
+   "test_work_readiness.ReviewOutputTests.test_a_wrong_or_unsafe_evidence_file_changes_nothing",
+   "test_work_readiness.ReviewOutputTests.test_the_self_audit_form_has_the_subject_and_no_result",
+   "test_work_readiness.ReviewOutputTests.test_the_completed_file_replaces_the_old_one_in_one_step"
+  ],
+  "TST-AID-004": [
+   "test_cli_work_readiness.NextConditionTests.test_no_next_step_contains_a_copied_identifier",
+   "test_distribution.DistributionMigrationTests.test_no_skill_example_asks_for_a_copied_identifier"
+  ],
   "TST-DIST-009": [
    "test_distribution.EntryDocumentTests.test_entry_documents_name_no_finished_issue",
    "test_distribution.EntryDocumentTests.test_the_record_of_retired_procedures_is_not_normative"

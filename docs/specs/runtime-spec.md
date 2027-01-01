@@ -79,6 +79,11 @@
   - [23.1 REQ-RVO-001 The reviewer writes the output](#231-req-rvo-001-the-reviewer-writes-the-output)
   - [23.2 REQ-RVO-002 The record belongs to the unchanged output](#232-req-rvo-002-the-record-belongs-to-the-unchanged-output)
   - [23.3 REQ-RVO-003 The result names the limits of its origin](#233-req-rvo-003-the-result-names-the-limits-of-its-origin)
+- [24 Issue #84 Identifiers from records](#24-issue-84-identifiers-from-records)
+  - [24.1 REQ-AID-001 A command reads the identifiers from the records](#241-req-aid-001-a-command-reads-the-identifiers-from-the-records)
+  - [24.2 REQ-AID-002 A difference stops and names its cause](#242-req-aid-002-a-difference-stops-and-names-its-cause)
+  - [24.3 REQ-AID-003 The runtime calculates digests and forms](#243-req-aid-003-the-runtime-calculates-digests-and-forms)
+  - [24.4 REQ-AID-004 The instructions need no copied identifier](#244-req-aid-004-the-instructions-need-no-copied-identifier)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -135,6 +140,10 @@
 - [REQ-RVO-001](#req-rvo-001) — 23.1 REQ-RVO-001 The reviewer writes the output
 - [REQ-RVO-002](#req-rvo-002) — 23.2 REQ-RVO-002 The record belongs to the unchanged output
 - [REQ-RVO-003](#req-rvo-003) — 23.3 REQ-RVO-003 The result names the limits of its origin
+- [REQ-AID-001](#req-aid-001) — 24.1 REQ-AID-001 A command reads the identifiers from the records
+- [REQ-AID-002](#req-aid-002) — 24.2 REQ-AID-002 A difference stops and names its cause
+- [REQ-AID-003](#req-aid-003) — 24.3 REQ-AID-003 The runtime calculates digests and forms
+- [REQ-AID-004](#req-aid-004) — 24.4 REQ-AID-004 The instructions need no copied identifier
 <!-- heading-map:end -->
 
 
@@ -426,7 +435,7 @@ python -m p_ases adc preflight ISSUE --candidate PATH --root ROOT [--repo OWNER/
 python -m p_ases adc preflight ISSUE --current-worktree --root ROOT [--repo OWNER/REPO]
 python -m p_ases issue phase-reissue ISSUE --root ROOT [--repo OWNER/REPO]
 python -m p_ases issue scope-record prepare ISSUE --plan FILE --root ROOT [--repo OWNER/REPO]
-python -m p_ases issue scope-record finalize ISSUE --plan-comment-id ID --root ROOT [--repo OWNER/REPO]
+python -m p_ases issue scope-record finalize ISSUE --plan-comment-id ID|auto --root ROOT [--repo OWNER/REPO]
 python -m p_ases issue scope-record verify ISSUE --root ROOT [--repo OWNER/REPO]
 ~~~
 
@@ -834,7 +843,7 @@ The Independent Review condition uses the `verdict` of the newest record. It is 
 
 User Review stops when an existing comment is edited or deleted after the review started. The same pull request HEAD cannot start again. Therefore every report on the pull request and the Issue must be complete before `user-review start`. From that point until the merge, no existing comment on the pull request or the Issue may be edited or deleted. A new report is a new comment.
 
-The Skills `user-review`, `delivery-control`, and `independent-review` give this procedure. The output of `user-review start` contains this notice when the command creates or resumes a review. When the command stops, its output contains the notice whenever the session of the requested review exists, wherever the command stopped. This includes a session that an earlier start saved, and a stop before the command knows the repository. Without a session, also after a failed write, the output has no notice. `delivery next` shows it for the User Review session that has not started, for the User Review that waits for a decision, and for the merge.
+The Skills `user-review`, `delivery-control`, and `independent-review` give this procedure. The output of `user-review start` contains this notice when the command creates or resumes a review. When the command stops, its output contains the notice whenever the session of the requested review exists, wherever the command stopped. When the command could not find the requested review with `auto`, any User Review session of the Issue counts ([REQ-AID-002](#req-aid-002)). This includes a session that an earlier start saved, and a stop before the command knows the repository. Without a session, also after a failed write, the output has no notice. `delivery next` shows it for the User Review session that has not started, for the User Review that waits for a decision, and for the merge.
 
 The notice changes no gate, no saved record, and no GitHub request. P-ASES cannot prevent an edit that a person makes in GitHub. The existing checks still refuse an edited or deleted comment.
 
@@ -968,3 +977,80 @@ The reviewer and the implementation agent usually use the same GitHub account. A
 The comparison uses only the comments that exist at that time. A deleted comment, or a comment whose first line starts with other text or names another subject, does not take part. An earlier result can then become the newest one again, or the output says `NOT_PUBLISHED`.
 
 The conditions for a passing review and for Readiness do not change. Missing identifiers alone do not block. The formats of the saved records do not change, and saved reviews of the formats V1, V2, and V3 stay readable.
+
+## 24 Issue #84 Identifiers from records
+
+<a id="req-aid-001"></a>
+### 24.1 REQ-AID-001 A command reads the identifiers from the records
+
+An identifier of a delivery is a value that the runtime, Git, or GitHub made: a commit SHA, a digest, a comment ID, or the path of a saved result. An agent does not type, copy, or calculate such a value when a saved record owns it.
+
+The word `auto` after the Issue number replaces all of these arguments that stand together: the pull request, the HEAD, the Plan, and the saved results. Every `verification`, `acceptance`, `audit`, `delivery readiness`, `delivery final`, and `user-review` command that takes them accepts the word. `acceptance validate` takes it a second time for the Verification result. The word stands for the complete group, so a group never contains written and found values together. `./auto` names a file with this name. `delivery finalize ISSUE auto` takes only the number of the recorded pull request, because this pull request is already merged. All saved PRBindings of the Issue must name the same pull request.
+
+`delivery owner-authorize-plan` and `delivery owner-authorize-commit` accept `--from-records` for `USER_REVIEW`, `USER_REVIEW_REWORK`, and `PR_MERGE`. The plan command needs only `--target-issue`. `user-review sync` with `auto` and `--rework-plan` also finds the session and the feedback. `issue advance --phase-evidence-comment-id auto` takes the newest phase evidence for the same transition and the approved contract. `issue scope-record finalize --plan-comment-id auto` takes the newest scope plan of the Issue. `work branch` and `work bind` accept `--base-sha auto`: a base that is already bound stays, and without a binding the remote branch names the base.
+
+Each value has one source:
+
+| Value | Source |
+|---|---|
+| Contract | the approved pointer of the Issue |
+| Pull request | the PRBinding, compared with the open pull request on GitHub |
+| HEAD | GitHub, compared with the local HEAD and the PRBinding |
+| Plan | the only saved Plan for the contract whose frozen files still have the same bytes |
+| Results | the newest saved result for the exact pull request, HEAD, contract, and Plan |
+| Session, feedback, and User Review result | the records of the newest Readiness |
+
+The command writes the values that it found as one JSON line to the error output. Its normal output does not change. The same records always give the same values. The search writes nothing and sends only read requests to GitHub.
+
+A result is the newest one when it was recorded last. A result that is recorded again becomes the newest one, also when an equal result was saved before. An older `PASS` therefore never hides a later failure.
+
+The values pass the same checks as written values. The search never passes a gate: a newest result that is not `PASS` is found and then refused by its gate. Written values stay permitted.
+
+<a id="req-aid-002"></a>
+### 24.2 REQ-AID-002 A difference stops and names its cause
+
+The search stops when a value is missing, is not unique, or differs between its sources. It never chooses between two Plans, never takes an older result in place of a damaged or failed one, and never repairs a record. The command then ends with `BLOCKED` before its own work. A stopped `user-review start` still shows the comment notice when a User Review of the Issue has begun. A command of the `issue` namespace prints the reason instead.
+
+The result contains `record_problem` with the identifier, its state, its source, the expected and the observed value, the next step, and whether a new approval is required. The states are:
+
+| State | Meaning |
+|---|---|
+| `MISSING` | no record exists |
+| `STALE` | a record exists, but it belongs to another repository, Issue, contract, pull request, HEAD, or Plan |
+| `AMBIGUOUS` | more than one record fits |
+| `INVALID` | a record was read, and its reader refused it; the reason says why |
+| `UNREADABLE` | the source gave no usable answer, so the cause is unknown |
+| `CHANGED_AFTER_APPROVAL` | the current value differs from the approved plan |
+| `UNSUPPORTED` | the command cannot search for this operation |
+
+An approved plan is never adapted. With `--from-records`, the commit first compares the pull request and the HEAD of the plan with the PRBinding and GitHub, and then the contract. A difference, and a result that disappeared after the approval, has the state `CHANGED_AFTER_APPROVAL`. A local commit or a local file that differs does not change what the owner approved, so it keeps its own state. Then the commit makes all checks that it makes for written files. A changed contract, HEAD, pull request, result, or feedback needs a new plan and a new approval.
+
+<a id="req-aid-003"></a>
+### 24.3 REQ-AID-003 The runtime calculates digests and forms
+
+`verification plan` adds the digest of a source to an Oracle or a test that names only `source_ref`. The source must be one of the frozen sources of the same input. `verification collect` calculates `output_sha256` from the file in `--test-results` or `--output-file` when the observation does not contain it. A digest that is present is compared and never replaced.
+
+`audit self-form` writes the input of the self-audit with the exact subject and every required item, and without a result. An unfinished form is refused.
+
+`audit fill-digests` completes each evidence reference that contains only a path in a self-audit input or in the output of a reviewer. Only the author of the file uses it, and a reviewer uses it before the digest is reported. A digest that is present is checked. The file cannot be its own evidence. When one reference is wrong, the command stops and the file keeps its bytes. When nothing is missing, the file also keeps its bytes. All digests cover the exact bytes of the file, so text in every language is supported.
+
+The formats of saved records do not change, and the files of earlier deliveries stay readable. The explicit forms of the inputs give the same Plan and the same evidence.
+
+<a id="req-aid-004"></a>
+### 24.4 REQ-AID-004 The instructions need no copied identifier
+
+The Skills and the list of `delivery next` show `auto` and `--from-records` for each step that supports them. They do not tell an agent to copy a SHA between commands. An agent reports the values of a result from the output of the command.
+
+These values are still passed by hand, for these reasons:
+
+- `--output-sha256` of `audit independent` comes from the reviewer. A calculated value would hide a change of the output ([REQ-RVO-002](#req-rvo-002)).
+- The comment IDs of Ruleset, Owner Recovery, and exception approvals name one decision of the owner. The same is true for `adc publish --supersede`. The usual route for a contract, `delivery owner-authorize-commit`, needs no ID.
+- The comment IDs of Consumer Activation and of `bootstrap-check` belong to a setup before the first ordinary Issue.
+- `issue scope-record prepare` prints the two lines for the commit message. The agent writes the commit message, so it copies these lines. `finalize` refuses a commit without them.
+- `user-review record` is reserved for a host and always stops.
+- The parent Integration commands and the finished procedures of single Issues keep their forms.
+- The plan file of an owner approval is named by the path that the agent chose. Its content and the recorded approval are checked as before.
+- The command, the environment, the time, and the outcome in an observation describe one run. The person or agent that ran it supplies them. `verification collect` compares the command and the environment with the Plan, and a `PASS` with the test results when the Plan requires them.
+- `issue verification-rework` names the failed evidence that permits the correction. An agent selects it on purpose.
+
+P-ASES does not control the free text of a chat. It therefore does not guarantee that a SHA in such a text is correct. Only the records and the output of the commands count.
