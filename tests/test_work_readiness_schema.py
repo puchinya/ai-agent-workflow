@@ -318,6 +318,8 @@ class WorkReadinessSchemaTests(unittest.TestCase):
         for field in good["subject"]:
             for wrong in (1.5, None, [], {}, ""):
                 damaged.append(json.dumps({**good, "subject": {**good["subject"], field: wrong}}).encode())
+        blocked = json.loads(ReadinessResult("BLOCKED", subject, ("x",), ()).to_bytes())
+        damaged.append(json.dumps({**blocked, "reasons": ["\ud800"]}).encode())
         for raw in damaged:
             with self.subTest(raw=raw[:60]), self.assertRaises(ReadinessError):
                 ReadinessResult.from_bytes(raw)

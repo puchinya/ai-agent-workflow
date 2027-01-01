@@ -1007,6 +1007,27 @@ class UserReviewCliRegressionTests(unittest.TestCase):
                 args = SimpleNamespace(root=root, readiness=root / "missing.json", issue=31, pr=37, head=HEAD)
                 self.assertFalse(_user_review_session_saved(args, "octo/repo"))
 
+    def test_damaged_review_records_block_a_repeated_start_with_the_notice(self):
+        deep = b"[" * 200000
+        for damaged in (deep, b"", b"[]", b"null", b"event", b"events"):
+            for name in ("session", "snapshot"):
+                with self.subTest(name=name, damaged=damaged[:10]), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    github = self.FakeGitHub(phase="verification")
+                    _status, result, _transition = self._run_review(root, github, "start")
+                    self.assertEqual("PENDING", result["status"])
+                    session, snapshot = map(Path, result["evidence_refs"][:2])
+                    path = session if name == "session" else snapshot
+                    raw = damaged
+                    if damaged in {b"event", b"events"}:
+                        raw = json.dumps({**json.loads(path.read_bytes()),
+                                          "events": [{}] if damaged == b"event" else None}).encode()
+                    path.write_bytes(raw)
+                    with patch("p_ases.cli._review_payload_from_github", side_effect=CLIError("stopped")):
+                        status, result, _transition = self._run_review(root, github, "start")
+                    self.assertEqual((2, "BLOCKED"), (status, result["status"]))
+                    self.assertIn("comment_notice", result)
+
     def test_the_command_shows_the_notice_for_every_error_that_stops_a_start(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1025,10 +1046,12 @@ class UserReviewCliRegressionTests(unittest.TestCase):
                 self.assertEqual("BLOCKED", result["status"])
                 return "comment_notice" in result
 
-            for error in (WorkError, GitError, GitHubError, CLIError, OSError, ValueError, PhaseRestartError):
+            for error in (WorkError, GitError, GitHubError, CLIError, OSError, ValueError, PhaseRestartError,
+                          TypeError, KeyError, AttributeError, RecursionError):
                 with self.subTest(error=error.__name__), \
                         patch("p_ases.cli._user_review_evaluation", side_effect=error("stopped")):
                     self.assertTrue(run("start", "--repo", "octo/repo"))
+                    self.assertTrue(run("start", "--repo", "Octo/Repo"))
                     self.assertFalse(run("start", "--repo", "octo/repo", head="9" * 40))
                     self.assertFalse(run("start", "--repo", "octo/other"))
                     self.assertFalse(run("sync", "--repo", "octo/repo"))
@@ -1037,6 +1060,7 @@ class UserReviewCliRegressionTests(unittest.TestCase):
                 self.assertTrue(run("start"))
                 self.assertFalse(run("start", head="9" * 40))
                 self.assertFalse(run("sync"))
+            self.assertFalse(run("start", "--repo", "bad"))
             wrong_type = READINESS.to_bytes().replace(b'"' + b"e" * 64 + b'"', b"1")
             self.assertNotEqual(READINESS.to_bytes(), wrong_type)
             for damaged in (b"{}", b"[" * 200000, wrong_type):

@@ -467,14 +467,23 @@ class ReviewFindingV3:
 
 
 UNFIXABLE_REASON = "Cannot be fixed in this work: "
-# The text starts the description, a line, or a sentence, so a description that only quotes it gives no reason.
-_REASON = re.compile(r"(?:\A|\n|[.!?]\s|。)\s*" + re.escape(UNFIXABLE_REASON) + r"(?!\s*<reason>)[\W_]*[^\W_]")
+_PLACEHOLDER = re.compile(r"[\W_]*<[^<>]*>[\W_]*")
+
+
+def _gives_reason(description: str) -> bool:
+    """Find a line that starts with the text and continues with a reason; a list or quote mark may precede it."""
+    for line in description.splitlines():
+        text = line.lstrip(" \t>*-")
+        reason = text[len(UNFIXABLE_REASON):] if text.startswith(UNFIXABLE_REASON) else ""
+        if any(map(str.isalnum, reason)) and not _PLACEHOLDER.fullmatch(reason):
+            return True
+    return False
 
 
 def unexplained_findings(findings: Iterable[ReviewFindingV3]) -> tuple[str, ...]:
     """Return the unresolved findings, of any severity, that give no reason why they stay."""
     return tuple(item.finding_id for item in findings if not item.resolved
-                 and not _REASON.search(item.description))
+                 and not _gives_reason(item.description))
 
 
 @dataclass(frozen=True)

@@ -196,7 +196,11 @@ class ReadinessResult:
             value["status"], subject, tuple(value["reasons"]), tuple(value["evidence_sha256s"]),
             value["required_check_policy_sha256"],
         ).validate()
-        if value["readiness_sha256"] != result.sha256 or result.to_bytes() != raw:
+        try:
+            matches = value["readiness_sha256"] == result.sha256 and result.to_bytes() == raw
+        except UnicodeError as exc:
+            raise ReadinessError("Readiness result contains text that is not valid Unicode") from exc
+        if not matches:
             raise ReadinessError("Readiness digest or canonical bytes do not match")
         return result
 

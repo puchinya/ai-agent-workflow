@@ -8,6 +8,7 @@ import itertools
 import json
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import ExitStack
 from pathlib import Path
@@ -23,7 +24,8 @@ from p_ases.approval_order import (
 )
 from p_ases.cli import (
     CLI_ADVANCE_TARGETS, CLIError, OwnerAuthorizationError, _activation_v2_proof,
-    _audit_independent, _delivery_final, _exception_merge_gate, _owner_merge_gate, _parser, _work_command, main,
+    _audit_independent, _delivery_final, _exception_merge_gate, _owner_merge_gate, _parser, _read_json,
+    _work_command, main,
     _apply_authorized_exception_issue_close, _read_user_review_relay_approval,
     _verify_adc_control_comment_readback,
     _advance_issue_with_adc_session, _audit_independent, _delivery_final, _delivery_readiness,
@@ -727,16 +729,19 @@ class PasesCLITests(unittest.TestCase):
 
         for severity in ("C", "D"):
             for description in (
-                    "A small problem", reason, f"A small problem. {reason}   ", "Cannot be fixed", f"{reason}.",
-                    f"{reason}\u200b", f"{reason}<reason>", f"The text `{reason}` is missing in the Skill",
-                    f"The Skill says {reason}a limit"):
+                    "A small problem", reason, f"A small problem.\n{reason}   ", "Cannot be fixed", f"{reason}.",
+                    f"{reason}\u200b", f"{reason}\nEvidence: a.py:1", f"{reason}\n\nSuggested fix: add a test",
+                    f"{reason}<reason>", f"{reason}`<reason>`", f"- {reason}<Reason>.", f"{reason}<理由>",
+                    f"The text `{reason}` is missing in the Skill", f"The Skill says {reason}a limit"):
                 with self.subTest(severity=severity, description=description):
                     message = record((severity, False, description))
                     self.assertIn("unresolved findings without a reason: F-1;", message)
                     self.assertIn("review the new HEAD", message)
+                    self.assertIn("on a line of its own", message)
                     self.assertIn(reason + "<reason>", message)
-            for description in (f"A small problem. {reason}the owner must decide", f"{reason}a limit",
-                                f"A small problem\n{reason}`x` is missing", f"小さな問題。{reason}所有者が決める"):
+            for description in (f"A small problem.\n{reason}the owner must decide", f"{reason}a limit",
+                                f"A small problem\r\n  - {reason}`x` is missing", f"> {reason}a limit\nMore text",
+                                f"小さな問題\n{reason}所有者が決める", f"{reason}<reason> needs the owner"):
                 self.assertEqual(0, record((severity, False, description)))
             self.assertEqual(0, record((severity, True, "A small problem")))
         message = record(("D", False, "One"), ("A", True, "Two"), ("D", False, f"{reason}a limit"), ("C", False, "Four"))
@@ -744,6 +749,22 @@ class PasesCLITests(unittest.TestCase):
         # Another verdict keeps its result: the findings are fixed before the next review.
         self.assertEqual(2, record(("A", False, "A violation"), ("D", False, "One"), verdict="FAIL"))
         self.assertEqual(2, record(("D", False, "One"), unit_status="FAIL", verdict="FAIL"))
+
+    def test_a_long_description_is_checked_in_a_short_time(self):
+        from p_ases.audits import ReviewFindingV3, unexplained_findings
+        started = time.process_time()
+        for part in ("\n", "  \n", "- ", "<", "Cannot be fixed in this work: \n"):
+            finding = ReviewFindingV3("D-1", "D", False, "x" + part * 50000, "a.txt#sha256=" + "d" * 64, False)
+            self.assertEqual(("D-1",), unexplained_findings((finding,)))
+        # A time that grows with the square of the length needs more than ten seconds here.
+        self.assertLess(time.process_time() - started, 5)
+
+    def test_deeply_nested_json_is_reported_as_unreadable(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "input.json"
+            path.write_bytes(b"[" * 200000)
+            with self.assertRaisesRegex(CLIError, "input is not readable UTF-8 JSON"):
+                _read_json(path, "input")
 
     def test_a_saved_review_with_an_unexplained_finding_stays_readable(self):
         from p_ases.audits import ReviewFindingV3, ReviewUnitResult, unexplained_findings, write_independent_review

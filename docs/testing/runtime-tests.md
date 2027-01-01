@@ -1226,7 +1226,7 @@ All missing conditions appear in the required order with the command or action t
 
 Requirement: [REQ-GRD-005](../specs/runtime-spec.md#req-grd-005). Design: [DES-GRD-005](../design/runtime-design.md#des-grd-005).
 
-**Setup and action:** Start a User Review, resume it, synchronize it, read its status, start one in a wrong phase, stop a start before and after it saves the session, stop a repeated start at each of its reads, and let the session write fail. Stop a start with each error type that the CLI handles, through the command entry point, and without a known repository. Use a Readiness file of another HEAD, a damaged one, and one that cannot be read. Read the saved records and count the GitHub requests. Evaluate `delivery next` with a missing session, a pending User Review, and an open merge. Read the three Skills in the source and in each host package.
+**Setup and action:** Start a User Review, resume it, synchronize it, read its status, start one in a wrong phase, stop a start before and after it saves the session, stop a repeated start at each of its reads, and let the session write fail. Stop a start with each error type that the CLI handles, through the command entry point, and without a known repository. Damage the saved session, the saved feedback snapshot, and the Plan. Name the repository in another letter case. Use a Readiness file of another HEAD, a damaged one, and one that cannot be read. Read the saved records and count the GitHub requests. Evaluate `delivery next` with a missing session, a pending User Review, and an open merge. Read the three Skills in the source and in each host package.
 
 <a id="ora-grd-005"></a>
 <a id="ora-grd-005-the-notice-appears-before-and-during-the-review"></a>
@@ -1254,7 +1254,7 @@ The contract without the matrix is `BLOCKED`, and the message names `docs/testin
 
 Requirement: [REQ-GRD-007](../specs/runtime-spec.md#req-grd-007). Design: [DES-GRD-007](../design/runtime-design.md#des-grd-007).
 
-**Setup and action:** Give `audit independent` a `PASS` result with one unresolved finding of each severity that may stay unresolved. Use a description without a reason, with an empty reason, with a description that only quotes the text, with the placeholder, and with a reason. Repeat it with a resolved finding, with several findings, and with a verdict other than `PASS`. Read a saved review that has an unresolved D finding without a reason. Read the four Skills in the source and in each host package.
+**Setup and action:** Give `audit independent` a `PASS` result with one unresolved finding of each severity that may stay unresolved. Use a description without a reason, with an empty reason before another line, with a description that only quotes the text inside a sentence, with a placeholder, and with a reason after a list mark. Repeat it with a resolved finding, with several findings, and with a verdict other than `PASS`. Read a saved review that has an unresolved D finding without a reason. Read the four Skills in the source and in each host package.
 
 <a id="ora-grd-007"></a>
 <a id="ora-grd-007-a-finding-without-a-reason-is-not-recorded"></a>
