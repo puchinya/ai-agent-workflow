@@ -138,6 +138,17 @@
    "test_verification_cli.TestEvidenceCommandTests.test_the_final_command_names_the_missing_test",
    "test_verification_plan.SavedRecordTests.test_fixed_records_keep_their_bytes_and_digests",
    "test_verification_plan.JudgeTests.test_a_plan_that_avoids_the_mapped_tests_gives_no_pass"
+  ],
+  "TST-TEV-004": [
+   "test_verification_cli.TestEvidenceCommandTests.test_the_matrix_links_a_test_specification_to_its_requirements",
+   "test_verification_cli.TestEvidenceCommandTests.test_a_test_specification_without_a_linked_item_is_refused",
+   "test_verification_cli.TestEvidenceCommandTests.test_a_link_to_an_unneeded_requirement_or_a_bad_matrix_is_refused",
+   "test_verification_cli.TestEvidenceCommandTests.test_each_test_specification_needs_a_linked_item",
+   "test_verification_cli.TestEvidenceCommandTests.test_linked_test_items_do_not_reduce_the_required_set",
+   "test_verification_cli.TestEvidenceCommandTests.test_a_declared_requirement_needs_no_matrix",
+   "test_verification_cli.TestEvidenceCommandTests.test_the_real_distribution_tests_are_enough",
+   "test_verification_cli.TestEvidenceCommandTests.test_a_stored_plan_needs_a_requirement_that_the_contract_gets_later",
+   "test_verification_cli.TestEvidenceCommandTests.test_each_item_of_the_real_matrix_has_a_heading"
   ]
  },
  "manual": {},

@@ -96,6 +96,7 @@
   - [16.1 DES-TEV-001 Test map](#161-des-tev-001-test-map)
   - [16.2 DES-TEV-002 Results of one test run](#162-des-tev-002-results-of-one-test-run)
   - [16.3 DES-TEV-003 A requirement passes only with its own tests](#163-des-tev-003-a-requirement-passes-only-with-its-own-tests)
+  - [16.4 DES-TEV-004 Requirements of a test specification](#164-des-tev-004-requirements-of-a-test-specification)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -172,6 +173,7 @@
 - [DES-TEV-001](#des-tev-001) — 16.1 DES-TEV-001 Test map
 - [DES-TEV-002](#des-tev-002) — 16.2 DES-TEV-002 Results of one test run
 - [DES-TEV-003](#des-tev-003) — 16.3 DES-TEV-003 A requirement passes only with its own tests
+- [DES-TEV-004](#des-tev-004) — 16.4 DES-TEV-004 Requirements of a test specification
 <!-- heading-map:end -->
 
 
@@ -966,6 +968,7 @@ The Skills hold the procedure, because only the host starts a subagent and sends
 | [REQ-TEV-001](../specs/runtime-spec.md#req-tev-001) | [DES-TEV-001](#des-tev-001) | `ORA-TEV-001`; `TST-TEV-001` |
 | [REQ-TEV-002](../specs/runtime-spec.md#req-tev-002) | [DES-TEV-002](#des-tev-002) | `ORA-TEV-002`; `TST-TEV-002` |
 | [REQ-TEV-003](../specs/runtime-spec.md#req-tev-003) | [DES-TEV-003](#des-tev-003) | `ORA-TEV-003`; `TST-TEV-003` |
+| [REQ-TEV-004](../specs/runtime-spec.md#req-tev-004) | [DES-TEV-004](#des-tev-004) | `ORA-TEV-004`; `TST-TEV-004` |
 
 <a id="des-tev-001"></a>
 <a id="des-tev-001-test-map"></a>
@@ -994,3 +997,12 @@ The evidence record has the field `output_sha256`. For the type `test_results`, 
 `evaluate_evidence` selects the newest evidence as before. When that evidence has the type `test_results`, it also judges the mapped tests, for every outcome, so the reasons name the tests. The outcome of the record still counts, so this can only add reasons. `verification collect` uses the same function and refuses a `PASS` that the file does not support. `evaluate_evidence` checks the stored bytes again, so a record that was written in another way gives no `PASS`.
 
 - Implementation modules for REQ-TEV-003: `runtime/p_ases/test_evidence.py`; `runtime/p_ases/verification.py`; `runtime/p_ases/cli.py`.
+
+<a id="des-tev-004"></a>
+### 16.4 DES-TEV-004 Requirements of a test specification
+
+Most test specifications use the IDs of Oracles and test items in their headings and leave the requirement links to the matrix. The runtime therefore reads the links that the Plan already freezes, and the documents need no second list of requirements that can become different.
+
+`cli.py` collects the required set as before. It reads the matrix only when no test specification declares a requirement, so a repository that declares them sees no change. `test_evidence.py` finds the test items in the headings outside code blocks and comments, and reuses the reader of the matrix links. The result only answers whether a test specification covers a required requirement; it is never added to the required set. `_load_plan` uses the same function, so a saved Plan is judged by the same rule.
+
+- Implementation modules for REQ-TEV-004: `runtime/p_ases/test_evidence.py`; `runtime/p_ases/cli.py`.

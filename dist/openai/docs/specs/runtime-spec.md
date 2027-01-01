@@ -74,6 +74,7 @@
   - [22.1 REQ-TEV-001 Test map](#221-req-tev-001-test-map)
   - [22.2 REQ-TEV-002 Results of one test run](#222-req-tev-002-results-of-one-test-run)
   - [22.3 REQ-TEV-003 A requirement passes only with its own tests](#223-req-tev-003-a-requirement-passes-only-with-its-own-tests)
+  - [22.4 REQ-TEV-004 Requirements of a test specification](#224-req-tev-004-requirements-of-a-test-specification)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -126,6 +127,7 @@
 - [REQ-TEV-001](#req-tev-001) — 22.1 REQ-TEV-001 Test map
 - [REQ-TEV-002](#req-tev-002) — 22.2 REQ-TEV-002 Results of one test run
 - [REQ-TEV-003](#req-tev-003) — 22.3 REQ-TEV-003 A requirement passes only with its own tests
+- [REQ-TEV-004](#req-tev-004) — 22.4 REQ-TEV-004 Requirements of a test specification
 <!-- heading-map:end -->
 
 
@@ -911,3 +913,17 @@ For a mapped test item, Verification reads each mapped test in the stored result
 The record formats `PASES_VERIFICATION_PLAN_V1`, `PASES_VERIFICATION_TRACE_V1`, `PASES_VERIFICATION_EVIDENCE_V1`, and the Verification result do not change. Saved records stay readable. In a repository with the map, a Plan that does not freeze the map cannot give a new `PASS`.
 
 The map proves which tests ran. It does not prove that they check enough. The Independent Review compares the mapped tests with the Oracle.
+
+<a id="req-tev-004"></a>
+### 22.4 REQ-TEV-004 Requirements of a test specification
+
+A Plan needs every requirement of the approved ADC and every requirement that starts a line, a heading, or a table row of a frozen specification or test specification. This set does not become smaller through the rules below.
+
+At least one frozen test specification must cover a requirement of this set. There are two ways:
+
+- The test specification declares a requirement: a line, heading, or table row starts with its `REQ-ID`.
+- No test specification declares one, and the Plan freezes `docs/testing/traceability.md`. The matrix then links a required requirement to a test item, and a heading of a frozen test specification starts with the ID of that item. Section numbers before the ID do not count, also when there are several. A space, `:`, `|`, `(`, or the end of the line follows the ID. In this way, each frozen test specification must have such a heading for an item that the matrix links to some requirement.
+
+The second way adds no requirement to the Plan, so a test specification with items of other requirements does not extend the work. A test item that occurs only in the text, in a list, in a link, in a code block, or in a comment is not enough. A test specification that covers another area does not take the place of the one that defines the test items of the changed requirements.
+
+In all other cases `verification plan` stops before it stores a Plan. This includes a matrix that is missing, unreadable, or not valid UTF-8 text. The reason names the matrix, the test specifications, and the next step. Every command that reads a stored Plan applies the same rule. A source that changed or disappeared after the Plan stops that command earlier, as before. A Plan whose test specification declares a requirement works as before, and the Plan format and its digest do not change.
