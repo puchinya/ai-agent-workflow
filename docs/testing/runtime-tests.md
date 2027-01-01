@@ -167,6 +167,8 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [9.2.1 ORA-TEV-002 The file names what one run executed](#921-ora-tev-002-the-file-names-what-one-run-executed)
   - [9.3 TST-TEV-003 A requirement passes only with its own tests](#93-tst-tev-003-a-requirement-passes-only-with-its-own-tests)
     - [9.3.1 ORA-TEV-003 Other tests do not replace a mapped test](#931-ora-tev-003-other-tests-do-not-replace-a-mapped-test)
+  - [9.4 TST-TEV-004 Requirements of a test specification](#94-tst-tev-004-requirements-of-a-test-specification)
+    - [9.4.1 ORA-TEV-004 The frozen links decide the coverage](#941-ora-tev-004-the-frozen-links-decide-the-coverage)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -319,6 +321,8 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
 - [ORA-TEV-002](#ora-tev-002) — 9.2.1 ORA-TEV-002 The file names what one run executed
 - [TST-TEV-003](#tst-tev-003) — 9.3 TST-TEV-003 A requirement passes only with its own tests
 - [ORA-TEV-003](#ora-tev-003) — 9.3.1 ORA-TEV-003 Other tests do not replace a mapped test
+- [TST-TEV-004](#tst-tev-004) — 9.4 TST-TEV-004 Requirements of a test specification
+- [ORA-TEV-004](#ora-tev-004) — 9.4.1 ORA-TEV-004 The frozen links decide the coverage
 <!-- heading-map:end -->
 
 
@@ -784,7 +788,7 @@ The #63 null-target ADC plan remains V3 `AUTHORIZED` with its historical CLI res
 
 ### 3.6 V5 recovery runtime coverage
 
-REQ-OAC-010 runtime implementation coverage is exercised through `tests/test_owner_authorization.py`, `tests/test_user_review_relay.py`, `tests/test_user_review_cli.py`, and `tests/test_p_ases_cli.py`. The stable lifecycle oracle and end-to-end recovery sequence are defined in [TST-OAC-010](pases-lifecycle-tests.md#tst-oac-010) and [ORA-OAC-010](pases-lifecycle-tests.md#ora-oac-010).
+The runtime implementation coverage of REQ-OAC-010 is exercised through `tests/test_owner_authorization.py`, `tests/test_user_review_relay.py`, `tests/test_user_review_cli.py`, and `tests/test_p_ases_cli.py`. The stable lifecycle oracle and end-to-end recovery sequence are defined in [TST-OAC-010](pases-lifecycle-tests.md#tst-oac-010) and [ORA-OAC-010](pases-lifecycle-tests.md#ora-oac-010).
 
 The Issue #81 recovery regression also proves that the full snapshot retains the original named PR review remediations and the single ADC-bound post-V5 PR comment while the V5 evaluator keeps the original historical feedback digest. The post-V5 comment is accepted only after direct/list/direct identity equality and exact plan binding; altered fields, duplicates, or an unbound event block.
 
@@ -1337,3 +1341,15 @@ Requirement: [REQ-TEV-003](../specs/runtime-spec.md#req-tev-003). Design: [DES-T
 #### 9.3.1 ORA-TEV-003 Other tests do not replace a mapped test
 
 Only the passing mapped test gives `PASS`. A failed one gives `FAIL` with its name, also when the run has the outcome `FAIL`, and every other case gives `BLOCKED` with the names of the item and the test. Migrating and manual requirements keep the earlier rule. Saved records are read as before, and their digests do not change.
+
+<a id="tst-tev-004"></a>
+### 9.4 TST-TEV-004 Requirements of a test specification
+
+Requirement: [REQ-TEV-004](../specs/runtime-spec.md#req-tev-004). Design: [DES-TEV-004](../design/runtime-design.md#des-tev-004).
+
+**Setup and action:** Create Plans with a test specification that only has headings for its test items. Use headings with no, one, and two section numbers. Freeze the matrix, leave it out, link the items only to a requirement that the Plan does not need, remove the matrix, make it unreadable, damage its text, and name the items only in a paragraph, a list, a link, a code block, a comment, or a longer name. Add a second test specification without a linked item, and one whose items belong to another requirement. Leave out a requirement of the contract and one of the specification. Use a test specification that declares its requirements, without a matrix and with a damaged one. Validate a stored Plan, also after the contract gets another requirement. Read the real documents of this repository with `distribution-tests.md` as the only test specification, and compare all items of the matrix with the headings.
+
+<a id="ora-tev-004"></a>
+#### 9.4.1 ORA-TEV-004 The frozen links decide the coverage
+
+A Plan is created when the matrix links an item with its own heading to a required requirement, and its required set is exactly the requirements of the contract and of the declaring sources. The stored Plan is read by the same rule: only the missing evidence stays open, and a requirement that the contract gets later is reported as missing. Each other case is refused, no Plan is stored, and the reason names the matrix, the test specification, and the next step. A second test specification without a linked item is refused by its own name, and one for another requirement is accepted. A Plan without a required requirement is refused as before. A test specification that declares its requirements works without the matrix. With the real documents, `distribution-tests.md` alone is enough, and no requirement of another area is needed. Each item of the matrix has a heading in a real test specification.
