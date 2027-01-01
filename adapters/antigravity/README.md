@@ -6,21 +6,28 @@ To use the CLI from a consumer checkout, install this directory with `python -m 
 
 Host-managed worktree support in Antigravity is unverified. With `workspace.isolation=auto`, the `work-execution` Skill uses the current-checkout flow; `required` blocks before source edits when no verified native isolation capability is available.
 
+The host owns the orchestration. The complete rules are in these files of this package:
 
-For the one-time `puchinya/ai-agent-workflow` Issue #63 / PR #64 adoption, complete and push bootstrap implementation and pass exact-final-HEAD Required CI before presenting the full immutable adoption plan. A distinct direct same-conversation Owner approval for that exact plan must reach the authenticated V3 in-process route before apply. If the active Antigravity host does not expose the actual user-role event, stop with `CHAT_PROVENANCE_UNAVAILABLE`; never claim adoption or produce ordinary PASS evidence before that path succeeds. Do not recreate a missing historical V1 Binding. After adoption, Independent Review binds `execution-adoption:<epoch-sha256>` and all normal current-HEAD gates remain required. The adoption decision is not User Review, Ruleset, Activation, or merge authorization.
+- `standards/lifecycle.md`: the order of the work, corrections, Readiness, the User Review session, and live Admin commands.
+- `skills/delivery-control/SKILL.md`: Review Readiness and Final Delivery.
+- `skills/user-review/SKILL.md`: the user's decision, and a change request after User Review starts.
 
-The host owns one lifecycle orchestration for ordinary single/child Issues: exact approved ADC/rebaseline and Binding, specification/design/Test Oracle receipts, `ready`, `execution`, implementation, current Verification/Acceptance/Self-Audit and native Independent Review, then `verification`, Review Readiness, and `user-review start`. Fix every Independent Review finding that the work can fix, of any severity, in `execution`; the same child reviews each changed HEAD. Do not move verification back to execution implicitly. Runtime commands remain one-shot mutations and readbacks. Readiness cannot PASS before verification or while any `attention:*` label is present; attention is cleared only through the existing attention workflow. User Review validates exact kind/phase/attention before writes, and re-reads all three before its label update. A lost label-write response is resolved by exact full-label readback without repeating a confirmed write. In `user-review`, Readiness can only recompute the same subject/Readiness SHA already held by its immutable session. Start/sync resumes an exact interrupted session without changing `started_at`. Treat `PENDING` (exit code 2) as `WAITING_USER_REVIEW_DECISION` only after session, complete snapshot, and `phase:user-review` readback; no approval is implied.
+The owner authorization route is specified for standard Codex and Claude Code only. Make ADC approval, User Review, and PR merge decisions from one of those hosts, not from Antigravity.
 
-Independent Review requires a dedicated child actually spawned and joined by the Antigravity host, with a child-authored result for the exact current subject. Missing host `spawn_session_id`, `reviewer_id`, or `implementation_binding_id` alone does not block; P-ASES records `LIMITED` confidence and the missing values. When all three are present and match, it records `HIGH`. No child result, unavailable/failed/unknown native spawn or join, implementation-context result, stale evidence, or available mismatching binding blocks. The parent ingests the unchanged artifact through `audit independent`; do not substitute a second prompt in the implementation context, a human fallback, or User Review. Host support for delegation and reporting these IDs remains host-specific.
+Main rules for each Issue:
 
-For the already adopted Issue #63 / PR #64 epoch, a later approved ADC stays a forward continuation: preserve the epoch and adoption journal, wait for that ADC generation's V2 Phase Applied record, then run only `work adoption-refresh 63 --repo puchinya/ai-agent-workflow --root .`. The host verifies the exact current ADC/HEAD PRBinding V3 and V2 checkpoint readback. `work recover` remains read-only, same-generation `pr ensure` cannot bridge an ADC generation, and no new adoption approval or adoption journal is created.
+- Fix every Independent Review finding that the work can fix, of any severity, in `execution`; the same child reviews each changed HEAD.
+- Do not move `verification` back to `execution` implicitly.
+- ADC approval, User Review, and PR merge each need their own plan and decision.
+
+Independent Review needs a dedicated child that the Antigravity host spawned and joined. Follow `skills/independent-review/SKILL.md`. Do not substitute a second prompt in the implementation context, a human fallback, or User Review. Host support for delegation and for reporting the host IDs remains host-specific.
 
 ### Approval order and Git hooks
 
-This package has no host hooks, because the Antigravity hook contract is unverified. `delivery owner-authorize-commit` stops for an ordinary Issue unless the approval order is recorded. The owner runs `python -m p_ases delivery owner-authorize-confirm --plan PLAN_PATH` in their own terminal.
+This package has no host hooks, because the Antigravity hook contract is unverified. `delivery owner-authorize-commit` stops for an ordinary Issue unless the approval order is recorded. Use a standard Codex or Claude Code session for it.
 
-`python -m p_ases project guard install --root .` adds two Git hooks that stop a commit or push with a path outside the approved edit scope. Run it only when the user agreed. `project guard status` shows the state and `project guard uninstall` removes only P-ASES hooks.
+The optional commit and push guard is described in `standards/lifecycle.md`. Install it only when the user agreed.
 
-### Issue #71 live Admin boundary
+### Live Admin boundary
 
-Issue #71 live Admin and Activation V2 operations are limited to an owner-controlled local interactive Codex or Claude Code session, or an owner-controlled local VM. Antigravity sessions are not admitted for live Admin work by this contract. The runtime uses `isolated-gh-device` with a fresh private mode-0700 `GH_CONFIG_DIR`, removes ambient GitHub token variables from Admin children, and requires authenticated owner identity plus complete current Admin policy readback. Hosted, Cloud, CI, remote, noninteractive, or unconfirmed contexts fail closed. A `403` or incomplete read is `UNAVAILABLE/BLOCKED`, never proof that protection is absent. The local-host confirmation is an operational trust assumption, not cryptographic host attestation. Ruleset apply, Setup PR merge, Activation, Issue #63 closure, and implementation PR merge retain separate authorization gates.
+Antigravity sessions are not admitted for live Admin work. Use an owner-controlled local interactive Codex or Claude Code session, or an owner-controlled local VM. The complete rules are in `standards/lifecycle.md`.

@@ -1,0 +1,58 @@
+# Delivery lifecycle standard
+
+This standard is the one source of the lifecycle rules that several Skills and host guides use. A Skill adds only the steps of its own task. When a Skill and this standard differ, stop and report the difference.
+
+The rules apply to ordinary `single` and `child` Issues. Parent Integration and parent User Review stay on their separate route.
+
+## Order
+
+The host runs one sequence:
+
+1. Approved ADC, with a Phase restart or rebaseline only when the ADC authorizes it.
+2. Exact frozen Binding.
+3. Specification, design, and Test Oracle artifacts with their receipts, then `ready`.
+4. `execution` and the implementation.
+5. Current Verification, Acceptance, Self-Audit, Required CI, and a current native Independent Review.
+6. `verification` and Review Readiness.
+7. `user-review start`.
+
+CLI commands are one-shot mutations and readbacks. Skills and host guides own the orchestration.
+
+## Corrections
+
+- Fix review findings while the phase is `execution`. The same child reviews every changed HEAD.
+- Advance to `verification` only after the complete current set of evidence is PASS. `issue advance` never goes back from `verification` to `execution`. It stops as `BLOCKED_PHASE_REWORK_DECISION_REQUIRED`.
+- Before User Review, the only ordinary correction that returns to `execution` is `issue verification-rework`. It needs a review with the verdict `FAIL` and an unresolved category-A finding, or a Verification result that the runtime evaluates again as failed, for the exact current HEAD. It must run before any edit or push.
+- A Phase rework that the current ADC authorizes and an approved Owner Recovery are separate routes. Each needs its own authorization.
+- `issue verification-rework` allows at most three corrections for each approved ADC generation. It rejects an absent or mismatched Binding, PR, ADC, or Phase generation, an earlier User Review session, an attention state, and an unchanged HEAD. It never edits earlier receipts.
+- Supply the canonical frozen Verification Plan with `--plan`. The failing result must match the repository, approved ADC comment and digest, Issue, PR, Plan SHA, and current HEAD.
+- A pending Intent blocks the ordinary phase advance until its Applied record is proven. The next `execution → verification` needs a new descendant commit. Evaluate every quality gate again at the new HEAD and never inherit an earlier PASS.
+- After User Review begins, only an authenticated `CHANGES_REQUESTED` decision may authorize edits in the approved scope: `USER_REVIEW_REWORK` in `solo_owner` mode, or, in `external_reviewer` mode, a formal review or an exact `P-ASES-DECISION` comment of an eligible reviewer for the current HEAD.
+
+## Readiness and the User Review session
+
+- Readiness cannot newly PASS outside `verification` or while any `attention:*` label is present. Clear attention only through the existing attention workflow. In `user-review`, Readiness may only reproduce the exact subject and Readiness SHA that the immutable session already holds.
+- User Review checks the kind, phase, and attention before it writes a session or feedback snapshot, and reads them again before its label update. When the response of a label write is lost, confirm the complete intended label set by readback and do not repeat a confirmed write.
+- In `verification`, `start` may create one session. In `user-review`, only a matching existing session may resume.
+- If an interruption leaves the exact session in `verification`, `sync` preserves its `started_at`, completes the snapshot readback, and performs the normal phase update and readback. A missing or mismatched session blocks without an overwrite.
+- `PENDING` (exit code 2) is ordinary waiting. Report `WAITING_USER_REVIEW_DECISION` only after you read back the session, the complete feedback snapshot, and `phase:user-review`. This does not record approval.
+
+## Execution identity
+
+- `context show` reports the identity of the work. An ordinary Issue has an ExecutionBinding, and a review names it as `execution-binding:<digest>`.
+- When `context show` reports `ACTIVE_EPOCH`, use only that active epoch, its verified attachment, and the Phase receipts of that generation. A review names it as `execution-epoch:<digest>`. Do not run `work base`, `work branch`, `work bind`, or `work recover` to create or rebuild this identity. `pr ensure` records the epoch digest in the PRBinding and the WorkCheckpoint, and Readiness and delivery verify it. Earlier epochs and Bindings are immutable history, and their evidence cannot produce PASS.
+
+## Live Admin and Activation commands
+
+- Run them only from an owner-controlled local interactive terminal, for example local Codex, local Claude Code, or an owner-controlled local VM. Hosted, cloud, CI, SSH, remote, noninteractive, and unconfirmed contexts stop before any write.
+- The only Admin path is `isolated-gh-device` with a fresh private `GH_CONFIG_DIR` of mode 0700. It removes the ambient GitHub token variables from the Admin children. Do not use another credential route.
+- Stop before you plan, apply, create a Setup PR, or record Activation when the local confirmation, the device authentication, the owner identity, or the complete Admin policy readback is unavailable. A `403` or an incomplete read is `UNAVAILABLE` or `BLOCKED`, never proof that protection is absent.
+- The local confirmation is an operational trust assumption, not a cryptographic proof of the host. Ruleset apply, Setup PR merge, Activation, Issue close, and the merge of an implementation PR need separate authorizations.
+
+## Commit and push guard
+
+`python -m p_ases project guard install --root .` adds two Git hooks that stop a commit or push with a path outside the approved edit scope. Run it only when the user agreed. `project guard status` shows the state, and `project guard uninstall` removes only P-ASES hooks. Do not use `--no-verify`.
+
+## Related resources
+
+See the [ADC standard](adc.md) and the [documentation synchronization standard](documentation-sync.md).

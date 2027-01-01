@@ -680,6 +680,7 @@ class ADCForwardGenerationBatchTests(unittest.TestCase):
                 active = 0
                 maximum_active = 0
                 lock = threading.Lock()
+                overlapped = threading.Event()
                 original_issue_comment = github.issue_comment
 
                 def tracked_issue_comment(number: int, comment_id: int):
@@ -687,7 +688,12 @@ class ADCForwardGenerationBatchTests(unittest.TestCase):
                     with lock:
                         active += 1
                         maximum_active = max(maximum_active, active)
+                        if active > 1:
+                            overlapped.set()
                     try:
+                        # Hold the first read until another one runs, so that a busy computer does not matter.
+                        if not overlapped.wait(10):
+                            overlapped.set()
                         time.sleep(0.002)
                         return original_issue_comment(number, comment_id)
                     finally:

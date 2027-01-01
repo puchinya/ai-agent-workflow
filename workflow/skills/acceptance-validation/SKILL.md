@@ -16,15 +16,15 @@ Owner: runtime/p_ases/acceptance.py. Inputs are the exact ADC and PR subject, fr
 4. Publish and verify the recomputed result after all required observations pass.
 5. Keep P-ASES parent acceptance separate from child acceptance and ordinary User Review.
 
-For Issue #71, require the active `PASES_ISSUE_EXECUTION_EPOCH_V3` execution epoch and an exact PRBinding V4 epoch digest. The epoch-2 V2 record is immutable predecessor history and cannot satisfy the current subject. Acceptance from an earlier Binding or Phase generation cannot satisfy the current subject.
+When `context show` reports `ACTIVE_EPOCH`, require that active epoch and a PRBinding with its exact digest, as the [lifecycle standard](../../standards/lifecycle.md) states. Acceptance from an earlier Binding or Phase generation cannot satisfy the current subject.
 
 ## CLI
 
 ~~~sh
-python -m p_ases acceptance prepare 32 42 HEAD40 path/to/plan.json spec_change path/to/observations.json --repo OWNER/REPO --root .
-python -m p_ases acceptance validate 32 42 HEAD40 path/to/plan.json spec_change path/to/observations.json path/to/verification.json --repo OWNER/REPO --root .
-python -m p_ases acceptance publish 32 path/to/result.json --repo OWNER/REPO --root .
-python -m p_ases acceptance verify 32 path/to/result.json --repo OWNER/REPO --root .
+python -m p_ases acceptance prepare 123 456 HEAD40 path/to/plan.json spec_change path/to/observations.json --repo OWNER/REPO --root .
+python -m p_ases acceptance validate 123 456 HEAD40 path/to/plan.json spec_change path/to/observations.json path/to/verification.json --repo OWNER/REPO --root .
+python -m p_ases acceptance publish 123 path/to/result.json --repo OWNER/REPO --root .
+python -m p_ases acceptance verify 123 path/to/result.json --repo OWNER/REPO --root .
 ~~~
 
 ## Failure handling and output

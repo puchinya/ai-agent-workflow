@@ -8,6 +8,10 @@ description: Validate the complete child DAG and parent evidence against current
 
 Owner: runtime/p_ases/integration.py, issue_graph.py, and user_review.py. Inputs are the parent ADC, fixed child set and dependency DAG, child Issues and PRs, merged SHAs, current main, and trusted GitHub Actions evidence.
 
+## Supported parent
+
+The parent commands of the current runtime accept only the migration parent Issue #26 and its children #27–#32, and that migration is complete. Issue #26 is closed, so the steps below cannot pass now. They document the fixed route of the commands. For every other parent, stop and report that the runtime does not support its Integration yet. Do not replace the gate with a manual check. The fixed numbers in this Skill stay until the runtime accepts other parents.
+
 ## Workflow
 
 1. Re-read the parent ADC and its current approval pointer. Confirm the fixed child Issues #27–#32 are all closed, each closing PR is merged into `main`, every dependency edge is correct, and all six merge commits are ancestors of the current `main` commit. If any child remains open or unmerged, stop with parent Integration blocked.
@@ -36,13 +40,12 @@ python -m p_ases delivery parent 26 --verification-comment-id VERIFICATION_COMME
 
    Require `issue integration-check` to return `PASS` before interpreting the `delivery parent` result. Both commands re-read the exact current comments and their Actions provenance. Parent Integration, parent User Review, Activation, merge, and release remain separate decisions.
 
-
 ## Lifecycle handoff
 
-Child Issues in the parent DAG follow the ordinary single/child sequence: approved ADC/rebaseline, exact frozen Binding, specification/design/Test Oracle artifacts and receipts, `ready`, `execution`, implementation, current Verification/Acceptance/Self-Audit and native Independent Review, then `verification`, Review Readiness, and `user-review start`. Parent Integration and parent User Review remain on their separate parent route. Findings are fixed during `execution` at a new HEAD that the same child reviews. Runtime commands are one-shot mutations/readbacks; Skills and adapters own orchestration. Readiness cannot PASS outside its permitted phase/session, and PENDING is waiting only after session, feedback snapshot, and `phase:user-review` readback.
+Child Issues follow the [lifecycle standard](../../standards/lifecycle.md). Parent Integration and parent User Review stay on their separate parent route. Findings are fixed during `execution` at a new HEAD that the same child reviews.
 
 ## Failure handling and output
 
-Handwritten PASS, stale run, wrong repository/SHA/App/event/workflow, skipped step, incomplete matrix, open child, mutated pointer, or wrong merge ancestry blocks. Report the exact child or Actions source and failed identity field. Do not treat #32's open PR as parent acceptance.
+Handwritten PASS, stale run, wrong repository/SHA/App/event/workflow, skipped step, incomplete matrix, open child, mutated pointer, or wrong merge ancestry blocks. Report the exact child or Actions source and failed identity field. Do not treat an open child PR as parent acceptance.
 
 Next owner: delivery-control aggregates final parent status. See the [integration design](../../docs/design/workflow-design.md) and [workflow specification](../../docs/specs/workflow-spec.md).
