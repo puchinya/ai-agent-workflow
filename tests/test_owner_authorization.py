@@ -16,6 +16,7 @@ from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
+sys.path.insert(0, str(ROOT / "tests"))
 
 from p_ases.owner_authorization import (
     BOOTSTRAP_REWORK, BOOTSTRAP_REWORK_ADDITIONAL_POST_V5_FEEDBACK,
