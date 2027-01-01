@@ -14,6 +14,7 @@ from typing import Any, Iterable
 from urllib.parse import urlsplit
 
 from .evidence_store import EvidenceRecord, VerificationSubject
+from .test_evidence import TEST_RESULTS_TYPE, TestEvidence, judge_record, plan_problems
 from .verification_plan import PlanEntry, VerificationPlan, entry_ref
 
 
@@ -304,6 +305,7 @@ def build_verification_result(
     records: Iterable[EvidenceRecord],
     check_result: GateResult,
     policy: RequiredCheckPolicy | None,
+    test_evidence: TestEvidence = TestEvidence(None, {}),
 ) -> VerificationResult:
     """Freeze the complete final gate, including the exact Check policy digest."""
     plan.validate()
@@ -311,7 +313,7 @@ def build_verification_result(
     rows = tuple(records)
     if not isinstance(check_result, GateResult):
         check_result = GateResult("BLOCKED", ("Required Check result is missing or malformed",), subject).validate()
-    check = verify_final(plan, subject, rows, check_result)
+    check = verify_final(plan, subject, rows, check_result, test_evidence)
     policy_sha = None
     if policy is not None:
         try:
@@ -517,6 +519,7 @@ def evaluate_evidence(
     plan: VerificationPlan,
     subject: VerificationSubject,
     records: Iterable[EvidenceRecord],
+    test_evidence: TestEvidence = TestEvidence(None, {}),
 ) -> GateResult:
     """Require a current, passing record for every Plan entry's evidence type."""
     if not isinstance(plan, VerificationPlan) or not isinstance(subject, VerificationSubject):
@@ -533,7 +536,7 @@ def evaluate_evidence(
     rows = tuple(records)
     if any(not isinstance(record, EvidenceRecord) for record in rows):
         return GateResult("BLOCKED", ("Evidence collection contains a malformed record",), subject).validate()
-    reasons: list[str] = []
+    reasons: list[str] = list(plan_problems(plan, test_evidence.test_map))
     planned: dict[str, PlanEntry] = {entry_ref(entry): entry for entry in plan.entries}
     observed: dict[tuple[str, str], list[EvidenceRecord]] = {}
     for record in rows:
@@ -577,6 +580,10 @@ def evaluate_evidence(
                 concerns.append(f"mandatory Evidence is flaky: {ref} / {evidence_type}")
             elif latest.outcome != "PASS":
                 reasons.append(f"mandatory Evidence is {latest.outcome}: {ref} / {evidence_type}")
+            if evidence_type == TEST_RESULTS_TYPE:
+                failed, unproven = judge_record(latest, entry.test_id, test_evidence)
+                failures.extend(failed)
+                reasons.extend(unproven)
     if failures:
         return GateResult("FAIL", tuple(failures + reasons + concerns), subject).validate()
     if reasons:
@@ -591,8 +598,9 @@ def verify_final(
     subject: VerificationSubject,
     records: Iterable[EvidenceRecord],
     check_result: GateResult,
+    test_evidence: TestEvidence = TestEvidence(None, {}),
 ) -> GateResult:
-    evidence_result = evaluate_evidence(plan, subject, records)
+    evidence_result = evaluate_evidence(plan, subject, records, test_evidence)
     if not isinstance(check_result, GateResult):
         return GateResult("BLOCKED", ("Required Check result is missing or malformed",), subject).validate()
     check_result.validate()

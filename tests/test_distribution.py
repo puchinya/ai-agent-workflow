@@ -162,6 +162,22 @@ class DistributionMigrationTests(unittest.TestCase):
                 for text in expected:
                     self.assertIn(text, packaged, (host, relative))
 
+    def test_source_and_packages_state_the_test_map_rules(self):
+        rules = {
+            "skills/verification-evidence/SKILL.md": (
+                "freeze it as the source kind `test_map`", "Do not run the tests again for each requirement",
+                "Plan every test item that the matrix links to each requirement"),
+            "skills/test-specification/SKILL.md": ("Do not add a new item to `migrating`",),
+            "skills/independent-review/SKILL.md": ("checks that the mapped tests check the Oracle",
+                                                   "each removed or replaced test name, and a deleted map",
+                                                   "each changed link between a requirement and its test items"),
+            "standards/test-specification.md": ("Only items that are older than the file can be `migrating`",),
+        }
+        for relative, expected in rules.items():
+            for path in (ROOT / "workflow" / relative, *(ROOT / "dist" / host / relative for host in build_dist.HOSTS)):
+                for text in expected:
+                    self.assertIn(text, path.read_text(encoding="utf-8"), path.relative_to(ROOT).as_posix())
+
     def test_no_skill_limits_the_fixes_to_blocking_findings(self):
         old_rule = r"blocking [^.;|]{0,60}findings? (is|are) fixed|fix(es)? (for |the |all )?blocking|別issueに戻す"
         for folder in ("workflow", *(f"dist/{host}" for host in build_dist.HOSTS)):

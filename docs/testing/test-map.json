@@ -98,7 +98,8 @@
    "test_parent_acceptance.ParentAcceptanceTests.test_the_test_map_must_agree_with_the_matrix_and_the_test_files",
    "test_verification_cli.TestEvidenceCommandTests.test_a_plan_cannot_leave_out_a_linked_test_item",
    "test_distribution.DistributionMigrationTests.test_source_and_packages_state_the_test_map_rules",
-   "test_verification_plan.TestMapTests.test_a_plan_needs_exactly_the_items_of_the_matrix"
+   "test_verification_plan.TestMapTests.test_a_plan_needs_exactly_the_items_of_the_matrix",
+   "test_verification_plan.TestMapTests.test_a_plan_accepts_the_map_as_its_only_other_source_kind"
   ],
   "TST-TEV-002": [
    "test_parent_acceptance.RunTestsTests.test_each_test_has_its_real_outcome",
@@ -109,14 +110,16 @@
    "test_verification_cli.TestEvidenceCommandTests.test_one_results_file_serves_two_requirements",
    "test_verification_cli.TestEvidenceCommandTests.test_results_that_do_not_match_the_observation_are_refused",
    "test_parent_acceptance.RunTestsTests.test_files_in_subfolders_fail_the_run",
-   "test_parent_acceptance.RunTestsTests.test_a_group_that_hangs_fails_the_run"
+   "test_parent_acceptance.RunTestsTests.test_a_group_that_hangs_fails_the_run",
+   "test_parent_acceptance.RunTestsTests.test_a_module_that_skips_itself_is_skipped"
   ],
   "TST-TEV-003": [
    "test_verification_plan.JudgeTests.test_only_a_passing_mapped_test_gives_pass",
    "test_verification_plan.JudgeTests.test_other_runs_and_changed_results_give_no_pass",
    "test_verification_plan.JudgeTests.test_migrating_and_manual_requirements_keep_the_earlier_rule",
    "test_verification_cli.TestEvidenceCommandTests.test_the_final_command_names_the_missing_test",
-   "test_verification_plan.SavedRecordTests.test_fixed_records_keep_their_bytes_and_digests"
+   "test_verification_plan.SavedRecordTests.test_fixed_records_keep_their_bytes_and_digests",
+   "test_verification_plan.JudgeTests.test_a_plan_that_avoids_the_mapped_tests_gives_no_pass"
   ]
  },
  "manual": {},

@@ -6,16 +6,17 @@ description: Freeze an exact-subject verification plan and record evidence from 
 
 ## Owner and inputs
 
-Owner: runtime/p_ases/verification_plan.py, oracle_trace.py, verification.py, and evidence_store.py. Inputs are the approved ADC, specification and test-specification digests, independent Oracles, test cases, exact PR HEAD, and typed execution observations.
+Owner: runtime/p_ases/verification_plan.py, oracle_trace.py, verification.py, evidence_store.py, and test_evidence.py. Inputs are the approved ADC, specification and test-specification digests, independent Oracles, test cases, exact PR HEAD, and typed execution observations.
 
 ## Workflow
 
 1. Freeze requirement, source, Oracle, and test identities before collecting results.
 2. Require each normative requirement to map to a test and an independent Oracle.
 3. Collect observations only for the exact repository, Issue, PR, HEAD, and Plan.
-4. Re-evaluate final evidence after implementation changes. Empty plans and skipped checks remain non-passing.
-5. Publish only the recomputed exact-subject result and read it back.
-6. For a pre-User-Review, in-scope correction from verification, the distinct `issue verification-rework` operation requires `--plan` pointing to the current canonical frozen Plan and a failure artifact matching the repository, Issue, PR, ADC comment/digest, Plan SHA and HEAD. Never treat a failure from a different Plan as correction authority. Revalidate the canonical Plan and complete independent Oracle/Test/requirement coverage using the ordinary Verification evaluator, and live-recompute any claimed mandatory FAIL from current evidence and trusted checks before label mutation or Applied recovery; after a new HEAD regenerate the entire required gate set.
+4. When the repository has `docs/testing/test-map.json`, freeze it as the source kind `test_map`, and freeze `docs/testing/traceability.md`. Plan every test item that the matrix links to each requirement. Require `test_results` evidence for each mapped test item, run all tests once at the exact HEAD, and collect the same results file for each entry. Do not run the tests again for each requirement. Report which requirements are mapped, manual, and migrating.
+5. Re-evaluate final evidence after implementation changes. Empty plans and skipped checks remain non-passing.
+6. Publish only the recomputed exact-subject result and read it back.
+7. For a pre-User-Review, in-scope correction from verification, the distinct `issue verification-rework` operation requires `--plan` pointing to the current canonical frozen Plan and a failure artifact matching the repository, Issue, PR, ADC comment/digest, Plan SHA and HEAD. Never treat a failure from a different Plan as correction authority. Revalidate the canonical Plan and complete independent Oracle/Test/requirement coverage using the ordinary Verification evaluator, and live-recompute any claimed mandatory FAIL from current evidence and trusted checks before label mutation or Applied recovery; after a new HEAD regenerate the entire required gate set.
 
 For Issue #71, verify the active `PASES_ISSUE_EXECUTION_EPOCH_V3` execution epoch and fresh current-generation Phase receipts before accepting evidence. The epoch-2 V2 record is immutable predecessor history, not the active identity. PRBinding V4 must name the current epoch digest; historical READY, verification, review, or readiness artifacts from the retired generation cannot produce PASS.
 
@@ -36,12 +37,13 @@ The audit must also run before the normal transition to phase:verification and i
 ~~~sh
 python -m p_ases verification plan 32 path/to/plan-input.json --repo OWNER/REPO --root .
 python -m p_ases verification collect 32 42 HEAD40 path/to/plan.json path/to/observation.json --repo OWNER/REPO --root .
+python -m p_ases verification collect 32 42 HEAD40 path/to/plan.json path/to/observation.json --test-results path/to/results.json --repo OWNER/REPO --root .
 python -m p_ases verification validate 32 42 HEAD40 path/to/plan.json --repo OWNER/REPO --root .
 python -m p_ases verification final 32 42 HEAD40 path/to/plan.json --repo OWNER/REPO --root .
 ~~~
 
 ## Failure handling and output
 
-A changed source digest, stale HEAD, missing case, skipped/neutral required check, fabricated observation, wrong App ID, incomplete Actions job/step, or failed command blocks PASS. Report exact status, subject digest, evidence references, and unverified platforms.
+A changed source digest, stale HEAD, missing case, mapped test that failed, was skipped, or did not run, skipped/neutral required check, fabricated observation, wrong App ID, incomplete Actions job/step, or failed command blocks PASS. Report exact status, subject digest, evidence references, and unverified platforms.
 
 Next owner: acceptance-validation consumes final Verification. See the [Verification specification](../../../docs/specs/runtime-spec.md).

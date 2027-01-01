@@ -214,6 +214,10 @@ from .verification_plan import (
     verify_plan_sources,
 )
 from .path_safety import path_has_symlink
+from .test_evidence import (
+    MATRIX_PATH, TEST_MAP_KIND, TEST_MAP_PATH, TEST_RESULTS_TYPE, TestEvidence, TestMap, judge_record, parse_test_map,
+    parse_test_results, plan_problems, results_match, state_report,
+)
 from .user_review import (
     COMMENT_NOTICE, FeedbackEvent, FeedbackSnapshot, ParentFeedbackSnapshot, ParentReviewSubject,
     ParentUserReviewSession, UserReviewError, UserReviewResult, UserReviewSession, UserReviewSubject,
@@ -654,6 +658,33 @@ def _blocked_result(reasons: list[str] | tuple[str, ...], subject: VerificationS
     return 2
 
 
+def _frozen_test_map(root: Path, plan: VerificationPlan) -> TestMap | None:
+    """Read the frozen test map. A repository that has one must freeze it."""
+    names = [name for kind, name, _digest in plan.source_digests if kind == TEST_MAP_KIND]
+    if names not in ([], [TEST_MAP_PATH]):
+        raise PlanError(f"the test map must be {TEST_MAP_PATH}")
+    if not names:
+        if os.path.lexists(root / TEST_MAP_PATH):
+            raise PlanError(f"{TEST_MAP_PATH} exists, so the Plan must freeze it as the source kind {TEST_MAP_KIND}")
+        return None
+    if MATRIX_PATH not in {name for _kind, name, _digest in plan.source_digests}:
+        raise PlanError(f"a Plan with the test map must also freeze {MATRIX_PATH}")
+    return parse_test_map(_source_path(root, TEST_MAP_PATH).read_bytes(), _source_path(root, MATRIX_PATH).read_bytes())
+
+
+def _test_results_path(root: Path, issue_number: int, digest: str) -> Path:
+    return root / ".p_ases" / "test-results" / str(issue_number) / f"{digest}.json"
+
+
+def _test_evidence(root: Path, plan: VerificationPlan, records: tuple[EvidenceRecord, ...]) -> TestEvidence:
+    stored: dict[str, bytes] = {}
+    for digest in {record.output_sha256 for record in records if record.evidence_type == TEST_RESULTS_TYPE}:
+        path = _test_results_path(root, plan.issue_number, digest)
+        if os.path.lexists(path):
+            stored[digest] = _safe_file_bytes(path, "stored test results", root=root)
+    return TestEvidence(_frozen_test_map(root, plan), stored)
+
+
 def _verification_plan(args: argparse.Namespace, repository: str, root: Path, github: GitHub) -> int:
     verified_adc = verify_adc(github, args.issue)
     if verified_adc.pointer.state != "approved":
@@ -683,6 +714,9 @@ def _verification_plan(args: argparse.Namespace, repository: str, root: Path, gi
     )
     validate_plan_oracles(plan, required, {item.oracle_id: item for item in oracles})
     validate_plan_tests(plan, tests, source_rows)
+    test_map = _frozen_test_map(root, plan)
+    if problems := plan_problems(plan, test_map):
+        raise PlanError("the Plan does not match the test map: " + "; ".join(problems))
     plan_path = _plans_root(root, args.issue) / f"{plan.sha256}.json"
     trace_path = _trace_path(root, plan)
     _write_immutable(plan_path, plan.to_bytes(), root=root)
@@ -691,6 +725,7 @@ def _verification_plan(args: argparse.Namespace, repository: str, root: Path, gi
            "adc_sha256": plan.adc_sha256, "plan_sha256": plan.sha256,
            "plan_path": str(plan_path), "required_req_ids": list(required),
            "source_digests": [{"kind": k, "name": n, "sha256": d} for k, n, d in plan.source_digests],
+           "test_evidence": state_report(plan, test_map),
            "evidence_refs": [str(plan_path), str(trace_path)], "reasons": []})
     return 0
 
@@ -719,6 +754,22 @@ def _verification_collect(args: argparse.Namespace, repository: str, root: Path,
     if (entry is None or record.environment != entry.environment or record.command != entry.command
             or record.manual_procedure != entry.manual_procedure or record.evidence_type not in entry.evidence_required):
         raise CLIError("external observation identity does not match the frozen Plan entry")
+    if (record.evidence_type == TEST_RESULTS_TYPE) != (args.test_results is not None):
+        raise CLIError(f"--test-results is required for {TEST_RESULTS_TYPE} evidence and for no other type")
+    refs = []
+    if args.test_results is not None:
+        data = _safe_file_bytes(args.test_results, "test results", root=root)
+        if hashlib.sha256(data).hexdigest() != record.output_sha256:
+            raise CLIError("output_sha256 must be the digest of the test results")
+        if not results_match(record, parse_test_results(data)):
+            raise CLIError("the test results belong to another run or another HEAD")
+        failed, unproven = judge_record(
+            record, entry.test_id, TestEvidence(_frozen_test_map(root, plan), {record.output_sha256: data}))
+        if record.outcome == "PASS" and (failed or unproven):
+            raise CLIError("the test results do not support PASS: " + "; ".join(failed + unproven))
+        results_path = _test_results_path(root, args.issue, record.output_sha256)
+        _write_immutable(results_path, data, root=root)
+        refs.append(str(results_path))
     path = evidence_path(root / ".p_ases" / "evidence", record)
     digest = write_evidence(path, record)
     readback = read_evidence(path)
@@ -726,7 +777,7 @@ def _verification_collect(args: argparse.Namespace, repository: str, root: Path,
         raise CLIError("Evidence readback changed")
     _require_same_pr_readback(github, subject, pr_readback)
     _json({"status": "EVIDENCE_RECORDED", "subject": subject.as_dict(), "subject_sha256": subject.sha256,
-           "outcome": record.outcome, "evidence_sha256": digest, "evidence_refs": [str(path)], "reasons": []})
+           "outcome": record.outcome, "evidence_sha256": digest, "evidence_refs": [str(path), *refs], "reasons": []})
     return 0 if record.outcome == "PASS" else 2
 
 
@@ -771,7 +822,10 @@ def _calculate_verification(args: argparse.Namespace, repository: str, root: Pat
         check_result = GateResult("BLOCKED", (f"Required Checks could not be verified: {exc}",), subject).validate()
     # Detect source edits that raced the GitHub read before freezing the result.
     verify_plan_sources(root, plan)
-    result = build_verification_result(plan, subject, records, check_result, policy)
+    test_evidence = _test_evidence(root, plan, records)
+    if (report := getattr(args, "test_state_report", None)) is not None:
+        report.update(state_report(plan, test_evidence.test_map))
+    result = build_verification_result(plan, subject, records, check_result, policy, test_evidence)
     if isinstance(current_base_evidence, (MainIntegrationEvidence, InitialPRBaseProof)):
         result = replace(
             result,
@@ -798,6 +852,7 @@ def _calculate_verification(args: argparse.Namespace, repository: str, root: Pat
 
 def _verification_gate(args: argparse.Namespace, repository: str, root: Path, github: GitHub,
                        *, persist: bool) -> int:
+    args.test_state_report = {}
     result, evidence_refs = _calculate_verification(args, repository, root, github)
     subject = result.subject
     result_path = verification_result_path(root / ".p_ases" / "verification", result)
@@ -811,6 +866,7 @@ def _verification_gate(args: argparse.Namespace, repository: str, root: Path, gi
         evidence_refs.extend((str(result_path), f"issue-comment:{comment_id}"))
     output = result.as_json()
     output["evidence_refs"] = evidence_refs
+    output["test_evidence"] = args.test_state_report
     output["reasons"] = list(result.reasons)
     _json(output)
     return 0 if result.status == "PASS" else 2
@@ -7387,6 +7443,8 @@ def _parser() -> argparse.ArgumentParser:
     collect.add_argument("head", help="exact PR HEAD SHA-40")
     collect.add_argument("plan", type=Path)
     collect.add_argument("observation", type=Path)
+    collect.add_argument("--test-results", type=Path,
+                         help="PASES_TEST_RESULTS_V1 file; required for test_results evidence")
     collect.add_argument("--repo", help="repository owner/name; defaults to origin")
     collect.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
     for verb in ("validate", "final"):

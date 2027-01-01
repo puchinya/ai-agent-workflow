@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import sys
@@ -488,6 +489,187 @@ class VerificationLiveReadTests(unittest.TestCase):
             context.client(github)
             self.assertNotEqual(github.pull_request(12)["head"], github.pull_request(12)["head"])
             self.assertEqual(context.metrics.report()["counts"]["github_gets"], 2)
+
+
+
+class TestEvidenceCommandTests(unittest.TestCase):
+    """The commands bind the map to the Plan and one results file to several requirements."""
+
+    NAMES = {"TST-AA-001": "test_demo.DemoTests.test_one", "TST-AA-002": "test_demo.DemoTests.test_two"}
+    COMMAND = ["/usr/bin/python", "tools/run_tests.py"]
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        for name, text in (("spec.md", "REQ-AA-001: one.\nREQ-AA-002: two.\n"), ("tests.md", "REQ-AA-001: one.\nREQ-AA-002: two.\n"),
+                           ("oracle.md", "exact\n")):
+            (self.root / name).write_text(text, encoding="utf-8")
+        self.pointer = ADCPointer(501, "a" * 64, 1234, "approved")
+        verified = SimpleNamespace(pointer=self.pointer, contract=SimpleNamespace(requirement_ids=("REQ-AA-001", "REQ-AA-002")))
+        self.github = FakePullRequestGitHub()
+        for target, value in (("GitHub", self.github), ("verify_adc", verified),
+                              ("_require_current_adopted_generation", None),
+                              ("_read_execution_identity", object()),
+                              ("approved_path_scope", {"status": "PASS", "blockers": []}),
+                              ("pr_binding_path", self.root), ("_current_base_evidence_for_pr", None),
+                              ("read_pr_binding", SimpleNamespace(pr_head_sha40="b" * 40)),
+                              ("required_check_fork_status", None)):
+            patcher = patch.object(cli, target, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def run_cli(self, *args):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = cli.main([*map(str, args), "--repo", "owner/repo", "--root", str(self.root)])
+        return code, json.loads(output.getvalue())
+
+    def write_map(self, **states):
+        path = self.root / "docs/testing/test-map.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"schema": "PASES_TEST_MAP_V1", "mapped": {}, "manual": {}, "migrating": [],
+                                    **states}), encoding="utf-8")
+        (path.parent / "traceability.md").write_text("".join(
+            f"| [REQ-AA-00{number}](a#b) | [TST-AA-00{number}](a#b) |\n" for number in (1, 2)), encoding="utf-8")
+
+    def plan(self, evidence="test_results", *, frozen=True, matrix=True, tests=("TST-AA-001", "TST-AA-002")):
+        sha = {name: hashlib.sha256((self.root / name).read_bytes()).hexdigest() for name in ("tests.md", "oracle.md")}
+        sources = [{"kind": kind, "name": name} for kind, name in (
+            ("specification", "spec.md"), ("test_specification", "tests.md"), ("oracle", "oracle.md"))]
+        if frozen:
+            sources.append({"kind": "test_map", "name": "docs/testing/test-map.json"})
+        if frozen and matrix:
+            sources.append({"kind": "oracle", "name": "docs/testing/traceability.md"})
+        rows = [(f"REQ-AA-00{number}", test) for number, test in enumerate(tests, 1)]
+        value = {
+            "sources": sources,
+            "entries": [{"acceptance": "exact", "command": self.COMMAND, "environment": "local",
+                         "evidence_required": [evidence], "manual_procedure": "", "oracle_id": "ORA-AA-001",
+                         "req_id": req, "risk": "high", "target": "local", "test_id": test} for req, test in rows],
+            "oracles": [{"derived_from_implementation": False, "expected_behavior": "exact", "oracle_id": "ORA-AA-001",
+                         "req_ids": [req for req, _test in rows], "source_kind": "frozen_specification",
+                         "source_ref": "oracle.md", "source_sha256": sha["oracle.md"]}],
+            "tests": [{"derived_from_implementation": False, "req_id": req, "source_ref": "tests.md",
+                       "source_sha256": sha["tests.md"], "target": "local", "test_id": test} for req, test in rows],
+        }
+        path = self.root / "plan-input.json"
+        path.write_text(json.dumps(value), encoding="utf-8")
+        return self.run_cli("verification", "plan", 29, path)
+
+    def results(self, outcomes, **changes):
+        path = self.root / "results.json"
+        path.write_bytes(json.dumps({
+            "schema": "PASES_TEST_RESULTS_V1", "head_sha40": "b" * 40, "command": self.COMMAND,
+            "environment": "local", "observed_at": "2026-10-11T00:00:00Z", "exit_status": 0, "results": outcomes,
+            **changes}).encode("utf-8"))
+        return path
+
+    def collect(self, plan, test, results=None, *, evidence="test_results", **changes):
+        value = {"command": self.COMMAND, "entry_key": f"REQ-AA-{test[-3:]}|ORA-AA-001|{test}|local", "environment": "local",
+                 "evidence_type": evidence, "exit_status": 0, "manual_procedure": "",
+                 "observed_at": "2026-10-11T00:00:00Z", "outcome": "PASS", "runner_source": "local",
+                 "output_sha256": hashlib.sha256(results.read_bytes()).hexdigest() if results else "f" * 64, **changes}
+        path = self.root / "observation.json"
+        path.write_text(json.dumps(value), encoding="utf-8")
+        return self.run_cli("verification", "collect", 29, 83, "b" * 40, plan, path,
+                            *(("--test-results", results) if results else ()))
+
+    def stored(self, folder):
+        return list((self.root / ".p_ases" / folder).rglob("*.json"))
+
+    def test_a_plan_must_freeze_an_existing_map(self):
+        self.write_map(mapped={key: [name] for key, name in self.NAMES.items()})
+        for arguments, reason in (({"frozen": False}, "must freeze it"), ({"evidence": "result"}, "one entry must require"),
+                                  ({"matrix": False}, "must also freeze docs/testing/traceability.md")):
+            code, output = self.plan(**arguments)
+            self.assertEqual((code, output["status"]), (2, "BLOCKED"))
+            self.assertIn(reason, " ".join(output["reasons"]))
+        self.assertEqual(self.stored("plans"), [])
+        code, output = self.plan()
+        self.assertEqual((code, output["test_evidence"]),
+                         (0, {"mapped": ["REQ-AA-001", "REQ-AA-002"], "manual": [], "migrating": []}))
+        self.write_map(migrating=list(self.NAMES))
+        code, output = self.run_cli("verification", "validate", 29, 83, "b" * 40, output["plan_path"])
+        self.assertEqual(code, 2)
+        self.assertIn("frozen Plan source changed: docs/testing/test-map.json", " ".join(output["reasons"]))
+
+    def test_a_plan_cannot_leave_out_a_linked_test_item(self):
+        self.write_map(mapped={"TST-AA-001": [self.NAMES["TST-AA-001"]]}, migrating=["TST-AA-002"])
+        code, output = self.plan("unit_suite", tests=("TST-AA-002", "TST-AA-002"))
+        self.assertEqual(code, 2)
+        self.assertIn("REQ-AA-001 needs exactly the test items of the traceability matrix: TST-AA-001",
+                      " ".join(output["reasons"]))
+        self.assertEqual(self.stored("plans"), [])
+
+    def test_a_repository_without_a_map_works_as_before(self):
+        code, output = self.plan("test_results", frozen=False)
+        self.assertEqual(code, 2)
+        self.assertIn("names no test for it", " ".join(output["reasons"]))
+        code, output = self.plan("result", frozen=False)
+        self.assertEqual((code, output["test_evidence"]),
+                         (0, {"mapped": [], "manual": [], "migrating": ["REQ-AA-001", "REQ-AA-002"]}))
+        plan_path = output["plan_path"]
+        self.assertEqual(self.collect(plan_path, "TST-AA-001", evidence="result")[0], 0)
+        self.assertEqual(self.stored("test-results"), [])
+        # A map that appears later needs a new Plan before another Verification result.
+        self.write_map(migrating=list(self.NAMES))
+        code, output = self.run_cli("verification", "validate", 29, 83, "b" * 40, plan_path)
+        self.assertEqual(code, 2)
+        self.assertIn("must freeze it", " ".join(output["reasons"]))
+
+    def test_one_results_file_serves_two_requirements(self):
+        self.write_map(mapped={key: [name] for key, name in self.NAMES.items()})
+        plan_path = self.plan()[1]["plan_path"]
+        results = self.results({name: "PASS" for name in self.NAMES.values()})
+        for test in self.NAMES:
+            self.assertEqual(self.collect(plan_path, test, results)[0], 0)
+        kept = self.stored("test-results")
+        self.assertEqual([path.read_bytes() for path in kept], [results.read_bytes()])
+        self.assertEqual(len(self.stored("evidence")), 2)
+
+    def test_results_that_do_not_match_the_observation_are_refused(self):
+        self.write_map(mapped={key: [name] for key, name in self.NAMES.items()})
+        plan_path = self.plan()[1]["plan_path"]
+        good = {name: "PASS" for name in self.NAMES.values()}
+        for changes in ({"head_sha40": "c" * 40}, {"command": ["/other"]}, {"environment": "other"},
+                        {"observed_at": "2026-10-11T00:00:01Z"}, {"exit_status": 1}, {"schema": "X"},
+                        {"results": {self.NAMES["TST-AA-002"]: "PASS"}}):
+            with self.subTest(changes=changes):
+                self.assertEqual(self.collect(plan_path, "TST-AA-001", self.results(good, **changes))[0], 2)
+                if "results" not in changes:
+                    self.assertEqual(self.collect(plan_path, "TST-AA-001", self.results(good, **changes), outcome="FAIL")[0],
+                                     2)
+                    self.assertEqual((self.stored("evidence"), self.stored("test-results")), ([], []))
+        for outcome in ("PASS", "FAIL"):
+            self.assertEqual(self.collect(plan_path, "TST-AA-001", self.results(good), output_sha256="e" * 64,
+                                          outcome=outcome)[0], 2)
+        self.assertEqual(self.collect(plan_path, "TST-AA-001")[0], 2)
+        self.assertEqual((self.stored("evidence"), self.stored("test-results")), ([], []))
+        self.write_map(migrating=list(self.NAMES))
+        plan_path = self.plan("result")[1]["plan_path"]
+        self.assertEqual(self.collect(plan_path, "TST-AA-001", self.results(good), evidence="result")[0], 2)
+        self.assertEqual((self.stored("evidence"), self.stored("test-results")), ([], []))
+
+    def test_the_final_command_names_the_missing_test(self):
+        self.write_map(mapped={key: [name] for key, name in self.NAMES.items()})
+        plan_path = self.plan()[1]["plan_path"]
+        results = self.results({name: "PASS" for name in self.NAMES.values()})
+        for test in self.NAMES:
+            self.collect(plan_path, test, results)
+
+        def validate():
+            return " ".join(self.run_cli("verification", "validate", 29, 83, "b" * 40, plan_path)[1]["reasons"])
+
+        self.assertNotIn("TST-AA-0", validate())
+        self.stored("test-results")[0].unlink()
+        self.assertIn("the stored test results are missing or changed: TST-AA-001", validate())
+        failed = self.results({self.NAMES["TST-AA-001"]: "FAIL"}, exit_status=1, observed_at="2026-10-11T00:00:02Z")
+        self.assertEqual(self.collect(plan_path, "TST-AA-001", failed, outcome="FAIL", exit_status=1,
+                                      observed_at="2026-10-11T00:00:02Z")[0], 2)
+        code, output = self.run_cli("verification", "validate", 29, 83, "b" * 40, plan_path)
+        self.assertEqual((code, output["status"]), (2, "FAIL"))
+        self.assertEqual(output["test_evidence"], {"mapped": ["REQ-AA-001", "REQ-AA-002"], "manual": [], "migrating": []})
 
 
 if __name__ == "__main__":
