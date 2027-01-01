@@ -317,7 +317,8 @@ def newest_record(state: State, folder: str, pattern: str, reader: Callable[[Pat
     found = newest_saved(rows)
     if unknown and not _plan_path(state, found[1].subject.plan_sha256).is_file():
         raise ValueError("a damaged record can belong to this HEAD, because the Verification Plan file of the newest "
-                         "result is missing; store the same Plan again, or " + NEW_RESULT + ": "
+                         "result is missing; store the same Plan again, or make a new result with a new run or a new "
+                         "review: "
                          + ", ".join(sorted(map(str, unknown))))
     return found
 

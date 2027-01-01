@@ -603,8 +603,8 @@ class NextConditionTests(unittest.TestCase):
                 for path in saved.values():
                     os.utime(path, ns=(10**9, 10**9))
                 self.assertIn("or record the correct result again", self.evaluate()[1]["independent-review"]["reason"])
-                with cli._newest_result(saved[verdict]):
-                    saved[verdict].write_bytes(saved[verdict].read_bytes())
+                with cli._newest_result(saved[verdict]):  # The writer keeps a file that has the same bytes.
+                    write_independent_review(saved[verdict], self.record("independent_review", self.subject, verdict))
                 self.assertEqual(expected, self.review_status())
         # Two passing reviews of different Plans are different too.
         self.setUp()
@@ -666,7 +666,8 @@ class NextConditionTests(unittest.TestCase):
                     path = self.review_folder() / "independent-2.json"
                     path.mkdir() if damage is None else path.write_bytes(damage)
                     self.assertEqual("UNKNOWN", self.review_status())
-                    self.assertIn("store the same Plan again, or make a new result",
+                    # To record the same result again does not help here, because its Plan file is still missing.
+                    self.assertIn("store the same Plan again, or make a new result with a new run or a new review: ",
                                   self.evaluate()[1]["independent-review"]["reason"])
                     # A record of another HEAD in the folder shows that the damaged file is old.
                     (path.parent / "independent-1.json").write_text(
