@@ -9,6 +9,6 @@
 - Generate `dist/**` and root marketplace JSON only with `python tools/build_dist.py`. Never hand-edit generated outputs.
 - Keep the three host packages independent and preserve exact-subject ADC, work-binding, Verification, Acceptance, and delivery checks.
 - Implementation and review alone do not authorize PR merges, releases, tag pushes, parent activation, or closing a parent Issue.
-- A PR may be merged by an authorized agent only after the repository owner explicitly authorizes merging that specific PR at its current HEAD and all applicable GitHub merge requirements are satisfied.
+- An authorized agent may merge a PR only after the repository owner authorizes the merge of that specific PR at its current HEAD and all applicable GitHub merge requirements are satisfied. For an ordinary Issue, the owner's approval of a User Review whose request named this merge is that authorization ([REQ-APR-003](docs/specs/runtime-spec.md#req-apr-003)); do not ask again. Any other merge needs its own explicit authorization.
 - Releases, tag pushes, parent activation, and closing a parent Issue each require separate explicit authorization.
 - Passing CI or receiving a code-review PASS is not merge authorization.
