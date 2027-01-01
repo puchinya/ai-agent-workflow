@@ -1080,13 +1080,13 @@ Counters equal the calls seen by the transport. Every such operation has a measu
 
 Requirement: [REQ-PERF-010](../specs/runtime-spec.md#req-perf-010). Design: [DES-PERF-010](../design/runtime-design.md#des-perf-010).
 
-**Setup and action:** Serve the same synthetic state through a fake REST and a fake GraphQL transport. Include labels whose creation order differs from their name order, bot authors whose REST login has a `[bot]` suffix or a different name, a deleted user, a renamed file, merged, conflicting, and draft pull requests, unfinished check runs, an empty body, and more than 100 comments. Read fields that are not converted. Compute a digest and a copy of a converted row, and compare it with other rows in both directions. Return errors, null objects, wrong counts, repeated or missing pages, unknown enum values, and a timeout.
+**Setup and action:** Serve the same synthetic state through a fake REST and a fake GraphQL transport. Include labels whose creation order differs from their name order, bot authors whose REST login has a `[bot]` suffix or a different name, a deleted user, a renamed file, merged, conflicting, and draft pull requests, unfinished check runs, an empty body, and more than 100 comments. Read fields that are not converted. Compute a digest and a copy of a converted row, and compare it with other rows in both directions. Fill a field that REST omits, and compare the row again. Return a pull request of a fork with the same branch name. Return errors, null objects, wrong counts, too many check suites, reviews in another order, repeated or missing pages, unknown enum values, and a timeout.
 
 <a id="ora-perf-010"></a>
 <a id="ora-perf-010-converted-values-equal-rest"></a>
 #### 5.10.1 ORA-PERF-010 Converted values equal REST
 
-Every converted value equals the value of the REST fixture, field by field and in the same order. An object that cannot be represented exactly is read through REST. A field that is not converted returns the REST value or fails; it is never reported as absent. The login of a bot always comes from REST. The digest and the copy equal those of the REST row. No failure of a combined read becomes a success or a missing resource. Only read-only queries are sent, and refs appear only in variables.
+Every converted value equals the value of the REST fixture, field by field and in the same order. An object that cannot be represented exactly is read through REST. A field that is not converted returns the REST value or fails; it is never reported as absent. The login of a bot always comes from REST. The digest and the copy equal those of the REST row. A field that was filled later counts in the comparison. No failure of a combined read becomes a success or a missing resource. Only read-only queries are sent, and refs appear only in variables.
 
 <a id="tst-perf-011"></a>
 <a id="tst-perf-011-read-boundaries-around-writes"></a>
@@ -1265,13 +1265,13 @@ The correct order permits exactly one owner decision with unchanged bytes. Every
 
 Requirement: [REQ-GRD-002](../specs/runtime-spec.md#req-grd-002). Design: [DES-GRD-002](../design/runtime-design.md#des-grd-002).
 
-**Setup and action:** Create real temporary Git repositories. Commit added, changed, deleted, and renamed paths inside and outside the scope, generated files, and several commits. Skip the commit hook and push. Remove, damage, and outdate the snapshot, and rebind the work. Install over a foreign hook and with `core.hooksPath`, and remove the hooks. Remove the runtime. Work on an unbound branch. Use names with a space at the start or the end. Prepare scope plans whose trace link exists at the basis, is supplied by the plan, or can never be supplied. Include an unrelated document, and a plan that can repair only one of two missing links.
+**Setup and action:** Create real temporary Git repositories. Commit added, changed, deleted, and renamed paths inside and outside the scope, generated files, and several commits. Skip the commit hook and push. Remove, damage, and outdate the snapshot, and rebind the work. Install over a foreign hook and with `core.hooksPath`, and remove the hooks. Remove the runtime. Work on an unbound branch. Use names with a space at the start or the end. Prepare scope plans whose trace link exists at the basis, is supplied by the plan, or can never be supplied. Include an unrelated document, and a plan that can repair only one of two missing links. Include a fixed design whose module lists are on the lines after their labels. Plan generated files with every copy, with a missing copy of an existing and of a new file, with a missing copy beside a moved and beside a required file, and without a generator. Also plan a copy of an unplanned file, a deleted file, a moved file with and without a list of places, a file that becomes a folder, an input that changes every copy, a joined file, a changed generator, and a generator that fails. Finalize the accepted plans.
 
 <a id="ora-grd-002"></a>
 <a id="ora-grd-002-paths-outside-the-scope-do-not-leave-the-machine"></a>
 #### 8.2.1 ORA-GRD-002 Paths outside the scope do not leave the machine
 
-Every path outside the scope stops the commit, and stops the push when the commit hook was skipped. The remote stays unchanged. The snapshot check and the final audit give the same result for the same paths. A foreign hook stays byte-identical. An unbound branch is never stopped. No check before a commit or push reads GitHub. A scope plan that cannot be finalized writes nothing to GitHub. A plan that supplies its own link is accepted.
+Every path outside the scope stops the commit, and stops the push when the commit hook was skipped. The remote stays unchanged. The snapshot check and the final audit give the same result for the same paths. A foreign hook stays byte-identical. An unbound branch is never stopped. No check before a commit or push reads GitHub. A scope plan that cannot be finalized writes nothing to GitHub. A plan that supplies its own link is accepted. An incomplete plan of generated files names the files to add. A plan that `prepare` cannot decide is left to `finalize`.
 
 <a id="tst-grd-003"></a>
 <a id="tst-grd-003-early-merge-and-acceptance-checks"></a>
@@ -1293,13 +1293,13 @@ Readiness passes only when the merge plan function accepts the same pull request
 
 Requirement: [REQ-GRD-004](../specs/runtime-spec.md#req-grd-004). Design: [DES-GRD-004](../design/runtime-design.md#des-grd-004).
 
-**Setup and action:** Evaluate an Issue in each stage from missing labels to an open merge. Combine several missing conditions. Make each reader fail once. Record all requests and all files. Write real result records to files and read them with the real readers: all five kinds with `PASS`, V3 Independent Reviews with other verdicts and with a non-blocking finding, V1 and V2 Independent Reviews, an older and a newer Independent Review, a damaged one, and empty and cut ones that lost the HEAD.
+**Setup and action:** Evaluate an Issue in each stage from missing labels to an open merge. Combine several missing conditions. Make each reader fail once. Record all requests and all files. Write real result records to files and read them with the real readers: all five kinds with `PASS`, V3 Independent Reviews with other verdicts and with a non-blocking finding, V1 and V2 Independent Reviews, an older and a newer Independent Review, a damaged one, and empty and cut ones that lost the HEAD. Cut a record of each kind. Cut the only review in a folder that the name or a review context assigns to the HEAD. Repeat this without the Plan file of the newest review. Give two records and two User Review results the same file time. Put unreadable files and many reviews into a folder of another HEAD. Let a review of another HEAD contain the current HEAD as text.
 
 <a id="ora-grd-004"></a>
 <a id="ora-grd-004-the-list-is-complete-and-read-only"></a>
 #### 8.4.1 ORA-GRD-004 The list is complete and read-only
 
-All missing conditions appear in the required order with the command or action that satisfies them. A failed reader gives `UNKNOWN` and never `SATISFIED`. Owner steps are marked. No request other than a read is sent, and no file changes. With real records, a V3 Independent Review with `PASS` satisfies its condition and the later conditions are evaluated. Another verdict and the V1 and V2 records are `MISSING` with a reason and a next step. The next step after another verdict asks for a fix first. The newest record decides, and a damaged record of the current HEAD is `UNKNOWN`, also when it lost the HEAD and an older record has `PASS`. A damaged record of another HEAD changes nothing.
+All missing conditions appear in the required order with the command or action that satisfies them. A failed reader gives `UNKNOWN` and never `SATISFIED`. Owner steps are marked. No request other than a read is sent, and no file changes. With real records, a V3 Independent Review with `PASS` satisfies its condition and the later conditions are evaluated. Another verdict and the V1 and V2 records are `MISSING` with a reason and a next step. The next step after another verdict asks for a fix first. The newest record decides, and a damaged record of the current HEAD is `UNKNOWN`, also when it lost the HEAD and an older record has `PASS`. A damaged or unreadable record of another HEAD changes nothing. Equal file times with different results or Plans are `UNKNOWN` for every name order, and with equal results they stay `SATISFIED`. The number of reads grows linearly with the number of old reviews.
 
 <a id="tst-grd-005"></a>
 <a id="tst-grd-005-notice-about-comment-edits"></a>
@@ -1472,12 +1472,12 @@ Each command receives the same arguments in both forms, and the error output nam
 
 Requirement: [REQ-AID-002](../specs/runtime-spec.md#req-aid-002). Design: [DES-AID-002](../design/runtime-design.md#des-aid-002).
 
-**Setup and action:** Change one source at a time: the contract comment, the contract digest, the PRBinding, its Issue and repository, the local HEAD, the HEAD on GitHub, the state and branch of the pull request, a source file, the Plans, and the results. Damage records and make them unreadable. Remove each User Review file. Use the real readers with missing and unreadable files. Commit an approved plan with another pull request or HEAD, and change the pull request, the contract, and the results after the approval. Stop a `user-review start` after the review began. Use an unsupported operation and mixed values.
+**Setup and action:** Change one source at a time: the contract comment, the contract digest, the PRBinding, its Issue and repository, the local HEAD, the HEAD on GitHub, the state and branch of the pull request, a source file, the Plans, and the results. Damage records and make them unreadable. Remove each User Review file. Give two User Review results the same file time. Use the real readers with missing and unreadable files. Commit an approved plan with another pull request or HEAD, and change the pull request, the contract, and the results after the approval. Stop a `user-review start` after the review began. Use an unsupported operation and mixed values.
 
 <a id="ora-aid-002"></a>
 #### 11.2.1 ORA-AID-002 A difference stops before the command
 
-The command does not start, nothing is written, and the result is `BLOCKED`. `record_problem` names the identifier, the state, and the source, and for a HEAD also both values. Missing, stale, ambiguous, damaged, and unreadable records have different states. An older result never replaces a damaged one. Each state has a next step. A changed value after an approval requires a new approval, and a local difference does not. The stopped start still shows the comment notice.
+The command does not start, nothing is written, and the result is `BLOCKED`. `record_problem` names the identifier, the state, and the source, and for a HEAD also both values. Missing, stale, ambiguous, damaged, and unreadable records have different states. An older result never replaces a damaged one, and the file name never decides between two different results. Each state has a next step. A changed value after an approval requires a new approval, and a local difference does not. The stopped start still shows the comment notice.
 
 <a id="tst-aid-003"></a>
 ### 11.3 TST-AID-003 The runtime calculates digests and forms
