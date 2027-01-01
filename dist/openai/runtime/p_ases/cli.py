@@ -6779,7 +6779,7 @@ def _delivery_run(args: argparse.Namespace, repository: str, root: Path, github:
         pattern, reader, refusal = {
             "self_audit": ("self-*.json", read_self_audit, lambda value: "" if value.status == "PASS" else "it is not PASS"),
             "independent_review": ("independent-*.json", read_independent_review, review_refusal)}[name]
-        found = newest_record(state, "audits", pattern, reader, whole_folder=True)
+        found = newest_record(state, "audits", pattern, reader)
         if found is None:
             return SavedResult(None, "no result exists for the current pull request HEAD")
         path, value = found

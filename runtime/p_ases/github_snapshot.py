@@ -109,6 +109,11 @@ class MappedRow(dict):
     def get(self, key: Any, default: Any = None) -> Any:
         return dict.get(self, key, default) if self._known(key) else self._rest().get(key, default)
 
+    def __setitem__(self, key: Any, value: Any) -> None:
+        """A field that receives a value later is no longer absent."""
+        super().__setitem__(key, value)
+        self.absent -= {key}
+
     def __missing__(self, key: Any) -> Any:
         if key in self.absent:
             raise KeyError(key)

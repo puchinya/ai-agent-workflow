@@ -2535,6 +2535,32 @@ class UnlabeledIssueJourneyTests(unittest.TestCase):
             rows[0]["body"] = "Text"
             cli.require_unstarted_issue(GitHub(self.REPOSITORY), 40, None)
 
+    def test_a_record_that_arrives_after_a_full_last_page_is_found(self):
+        for total in (99, 100, 101, 200):
+            for late in (False, True):
+                with self.subTest(total=total, late=late):
+                    rows, reads = [{"id": n, "body": "Text"} for n in range(1, total + 1)], []
+
+                    def request(_client, _method, endpoint, payload=None):
+                        page = re.search(r"[?&]page=([0-9]+)", endpoint)
+                        if page:
+                            reads.append(endpoint)
+                            return rows[(int(page[1]) - 1) * 100:int(page[1]) * 100]
+                        count = len(rows)
+                        if late:  # Another command writes its record between the two reads.
+                            rows.append({"id": count + 1, "body": "PASES_PHASE_RESTART_APPLIED_V1\n{}"})
+                        return {"number": 40, "comments": count}
+
+                    with patch.object(GitHub, "request", request):
+                        if late:
+                            with self.assertRaises((PhaseEvidenceError, GitHubError)):
+                                cli.require_unstarted_issue(GitHub(self.REPOSITORY), 40, None)
+                        else:
+                            cli.require_unstarted_issue(GitHub(self.REPOSITORY), 40, None)
+                            self.assertEqual(total // 100 + 1, len(reads))
+                            # Otherwise the names are those of the ADC verification, so both share one read.
+                            self.assertEqual(total % 100 == 0, not all("?per_page=100&page=" in name for name in reads))
+
     def test_a_bootstrap_issue_still_needs_its_phase_label(self):
         writes = []
         github = SimpleNamespace(repo=self.REPOSITORY, replace_issue_labels=lambda *row: writes.append(row), issue=lambda number: {

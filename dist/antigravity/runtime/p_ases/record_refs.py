@@ -19,7 +19,7 @@ from .checkpoint import read_pr_binding
 from .delivery import read_readiness
 from .git import head_sha40
 from .github import GitHubError
-from .next_action import State, newest_record
+from .next_action import NEW_RESULT, AmbiguousRecords, State, newest_record, newest_saved
 from .user_review import (
     UserReviewSubject, feedback_snapshot_path, read_review_session, review_session_path,
 )
@@ -156,10 +156,11 @@ class Records:
                 ValueError) as exc:
             state = _state(exc)
             text = {"MISSING": "no record exists", "UNREADABLE": "the record could not be read",
-                    "INVALID": "the record was refused"}[state]
+                    "INVALID": "the record was refused", "AMBIGUOUS": "more than one record fits"}[state]
             raise RecordError(
                 f"{text}: {exc}", identifier=identifier, state=state, source=source, next_step={
-                    "MISSING": next_step or _DAMAGED, "UNREADABLE": _RETRY, "INVALID": damaged}[state]) from exc
+                    "MISSING": next_step or _DAMAGED, "UNREADABLE": _RETRY, "INVALID": damaged,
+                    "AMBIGUOUS": NEW_RESULT}[state]) from exc
 
     def _once(self, name: str, reader: Callable[[], Any]) -> Any:
         if name not in self._values:
@@ -303,7 +304,7 @@ class Records:
         live, plan = self._pull_request, self._plan[1]
         state = State(self.github, self.root, self.issue_number, None, {  # type: ignore[arg-type]
             "pr": {"number": live["number"], "head": {"sha": live["sha"]}}, "adc": self._adc})
-        found = self._read(name, source, lambda: newest_record(state, folder, pattern, reader, whole_folder=True))
+        found = self._read(name, source, lambda: newest_record(state, folder, pattern, reader))
         if found is None:
             raise RecordError("no result exists for the current pull request HEAD", identifier=name,
                               state="MISSING", source=source, expected=live["sha"],
@@ -345,16 +346,16 @@ class Records:
         folder = review_session_path(self.root, subject).parent
         rows = []
         for path in folder.glob("*.result.json"):
-            saved, _result, _digest = self._read(
+            saved, result, _digest = self._read(
                 "user_review_record", path.relative_to(self.root).as_posix(),
                 lambda: self.readers.review_record(path))
             if saved == subject:
-                rows.append((path.stat().st_mtime_ns, str(path), path))
+                rows.append((path, result.status, path))
         if not rows:
             raise RecordError("no User Review result exists for the newest Readiness",
                               identifier="user_review_record", state="MISSING", source="User Review",
                               next_step="run `user-review sync`")
-        return max(rows)[2]
+        return self._read("user_review_record", "User Review", lambda: newest_saved(rows))
 
 
 def _state(error: BaseException) -> str:
@@ -363,6 +364,8 @@ def _state(error: BaseException) -> str:
     while seen is not None:
         if isinstance(seen, FileNotFoundError):
             return "MISSING"
+        if isinstance(seen, AmbiguousRecords):
+            return "AMBIGUOUS"
         if isinstance(seen, (GitHubError, OSError)):
             return "UNREADABLE"
         seen = seen.__cause__ or seen.__context__
