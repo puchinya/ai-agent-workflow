@@ -933,7 +933,7 @@ The approval plan, the check before its write, and an approved publication alrea
 <a id="des-grd-007-no-fixable-problem-is-left-behind"></a>
 ### 15.7 DES-GRD-007 No fixable problem is left behind
 
-`audits.py` holds the text that introduces a reason and the function that finds unresolved findings without one. It reads the description line by line, so its time grows with the length only. A line that starts with the text, after optional spaces and list or quotation marks, gives a reason when a letter or a digit follows on the same line. Placeholders in angle brackets are removed first, but a link in angle brackets stays. The function looks at all severities.
+`audits.py` holds the text that introduces a reason and the function that finds unresolved findings without one. It reads the description line by line, so its time grows with the length only. A line that starts with the text, after optional spaces, tabs, and list or quotation marks, gives a reason when a letter or a digit follows on the same line. Placeholders in angle brackets are removed first, but a link in angle brackets stays. The function looks at all severities.
 
 `audit independent` in `cli.py` calls the function for the verdict `PASS`. It calls it after the existing checks and before the first write, so the existing errors and their order stay the same, and a refused result leaves no file. The function that reads a saved review and the Readiness evaluation do not call it, because an older record has no reason and must stay readable.
 

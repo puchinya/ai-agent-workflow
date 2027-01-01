@@ -1109,7 +1109,7 @@ class UserReviewCliRegressionTests(unittest.TestCase):
                 return "comment_notice" in result
 
             for error in (WorkError, GitError, GitHubError, CLIError, OSError, ValueError, PhaseRestartError,
-                          TypeError, KeyError, AttributeError, RecursionError):
+                          TypeError, KeyError, AttributeError, RecursionError, AssertionError):
                 with self.subTest(error=error.__name__), \
                         patch("p_ases.cli._user_review_evaluation", side_effect=error("stopped")):
                     self.assertTrue(run("start", "--repo", "octo/repo"))
