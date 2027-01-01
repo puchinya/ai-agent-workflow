@@ -6,8 +6,6 @@ P-ASES is an Issue-centered development workflow for coding agents. It connects 
 
 It includes 17 portable Skills, Markdown standards and templates, and a Python CLI. Packages are generated for **Codex (OpenAI), Claude Code, and Google Antigravity** from one canonical source tree.
 
-> **Migration status:** Component PRs and passing CI do not activate the P-ASES migration. Parent [Issue #26](https://github.com/puchinya/ai-agent-workflow/issues/26) has separate Integration, User Review, and Activation gates. See [Current limitations](#current-limitations).
-
 ## How the workflow works
 
 An Issue and its approved **ADC** define the scope, decisions, verification obligations, and completion conditions. Product specifications describe *what* must happen; designs describe *how*; test specifications define independent expected outcomes. Implementation is checked against all three.
@@ -47,7 +45,7 @@ Dotted arrows show conditional skips: specification is required when product beh
 | `user-review` | Collect the human user's final decision and handle changes on the same Issue/PR |
 | `closed` | Actual GitHub Issue closure after an explicitly authorized merge; no `phase:closed` label |
 
-Parent Issues follow a different lifecycle: `requirements → ready → execution → integration → user-review → closed`. Parent Integration validates the native child-Issue set and dependency DAG, merged PRs, main ancestry, and external evidence. It does not substitute for parent review or activation. The migration's fixed Bootstrap exceptions apply **only** to [Issues #27–#32](https://github.com/puchinya/ai-agent-workflow/issues/26); they are not normal workflow defaults.
+Parent Issues follow a different lifecycle: `requirements → ready → execution → integration → user-review → closed`. Parent Integration validates the native child-Issue set and dependency DAG, merged PRs, main ancestry, and external evidence. It does not substitute for parent review or activation.
 
 **Important boundaries:** an ADC is not a product specification; CI success is not User Review; an agent self-review is not independent review; human feedback does not automatically grant GitHub merge permission. `BLOCKED`, missing evidence, and untested platforms must be reported as such.
 
@@ -129,9 +127,22 @@ After editing canonical runtime, Skills, standards, templates, or adapters, rege
 
 ## Current limitations
 
-The ordinary phase route records `PASES_PHASE_DECISION_V1` evidence for specification, design, and ready transitions. Each stage checks only artifacts required through that stage, and later receipts revalidate the complete predecessor chain and unchanged artifact hashes. Receipts bind the current approved ADC generation to the Issue's dedicated branch and frozen base/worktree. Ready checks canonical links, committed target files and anchors, ADC artifact paths or skip reasons, and executable test sources. An Issue created in the GitHub web interface needs no `kind:*` or `phase:*` label: the kind comes from the native parent and Sub-issue relations, and a new Issue starts at `requirements`. Every ordinary phase change also checks the actual Issue kind, approved ADC, Activation, and Gate Selection; `ready → execution` rereads the current ready receipt before changing labels. These checks verify identity and bytes. They do not judge document meaning or replace human approval. Parent #26 and Bootstrap Issues #27–#32 retain their migration-specific gates, and end-to-end host behavior still depends on repository CI and host smoke tests.
+The ordinary phase route records `PASES_PHASE_DECISION_V1` evidence for specification, design, and ready transitions. Each stage checks only artifacts required through that stage, and later receipts revalidate the complete predecessor chain and unchanged artifact hashes. Receipts bind the current approved ADC generation to the Issue's dedicated branch and frozen base/worktree. Ready checks canonical links, committed target files and anchors, ADC artifact paths or skip reasons, and executable test sources. An Issue created in the GitHub web interface needs no `kind:*` or `phase:*` label: the kind comes from the native parent and Sub-issue relations, and a new Issue starts at `requirements`. Every ordinary phase change also checks the actual Issue kind, approved ADC, Activation, and Gate Selection; `ready → execution` rereads the current ready receipt before changing labels. These checks verify identity and bytes. They do not judge document meaning or replace human approval. The parent Issue commands of the current runtime support only the parent Issue that P-ASES used for its own migration, not other parent Issues. End-to-end host behavior still depends on repository CI and host smoke tests.
 
-P-ASES uses **fail-closed** gates for missing or stale evidence. See the [migration Issue #26](https://github.com/puchinya/ai-agent-workflow/issues/26) for its distinct parent Integration and Activation status.
+P-ASES uses **fail-closed** gates for missing or stale evidence.
+
+### GitHub Rulesets are optional
+
+A GitHub Ruleset needs administrator permission, so P-ASES does not require one in `solo_owner` review mode. Without a Ruleset, P-ASES still checks the following for the same PR HEAD before an ordinary merge in this mode:
+
+- the approved ADC scope, Verification, Acceptance, required CI, and Independent Review
+- the final User Review decision and the owner's separate approval to merge that PR
+
+The `external_reviewer` mode is the default. It needs readable branch protection on GitHub that requires the configured checks and a pull request review, and it blocks without them.
+
+An exception merge needs its own decision by the owner and does not claim that these checks passed. It also follows the branch rules that GitHub reports. The setup merge of Consumer Activation has its own approval and checks.
+
+P-ASES cannot stop a push or merge that does not go through it, for example a merge in the GitHub web interface or a direct push to `main`. If you must stop these too, ask a repository administrator to set up a GitHub Ruleset or branch protection. Only Consumer Activation sets up Rulesets.
 
 ## License
 

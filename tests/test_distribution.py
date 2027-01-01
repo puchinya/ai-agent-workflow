@@ -110,6 +110,253 @@ A boundary violation returns nonzero.
     format_tree(root, write=True)
 
 
+class EntryDocumentTests(unittest.TestCase):
+    """The entry documents describe current work and keep each shared rule in one place."""
+
+    # The current runtime accepts only these numbers. Each Skill states this reason.
+    FIXED = {"integration-validation": {"26", "27", "32"}, "delivery-control": {"57"}}
+    FINISHED = {"26", "27", "28", "29", "30", "31", "32", "57", "63", "64", "71", "81", "82"}
+    REASONS = {
+        "integration-validation": (
+            "The parent commands of the current runtime accept only the migration parent Issue #26",
+            "Issue #26 is closed, so the steps below cannot pass now.",
+            "The fixed numbers in this Skill stay until the runtime accepts other parents."),
+        "delivery-control": (
+            "Only for the repository `puchinya/ai-agent-workflow`, the runtime fixes it to #57.",
+            "That number stays in this section until the runtime reads it from a setting."),
+    }
+    LINK = "../../standards/lifecycle.md"
+
+    @staticmethod
+    def skill_texts():
+        """Yield the Skill name, its path, and its text for the sources and each package."""
+        for base in (ROOT / "workflow", *(ROOT / "dist" / host for host in build_dist.HOSTS)):
+            for skill in SKILLS:
+                path = base / "skills" / skill / "SKILL.md"
+                yield skill, path, path.read_text(encoding="utf-8")
+
+    @staticmethod
+    def adapter_texts():
+        for host in build_dist.HOSTS:
+            for path in (ROOT / "adapters" / host / "README.md", ROOT / "dist" / host / "README.md"):
+                yield host, path, path.read_text(encoding="utf-8")
+
+    def test_entry_documents_name_no_finished_issue(self):
+        texts = [(skill, path, text) for skill, path, text in self.skill_texts()]
+        texts += [("", path, text) for _, path, text in self.adapter_texts()]
+        texts += [("", path, path.read_text(encoding="utf-8"))
+                  for path in (ROOT / "README.md", ROOT / "README.ja.md",
+                               ROOT / "workflow/standards/lifecycle.md",
+                               *(ROOT / "dist" / host / "standards/lifecycle.md" for host in build_dist.HOSTS))]
+        for skill, path, text in texts:
+            allowed = self.FIXED.get(skill, set())
+            with self.subTest(path=path.relative_to(ROOT).as_posix()):
+                named = set(re.findall(r"#(\d+)\b", text))
+                named |= set(re.findall(r"/(?:issues|pull)/(\d+)", text))
+                named |= set(re.findall(r"(?i)\b(?:issue|pr|pull request|adc|comment)s?[ -](\d+)\b", text))
+                self.assertEqual(named, allowed)
+                commands = re.findall(r"python -m p_ases[^\n`]*", text)
+                numbers = {number for command in commands for number in re.findall(r"(?<=\s)\d+\b", command)}
+                self.assertLessEqual(numbers & self.FINISHED, allowed)
+                self.assertNotRegex(text, r"(?i)migration status|移行状況")
+                for reason in self.REASONS.get(skill, ()):
+                    self.assertIn(reason, text)
+
+    def test_the_record_of_retired_procedures_is_not_normative(self):
+        text = (ROOT / "docs/status/retired-issue-procedures.md").read_text(encoding="utf-8")
+        self.assertIn("It is not normative, and no step in it may be repeated.", text)
+        # The commit that holds the full text. CI may have no history to look it up.
+        self.assertIn("The full text is in commit `36c544628e5e79fe7a32a4f09c68240c835ffdae`.", text)
+        for issue in ("#26", "#63", "#71", "#81"):
+            self.assertIn(f"| {issue}", text)
+
+    def test_no_long_paragraph_occurs_in_two_documents(self):
+        paths = [ROOT / "workflow/skills" / skill / "SKILL.md" for skill in SKILLS]
+        paths += [ROOT / "adapters" / host / "README.md" for host in build_dist.HOSTS]
+        paths += sorted((ROOT / "workflow/standards").rglob("*.md"))
+        seen: list[tuple[Path, str, set[tuple[str, ...]]]] = []
+        for path in paths:
+            for paragraph in re.split(r"\n+", path.read_text(encoding="utf-8")):
+                plain = re.sub(r"^(?:[-*]|\d+\.)\s+", "", " ".join(paragraph.split()))
+                if len(plain) < 200:
+                    continue
+                words = re.findall(r"[a-z0-9_]+", plain.lower())
+                runs = {tuple(words[index:index + 4]) for index in range(len(words) - 3)}
+                for other, known_plain, known in seen:
+                    if other == path:
+                        continue
+                    with self.subTest(path=path.relative_to(ROOT).as_posix(),
+                                      other=other.relative_to(ROOT).as_posix(), text=plain[:60]):
+                        self.assertNotEqual(plain, known_plain)
+                        # Short pointers to a source are alike. The two hook paragraphs describe different hosts.
+                        hooks = "This package contains `hooks/hooks.json`"
+                        if min(len(plain), len(known_plain)) >= 400 and not (
+                                plain.startswith(hooks) and known_plain.startswith(hooks)):
+                            share = len(runs & known) / min(len(runs), len(known))
+                            self.assertLess(share, 0.7, known_plain[:60])
+                seen.append((path, plain, runs))
+
+    def test_skills_and_adapters_reach_the_lifecycle_standard(self):
+        linked = {"acceptance-validation", "contract-audit", "delivery-control", "independent-review",
+                  "integration-validation", "issue-decomposition", "user-review", "verification-evidence",
+                  "self-review", "work-checkpoint", "work-execution"}
+        source = (ROOT / "workflow/standards/lifecycle.md").read_bytes()
+        for skill, path, text in self.skill_texts():
+            with self.subTest(path=path.relative_to(ROOT).as_posix()):
+                self.assertEqual(f"]({self.LINK})" in text, skill in linked)
+                if "## Lifecycle handoff\n" in text:
+                    self.assertIn(skill, linked)
+                    handoff = text.split("## Lifecycle handoff\n", 1)[1].split("\n## ", 1)[0]
+                    self.assertIn(f"]({self.LINK})", handoff)
+                self.assertEqual((path.parent / self.LINK).resolve().read_bytes(), source)
+        for host, path, text in self.adapter_texts():
+            with self.subTest(path=path.relative_to(ROOT).as_posix()):
+                for name in re.findall(r"`((?:standards|skills)/[^`]+\.md)`", text):
+                    self.assertTrue((ROOT / "dist" / host / name).is_file(), name)
+                for name in ("standards/lifecycle.md", "skills/delivery-control/SKILL.md",
+                             "skills/independent-review/SKILL.md", "skills/user-review/SKILL.md"):
+                    self.assertIn(f"`{name}`", text)
+
+    def assert_rules(self, path, rules):
+        text = (ROOT / path).read_text(encoding="utf-8")
+        for rule in rules:
+            with self.subTest(path=path, rule=rule):
+                self.assertIn(rule, text)
+
+    def test_the_lifecycle_standard_keeps_the_strict_rules(self):
+        self.assert_rules("workflow/standards/lifecycle.md", (
+            # Order
+            "The host runs one sequence:",
+            "CLI commands are one-shot mutations and readbacks. Skills and host guides own the orchestration.",
+            "1. Approved ADC, with a Phase restart or rebaseline only when the ADC authorizes it.",
+            "2. Exact frozen Binding.",
+            "3. Specification, design, and Test Oracle artifacts with their receipts, then `ready`.",
+            "4. `execution` and the implementation.",
+            "5. Current Verification, Acceptance, Self-Audit, Required CI, and a current native Independent Review.",
+            "6. `verification` and Review Readiness.",
+            "7. `user-review start`.",
+            # Corrections
+            "Fix review findings while the phase is `execution`. The same child reviews every changed HEAD.",
+            "Advance to `verification` only after the complete current set of evidence is PASS.",
+            "It stops as `BLOCKED_PHASE_REWORK_DECISION_REQUIRED`.",
+            "the only ordinary correction that returns to `execution` is `issue verification-rework`",
+            "a review with the verdict `FAIL` and an unresolved category-A finding",
+            "for the exact current HEAD. It must run before any edit or push.",
+            "are separate routes. Each needs its own authorization.",
+            "at most three corrections for each approved ADC generation",
+            "It rejects an absent or mismatched Binding, PR, ADC, or Phase generation, an earlier User Review "
+            "session, an attention state, and an unchanged HEAD. It never edits earlier receipts.",
+            "Supply the canonical frozen Verification Plan with `--plan`. The failing result must match the "
+            "repository, approved ADC comment and digest, Issue, PR, Plan SHA, and current HEAD.",
+            "A pending Intent blocks the ordinary phase advance until its Applied record is proven.",
+            "needs a new descendant commit", "never inherit an earlier PASS",
+            "only an authenticated `CHANGES_REQUESTED` decision may authorize edits in the approved scope",
+            "`USER_REVIEW_REWORK` in `solo_owner` mode, or, in `external_reviewer` mode, a formal review or an exact "
+            "`P-ASES-DECISION` comment of an eligible reviewer for the current HEAD.",
+            "`issue advance` never goes back from `verification` to `execution`.",
+            # Readiness and the session
+            "Readiness cannot newly PASS outside `verification` or while any `attention:*` label is present.",
+            "Clear attention only through the existing attention workflow.",
+            "only reproduce the exact subject and Readiness SHA that the immutable session already holds",
+            "checks the kind, phase, and attention before it writes a session or feedback snapshot, and reads "
+            "them again before its label update",
+            "confirm the complete intended label set by readback and do not repeat a confirmed write",
+            "`start` may create one session. In `user-review`, only a matching existing session may resume.",
+            "`sync` preserves its `started_at`", "A missing or mismatched session blocks without an overwrite.",
+            "`PENDING` (exit code 2) is ordinary waiting.",
+            "only after you read back the session, the complete feedback snapshot, and `phase:user-review`. "
+            "This does not record approval.",
+            # Execution identity
+            "`context show` reports the identity of the work.",
+            "An ordinary Issue has an ExecutionBinding, and a review names it as `execution-binding:<digest>`.",
+            "A review names it as `execution-epoch:<digest>`.",
+            "use only that active epoch, its verified attachment, and the Phase receipts of that generation",
+            "Do not run `work base`, `work branch`, `work bind`, or `work recover` to create or rebuild this identity.",
+            "Readiness and delivery verify it", "their evidence cannot produce PASS",
+            # Live Admin commands
+            "Run them only from an owner-controlled local interactive terminal",
+            "Hosted, cloud, CI, SSH, remote, noninteractive, and unconfirmed contexts stop before any write.",
+            "`isolated-gh-device` with a fresh private `GH_CONFIG_DIR` of mode 0700",
+            "removes the ambient GitHub token variables", "Do not use another credential route.",
+            "Stop before you plan, apply, create a Setup PR, or record Activation",
+            "never proof that protection is absent", "not a cryptographic proof of the host",
+            "Ruleset apply, Setup PR merge, Activation, Issue close, and the merge of an implementation PR need "
+            "separate authorizations.",
+            # Guard
+            "`python -m p_ases project guard install --root .` adds two Git hooks that stop a commit or push with a "
+            "path outside the approved edit scope.",
+            "`project guard status` shows the state, and `project guard uninstall` removes only P-ASES hooks.",
+            "Run it only when the user agreed.", "Do not use `--no-verify`."))
+
+    def test_the_skills_keep_the_rework_and_handoff_rules(self):
+        self.assert_rules("workflow/skills/user-review/SKILL.md", (
+            "In `solo_owner` mode on standard Codex and Claude Code, in-scope rework after User Review",
+            "Create one read-only exact plan from the immutable session, PASS Readiness",
+            "only from owner-authored feedback created or last edited after the immutable session began",
+            "If no such target remains, block",
+            "Only after direct approval of that exact plan in this conversation, run "
+            "`delivery owner-authorize-commit` once; it records V5 `CHANGES_REQUESTED`, never an approval.",
+            "Show the plan SHA, approval-scope SHA, feedback scope, source/remote HEAD relationship, and resulting "
+            "action in the user's language.",
+            "Then run `user-review sync` or `status` with the same `--rework-plan`, `--session`, and "
+            "`--feedback-snapshot`.",
+            "Only exact evidence may return the Issue from `user-review` to `execution`.",
+            "The runtime must re-read complete carrier history, feedback, unresolved threads, ADC, PR, Readiness, "
+            "and Phase.",
+            "`--new-scope`, changed feedback, unresolved threads, stale subjects, or incomplete reads block.",
+            "Rework does not authorize merge or future approvals.",
+            "Edit and push only after the `phase:execution` readback, then run every gate again at the new HEAD."))
+        self.assert_rules("workflow/skills/delivery-control/SKILL.md", (
+            "P-ASES does not merge an ordinary PR that uses `Refs #N`",
+            "leave the Issue open and do not repeat the write",
+            "An approval of an older SHA does not transfer.",
+            "Use the same operation files that you used to make the plan."))
+        self.assert_rules("adapters/antigravity/README.md", (
+            "The owner authorization route is specified for standard Codex and Claude Code only. Make ADC approval, "
+            "User Review, and PR merge decisions from one of those hosts, not from Antigravity.",
+            "Use a standard Codex or Claude Code session for it."))
+        for skill in ("contract-audit", "delivery-control", "independent-review", "issue-decomposition",
+                      "user-review", "work-checkpoint", "work-execution"):
+            self.assert_rules(f"workflow/skills/{skill}/SKILL.md", (
+                "fixed while the phase is `execution`, and the same child reviews every changed HEAD.",))
+
+    def test_both_readmes_state_the_limits_without_a_ruleset(self):
+        expected = {
+            "README.md": ("### GitHub Rulesets are optional\n",
+                          "needs administrator permission, so P-ASES does not require one in `solo_owner` review mode",
+                          "before an ordinary merge in this mode",
+                          "the approved ADC scope, Verification, Acceptance, required CI, and Independent Review",
+                          "the final User Review decision and the owner's separate approval to merge that PR",
+                          "The `external_reviewer` mode is the default. It needs readable branch protection",
+                          "it blocks without them",
+                          "An exception merge needs its own decision by the owner and does not claim that these "
+                          "checks passed.",
+                          "P-ASES cannot stop a push or merge that does not go through it",
+                          "a merge in the GitHub web interface or a direct push to `main`",
+                          "It also follows the branch rules that GitHub reports.",
+                          "Only Consumer Activation sets up Rulesets."),
+            "README.ja.md": ("### GitHub Rulesetは任意\n",
+                             "管理者権限が必要なため、P-ASESはレビュー方式が`solo_owner`の場合にRulesetを必須としていません",
+                             "通常のマージの前に、次を同じPR HEADについて確認します",
+                             "承認済みADCの範囲、Verification、Acceptance、必須CI、独立レビュー",
+                             "User Reviewの最終判断と、そのPRのマージに対する所有者の別の承認",
+                             "既定のレビュー方式は`external_reviewer`です。",
+                             "ブランチ保護を読み取れることが必要で、なければ停止します",
+                             "例外としてのマージには所有者の個別の判断が必要で、上の確認に合格したとは扱いません",
+                             "P-ASESを通さないpushやマージは止められません",
+                             "GitHubの画面からのマージや`main`への直接のpush",
+                             "このマージは、GitHubが示すブランチの規則にも従います。",
+                             "Rulesetの設定は、Consumer Activationだけが行います。"),
+        }
+        self.assertEqual(len({len(sentences) for sentences in expected.values()}), 1)
+        for name, sentences in expected.items():
+            text = (ROOT / name).read_text(encoding="utf-8")
+            section = text.split(sentences[0], 1)[1].split("\n## ", 1)[0] if sentences[0] in text else ""
+            for sentence in sentences[1:]:
+                with self.subTest(file=name, sentence=sentence):
+                    self.assertIn(sentence, section)
+
+
 class DistributionMigrationTests(unittest.TestCase):
     def test_delivery_skill_validator_accepts_admin_activation_continuations(self):
         accepted = validate_dist.validate_skill_commands(

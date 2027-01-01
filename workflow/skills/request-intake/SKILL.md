@@ -20,8 +20,8 @@ Owner: runtime/p_ases/intake.py. Accept the user's direct request, an explicitly
 ## CLI
 
 ~~~sh
-python -m p_ases context show 32 --root . --repo OWNER/REPO
-python -m p_ases adc verify 32 --repo OWNER/REPO
+python -m p_ases context show 123 --root . --repo OWNER/REPO
+python -m p_ases adc verify 123 --repo OWNER/REPO
 ~~~
 
 There is no separate public intake command. The context command reports Issue, ADC, and frozen-binding states; ADC verification checks the exact pointer and comment bytes. Neither creates or edits records.

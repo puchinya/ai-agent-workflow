@@ -6,8 +6,6 @@ P-ASESは、AIコーディングエージェント向けの**Issue中心のソ�
 
 共通の17 Skills、Markdownの文書標準・テンプレート、Python CLIを提供します。**Codex（OpenAI）、Claude Code、Google Antigravity** 用パッケージは同じ正本から生成します。
 
-> **移行状況：** 子PRのマージやCI成功だけではP-ASESのActivationは完了しません。親[Issue #26](https://github.com/puchinya/ai-agent-workflow/issues/26)には独立したIntegration、User Review、Activationゲートがあります。詳細は[現在の制約](#現在の制約)を参照してください。
-
 ## ワークフローの概要
 
 Issueと承認済み**ADC**が、対象範囲・設計判断・検証義務・完了条件を定めます。製品仕様は*何を実現するか*、設計は*どう実現するか*、テスト仕様は*何を期待結果として独立に判定するか*を定め、実装結果と照合します。
@@ -47,7 +45,7 @@ flowchart TD
 | `user-review` | ユーザー最終レビュー、同じIssue/PRで修正に対応 |
 | `closed` | 明示許可されたマージ後にGitHub Issueが実際にクローズ。`phase:closed`ラベルは付けない |
 
-親Issueは別フローです：`requirements → ready → execution → integration → user-review → closed`。親のIntegrationはGitHubの子Issue集合・依存DAG・マージ済みPR・main祖先関係・外部証跡を検証します。親レビューやActivationを代替しません。移行時の特例Bootstrapは[Issue #27〜#32](https://github.com/puchinya/ai-agent-workflow/issues/26)**だけ**に適用され、一般の開発には引き継ぎません。
+親Issueは別フローです：`requirements → ready → execution → integration → user-review → closed`。親のIntegrationはGitHubの子Issue集合・依存DAG・マージ済みPR・main祖先関係・外部証跡を検証します。親レビューやActivationを代替しません。
 
 **区別すべき事項：** ADCと製品仕様は別物、CI成功とUser Reviewは別物、自己レビューと独立レビューは別物です。ユーザーフィードバックだけでGitHubマージ権限が発生することはありません。未検証・証跡欠落・`BLOCKED`をPASSと報告しません。
 
@@ -129,9 +127,22 @@ git diff --check
 
 ## 現在の制約
 
-通常のphase経路は、specification・design・readyへの遷移で`PASES_PHASE_DECISION_V1`証跡を記録します。各段階ではその時点までに必要な成果物だけを照合し、後続証跡では先行receipt chain全体と完了済み成果物のhashを再検証します。証跡は現行の承認済みADC世代をIssue専用ブランチと凍結済みbase/worktreeに結び付けます。readyでは正規リンク、同じcommit内のリンク先ファイルとanchor、ADCの成果物パスまたはskip理由、実行可能なテストソースを確認します。GitHubの画面で起票したIssueに`kind:*`・`phase:*`ラベルは不要です。種別はGitHubの親Issue・Sub-issueの関係から決まり、新しいIssueは`requirements`から始まります。通常Issueのphase変更はすべてIssue種別・承認済みADC・Activation・Gate Selectionも検証し、`ready → execution`ではラベル変更前にready証跡を再読込します。これらの検査はidentityとバイト列を検証し、文書内容の正しさを判断したり人間の承認に代わったりはしません。親Issue #26とBootstrap Issue #27〜#32は移行専用のゲートを維持します。ホスト上の実動作確認はリポジトリCIと各ホストのスモークテストで確認します。
+通常のphase経路は、specification・design・readyへの遷移で`PASES_PHASE_DECISION_V1`証跡を記録します。各段階ではその時点までに必要な成果物だけを照合し、後続証跡では先行receipt chain全体と完了済み成果物のhashを再検証します。証跡は現行の承認済みADC世代をIssue専用ブランチと凍結済みbase/worktreeに結び付けます。readyでは正規リンク、同じcommit内のリンク先ファイルとanchor、ADCの成果物パスまたはskip理由、実行可能なテストソースを確認します。GitHubの画面で起票したIssueに`kind:*`・`phase:*`ラベルは不要です。種別はGitHubの親Issue・Sub-issueの関係から決まり、新しいIssueは`requirements`から始まります。通常Issueのphase変更はすべてIssue種別・承認済みADC・Activation・Gate Selectionも検証し、`ready → execution`ではラベル変更前にready証跡を再読込します。これらの検査はidentityとバイト列を検証し、文書内容の正しさを判断したり人間の承認に代わったりはしません。親Issueのコマンドは、現在のruntimeではP-ASES自身の移行に使った親Issueだけに対応し、ほかの親Issueには使えません。ホスト上の実動作確認はリポジトリCIと各ホストのスモークテストで確認します。
 
-P-ASESは不明・失効した証跡について**fail-closed**で判定します。移行時の親Integration・Activationの進行状況は[Issue #26](https://github.com/puchinya/ai-agent-workflow/issues/26)を参照してください。
+P-ASESは不明・失効した証跡について**fail-closed**で判定します。
+
+### GitHub Rulesetは任意
+
+GitHub Rulesetの設定には管理者権限が必要なため、P-ASESはレビュー方式が`solo_owner`の場合にRulesetを必須としていません。この方式では、Rulesetがない場合も、P-ASESは通常のマージの前に、次を同じPR HEADについて確認します。
+
+- 承認済みADCの範囲、Verification、Acceptance、必須CI、独立レビュー
+- User Reviewの最終判断と、そのPRのマージに対する所有者の別の承認
+
+既定のレビュー方式は`external_reviewer`です。この方式では、設定したチェックとPull Requestレビューを必須にするGitHubのブランチ保護を読み取れることが必要で、なければ停止します。
+
+例外としてのマージには所有者の個別の判断が必要で、上の確認に合格したとは扱いません。このマージは、GitHubが示すブランチの規則にも従います。Consumer Activationの設定用マージには、専用の承認と確認があります。
+
+P-ASESを通さないpushやマージは止められません。たとえば、GitHubの画面からのマージや`main`への直接のpushです。これらも止める必要がある場合は、リポジトリの管理者がGitHubのRulesetまたはブランチ保護を設定してください。Rulesetの設定は、Consumer Activationだけが行います。
 
 ## ライセンス
 

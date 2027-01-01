@@ -17,16 +17,14 @@ Write ADC prose in the user's language for the current request, including the sc
 3. Draft requirement IDs and measurable outcomes without deriving the Oracle from the implementation.
    For a contract that leads to `ready`, name `docs/testing/traceability.md` in the Testing entry of Artifact impact, together with the test documents. This applies also when the work does not edit that file. Do not write `unchanged` or `not applicable` in an entry that names a path. The candidate preflight stops when the path is missing.
 4. Validate the local candidate. Structural validation does not approve content. For a new approved publication, also run the shared approval-ready preflight against the current verified pointer; it rejects draft/proposal titles, draft-only headers or status, malformed predecessor declarations, and stale predecessor IDs/SHAs.
-5. Present the complete final candidate for the user's decision. Publish only after explicit approval for those exact bytes; never normalize or edit the candidate after approval.
-
-For the Issue #63 adopted-epoch successor only, carry forward the complete current approved ADC without scope changes, name the exact current approved predecessor comment/SHA, and declare artifact impact with explicit Specification, Design, and Testing paths. The recovery successor uses `docs/specs/workflow-spec.md`, `docs/specs/runtime-spec.md`, `docs/design/workflow-design.md`, `docs/design/runtime-design.md`, `docs/testing/pases-lifecycle-tests.md`, `docs/testing/runtime-tests.md`, and `docs/testing/traceability.md`; do not use a generic `Canonical:` entry. Keep the approved origin ADC immutable.
+5. Present the complete final candidate for the user's decision. A file link, an excerpt, or a SHA alone is not enough. Publish only after explicit approval for those exact bytes; never normalize or edit the candidate after approval.
 
 ## CLI
 
 ~~~sh
-python -m p_ases adc validate 32 path/to/contract.md --repo OWNER/REPO
-python -m p_ases adc publish 32 path/to/contract.md --state draft --repo OWNER/REPO
-python -m p_ases adc publish 32 path/to/contract.md --state approved --repo OWNER/REPO
+python -m p_ases adc validate 123 path/to/contract.md --repo OWNER/REPO
+python -m p_ases adc publish 123 path/to/contract.md --state draft --repo OWNER/REPO
+python -m p_ases adc publish 123 path/to/contract.md --state approved --repo OWNER/REPO
 ~~~
 
 Approved publication requires an exact user approval and a passing approval-ready preflight tied to the live approved predecessor. For an ordinary Issue, `adc publish --state approved` stops with `PENDING_APPROVAL` until the owner decision for these exact bytes exists; `delivery owner-authorize-commit` normally writes the decision and publishes in one step. The preflight is separate from structural `adc validate`; a draft publication remains unchanged. Use supersede only for a final candidate whose declared predecessor matches the exact current approved pointer.

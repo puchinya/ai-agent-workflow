@@ -18,7 +18,7 @@ Owner: runtime/p_ases/verification_plan.py, oracle_trace.py, verification.py, ev
 6. Publish only the recomputed exact-subject result and read it back.
 7. For a pre-User-Review, in-scope correction from verification, the distinct `issue verification-rework` operation requires `--plan` pointing to the current canonical frozen Plan and a failure artifact matching the repository, Issue, PR, ADC comment/digest, Plan SHA and HEAD. Never treat a failure from a different Plan as correction authority. Revalidate the canonical Plan and complete independent Oracle/Test/requirement coverage using the ordinary Verification evaluator, and live-recompute any claimed mandatory FAIL from current evidence and trusted checks before label mutation or Applied recovery; after a new HEAD regenerate the entire required gate set.
 
-For Issue #71, verify the active `PASES_ISSUE_EXECUTION_EPOCH_V3` execution epoch and fresh current-generation Phase receipts before accepting evidence. The epoch-2 V2 record is immutable predecessor history, not the active identity. PRBinding V4 must name the current epoch digest; historical READY, verification, review, or readiness artifacts from the retired generation cannot produce PASS.
+When `context show` reports `ACTIVE_EPOCH`, require that active epoch and a PRBinding with its exact digest, as the [lifecycle standard](../../standards/lifecycle.md) states. Artifacts from a retired generation cannot produce PASS.
 
 ## Approved path-scope gate
 
@@ -35,11 +35,11 @@ The audit must also run before the normal transition to phase:verification and i
 ## CLI
 
 ~~~sh
-python -m p_ases verification plan 32 path/to/plan-input.json --repo OWNER/REPO --root .
-python -m p_ases verification collect 32 42 HEAD40 path/to/plan.json path/to/observation.json --repo OWNER/REPO --root .
-python -m p_ases verification collect 32 42 HEAD40 path/to/plan.json path/to/observation.json --test-results path/to/results.json --repo OWNER/REPO --root .
-python -m p_ases verification validate 32 42 HEAD40 path/to/plan.json --repo OWNER/REPO --root .
-python -m p_ases verification final 32 42 HEAD40 path/to/plan.json --repo OWNER/REPO --root .
+python -m p_ases verification plan 123 path/to/plan-input.json --repo OWNER/REPO --root .
+python -m p_ases verification collect 123 456 HEAD40 path/to/plan.json path/to/observation.json --repo OWNER/REPO --root .
+python -m p_ases verification collect 123 456 HEAD40 path/to/plan.json path/to/observation.json --test-results path/to/results.json --repo OWNER/REPO --root .
+python -m p_ases verification validate 123 456 HEAD40 path/to/plan.json --repo OWNER/REPO --root .
+python -m p_ases verification final 123 456 HEAD40 path/to/plan.json --repo OWNER/REPO --root .
 ~~~
 
 ## Failure handling and output
