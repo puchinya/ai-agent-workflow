@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import sys
 import tempfile
 import unittest
@@ -14,6 +16,9 @@ from p_ases.evidence_store import EvidenceError, EvidenceRecord, VerificationSub
 from p_ases.oracle_trace import (
     OracleDefinition, OracleTraceError, TestDefinition, trace_requirements,
     validate_plan_oracles, validate_plan_tests,
+)
+from p_ases.test_evidence import (
+    TestEvidence, TestEvidenceError, parse_test_map, parse_test_results, plan_problems, state_report,
 )
 from p_ases.verification import (
     GateResult, RequiredCheckPolicy, VerificationError, VerificationResult,
@@ -333,6 +338,216 @@ class VerificationPlanTests(unittest.TestCase):
             observations=(green,), baseline_sha40="c" * 40,
         )
         self.assertEqual(no_red.status, "BLOCKED")
+
+
+
+MAPPED = "test_demo.DemoTests.test_mapped"
+OTHER = "test_demo.DemoTests.test_other"
+
+
+def map_bytes(**changes):
+    value = {"schema": "PASES_TEST_MAP_V1", "mapped": {}, "manual": {}, "migrating": []}
+    return json.dumps({**value, **changes}).encode()
+
+
+def results_bytes(row, outcomes, **changes):
+    return json.dumps({
+        "schema": "PASES_TEST_RESULTS_V1", "head_sha40": row.subject.pr_head_sha40, "command": list(row.command),
+        "environment": row.environment, "observed_at": row.observed_at, "exit_status": row.exit_status,
+        "results": outcomes, **changes}).encode()
+
+
+def linked(data, selected):
+    """Parse a map whose matrix links exactly the items of the Plan."""
+    links = {}
+    for row in selected.entries:
+        links.setdefault(row.req_id, set()).add(row.test_id)
+    return replace(parse_test_map(data), links=links)
+
+
+class TestMapTests(unittest.TestCase):
+    def test_only_a_map_with_one_state_for_each_item_is_accepted(self):
+        good = parse_test_map(map_bytes(mapped={"TST-AA-001": [MAPPED]}, manual={"TST-AA-002": "needs a person"},
+                                        migrating=["TST-AA-003"]))
+        self.assertEqual([good.state(f"TST-AA-00{number}") for number in range(1, 5)],
+                         ["mapped", "manual", "migrating", None])
+        damaged = (
+            b"[]", b"{", b"\xff", b"[" * 100_000, map_bytes(schema="PASES_TEST_MAP_V2"), map_bytes(extra=1),
+            map_bytes(mapped=[]), map_bytes(manual=[]), map_bytes(migrating={}), map_bytes(migrating=[1]),
+            map_bytes(migrating=["REQ-AA-001"]), map_bytes(mapped={"TST-AA-001": []}),
+            map_bytes(mapped={"TST-AA-001": MAPPED}), map_bytes(mapped={"TST-AA-001": [""]}),
+            map_bytes(mapped={"TST-AA-001": [MAPPED, MAPPED]}), map_bytes(mapped={"TST-AA-001": [1]}),
+            map_bytes(manual={"TST-AA-001": " "}), map_bytes(migrating=["TST-AA-001", "TST-AA-001"]),
+            map_bytes(mapped={"TST-AA-001": [MAPPED]}, migrating=["TST-AA-001"]),
+            map_bytes(mapped={"TST-AA-001": [MAPPED]}, manual={"TST-AA-001": "a reason"}),
+            b'{"schema": "PASES_TEST_MAP_V1", "manual": {}, "migrating": [], "mapped":'
+            b' {"TST-AA-001": ["a"], "TST-AA-001": ["b"]}}',
+        )
+        for data in damaged:
+            with self.subTest(data=data[:90]), self.assertRaises(TestEvidenceError):
+                parse_test_map(data)
+
+    def test_damaged_results_are_refused(self):
+        row = evidence()
+        self.assertEqual(parse_test_results(results_bytes(row, {MAPPED: "PASS"})).results, {MAPPED: "PASS"})
+        for changes in ({"schema": "X"}, {"extra": 1}, {"head_sha40": "b" * 39}, {"head_sha40": None}, {"command": []},
+                        {"command": "x"}, {"command": [1]}, {"environment": ""}, {"exit_status": True},
+                        {"exit_status": None}, {"observed_at": "now"}, {"observed_at": None},
+                        {"observed_at": "2026-10-11T00:00:00"}, {"observed_at": "2026-10-11T00:00:00+09:00"},
+                        {"results": {}}, {"results": []}, {"results": {MAPPED: "OK"}}, {"results": {MAPPED: []}},
+                        {"results": {"": "PASS"}}):
+            with self.subTest(changes=changes), self.assertRaises(TestEvidenceError):
+                parse_test_results(results_bytes(row, {MAPPED: "PASS"}, **changes))
+
+    def test_a_plan_must_fit_the_state_of_each_item(self):
+        suite, listed = entry(), entry(evidence=("test_results",))
+        manual = replace(suite, command=(), manual_procedure="look at the screen")
+        maps = {"mapped": {"mapped": {"TEST-core": [MAPPED]}}, "manual": {"manual": {"TEST-core": "needs a person"}},
+                "migrating": {"migrating": ["TEST-core"]}, "unknown": {}}
+        allowed = {("mapped", listed), ("manual", manual), ("migrating", suite), (None, suite), (None, manual)}
+        for state in (*maps, None):
+            test_map = None if state is None else linked(map_bytes(**maps[state]), plan())
+            for row in (suite, listed, manual, replace(manual, evidence_required=("test_results",))):
+                with self.subTest(state=state, row=row):
+                    self.assertEqual(plan_problems(plan([row]), test_map) == (), (state, row) in allowed)
+        # A live check of a mapped item may have its own entry beside the test run.
+        live = entry(evidence=("e2e_verification",), target="live")
+        self.assertEqual(plan_problems(plan([listed, live]), linked(map_bytes(**maps["mapped"]), plan())), ())
+
+    def test_a_plan_accepts_the_map_as_its_only_other_source_kind(self):
+        digests = plan().source_digests
+        for kind, accepted in (("test_map", True), ("other", False)):
+            selected = replace(plan(), source_digests=tuple(sorted((*digests, (kind, "map.json", "a" * 64)))))
+            with self.subTest(kind=kind):
+                if accepted:
+                    self.assertEqual(read_plan(selected.to_bytes()), selected)
+                else:
+                    with self.assertRaises(PlanError):
+                        selected.validate()
+
+    def test_a_plan_still_needs_each_source_kind(self):
+        digests = plan().source_digests
+        for kind in ("specification", "test_specification", "oracle"):
+            for extra in ((), (("test_map", "map.json", "a" * 64),)):
+                rows = tuple(sorted((*(row for row in digests if row[0] != kind), *extra)))
+                with self.subTest(kind=kind, extra=extra), self.assertRaisesRegex(PlanError, f"missing.*: {kind}$"):
+                    replace(plan(), source_digests=rows).validate()
+
+    def test_a_plan_needs_exactly_the_items_of_the_matrix(self):
+        matrix = (b"| [REQ-AA-001](a#b) | [DES-AA-001](a#b) | [ORA-AA-001](a#b) | [TST-AA-001](a#b) | [t](x) |\n"
+                  b"| [REQ-AA-001](a#b) | [DES-AA-001](a#b) | [ORA-AA-002](a#b) | [TST-AA-002](a#b) | [t](x) |\n"
+                  b"text [REQ-AA-001](a#b) [TST-AA-003](a#b)\n"
+                  b"text | [REQ-AA-001](a#b) | [TST-AA-003](a#b) |\n"
+                  b"  | [REQ-01](a#b) | see [REQ-AA-001](a#b) | [TEST-core](a#b) |\n")
+        names = ["TST-AA-001", "TST-AA-002", "TST-AA-003"]
+        test_map = parse_test_map(map_bytes(migrating=names), matrix)
+        self.assertEqual(test_map.links, {"REQ-AA-001": {"TST-AA-001", "TST-AA-002"}, "REQ-01": {"TEST-core"}})
+
+        def problems(req, *tests):
+            rows = [replace(entry(req), test_id=test) for test in tests]
+            return plan_problems(replace(plan(), entries=tuple(sorted(rows, key=entry_ref))).validate(), test_map)
+
+        self.assertEqual(problems("REQ-AA-001", *names[:2]), ())
+        for tests in (names[:1], names[1:], names, names[2:]):
+            with self.subTest(tests=tests):
+                self.assertIn("needs exactly the test items", " ".join(problems("REQ-AA-001", *tests)))
+        self.assertIn("links no test item to REQ-AA-002", " ".join(problems("REQ-AA-002", names[0])))
+        with self.assertRaises(TestEvidenceError):
+            parse_test_map(map_bytes(), b"\xff")
+
+    def test_the_states_are_listed_separately(self):
+        def item(req, test):
+            return replace(entry(req), test_id=test)
+        rows = replace(plan(), entries=tuple(sorted([item("REQ-01", "TEST-A"), item("REQ-02", "TEST-B"), item("REQ-03", "TEST-C"),
+                     item("REQ-04", "TEST-A"), item("REQ-04", "TEST-C"), item("REQ-05", "TEST-A"),
+                     item("REQ-05", "TEST-B")], key=entry_ref))).validate()
+        test_map = parse_test_map(map_bytes(mapped={"TEST-A": [MAPPED]}, manual={"TEST-B": "needs a person"},
+                                            migrating=["TEST-C"]))
+        self.assertEqual(state_report(rows, test_map), {
+            "mapped": ["REQ-01"], "manual": ["REQ-02", "REQ-05"], "migrating": ["REQ-03", "REQ-04"]})
+        self.assertEqual(state_report(rows, None), {
+            "mapped": [], "manual": [], "migrating": [f"REQ-0{number}" for number in range(1, 6)]})
+
+
+class JudgeTests(unittest.TestCase):
+    def judge(self, results=None, *, data=None, stored=True, test_map=None, outcome="PASS", **changes):
+        selected = plan([entry(evidence=("test_results",))])
+        row = evidence(selected, evidence_type="test_results", outcome=outcome)
+        if data is None:
+            data = results_bytes(row, {MAPPED: "PASS"} if results is None else results, **changes)
+        digest = hashlib.sha256(data).hexdigest()
+        row = replace(row, output_sha256=digest)
+        test_map = linked(test_map or map_bytes(mapped={"TEST-core": [MAPPED]}), selected)
+        kept = {True: {digest: data}, False: {}, "changed": {digest: data + b" "}}[stored]
+        return evaluate_evidence(selected, subject(selected), (row,), TestEvidence(test_map, kept))
+
+    def test_only_a_passing_mapped_test_gives_pass(self):
+        self.assertEqual(self.judge({MAPPED: "PASS", OTHER: "FAIL"}).status, "PASS")
+        for results, status, word in (
+                ({MAPPED: "FAIL", OTHER: "PASS"}, "FAIL", "failed"),
+                ({MAPPED: "SKIPPED", OTHER: "PASS"}, "BLOCKED", "skipped"),
+                ({OTHER: "PASS"}, "BLOCKED", "not executed"),
+                ({MAPPED + "_renamed": "PASS"}, "BLOCKED", "not executed")):
+            with self.subTest(results=results):
+                result = self.judge(results)
+                self.assertEqual(result.status, status)
+                self.assertEqual(result.reasons, (f"mapped test {'' if status == 'FAIL' else 'was '}{word}: "
+                                                  f"TEST-core / {MAPPED}",))
+        failed = self.judge({MAPPED: "FAIL", OTHER: "PASS"}, outcome="FAIL")
+        self.assertEqual(failed.status, "FAIL")
+        self.assertIn(f"mapped test failed: TEST-core / {MAPPED}", failed.reasons)
+        # Another failing test fails the run, and no mapped test is named.
+        other = self.judge({MAPPED: "PASS", OTHER: "FAIL"}, outcome="FAIL")
+        self.assertEqual((other.status, len(other.reasons)), ("FAIL", 1))
+        both = self.judge({MAPPED: "PASS"}, test_map=map_bytes(mapped={"TEST-core": [MAPPED, OTHER]}))
+        self.assertEqual(both.status, "BLOCKED")
+
+    def test_a_plan_that_avoids_the_mapped_tests_gives_no_pass(self):
+        # The Plan names other evidence for a mapped item, or an item that the matrix does not link.
+        selected = plan()
+        row = evidence(selected)
+        test_map = linked(map_bytes(mapped={"TEST-core": [MAPPED]}), selected)
+        self.assertEqual(evaluate_evidence(selected, subject(selected), (row,), TestEvidence(test_map, {})).status,
+                         "BLOCKED")
+        test_map = replace(linked(map_bytes(migrating=["TEST-core"]), selected), links={"REQ-01": {"TEST-other"}})
+        self.assertEqual(evaluate_evidence(selected, subject(selected), (row,), TestEvidence(test_map, {})).status,
+                         "BLOCKED")
+
+    def test_other_runs_and_changed_results_give_no_pass(self):
+        self.assertEqual(self.judge().status, "PASS")
+        for changes in ({"stored": False}, {"stored": "changed"}, {"data": b"{}"}, {"head_sha40": "c" * 40},
+                        {"command": ["/other"]}, {"environment": "other"}, {"exit_status": 1},
+                        {"observed_at": "2026-10-11T00:00:01Z"}):
+            with self.subTest(changes=changes):
+                self.assertEqual(self.judge(**changes).status, "BLOCKED")
+
+    def test_migrating_and_manual_requirements_keep_the_earlier_rule(self):
+        for selected, test_map in (
+                (plan(), map_bytes(migrating=["TEST-core"])),
+                (plan([replace(entry(), command=(), manual_procedure="look at the screen")]),
+                 map_bytes(manual={"TEST-core": "needs a person"}))):
+            row = replace(evidence(), subject=subject(selected))
+            if selected.entries[0].manual_procedure:
+                row = replace(row, command=(), manual_procedure="look at the screen", runner_source="manual",
+                              exit_status=None)
+            held = TestEvidence(linked(test_map, selected), {})
+            self.assertEqual(evaluate_evidence(selected, subject(selected), (row,), held).status, "PASS")
+            self.assertEqual(evaluate_evidence(selected, subject(selected), (row,)).status, "PASS")
+            self.assertEqual(evaluate_evidence(selected, subject(selected), (), held).status, "BLOCKED")
+        # A Plan that needs test results gives no PASS without a map.
+        selected = plan([entry(evidence=("test_results",))])
+        row = evidence(selected, evidence_type="test_results")
+        self.assertEqual(evaluate_evidence(selected, subject(selected), (row,)).status, "BLOCKED")
+
+
+class SavedRecordTests(unittest.TestCase):
+    def test_fixed_records_keep_their_bytes_and_digests(self):
+        selected = plan()
+        self.assertEqual(read_plan(selected.to_bytes()), selected)
+        self.assertEqual(
+            (selected.sha256, evidence(selected).evidence_sha256),
+            ("b8b8d5071b92f40b2d610e4339b94b73fe40822fe30d69ab97838f547f164d12",
+             "166541d7f5b0c6a9cd48fb90f96fd7343ed1d313e919da4d868a9a2de790721b"))
 
 
 if __name__ == "__main__":

@@ -23,6 +23,8 @@ Owner: workflow/standards/test-specification.md, workflow/templates/test-spec-te
 python -m p_ases docs validate --root .
 ~~~
 
+When the repository has `docs/testing/test-map.json`, name the test functions of each new or changed test item in it, and choose tests that check its Oracle. Use `manual` with a reason when a person checks the item. Do not add a new item to `migrating`. When you rename or delete a test function, update the map.
+
 CI runs the independent specification, design, and test-oracle traceability validators. Document validation does not execute tests or claim their result.
 
 ## Failure handling and output

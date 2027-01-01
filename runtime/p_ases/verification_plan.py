@@ -28,6 +28,8 @@ ORACLE_ID = re.compile(r"^(?:ORACLE-[A-Za-z0-9][A-Za-z0-9._-]*|ORA-[A-Z][A-Z0-9]
 TEST_ID = re.compile(r"^(?:TEST-[A-Za-z0-9][A-Za-z0-9._-]*|TST-[A-Z][A-Z0-9]*-[0-9]{3})$")
 REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 REQUIRED_SOURCE_KINDS = {"specification", "test_specification", "oracle"}
+# The test map is frozen only in a repository that has one (REQ-TEV-001).
+OPTIONAL_SOURCE_KINDS = {"test_map"}
 
 
 def _text(value: Any, label: str) -> str:
@@ -157,7 +159,7 @@ class VerificationPlan:
             kind, name, digest = item
             if not isinstance(kind, str):
                 raise PlanError("Plan source kind must be text")
-            if kind not in REQUIRED_SOURCE_KINDS:
+            if kind not in REQUIRED_SOURCE_KINDS | OPTIONAL_SOURCE_KINDS:
                 raise PlanError(f"unsupported Plan source kind: {kind}")
             _text(name, "Plan source name")
             _sha(digest, f"Plan source digest for {name}")
@@ -165,7 +167,7 @@ class VerificationPlan:
             kinds.add(kind)
         if len(set(names)) != len(names):
             raise PlanError("Plan source names must be unique")
-        if kinds != REQUIRED_SOURCE_KINDS:
+        if not REQUIRED_SOURCE_KINDS <= kinds:
             missing = sorted(REQUIRED_SOURCE_KINDS - kinds)
             raise PlanError("Plan is missing frozen source kinds: " + ", ".join(missing))
         if type(self.entries) is not tuple or not self.entries:

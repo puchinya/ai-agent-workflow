@@ -4,12 +4,16 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import re
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "runtime"))
+from p_ases.test_evidence import TEST_MAP_PATH, TestEvidenceError, parse_test_map  # noqa: E402
+
 MATRIX = ROOT / "docs/testing/traceability.md"
 LINK = re.compile(r"\[((?:REQ|DES|ORA|TST)-[A-Z][A-Z0-9]*-\d+)\]\(([^)]+)\)")
 ANCHOR = re.compile(r'<a\s+id="([a-z0-9-]+)"\s*>', re.IGNORECASE)
@@ -34,6 +38,40 @@ def _source_ids(root: Path, prefixes: tuple[str, ...]) -> set[str]:
     return found
 
 
+def _test_names(path: Path) -> set[str]:
+    """Return module.Class.function for each test that the file defines."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return {f"{path.stem}.{owner.name}.{item.name}" for owner in tree.body if isinstance(owner, ast.ClassDef)
+            for item in owner.body if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and item.name.startswith("test")}
+
+
+def _map_errors(root: Path, items: dict[str, set[Path]]) -> list[str]:
+    """Check the test map against the test items and their linked test files."""
+    path = root / TEST_MAP_PATH
+    try:
+        test_map = parse_test_map(path.read_bytes())
+    except (OSError, TestEvidenceError) as exc:
+        return [f"{TEST_MAP_PATH} is missing or invalid: {exc}"]
+    listed = {*test_map.mapped, *test_map.manual, *test_map.migrating}
+    errors = [f"{TEST_MAP_PATH} omits {item}" for item in sorted(set(items) - listed)]
+    errors += [f"{TEST_MAP_PATH} contains an unknown test item: {item}" for item in sorted(listed - set(items))]
+    defined: dict[Path, set[str]] = {}
+    for item, names in sorted(test_map.mapped.items()):
+        known: set[str] = set()
+        for source in items.get(item, ()):
+            if source not in defined:
+                try:
+                    defined[source] = _test_names(source) if source.suffix == ".py" else set()
+                except (OSError, SyntaxError, ValueError) as exc:
+                    errors.append(f"test source is unreadable: {source.name}: {exc}")
+                    defined[source] = set()
+            known |= defined[source]
+        errors += [f"{item} maps a test that its linked test files do not define: {name}"
+                   for name in names if name not in known]
+    return errors
+
+
 def validate(root: Path, scope: str) -> tuple[str, ...]:
     root = Path(root).resolve()
     matrix = root / "docs/testing/traceability.md"
@@ -49,6 +87,7 @@ def validate(root: Path, scope: str) -> tuple[str, ...]:
         return (f"traceability matrix is unreadable: {exc}",)
 
     refs: dict[str, list[tuple[str, Path, str]]] = {}
+    items: dict[str, set[Path]] = {}
     errors: list[str] = []
     for line_number, line in enumerate(matrix_text.splitlines(), 1):
         if not line.startswith("|") or "---" in line or line.casefold().startswith("| req |"):
@@ -71,6 +110,7 @@ def validate(root: Path, scope: str) -> tuple[str, ...]:
         for label, url in links:
             category = label.split("-", 1)[0]
             refs.setdefault(category, []).append((label.upper(), matrix, url))
+        items.setdefault(links[3][0], set()).update((matrix.parent / url).resolve() for url in evidence_links)
         for url in evidence_links:
             refs.setdefault("EVIDENCE", []).append(("test source", matrix, url))
 
@@ -109,6 +149,8 @@ def validate(root: Path, scope: str) -> tuple[str, ...]:
         missing = actual - linked
         if missing:
             errors.append(f"traceability matrix omits {prefix} IDs: {', '.join(sorted(missing))}")
+    if scope == "test-oracle":
+        errors.extend(_map_errors(root, items))
     return tuple(errors)
 
 

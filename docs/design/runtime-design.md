@@ -92,6 +92,10 @@
   - [15.6 DES-GRD-006 Traceability in the contract before approval](#156-des-grd-006-traceability-in-the-contract-before-approval)
   - [15.7 DES-GRD-007 No fixable problem is left behind](#157-des-grd-007-no-fixable-problem-is-left-behind)
   - [15.8 DES-GRD-008 One reviewer for all reviews of an Issue](#158-des-grd-008-one-reviewer-for-all-reviews-of-an-issue)
+- [16 Issue #111 Test evidence design](#16-issue-111-test-evidence-design)
+  - [16.1 DES-TEV-001 Test map](#161-des-tev-001-test-map)
+  - [16.2 DES-TEV-002 Results of one test run](#162-des-tev-002-results-of-one-test-run)
+  - [16.3 DES-TEV-003 A requirement passes only with its own tests](#163-des-tev-003-a-requirement-passes-only-with-its-own-tests)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -165,6 +169,9 @@
 - [DES-GRD-006](#des-grd-006) — 15.6 DES-GRD-006 Traceability in the contract before approval
 - [DES-GRD-007](#des-grd-007) — 15.7 DES-GRD-007 No fixable problem is left behind
 - [DES-GRD-008](#des-grd-008) — 15.8 DES-GRD-008 One reviewer for all reviews of an Issue
+- [DES-TEV-001](#des-tev-001) — 16.1 DES-TEV-001 Test map
+- [DES-TEV-002](#des-tev-002) — 16.2 DES-TEV-002 Results of one test run
+- [DES-TEV-003](#des-tev-003) — 16.3 DES-TEV-003 A requirement passes only with its own tests
 <!-- heading-map:end -->
 
 
@@ -950,3 +957,40 @@ The Skills hold the procedure, because only the host starts a subagent and sends
 `next_action.py` names the same reviewer in the step for the Independent Review. It adds no condition and no read. `audits.py` and `cli.py` already accept the same `context_id` for several HEADs, because each record is bound to its own subject.
 
 - Implementation modules for REQ-GRD-008: `runtime/p_ases/next_action.py`.
+
+<a id="issue-111-test-evidence-design"></a>
+## 16 Issue #111 Test evidence design
+
+| Requirement | Design | Verification |
+|---|---|---|
+| [REQ-TEV-001](../specs/runtime-spec.md#req-tev-001) | [DES-TEV-001](#des-tev-001) | `ORA-TEV-001`; `TST-TEV-001` |
+| [REQ-TEV-002](../specs/runtime-spec.md#req-tev-002) | [DES-TEV-002](#des-tev-002) | `ORA-TEV-002`; `TST-TEV-002` |
+| [REQ-TEV-003](../specs/runtime-spec.md#req-tev-003) | [DES-TEV-003](#des-tev-003) | `ORA-TEV-003`; `TST-TEV-003` |
+
+<a id="des-tev-001"></a>
+<a id="des-tev-001-test-map"></a>
+### 16.1 DES-TEV-001 Test map
+
+`test_evidence.py` parses the map, compares it with the Plan, and lists the states. It reads no file. `cli.py` reads the map and the matrix from their fixed paths, and both are frozen in the Plan. The links of the matrix decide which test items a requirement needs. The Plan accepts the optional source kind `test_map`, so the existing source check binds the map to the Plan digest and detects every later change.
+
+The map is a separate JSON file, because the matrix is a Markdown table for people and its cells already hold several links. `tools/validate_pases_traceability.py` compares the map with the matrix and reads the names of the test functions from the source, without running it.
+
+- Implementation modules for REQ-TEV-001: `runtime/p_ases/test_evidence.py`; `runtime/p_ases/verification_plan.py`; `runtime/p_ases/cli.py`.
+
+<a id="des-tev-002"></a>
+<a id="des-tev-002-results-of-one-test-run"></a>
+### 16.2 DES-TEV-002 Results of one test run
+
+The evidence record has the field `output_sha256`. For the type `test_results`, this is the digest of the results file. The record format does not change, and the Verification result binds the file through the evidence digest. The file is stored as `.p_ases/test-results/<Issue>/<digest>.json`.
+
+`tools/run_tests.py` starts one process for each group of eight tests. Few test files hold most of the time, so one process for each file would wait for the longest file. The distribution tests build files in the checkout and run alone at the end. The tool reads the commit and the state of the checkout through `git.py`.
+
+- Implementation modules for REQ-TEV-002: `runtime/p_ases/test_evidence.py`; `runtime/p_ases/cli.py`.
+
+<a id="des-tev-003"></a>
+<a id="des-tev-003-a-requirement-passes-only-with-its-own-tests"></a>
+### 16.3 DES-TEV-003 A requirement passes only with its own tests
+
+`evaluate_evidence` selects the newest evidence as before. When that evidence has the type `test_results`, it also judges the mapped tests, for every outcome, so the reasons name the tests. The outcome of the record still counts, so this can only add reasons. `verification collect` uses the same function and refuses a `PASS` that the file does not support. `evaluate_evidence` checks the stored bytes again, so a record that was written in another way gives no `PASS`.
+
+- Implementation modules for REQ-TEV-003: `runtime/p_ases/test_evidence.py`; `runtime/p_ases/verification.py`; `runtime/p_ases/cli.py`.
