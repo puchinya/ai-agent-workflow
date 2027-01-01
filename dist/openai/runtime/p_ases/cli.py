@@ -470,7 +470,7 @@ def _load_plan(root: Path, repository: str, issue_number: int, plan_path: Path, 
                ) -> tuple[VerificationPlan, tuple[str, ...], tuple[OracleDefinition, ...], tuple[TestDefinition, ...]]:
     try:
         plan = read_plan(_safe_file_bytes(Path(plan_path), "frozen Verification Plan", root=root))
-    except (OSError, PlanError) as exc:
+    except (OSError, PlanError, RecursionError, ValueError) as exc:
         raise PlanError(f"frozen Verification Plan is missing or invalid: {exc}") from exc
     pointer = verified_adc.pointer
     if (plan.repository != repository or plan.issue_number != issue_number

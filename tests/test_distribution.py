@@ -143,6 +143,7 @@ class DistributionMigrationTests(unittest.TestCase):
             "skills/work-execution/SKILL.md": (
                 "Fix every problem that you notice during the work in the same work",
                 "Fix every finding that this work can fix, of any severity"),
+            "skills/self-review/SKILL.md": ("Fix each one that the work can fix, of any severity, before the handoff",),
             "skills/contract-audit/SKILL.md": ("only with a reason why the work cannot fix it",),
             "skills/adc-authoring/SKILL.md": ("name `docs/testing/traceability.md` in the Testing entry",
                                               "also when the work does not edit that file"),
@@ -181,6 +182,19 @@ class DistributionMigrationTests(unittest.TestCase):
         for relative in ("README.md", "README.ja.md", "docs/specs/workflow-spec.md", "docs/design/workflow-design.md",
                          "docs/testing/pases-lifecycle-tests.md"):
             self.assertNotRegex((ROOT / relative).read_text(encoding="utf-8").lower(), old_rule, relative)
+        for relative, text in (
+                ("README.md", "every finding that the work can fix is fixed before User Review"),
+                ("README.ja.md", "この作業で直せる指摘は、重大度にかかわらずUser Reviewの前に直します")):
+            self.assertIn(text, (ROOT / relative).read_text(encoding="utf-8"), relative)
+
+    def test_the_documents_name_the_current_number_of_skills(self):
+        self.assertEqual(17, len(SKILLS))
+        for relative, text in (
+                ("README.md", "It includes 17 portable Skills"), ("README.md", "The canonical [17 Skills]"),
+                ("docs/specs/workflow-spec.md", "exactly 17 canonical Skills"),
+                ("docs/specs/distribution-spec.md", "the exact 17 canonical directories"),
+                ("docs/design/workflow-design.md", "| Seventeen host-portable Skills |")):
+            self.assertIn(text, (ROOT / relative).read_text(encoding="utf-8"), relative)
 
     def test_canonical_and_all_three_host_skill_and_runtime_sets_are_exact(self):
         self.assertEqual(tuple(build_dist.EXPECTED_SKILLS), SKILLS)

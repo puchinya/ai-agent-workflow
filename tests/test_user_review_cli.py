@@ -336,7 +336,7 @@ class UserReviewCliRegressionTests(unittest.TestCase):
     def _run_review(root, github, verb, *, readiness=READINESS, current_adc=None,
                     final_adc=None, requested_head=HEAD, requested_kind=None,
                     review_mode="external_reviewer", real_pr_subject=False,
-                    real_feedback=False, repository="octo/repo",
+                    real_feedback=False, real_plan=False, repository="octo/repo",
                     issue_number=31, pr_number=37):
         verified_adc = current_adc or SimpleNamespace(
             pointer=SimpleNamespace(state="approved", comment_id=5, sha256="f" * 64),
@@ -360,9 +360,11 @@ class UserReviewCliRegressionTests(unittest.TestCase):
         feedback_patch = (contextlib.nullcontext() if real_feedback else patch(
             "p_ases.cli._review_payload_from_github", side_effect=feedback,
         ))
+        plan_patch = (contextlib.nullcontext() if real_plan else
+                      patch("p_ases.cli._load_plan", return_value=(plan, (), (), ())))
         with patch("p_ases.cli._approved_issue_adc", side_effect=lambda gh, number, _r: (gh.issue(number), verified_adc)), \
                 patch("p_ases.cli.verify_adc", return_value=final_adc or verified_adc), \
-                patch("p_ases.cli._load_plan", return_value=(plan, (), (), ())), \
+                plan_patch, \
                 subject_patch, pr_patch, \
                 patch("p_ases.cli.load_profile", return_value=SimpleNamespace(
                     final_delivery_review_mode=review_mode)), \
@@ -1036,6 +1038,22 @@ class UserReviewCliRegressionTests(unittest.TestCase):
                         status, result, _transition = self._run_review(root, github, "start")
                     self.assertEqual((2, "BLOCKED"), (status, result["status"]))
                     self.assertIn("comment_notice", result)
+
+    def test_a_damaged_plan_blocks_a_repeated_start_with_the_notice(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            github = self.FakeGitHub(phase="verification")
+            _status, result, _transition = self._run_review(root, github, "start")
+            self.assertEqual("PENDING", result["status"])
+            for damaged in (None, b"", b"[]", b"[" * 200000, b"9" * 5000):
+                if damaged is not None:
+                    (root / "plan.json").write_bytes(damaged)
+                for verb in ("start", "sync"):
+                    with self.subTest(verb=verb, damaged=damaged and damaged[:10]):
+                        status, result, _transition = self._run_review(root, github, verb, real_plan=True)
+                        self.assertEqual((2, "BLOCKED"), (status, result["status"]))
+                        self.assertIn("frozen Verification Plan", result["reasons"][0])
+                        self.assertEqual(verb == "start", "comment_notice" in result)
 
     def test_the_command_shows_the_notice_for_every_error_that_stops_a_start(self):
         with tempfile.TemporaryDirectory() as directory:
