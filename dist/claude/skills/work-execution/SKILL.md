@@ -16,7 +16,7 @@ Owner: runtime/p_ases/execution.py, work.py, git.py, and github.py. Inputs are a
 
 1. Run request-intake and verify the exact approved ADC. New approved generations must have passed the approval-ready publication preflight; historical generations remain byte-identical and are not retroactively normalized.
 2. Read current context before any branch or workspace action.
-3. For a new binding, resolve the base once, confirm it is the required same-repository ref, and bind the dedicated Issue branch and exact SHA before committing phase artifacts.
+3. For a new binding, resolve the base once, confirm it is the required same-repository ref, and bind the dedicated Issue branch with `--base-sha auto` before committing phase artifacts.
 4. Complete the required specification/design/test-Oracle decisions and their predecessor-checked phase receipts before entering `ready` or editing implementation code.
 5. Reuse an existing valid binding without resolving a newer base. After a newly approved ADC generation, append a binding record while retaining the frozen base, branch, and worktree. Never rebase or replace a conflicting binding.
 6. Implement only approved scope. Keep GitHub requests in github.py and Git subprocesses in git.py. Use `python -m p_ases project guard status --root .` to see whether the commit and push hooks are installed; run `project guard install` only when the user agreed to it. When a hook stops a commit, register the path with `issue scope-record prepare` before you edit it, or remove the path. Do not use `--no-verify`.

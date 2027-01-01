@@ -32,6 +32,7 @@
    "test_work_readiness.ReviewOutputTests.test_the_completed_file_replaces_the_old_one_in_one_step"
   ],
   "TST-AID-004": [
+   "test_git_identity.ScopeGuardTests.test_a_missing_damaged_or_old_snapshot_stops_with_the_refresh_command",
    "test_cli_work_readiness.NextConditionTests.test_no_next_step_contains_a_copied_identifier",
    "test_distribution.DistributionMigrationTests.test_no_skill_example_asks_for_a_copied_identifier"
   ],

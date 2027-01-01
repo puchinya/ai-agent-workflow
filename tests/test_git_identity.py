@@ -239,7 +239,7 @@ class ScopeGuardTests(unittest.TestCase):
             with self.subTest(name):
                 action()
                 for error in (self.commit(ok=False), self.push(ok=False)):
-                    self.assertIn(f"python -m p_ases work bind 1 --base-ref main --base-sha {self.initial} "
+                    self.assertIn("python -m p_ases work bind 1 --base-ref main --base-sha auto "
                                   f"--branch-ref {self.BRANCH} --root .", error)
                 path.write_text(original, encoding="utf-8")
                 identity.write_bytes(binding)

@@ -402,7 +402,9 @@ class NextConditionTests(unittest.TestCase):
                 next(self.root.rglob("session.json")).unlink()
             elif state == "pending":
                 self.review = "PENDING"
-            steps.extend(row["next_step"] for row in self.evaluate()[1].values())
+            for row in self.evaluate()[1].values():
+                steps.append(row["next_step"])
+                self.assertNotRegex(row["reason"], r"python -m p_ases [^;,\n]*[0-9a-f]{40}")
         text = "\n".join(steps)
         commands = re.findall(r"python -m p_ases ([^;,\n]*)", text)
         self.assertNotRegex("\n".join(commands), r"[0-9a-f]{40}|\b(SHA|HEAD|SNAPSHOT|PLAN|VERIFICATION)\b")

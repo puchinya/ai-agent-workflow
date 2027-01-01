@@ -46,6 +46,7 @@ CLI commands are one-shot mutations and readbacks. Skills and host guides own th
 
 - Do not type, copy, or calculate a SHA, a digest, a comment ID, or the path of a saved result for a command. Write `auto`, or use `--from-records` for a User Review or merge plan. The runtime reads the value from its record and checks it.
 - When the result contains `record_problem`, follow its `next_step`. Do not replace the value by hand unless this step asks for it, and do not change a record. When `new_approval_required` is true, create a new plan and ask the owner again.
+- Some commands have no `auto` and no `--from-records`, for example `issue verification-rework` and `delivery owner-authorize-resume`. Pass their values unchanged from the output of the command that made them. The runtime specification lists these values (REQ-AID-004).
 - The digest that a reviewer reported is the exception. Pass it unchanged, as the [independent-review Skill](../skills/independent-review/SKILL.md) states.
 
 ## Live Admin and Activation commands

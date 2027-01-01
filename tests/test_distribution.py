@@ -295,7 +295,7 @@ class EntryDocumentTests(unittest.TestCase):
             "only from owner-authored feedback created or last edited after the immutable session began",
             "If no such target remains, block",
             "Only after direct approval of that exact plan in this conversation, run "
-            "`delivery owner-authorize-commit` once; it records V5 `CHANGES_REQUESTED`, never an approval.",
+            "`delivery owner-authorize-commit` once, with `--from-records`; it records V5 `CHANGES_REQUESTED`, never an approval.",
             "Show the plan SHA, approval-scope SHA, feedback scope, source/remote HEAD relationship, and resulting "
             "action in the user's language.",
             "Then run `python -m p_ases user-review sync ISSUE auto --rework-plan REWORK_PLAN_PATH --repo OWNER/REPO "
@@ -494,7 +494,10 @@ class DistributionMigrationTests(unittest.TestCase):
             examples = re.findall(r"(?:^|`)python -m p_ases ([^`\n]+)", text, re.MULTILINE)
             with self.subTest(base=base):
                 self.assertNotRegex("\n".join(examples), r"HEAD40|SHA40|--phase-evidence-comment-id (?!auto)")
-                self.assertNotRegex(text, r"--session\b|--feedback-snapshot\b")
+                self.assertNotRegex(text, r"--session\b|--feedback-snapshot\b|[Ss]upply all final gate|calculate the SHA")
+                # The integration of a parent Issue is the only step that still passes returned comment IDs.
+                self.assertEqual(["integration-validation"], [
+                    path.parent.name for path in paths if "returned comment ID" in path.read_text(encoding="utf-8")])
                 seen = set()
                 for words in map(str.split, examples):
                     if tuple(words[:2]) in record_refs.RUNS:
