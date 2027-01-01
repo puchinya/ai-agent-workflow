@@ -228,7 +228,7 @@ def _closes(state: State) -> Outcome:
     return refused or Outcome(True, f"the merge closes only Issue #{state.issue_number}")
 
 
-NEW_RESULT = "make a new result with a new run or a new review; the same input does not write a new record"
+NEW_RESULT = "make a new result with a new run or a new review, or record the correct result again"
 
 
 class AmbiguousRecords(ValueError):

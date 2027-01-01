@@ -594,6 +594,18 @@ class NextConditionTests(unittest.TestCase):
                         path = self.save("independent_review", "audits", name, status=verdict)
                         os.utime(path, ns=(10**9, 10**9))
                     self.assertEqual(expected, self.review_status())
+        # A result that is recorded again is the newest one, so it decides, as the reason says.
+        for verdict, expected in (("CONCERNS", "MISSING"), ("PASS", "SATISFIED")):
+            with self.subTest(again=verdict):
+                self.setUp()
+                saved = {status: self.save("independent_review", "audits", name, status=status)
+                         for name, status in (("independent-1.json", "CONCERNS"), ("independent-2.json", "PASS"))}
+                for path in saved.values():
+                    os.utime(path, ns=(10**9, 10**9))
+                self.assertIn("or record the correct result again", self.evaluate()[1]["independent-review"]["reason"])
+                with cli._newest_result(saved[verdict]):
+                    saved[verdict].write_bytes(saved[verdict].read_bytes())
+                self.assertEqual(expected, self.review_status())
         # Two passing reviews of different Plans are different too.
         self.setUp()
         other = replace(self.subject, plan_sha256="3" * 64)
@@ -1247,7 +1259,7 @@ class RecordedIdentifierTests(unittest.TestCase):
                     self.assertEqual({}, received)
                     problem = json.loads(output)["record_problem"]
                     self.assertEqual(("user_review_record", "AMBIGUOUS"), (problem["identifier"], problem["state"]))
-                    self.assertIn("the same input does not write a new record", problem["next_step"])
+                    self.assertEqual(next_action.NEW_RESULT, problem["next_step"])
 
     def test_a_rework_sync_also_finds_the_session_and_the_feedback(self):
         received = self.run_cli("user-review", "sync", 40, "auto", "--rework-plan", "p.json")[1]
