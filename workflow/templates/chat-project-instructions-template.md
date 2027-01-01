@@ -26,7 +26,7 @@ ADCを実装前に公開し、明示的に承認された範囲だけを実施�
 
 ## PR Reviewと修正
 
-レビューは最新のPR HEAD、承認済みADC、差分、ソース、テスト、証拠、およびレビュー/QA結果に対して実施する。自己監査を独立レビューの代わりにしない。指摘は **A: Contract violation / B: Contract ambiguity / C: Newly discovered requirement / D: Optional improvement** のいずれかに分類する。Cは実装者の失敗と断定せず、重大なら設計検討・別Issueに戻す。確認していないプラットフォームやテストを「検証済み」にしない。
+レビューは最新のPR HEAD、承認済みADC、差分、ソース、テスト、証拠、およびレビュー/QA結果に対して実施する。自己監査を独立レビューの代わりにしない。指摘は **A: Contract violation / B: Contract ambiguity / C: Newly discovered requirement / D: Optional improvement** のいずれかに分類する。Cは実装者の失敗と断定しない。この作業で直せる指摘は、重大度にかかわらずUser Reviewの前に直す。承認済みの範囲の外なら、先に範囲の拡大を所有者に求める。直せないものだけ、理由を書いて残す。別Issueにするかは所有者が決める。確認していないプラットフォームやテストを「検証済み」にしない。
 
 レビュー指摘に対する修正指示も、変更対象・正しい動作・禁止事項・回帰テスト・再検証条件を具体的に書く。新規commitによって無効になるsubject-bound証拠は更新対象に含める。
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import hashlib
 import io
 import json
@@ -18,6 +19,7 @@ sys.path.insert(0, str(ROOT / "runtime"))
 
 from p_ases.delivery import ReadinessResult
 from p_ases.evidence_store import VerificationSubject
+from p_ases.git import GitError
 from p_ases.github import GitHub, GitHubError, ReadOnlyGitHub
 from p_ases.owner_authorization import OwnerAuthorizationError
 from p_ases.phase_evidence import PhaseEvidenceError
@@ -31,10 +33,13 @@ from p_ases.user_review_relay import (
     user_review_decision_v4_body, user_review_decision_v5_body,
 )
 from p_ases.cli import (
-    CLIError, _latest_review_snapshot, _merge_readback, _parser, _read_only_github,
+    CLIError, _latest_review_snapshot, _merge_readback, _parser, _read_only_github, _read_review_record,
     _readiness_phase_blocker, _review_participant_ids, _review_payload_from_github, _review_phase_transition, _review_repository_owner_id, _solo_owner_identity,
-    _user_review_owner_context, _user_review_rework_recovery_run, _user_review_run,
+    _user_review_owner_context, _user_review_rework_recovery_run, _user_review_run, _user_review_session_saved,
+    PhaseRestartError, main,
 )
+from p_ases.verification_plan import PlanEntry, create_plan
+from p_ases.work import WorkError
 
 
 HEAD = "a" * 40
@@ -332,7 +337,7 @@ class UserReviewCliRegressionTests(unittest.TestCase):
     def _run_review(root, github, verb, *, readiness=READINESS, current_adc=None,
                     final_adc=None, requested_head=HEAD, requested_kind=None,
                     review_mode="external_reviewer", real_pr_subject=False,
-                    real_feedback=False, repository="octo/repo",
+                    real_feedback=False, real_plan=False, repository="octo/repo",
                     issue_number=31, pr_number=37):
         verified_adc = current_adc or SimpleNamespace(
             pointer=SimpleNamespace(state="approved", comment_id=5, sha256="f" * 64),
@@ -356,9 +361,11 @@ class UserReviewCliRegressionTests(unittest.TestCase):
         feedback_patch = (contextlib.nullcontext() if real_feedback else patch(
             "p_ases.cli._review_payload_from_github", side_effect=feedback,
         ))
+        plan_patch = (contextlib.nullcontext() if real_plan else
+                      patch("p_ases.cli._load_plan", return_value=(plan, (), (), ())))
         with patch("p_ases.cli._approved_issue_adc", side_effect=lambda gh, number, _r: (gh.issue(number), verified_adc)), \
                 patch("p_ases.cli.verify_adc", return_value=final_adc or verified_adc), \
-                patch("p_ases.cli._load_plan", return_value=(plan, (), (), ())), \
+                plan_patch, \
                 subject_patch, pr_patch, \
                 patch("p_ases.cli.load_profile", return_value=SimpleNamespace(
                     final_delivery_review_mode=review_mode)), \
@@ -953,6 +960,183 @@ class UserReviewCliRegressionTests(unittest.TestCase):
                         self.assertIn("during User Review", result["reasons"][0])
                         self.assertNotIn("comment_notice", result)
         self.assertEqual({True, False}, seen)
+
+    def test_a_repeated_start_shows_the_notice_wherever_it_stops(self):
+        for read in range(1, 8):
+            with self.subTest(read=read), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                github = self.FakeGitHub(phase="verification")
+                _status, result, _transition = self._run_review(root, github, "start")
+                self.assertEqual("PENDING", result["status"])
+                github.phase = "verification"
+                for verb, expected in (("start", True), ("sync", False), ("status", False)):
+                    github.attention, github.issue_reads = None, 0
+                    github.add_attention_on_issue_read = read
+                    _status, result, _transition = self._run_review(root, github, verb)
+                    if verb == "start":
+                        self.assertEqual("BLOCKED", result["status"])
+                        # The read that shows the label is the last one: the notice needs no request.
+                        self.assertEqual(read, github.issue_reads)
+                    self.assertEqual(expected, "comment_notice" in result, verb)
+
+    def test_a_start_without_a_saved_session_shows_no_notice(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch("p_ases.user_review.os.link", side_effect=OSError("disk full")):
+                _status, result, _transition = self._run_review(root, self.FakeGitHub(phase="verification"), "start")
+            self.assertEqual(["could not atomically store User Review session"], result["reasons"])
+            # The write made the folder of the session, but no session.
+            self.assertTrue(review_session_path(root, USER_SUBJECT).parent.is_dir())
+            self.assertNotIn("comment_notice", result)
+            self.assertFalse(any(root.rglob("session.json")))
+            github = self.FakeGitHub(phase="verification")
+            self._run_review(root, github, "start")
+            self.assertTrue(any(root.rglob("session.json")))
+            _status, result, _transition = self._run_review(root, github, "start", requested_head="9" * 40)
+            self.assertEqual("BLOCKED", result["status"])
+            self.assertNotIn("comment_notice", result)
+            with patch("p_ases.cli.read_readiness", return_value=READINESS):
+                same = {"issue": 31, "pr": 37, "head": HEAD}
+                self.assertTrue(_user_review_session_saved(
+                    SimpleNamespace(root=root, readiness=root / "readiness.json", **same), "octo/repo"))
+                upper = dataclasses.replace(READINESS, subject=dataclasses.replace(
+                    VERIFICATION_SUBJECT, repository="Octo/Repo"))
+                write_review_session(review_session_path(root, UserReviewSubject(upper.subject, upper.sha256)),
+                                     UserReviewSession(UserReviewSubject(upper.subject, upper.sha256),
+                                                       "2026-08-01T00:00:00Z"))
+                with patch("p_ases.cli.read_readiness", return_value=upper):
+                    self.assertTrue(_user_review_session_saved(
+                        SimpleNamespace(root=root, readiness=root / "readiness.json", **same), "octo/repo"))
+                # The saved session belongs to another HEAD, pull request, Issue, or repository.
+                for other, repository in (({"head": "9" * 40}, "octo/repo"), ({"pr": 38}, "octo/repo"),
+                                          ({"issue": 32}, "octo/repo"), ({}, "octo/other")):
+                    with self.subTest(other=other, repository=repository):
+                        args = SimpleNamespace(root=root, readiness=root / "readiness.json", **(same | other))
+                        self.assertFalse(_user_review_session_saved(args, repository))
+            with patch("p_ases.cli._user_review_evaluation", side_effect=CLIError("stopped")):
+                _status, result, _transition = self._run_review(root, github, "start")
+                self.assertIn("comment_notice", result)
+                args = SimpleNamespace(root=root, readiness=root / "missing.json", issue=31, pr=37, head=HEAD)
+                self.assertFalse(_user_review_session_saved(args, "octo/repo"))
+
+    def test_damaged_review_records_block_a_repeated_start_with_the_notice(self):
+        deep = b"[" * 200000
+        for damaged in (deep, b"", b"[]", b"null", b"event", b"events"):
+            for name in ("session", "snapshot"):
+                with self.subTest(name=name, damaged=damaged[:10]), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    github = self.FakeGitHub(phase="verification")
+                    _status, result, _transition = self._run_review(root, github, "start")
+                    self.assertEqual("PENDING", result["status"])
+                    session, snapshot = map(Path, result["evidence_refs"][:2])
+                    path = session if name == "session" else snapshot
+                    raw = damaged
+                    if damaged in {b"event", b"events"}:
+                        raw = json.dumps({**json.loads(path.read_bytes()),
+                                          "events": [{}] if damaged == b"event" else None}).encode()
+                    path.write_bytes(raw)
+                    with patch("p_ases.cli._review_payload_from_github", side_effect=CLIError("stopped")):
+                        status, result, _transition = self._run_review(root, github, "start")
+                    self.assertEqual((2, "BLOCKED"), (status, result["status"]))
+                    self.assertIn("comment_notice", result)
+
+    def test_a_damaged_result_record_is_reported_as_one(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _status, result, _transition = self._run_review(root, self.FakeGitHub(phase="verification"), "start")
+            self.assertEqual("PENDING", result["status"])
+            path = next(root.rglob("*.result.json"))
+            raw = path.read_bytes()
+            self.assertEqual(3, len(_read_review_record(path)))
+            for value in ([], {}, None, 1, "x"):
+                record = json.loads(raw)
+                variants = [{**record, name: value} for name in record]
+                variants += [{**record, "result": {**record["result"], name: value}} for name in record["result"]]
+                for variant in variants:
+                    if variant == record:
+                        continue
+                    path.write_text(json.dumps(variant), encoding="utf-8")
+                    with self.assertRaises(UserReviewError):
+                        _read_review_record(path)
+            path.write_bytes(raw.replace(b'{"', b'{"a":' + b"[" * 200000 + b',"', 1))
+            with self.assertRaisesRegex(CLIError, "User Review result is not readable"):
+                _read_review_record(path)
+
+    def test_a_damaged_plan_blocks_a_repeated_start_with_the_notice(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            github = self.FakeGitHub(phase="verification")
+            _status, result, _transition = self._run_review(root, github, "start")
+            self.assertEqual("PENDING", result["status"])
+            plan = create_plan(
+                repository="octo/repo", issue_number=31, adc_comment_id=1, adc_sha256="a" * 64,
+                source_digests=(("specification", "spec.md", "c" * 64), ("test_specification", "test.md", "d" * 64),
+                                ("oracle", "docs/specs/core.md", "e" * 64)),
+                entries=(PlanEntry(
+                    "REQ-01", "ORACLE-core", "TEST-core", "linux", "python", ("/usr/bin/python",), risk="high",
+                    acceptance="the result", evidence_required=("result",)),), required_req_ids=("REQ-01",))
+            value = json.loads(plan.to_bytes())
+            value["entries"][0]["manual_procedure"] = None
+            wrong_type = json.dumps(value).encode("utf-8")
+            for damaged in (None, b"", b"[]", b"[" * 200000, b"9" * 5000, wrong_type):
+                if damaged is not None:
+                    (root / "plan.json").write_bytes(damaged)
+                for verb in ("start", "sync"):
+                    with self.subTest(verb=verb, damaged=damaged and damaged[:10]):
+                        status, result, _transition = self._run_review(root, github, verb, real_plan=True)
+                        self.assertEqual((2, "BLOCKED"), (status, result["status"]))
+                        self.assertIn("frozen Verification Plan", result["reasons"][0])
+                        self.assertEqual(verb == "start", "comment_notice" in result)
+
+    def test_the_command_shows_the_notice_for_every_error_that_stops_a_start(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _status, result, _transition = self._run_review(root, self.FakeGitHub(phase="verification"), "start")
+            self.assertEqual("PENDING", result["status"])
+            readiness = root / "readiness.json"
+            readiness.write_bytes(READINESS.to_bytes())
+            reasons = []
+
+            def run(verb, *options, head=HEAD):
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    status = main(["user-review", verb, "31", "37", head, str(root / "plan.json"), str(readiness),
+                                   "--root", str(root), *options])
+                self.assertEqual(2, status)
+                result = json.loads(output.getvalue())
+                self.assertEqual("BLOCKED", result["status"])
+                reasons.append(result["reasons"])
+                return "comment_notice" in result
+
+            for error in (WorkError, GitError, GitHubError, CLIError, OSError, ValueError, PhaseRestartError,
+                          TypeError, KeyError, AttributeError, RecursionError, AssertionError):
+                with self.subTest(error=error.__name__), \
+                        patch("p_ases.cli._user_review_evaluation", side_effect=error("stopped")):
+                    self.assertTrue(run("start", "--repo", "octo/repo"))
+                    self.assertTrue(run("start", "--repo", "Octo/Repo"))
+                    self.assertFalse(run("start", "--repo", "octo/repo", head="9" * 40))
+                    self.assertFalse(run("start", "--repo", "octo/other"))
+                    self.assertFalse(run("sync", "--repo", "octo/repo"))
+                    self.assertFalse(run("status", "--repo", "octo/repo"))
+            for error, text in ((KeyError("row"), "unexpected KeyError: 'row'"), (WorkError("stopped"), "stopped"),
+                                (RecursionError("deep"), "unexpected RecursionError: deep")):
+                for function, options in (("_user_review_evaluation", ()),
+                                          ("_user_review_rework_run", ("--rework-plan", str(root / "plan.json")))):
+                    with patch(f"p_ases.cli.{function}", side_effect=error):
+                        self.assertFalse(run("sync", "--repo", "octo/repo", *options))
+                    self.assertEqual([text], reasons[-1])
+            with patch("p_ases.cli.discover_repository", side_effect=GitError("no origin")):
+                self.assertTrue(run("start"))
+                self.assertFalse(run("start", head="9" * 40))
+                self.assertFalse(run("sync"))
+            self.assertFalse(run("start", "--repo", "bad"))
+            wrong_type = READINESS.to_bytes().replace(b'"' + b"e" * 64 + b'"', b"1")
+            self.assertNotEqual(READINESS.to_bytes(), wrong_type)
+            for damaged in (b"{}", b"[" * 200000, wrong_type):
+                readiness.write_bytes(damaged)
+                with self.subTest(damaged=damaged[:20]), \
+                        patch("p_ases.cli.discover_repository", side_effect=GitError("no origin")):
+                    self.assertFalse(run("start"))
 
     def test_the_notice_adds_no_github_request(self):
         requests = []

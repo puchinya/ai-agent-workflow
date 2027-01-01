@@ -156,6 +156,10 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [8.5.1 ORA-GRD-005 The notice appears before and during the review](#851-ora-grd-005-the-notice-appears-before-and-during-the-review)
   - [8.6 TST-GRD-006 Traceability in the contract before approval](#86-tst-grd-006-traceability-in-the-contract-before-approval)
     - [8.6.1 ORA-GRD-006 The gap stops the contract before approval](#861-ora-grd-006-the-gap-stops-the-contract-before-approval)
+  - [8.7 TST-GRD-007 Unresolved findings need a reason](#87-tst-grd-007-unresolved-findings-need-a-reason)
+    - [8.7.1 ORA-GRD-007 A finding without a reason is not recorded](#871-ora-grd-007-a-finding-without-a-reason-is-not-recorded)
+  - [8.8 TST-GRD-008 The same reviewer reviews every HEAD](#88-tst-grd-008-the-same-reviewer-reviews-every-head)
+    - [8.8.1 ORA-GRD-008 The texts and the next step name one reviewer](#881-ora-grd-008-the-texts-and-the-next-step-name-one-reviewer)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -298,6 +302,10 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
 - [ORA-GRD-005](#ora-grd-005) — 8.5.1 ORA-GRD-005 The notice appears before and during the review
 - [TST-GRD-006](#tst-grd-006) — 8.6 TST-GRD-006 Traceability in the contract before approval
 - [ORA-GRD-006](#ora-grd-006) — 8.6.1 ORA-GRD-006 The gap stops the contract before approval
+- [TST-GRD-007](#tst-grd-007) — 8.7 TST-GRD-007 Unresolved findings need a reason
+- [ORA-GRD-007](#ora-grd-007) — 8.7.1 ORA-GRD-007 A finding without a reason is not recorded
+- [TST-GRD-008](#tst-grd-008) — 8.8 TST-GRD-008 The same reviewer reviews every HEAD
+- [ORA-GRD-008](#ora-grd-008) — 8.8.1 ORA-GRD-008 The texts and the next step name one reviewer
 <!-- heading-map:end -->
 
 
@@ -566,22 +574,22 @@ Before V2 Applied, refresh returns `ADC_REFRESH_PENDING_PHASE_REBASELINE` and ap
 <a id="tst-rt-022"></a>
 ### 2.22 TST-RT-022 Versioned Independent Review provenance confidence
 
-**Setup and action:** Build V1, V2, and V3 Independent Review records for the same exact verification subject. Verify V1/V2 canonical bytes and digests remain unchanged. For V3, test all host IDs absent, each ID absent independently, all IDs present and matching, a mismatching available implementation binding, malformed IDs, and a spawn/reviewer identity equal to the implementation context. Exercise exact review-unit coverage, missing/duplicate/unknown/non-PASS units, V3 read/write, exact-subject Readiness with `LIMITED` confidence and all other gates passing, stale subject, same-context reviewer, unresolved A/B finding, reviewer-designated blocking C, nonblocking unresolved C, and non-PASS verdict. Verify legacy V1/V2 remain readable but cannot satisfy current Readiness without child-authored review-unit coverage. Test `audit independent` ingestion of an unchanged child-authored V2 context artifact with exact and incomplete unit sets, empty/partial/full canonical provenance, and typed C decisions.
+**Setup and action:** Build V1, V2, and V3 Independent Review records for the same exact verification subject. Verify V1/V2 canonical bytes and digests remain unchanged. For V3, test all host IDs absent, each ID absent independently, all IDs present and matching, a mismatching available implementation binding, malformed IDs, and a spawn/reviewer identity equal to the implementation context. Exercise exact review-unit coverage, missing/duplicate/unknown/non-PASS units, V3 read/write, exact-subject Readiness with `LIMITED` confidence and all other gates passing, stale subject, implementation-context reviewer, unresolved A/B finding, reviewer-designated blocking C, nonblocking unresolved C with a reason, and non-PASS verdict. Verify legacy V1/V2 remain readable but cannot satisfy current Readiness without child-authored review-unit coverage. Test `audit independent` ingestion of an unchanged child-authored V2 context artifact with exact and incomplete unit sets, empty/partial/full canonical provenance, and typed C decisions.
 
 <a id="ora-rt-022"></a>
 #### 2.22.1 ORA-RT-022 Expected result
 
-V1/V2 records round-trip with their original schema, digest, and bytes. A valid joined-child V2 context with exact current review-unit coverage is persisted as `PASES_INDEPENDENT_REVIEW_V3`; missing host IDs yield `LIMITED`, a complete matching set yields `HIGH`, and missing IDs alone do not prevent Readiness PASS. The V3 artifact includes every required item exactly once with evidence and a typed C blocking decision. Missing/duplicate/unknown/failed units, unresolved A/B findings, unresolved reviewer-designated blocking C findings, malformed IDs, an available binding mismatch, a known same-context identity, stale subject, failed/unknown child outcome, or non-PASS verdict remain non-passing. Legacy V1/V2 review records remain readable but do not establish complete child-authored coverage for current Readiness. V3 does not claim host authenticity or replace actual host spawn/join and child-result requirements.
+V1/V2 records round-trip with their original schema, digest, and bytes. A valid joined-child V2 context with exact current review-unit coverage is persisted as `PASES_INDEPENDENT_REVIEW_V3`; missing host IDs yield `LIMITED`, a complete matching set yields `HIGH`, and missing IDs alone do not prevent Readiness PASS. The V3 artifact includes every required item exactly once with evidence and a typed C blocking decision. Missing/duplicate/unknown/failed units, unresolved A/B findings, unresolved reviewer-designated blocking C findings, malformed IDs, an available binding mismatch, a known implementation-context identity, stale subject, failed/unknown child outcome, or non-PASS verdict remain non-passing. Legacy V1/V2 review records remain readable but do not establish complete child-authored coverage for current Readiness. V3 does not claim host authenticity or replace actual host spawn/join and child-result requirements.
 
 <a id="tst-rt-023"></a>
 ### 2.23 TST-RT-023 Independent Review result ingestion with optional host IDs
 
-**Setup and action:** Provide the runtime with an unchanged, child-authored V2 context artifact bound to the current repository, Issue, PR, approved ADC, HEAD, full diff, checklist, and test evidence. Include one `review_units` row for every ADC requirement and Reviewer Checklist ID, each with status and evidence references. Model a host that has actually spawned and joined a fresh native child, then ingest valid results with all host IDs absent, each optional ID absent in turn, and all IDs available and matching. Record the raw artifact bytes before and after ingestion, persisted V3 fields, confidence and missing-ID report, and Readiness result. Cross-check that the host lifecycle—not the runtime fixture—is exercised by [TST-UR-007](pases-lifecycle-tests.md#tst-ur-007) and [TST-UR-008](pases-lifecycle-tests.md#tst-ur-008). Also inject no child result, unknown spawn/join outcome, a known same-context identity, a mismatching available binding, malformed or stale evidence, missing/duplicate/extra/failed review units, reviewer-designated blocking C, and non-PASS verdict.
+**Setup and action:** Provide the runtime with an unchanged, child-authored V2 context artifact bound to the current repository, Issue, PR, approved ADC, HEAD, full diff, checklist, and test evidence. Include one `review_units` row for every ADC requirement and Reviewer Checklist ID, each with status and evidence references. Model a host that has actually spawned and joined a native child, then ingest valid results with all host IDs absent, each optional ID absent in turn, and all IDs available and matching. Record the raw artifact bytes before and after ingestion, persisted V3 fields, confidence and missing-ID report, and Readiness result. Cross-check that the host lifecycle—not the runtime fixture—is exercised by [TST-UR-007](pases-lifecycle-tests.md#tst-ur-007) and [TST-UR-008](pases-lifecycle-tests.md#tst-ur-008). Also inject no child result, unknown spawn/join outcome, a known implementation-context identity, a mismatching available binding, malformed or stale evidence, missing/duplicate/extra/failed review units, reviewer-designated blocking C, and non-PASS verdict.
 
 <a id="ora-rt-023"></a>
 #### 2.23.1 ORA-RT-023 Expected result
 
-For a valid joined-child result, runtime ingestion accepts missing optional host IDs, preserves the raw result unchanged, stores `PASES_INDEPENDENT_REVIEW_V3` with `LIMITED` confidence and the complete child-authored review-unit set, and reports each missing ID. A complete matching set yields `HIGH`. Missing IDs do not mean the review was skipped; the host must still perform and verify the actual spawn, join, and child-result handoff as required by TST-UR-007/008. With all other exact-subject gates passing, `LIMITED` alone does not block Readiness. No result, failed or unknown spawn/join, known same-context identity, mismatch, stale or malformed evidence, incomplete review-unit coverage, failed unit, unresolved blocking finding, or non-PASS verdict remains non-passing and cannot advance the lifecycle.
+For a valid joined-child result, runtime ingestion accepts missing optional host IDs, preserves the raw result unchanged, stores `PASES_INDEPENDENT_REVIEW_V3` with `LIMITED` confidence and the complete child-authored review-unit set, and reports each missing ID. A complete matching set yields `HIGH`. Missing IDs do not mean the review was skipped; the host must still perform and verify the actual spawn, join, and child-result handoff as required by TST-UR-007/008. With all other exact-subject gates passing, `LIMITED` alone does not block Readiness. No result, failed or unknown spawn/join, known implementation-context identity, mismatch, stale or malformed evidence, incomplete review-unit coverage, failed unit, unresolved blocking finding, or non-PASS verdict remains non-passing and cannot advance the lifecycle.
 
 <a id="tst-rt-024"></a>
 ### 2.24 TST-RT-024 Strict Phase restart authorization parsing
@@ -610,7 +618,7 @@ The existing phase artifact-impact parser also accepts `Test Oracles and traceab
 <a id="2331-ora-rt-033-expected-result"></a>
 #### 2.26.1 2.33.1 ORA-RT-033 Expected result
 
-Only a matching approved subject and trusted actor may add one rework Intent, one complete-label PUT and one Applied. A missing Applied forbids ordinary advance until exact recovery; no second PUT occurs after uncertainty. Existing sessions, expired HEAD, foreign evidence, and excess cycles block. Optional D never blocks; historical review bytes do not change. An authenticated owner PR_MERGE comment must not invalidate previously approved exact User Review feedback; an ordinary post-approval human question must. A changed base/Final Delivery blocks ordinary PR merge before any attempt record or API mutation; approved Issue #57/#63 special cases remain intact.
+Only a matching approved subject and trusted actor may add one rework Intent, one complete-label PUT and one Applied. A missing Applied forbids ordinary advance until exact recovery; no second PUT occurs after uncertainty. Existing sessions, expired HEAD, foreign evidence, and excess cycles block. Optional D never blocks by its severity; historical review bytes do not change. An authenticated owner PR_MERGE comment must not invalidate previously approved exact User Review feedback; an ordinary post-approval human question must. A changed base/Final Delivery blocks ordinary PR merge before any attempt record or API mutation; approved Issue #57/#63 special cases remain intact.
 
 <a id="ora-rt-025"></a>
 <a id="2251-ora-rt-025-expected-result"></a>
@@ -694,7 +702,7 @@ Only the exact direct current ADC comment, direct predecessor pointer, immutable
 <a id="232-tst-rt-032-bounded-and-sanitized-github-api-child-timeout"></a>
 ### 2.33 2.32 TST-RT-032 Bounded and sanitized GitHub API child timeout
 
-**Setup and action:** Mock both `GitHub.request()` and `GitHub._graphql()` `subprocess.run` calls to capture the timeout and raise `TimeoutExpired` containing synthetic token, query, variables, payload, stdout, and stderr text. Verify both children receive exactly the configured finite timeout; REST errors name only the HTTP method, validated endpoint, and timeout, while GraphQL errors name the operation and timeout. Ensure messages and chained exception output exclude all synthetic private text. Assert neither path retries. Exercise a real short-lived helper process in a bounded subprocess test to confirm standard-library timeout handling terminates and reaps the child and returns promptly.
+**Setup and action:** Mock both `GitHub.request()` and `GitHub._graphql()` `subprocess.run` calls to capture the timeout and raise `TimeoutExpired` containing synthetic token, query, variables, payload, stdout, and stderr text. Verify both children receive exactly the configured finite timeout; REST errors name only the HTTP method, validated endpoint, and timeout, while GraphQL errors name the operation and timeout. Ensure messages and chained exception output exclude all synthetic private text. Assert neither path retries. Exercise a real helper process in a bounded subprocess test to confirm standard-library timeout handling terminates and reaps the child and returns promptly. The test observes the process from the parent, so its result does not depend on how fast the child starts. A child that ends by itself makes the test fail.
 
 <a id="ora-rt-032"></a>
 <a id="2321-ora-rt-032-expected-result"></a>
@@ -702,7 +710,7 @@ Only the exact direct current ADC comment, direct predecessor pointer, immutable
 
 Every GitHub API child, including REST and GraphQL, has the fixed 30-second bound. Timeout becomes a sanitized `GitHubError`; no credential, payload, query, variables, stdout/stderr, timeout detail, or chained exception diagnostic escapes, and no request is blindly retried.
 
-Only a matching approved subject and trusted actor may add one rework Intent, one complete-label PUT and one Applied. A missing Applied forbids ordinary advance until exact recovery; no second PUT occurs after uncertainty. Existing sessions, expired HEAD, foreign evidence, and excess cycles block. Optional D never blocks; historical review bytes do not change. An authenticated owner PR_MERGE comment must not invalidate previously approved exact User Review feedback; an ordinary post-approval human question must. A changed base/Final Delivery blocks ordinary PR merge before any attempt record or API mutation; approved Issue #57/#63 special cases remain intact.
+Only a matching approved subject and trusted actor may add one rework Intent, one complete-label PUT and one Applied. A missing Applied forbids ordinary advance until exact recovery; no second PUT occurs after uncertainty. Existing sessions, expired HEAD, foreign evidence, and excess cycles block. Optional D never blocks by its severity; historical review bytes do not change. An authenticated owner PR_MERGE comment must not invalidate previously approved exact User Review feedback; an ordinary post-approval human question must. A changed base/Final Delivery blocks ordinary PR merge before any attempt record or API mutation; approved Issue #57/#63 special cases remain intact.
 
 <a id="issue-81-standard-host-owner-authorization-runtime-tests"></a>
 ## 3 Issue #81 — standard-host Owner authorization runtime tests
@@ -1222,13 +1230,13 @@ All missing conditions appear in the required order with the command or action t
 
 Requirement: [REQ-GRD-005](../specs/runtime-spec.md#req-grd-005). Design: [DES-GRD-005](../design/runtime-design.md#des-grd-005).
 
-**Setup and action:** Start a User Review, resume it, synchronize it, read its status, start one in a wrong phase, and stop a start before and after it saves the session. Read the saved records and count the GitHub requests. Evaluate `delivery next` with a missing session, a pending User Review, and an open merge. Read the three Skills in the source and in each host package.
+**Setup and action:** Start a User Review, resume it, synchronize it, read its status, start one in a wrong phase, stop a start before and after it saves the session, stop a repeated start at each of its reads, and let the session write fail. Stop a start with expected and unexpected error types through the command entry point, and before the repository is known. Stop other commands with the error types of a damaged record. Damage the saved session, the saved feedback snapshot, the saved result, and the Plan. Name the repository in another letter case. Use a Readiness file of another HEAD, a damaged one, and one that cannot be read. Read the saved records and count the GitHub requests. Evaluate `delivery next` with a missing session, a pending User Review, and an open merge. Read the three Skills in the source and in each host package.
 
 <a id="ora-grd-005"></a>
 <a id="ora-grd-005-the-notice-appears-before-and-during-the-review"></a>
 #### 8.5.1 ORA-GRD-005 The notice appears before and during the review
 
-A successful start or resume shows that existing comments must not be edited or deleted before the merge. A start that stops after it saved the session shows this too. `sync`, `status`, and a start that stops before the session exists keep their output fields. The saved records have no new field, and the requests are the same as before. All three conditions of `delivery next` show the notice, and their names, order, and fields do not change. Each Skill tells the agent to finish the reports before the start and not to edit or delete comments after it. The three packages have the same text.
+A successful start or resume shows that existing comments must not be edited or deleted before the merge. A start that stops shows this too when the session exists, wherever it stops. `sync`, `status`, and a start without a session keep their output fields. This includes a failed session write, a Readiness file of another HEAD, and an unreadable one. A command that cannot continue because of a damaged record stops with status 2 and a reason, which names an unexpected error type. The saved records have no new field, and the requests are the same as before. All three conditions of `delivery next` show the notice, and their names, order, and fields do not change. Each Skill tells the agent to finish the reports before the start and not to edit or delete comments after it. The three packages have the same text.
 
 <a id="tst-grd-006"></a>
 <a id="tst-grd-006-traceability-in-the-contract-before-approval"></a>
@@ -1243,3 +1251,31 @@ Requirement: [REQ-GRD-006](../specs/runtime-spec.md#req-grd-006). Design: [DES-G
 #### 8.6.1 ORA-GRD-006 The gap stops the contract before approval
 
 The contract without the matrix is `BLOCKED`, and the message names `docs/testing/traceability.md` and the Testing entry. No approval plan is created and nothing is written to GitHub. The unreadable Artifact impact is also `BLOCKED`. The contract that names the matrix passes in both forms. The skipped Testing entry passes with a notice about `ready`. The preflight and the `ready` rule give the same decision for every contract with test documents. The preflight sends no GitHub request. The template and the Skill name the matrix, and the three packages have the same text.
+
+<a id="tst-grd-007"></a>
+<a id="tst-grd-007-unresolved-findings-need-a-reason"></a>
+### 8.7 TST-GRD-007 Unresolved findings need a reason
+
+Requirement: [REQ-GRD-007](../specs/runtime-spec.md#req-grd-007). Design: [DES-GRD-007](../design/runtime-design.md#des-grd-007).
+
+**Setup and action:** Give `audit independent` a `PASS` result with one unresolved finding of each severity. Use a description without a reason, with an empty reason before another line, with a description that only quotes the text inside a sentence, with placeholders, with a link in angle brackets, and with a reason after a list mark. Repeat it with a resolved finding, with several findings, and with a verdict other than `PASS`. Read a saved review that has an unresolved D finding without a reason. Check long descriptions. Read all Skills, the chat instruction template, and the host READMEs in the source and in each host package. Read the root READMEs, the workflow specification and design, and the lifecycle tests.
+
+<a id="ora-grd-007"></a>
+<a id="ora-grd-007-a-finding-without-a-reason-is-not-recorded"></a>
+#### 8.7.1 ORA-GRD-007 A finding without a reason is not recorded
+
+A `PASS` result with an unresolved A or B finding is refused, also with a reason. A `PASS` result with another unresolved finding that has no reason, an empty one, a quotation, or the placeholder is refused. The message names every such finding and both ways to continue, and no file is written. A result with a reason, and a result with resolved findings only, is recorded in the same format as before. A verdict other than `PASS` keeps its earlier result. The saved review stays readable. A long description is checked in a short time. No text limits the fixes to blocking findings. The Skills of work execution, independent review, self-review, contract audit, and delivery control, the template, and the READMEs state the rule, and the three packages have the same text.
+
+<a id="tst-grd-008"></a>
+<a id="tst-grd-008-the-same-reviewer-reviews-every-head"></a>
+### 8.8 TST-GRD-008 The same reviewer reviews every HEAD
+
+Requirement: [REQ-GRD-008](../specs/runtime-spec.md#req-grd-008). Design: [DES-GRD-008](../design/runtime-design.md#des-grd-008).
+
+**Setup and action:** Record a review with the same `context_id` for two HEADs. Evaluate `delivery next` without a review and with a review that did not pass. Read all Skills and the host READMEs in the source and in each host package, and the root READMEs, the workflow specification and design, and the lifecycle tests.
+
+<a id="ora-grd-008"></a>
+<a id="ora-grd-008-the-texts-and-the-next-step-name-one-reviewer"></a>
+#### 8.8.1 ORA-GRD-008 The texts and the next step name one reviewer
+
+Both reviews are recorded with the same `context_id`, each for its own HEAD. The next step for the Independent Review names the same reviewer, and the other fields do not change. No text asks for a new reviewer for each HEAD. The `independent-review` Skill names the complete diff, the earlier findings, and the only case for another reviewer. The three packages have the same text.

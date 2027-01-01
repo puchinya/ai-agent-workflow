@@ -17,7 +17,7 @@ from .checkpoint import CheckpointError, InitialPRBaseProof, PRBinding
 from .context import WorkContext, WorkContextError
 from .current_base import CurrentBaseAdvanceEvidence
 from .main_integration import MainIntegrationEvidence
-from .evidence_store import VerificationSubject
+from .evidence_store import EvidenceError, VerificationSubject
 from .execution import (AdoptedExecutionEpoch, ExecutionBinding, execution_identity_base,
                         is_execution_epoch)
 from .git import GitError, head_sha40, worktree_clean
@@ -132,7 +132,9 @@ class ReadinessResult:
             raise ReadinessError("Readiness evidence digests are invalid")
         if self.evidence_sha256s != tuple(sorted(set(self.evidence_sha256s))):
             raise ReadinessError("Readiness evidence digests must be sorted and unique")
-        if self.required_check_policy_sha256 is not None and not SHA256.fullmatch(self.required_check_policy_sha256):
+        if self.required_check_policy_sha256 is not None and (
+                not isinstance(self.required_check_policy_sha256, str)
+                or not SHA256.fullmatch(self.required_check_policy_sha256)):
             raise ReadinessError("Readiness Required Check policy digest is invalid")
         if self.status == "PASS" and self.required_check_policy_sha256 is None:
             raise ReadinessError("Readiness PASS requires an exact Required Check policy digest")
@@ -173,7 +175,8 @@ class ReadinessResult:
     def from_bytes(cls, raw: bytes) -> "ReadinessResult":
         try:
             value = json.loads(raw.decode("utf-8", errors="strict"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except (ValueError, RecursionError) as exc:
+            # ValueError covers bad UTF-8, bad JSON, and a number that is too long to convert.
             raise ReadinessError("Readiness result is not valid UTF-8 JSON") from exc
         expected = {
             "evidence_sha256s", "policy_version", "readiness_sha256", "reasons",
@@ -185,12 +188,19 @@ class ReadinessResult:
                 or not isinstance(value.get("evidence_sha256s"), list)
                 or not isinstance(value.get("reasons"), list)):
             raise ReadinessError("Readiness result has unknown/missing fields or schema")
+        try:
+            subject = VerificationSubject.from_dict(value["subject"])
+        except EvidenceError as exc:
+            raise ReadinessError(f"Readiness result subject is invalid: {exc}") from exc
         result = cls(
-            value["status"], VerificationSubject.from_dict(value["subject"]),
-            tuple(value["reasons"]), tuple(value["evidence_sha256s"]),
+            value["status"], subject, tuple(value["reasons"]), tuple(value["evidence_sha256s"]),
             value["required_check_policy_sha256"],
         ).validate()
-        if value["readiness_sha256"] != result.sha256 or result.to_bytes() != raw:
+        try:
+            matches = value["readiness_sha256"] == result.sha256 and result.to_bytes() == raw
+        except UnicodeError as exc:
+            raise ReadinessError("Readiness result contains text that is not valid Unicode") from exc
+        if not matches:
             raise ReadinessError("Readiness digest or canonical bytes do not match")
         return result
 

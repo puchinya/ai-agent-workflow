@@ -466,6 +466,26 @@ class ReviewFindingV3:
                 "resolved": self.resolved, "severity": self.severity}
 
 
+UNFIXABLE_REASON = "Cannot be fixed in this work: "
+_PLACEHOLDER = re.compile(r"<(?!https?://)[^<>]*>")
+
+
+def _gives_reason(description: str) -> bool:
+    """Find a line that starts with the text and continues with a reason; a list or quote mark may precede it."""
+    for line in description.splitlines():
+        text = line.lstrip(" \t>*-")
+        reason = text[len(UNFIXABLE_REASON):] if text.startswith(UNFIXABLE_REASON) else ""
+        if any(map(str.isalnum, _PLACEHOLDER.sub("", reason))):
+            return True
+    return False
+
+
+def unexplained_findings(findings: Iterable[ReviewFindingV3]) -> tuple[str, ...]:
+    """Return the unresolved findings, of any severity, that give no reason why they stay."""
+    return tuple(item.finding_id for item in findings if not item.resolved
+                 and not _gives_reason(item.description))
+
+
 @dataclass(frozen=True)
 class IndependentReviewV3:
     """Exact-subject review with child-authored unit coverage and typed blocking C findings."""

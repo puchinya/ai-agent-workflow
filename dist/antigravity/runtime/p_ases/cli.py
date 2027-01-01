@@ -106,8 +106,9 @@ from .work import (
 )
 from .audits import (
     AuditError, AuditItem, IndependentReview, IndependentReviewV2, IndependentReviewV3,
-    ReviewFindingV3, ReviewUnitResult, SelfAudit,
-    read_independent_review, read_self_audit, write_independent_review, write_self_audit,
+    ReviewFindingV3, ReviewUnitResult, SelfAudit, UNFIXABLE_REASON,
+    read_independent_review, read_self_audit, unexplained_findings, write_independent_review,
+    write_self_audit,
 )
 from .delivery import (
     FinalDeliveryResult, PRReadback, ReadinessError, evaluate_final_delivery,
@@ -350,7 +351,7 @@ def _read_json(path: Path, label: str, *, root: Path | None = None) -> Any:
     try:
         raw = location.read_bytes()
         return json.loads(raw.decode("utf-8", errors="strict"), object_pairs_hook=_unique_object)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         raise CLIError(f"{label} is not readable UTF-8 JSON") from exc
 
 
@@ -469,7 +470,7 @@ def _load_plan(root: Path, repository: str, issue_number: int, plan_path: Path, 
                ) -> tuple[VerificationPlan, tuple[str, ...], tuple[OracleDefinition, ...], tuple[TestDefinition, ...]]:
     try:
         plan = read_plan(_safe_file_bytes(Path(plan_path), "frozen Verification Plan", root=root))
-    except (OSError, PlanError) as exc:
+    except (AttributeError, KeyError, OSError, PlanError, RecursionError, TypeError, ValueError) as exc:
         raise PlanError(f"frozen Verification Plan is missing or invalid: {exc}") from exc
     pointer = verified_adc.pointer
     if (plan.repository != repository or plan.issue_number != issue_number
@@ -1970,6 +1971,13 @@ def _audit_independent(args: argparse.Namespace, repository: str, root: Path, gi
         provenance_confidence=confidence, spawn_session_id=host_ids["spawn_session_id"],
         reviewer_id=host_ids["reviewer_id"], implementation_binding_id=host_ids["implementation_binding_id"],
     ).validate(required)
+    unexplained = unexplained_findings(review.findings) if review.verdict == "PASS" else ()
+    if unexplained:
+        raise CLIError(
+            f"independent-review PASS has unresolved findings without a reason: {', '.join(unexplained)}; fix each "
+            "finding and review the new HEAD, or let the reviewer write "
+            f"{UNFIXABLE_REASON + '<reason>'!r} on a line of its own in the description"
+        )
     _write_immutable(context_path, raw, root=root)
     path = root / ".p_ases" / "audits" / str(args.issue) / subject.sha256 / f"independent-{review.sha256}.json"
     write_independent_review(path, review)
@@ -2968,6 +2976,15 @@ def _review_record_path(root: Path, issue_number: int, subject: UserReviewSubjec
 
 
 def _read_review_record(path: Path) -> tuple[UserReviewSubject, UserReviewResult, str]:
+    try:
+        return _checked_review_record(path)
+    except UserReviewError:
+        raise
+    except (AttributeError, KeyError, RecursionError, TypeError, ValueError) as exc:
+        raise UserReviewError(f"User Review result record is damaged: {exc}") from exc
+
+
+def _checked_review_record(path: Path) -> tuple[UserReviewSubject, UserReviewResult, str]:
     value = _read_json(path, "User Review result")
     expected = {"result", "result_sha256", "schema", "snapshot_sha256", "subject"}
     if (not isinstance(value, dict) or set(value) != expected
@@ -5828,18 +5845,17 @@ def _user_review_rework_recovery_run(
 
 
 def _user_review_run(args: argparse.Namespace, repository: str, root: Path, github: GitHub) -> int:
-    if getattr(args, "recovery_plan", None) is not None:
-        return _user_review_rework_recovery_run(args, repository, root, github)
-    if getattr(args, "rework_plan", None) is not None:
-        return _user_review_rework_run(args, repository, root, github)
-    session_paths: list[Path] = []
     try:
+        if getattr(args, "recovery_plan", None) is not None:
+            return _user_review_rework_recovery_run(args, repository, root, github)
+        if getattr(args, "rework_plan", None) is not None:
+            return _user_review_rework_run(args, repository, root, github)
         broker = github
         reader = _read_only_github(github)
         # Every read ends, and is confirmed, before evidence is saved or a phase label changes.
         with get_only_read_pass(reader, check="cli.user_review_run", issue_number=args.issue) as shared:
             user_review_subject, session_path, snapshot, result, issue_kind = _user_review_evaluation(
-                args, repository, root, shared, reader, session_paths,
+                args, repository, root, shared, reader,
             )
         if args.verb != "status":
             snapshot_path = feedback_snapshot_path(root, snapshot)
@@ -5877,22 +5893,45 @@ def _user_review_run(args: argparse.Namespace, repository: str, root: Path, gith
                "evidence_refs": [str(session_path), str(snapshot_path), str(record_path),
                                  f"pull/{args.pr}", f"issue/{args.issue}"]})
         return 0 if result.status in {"APPROVED", "CHANGES_REQUESTED"} else 2
-    except (ADCError, PlanError, OracleTraceError, EvidenceError, ReadinessError, UserReviewError,
-            UserReviewRelayError, OwnerDecisionError, ProfileError,
-            PhaseError, GitHubError, CLIError, OSError, ValueError) as exc:
-        # A start can stop after it saved the session: the review has begun, so the notice applies.
-        started = args.verb == "start" and any(path.is_file() for path in session_paths)
-        return _blocked_result((str(exc),), comment_notice=COMMENT_NOTICE if started else None)
+    except Exception as exc:
+        # A damaged local record can raise any error type. The stopped command must still report its state.
+        return _user_review_blocked(args, repository, exc)
+
+
+def _stop_reason(exc: Exception) -> str:
+    """Name the type of an error that no reader or command raises on purpose, such as one of a damaged record."""
+    expected = isinstance(exc, (RuntimeError, OSError, ValueError)) and not isinstance(exc, RecursionError)
+    return str(exc) if expected else f"unexpected {type(exc).__name__}: {exc}"
+
+
+def _user_review_blocked(args: argparse.Namespace, repository: str | None, exc: Exception) -> int:
+    """Report a stopped command, with the comment notice when a start stopped after its review began."""
+    started = args.verb == "start" and _user_review_session_saved(args, repository)
+    return _blocked_result((_stop_reason(exc),), comment_notice=COMMENT_NOTICE if started else None)
+
+
+def _user_review_session_saved(args: argparse.Namespace, repository: str | None) -> bool:
+    """Tell from local files alone whether the review of the requested Readiness has begun.
+
+    A start can stop at any point, also before it reaches a session that an earlier start saved, and before
+    it knows the repository (``None``). The Readiness then names the repository.
+    """
+    try:
+        root = _runtime_root(args)
+        readiness = read_readiness(args.readiness)
+        subject = readiness.subject
+        if ((subject.repository.casefold(), subject.issue_number, subject.pr_number, subject.pr_head_sha40)
+                != ((repository or subject.repository).casefold(), args.issue, args.pr, args.head)):
+            return False
+        return review_session_path(root, UserReviewSubject(subject, readiness.sha256)).is_file()
+    except (ReadinessError, EvidenceError, UserReviewError, CLIError, OSError, ValueError):
+        return False
 
 
 def _user_review_evaluation(
     args: argparse.Namespace, repository: str, root: Path, github: Any, reader: ReadOnlyGitHub,
-    session_paths: list[Path],
 ) -> tuple[UserReviewSubject, Path, FeedbackSnapshot, UserReviewResult, IssueKind]:
-    """Read and evaluate one exact User Review twice; ``reader`` is the required GET-only client.
-
-    ``session_paths`` receives the session path before it is used, so a caller also knows it after a failure.
-    """
+    """Read and evaluate one exact User Review twice; ``reader`` is the required GET-only client."""
     issue_row, verified_adc = _approved_issue_adc(github, args.issue, repository)
     issue_kind, issue_phase, issue_attention = _issue_kind_phase(issue_row, args.issue)
     requested_kind = getattr(args, "kind", None)
@@ -5953,7 +5992,6 @@ def _user_review_evaluation(
             Phase.USER_REVIEW, readiness_passed=True,
         )
     session_path = review_session_path(root, user_review_subject)
-    session_paths.append(session_path)
     if session_path.exists():
         session = read_review_session(session_path)
         if session.subject != user_review_subject:
@@ -8555,8 +8593,11 @@ def _run(args: argparse.Namespace) -> int:
             DocumentError, DocumentFormatError, EvidenceError, GitError, GitHubError,
             IntegrationError, IssueGraphError, OracleTraceError, PhaseError, PlanError, ProfileError,
             PhaseEvidenceError, ReadinessError, UserReviewError, VerificationError,
-            PhaseRestartError, WorkError, CLIError, OSError, UnicodeError, ValueError) as exc:
-        if args.namespace in {"verification", "acceptance", "work", "pr", "audit", "delivery", "user-review", "recovery"}:
-            return _blocked_result((str(exc),))
-        print(f"p-ases: {exc}", file=sys.stderr)
+            PhaseRestartError, WorkError, CLIError, OSError, RecursionError, UnicodeError, ValueError,
+            ArithmeticError, AttributeError, LookupError, TypeError) as exc:  # A damaged record raises the last four.
+        if args.namespace == "user-review":
+            return _user_review_blocked(args, args.repo, exc)
+        if args.namespace in {"verification", "acceptance", "work", "pr", "audit", "delivery", "recovery"}:
+            return _blocked_result((_stop_reason(exc),))
+        print(f"p-ases: {_stop_reason(exc)}", file=sys.stderr)
         return 2

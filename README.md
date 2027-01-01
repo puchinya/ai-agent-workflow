@@ -4,7 +4,7 @@
 
 P-ASES is an Issue-centered development workflow for coding agents. It connects **requirements, product specifications, technical designs, implementation, tests, reviews, and delivery** through an Agent Development Contract (ADC) and verifiable GitHub evidence.
 
-It includes 16 portable Skills, Markdown standards and templates, and a Python CLI. Packages are generated for **Codex (OpenAI), Claude Code, and Google Antigravity** from one canonical source tree.
+It includes 17 portable Skills, Markdown standards and templates, and a Python CLI. Packages are generated for **Codex (OpenAI), Claude Code, and Google Antigravity** from one canonical source tree.
 
 > **Migration status:** Component PRs and passing CI do not activate the P-ASES migration. Parent [Issue #26](https://github.com/puchinya/ai-agent-workflow/issues/26) has separate Integration, User Review, and Activation gates. See [Current limitations](#current-limitations).
 
@@ -34,7 +34,7 @@ flowchart TD
   end
 ```
 
-Dotted arrows show conditional skips: specification is required when product behavior must be decided or changed, and design is required when material technical decisions must be made. Each skipped phase needs its own recorded justification. Test specifications, Oracles, and the Verification Plan are established before declaring readiness; they are artifacts, not an additional Issue phase. Changed requirements return to the relevant decision owner before dependent work proceeds. After a failing exact-HEAD Verification or unresolved category-A independent finding, the dedicated `issue verification-rework` operation permits up to three append-only, approved-ADC-scope corrections before User Review starts. Each new HEAD must pass all technical gates and a fresh native child review; D (optional improvements) does not block. Once User Review begins, changes require the authenticated `CHANGES_REQUESTED` lifecycle.
+Dotted arrows show conditional skips: specification is required when product behavior must be decided or changed, and design is required when material technical decisions must be made. Each skipped phase needs its own recorded justification. Test specifications, Oracles, and the Verification Plan are established before declaring readiness; they are artifacts, not an additional Issue phase. Changed requirements return to the relevant decision owner before dependent work proceeds. After a failing exact-HEAD Verification or unresolved category-A independent finding, the dedicated `issue verification-rework` operation permits up to three append-only, approved-ADC-scope corrections before User Review starts. Each new HEAD must pass all technical gates and a review of that HEAD by the same native child; D (optional improvements) does not block by its severity, but every finding that the work can fix is fixed before User Review. Once User Review begins, changes require the authenticated `CHANGES_REQUESTED` lifecycle.
 
 | Phase | Purpose |
 | --- | --- |

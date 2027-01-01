@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 import tempfile
 import unittest
@@ -18,7 +19,7 @@ from p_ases.context import WorkContext
 from p_ases.current_base import CurrentBaseAdvanceEvidence
 from p_ases.main_integration import MainIntegrationEvidence, _path_digest
 from p_ases.delivery import (
-    PRReadback, ReadinessResult, _identity_adc_matches_subject, evaluate_readiness,
+    PRReadback, ReadinessError, ReadinessResult, _identity_adc_matches_subject, evaluate_readiness,
     read_readiness, readiness_path, write_readiness,
 )
 from p_ases.evidence_store import VerificationSubject
@@ -305,6 +306,23 @@ class WorkReadinessSchemaTests(unittest.TestCase):
         self.assertFalse(_identity_adc_matches_subject(
             epoch, PRBinding(**{**current.__dict__, "adoption_id": "a" * 64}).validate(), subject,
         ))
+
+    def test_every_damaged_readiness_stops_with_the_readiness_error(self):
+        subject = VerificationSubject("octo/repo", 31, 37, 123, ADC_SHA, PLAN_SHA, HEAD).validate()
+        good = json.loads(ReadinessResult("PASS", subject, (), ("e" * 64,), "f" * 64).to_bytes())
+        damaged = [b"", b"\xff", b"[" * 200000, b'{"a":' * 200000, b"9" * 5000, b"[]"]
+        for field, value in good.items():
+            for wrong in (1, 1.5, True, None, [], {}, [[]], [1], "x"):
+                if wrong != value:
+                    damaged.append(json.dumps({**good, field: wrong}).encode())
+        for field in good["subject"]:
+            for wrong in (1.5, None, [], {}, ""):
+                damaged.append(json.dumps({**good, "subject": {**good["subject"], field: wrong}}).encode())
+        blocked = json.loads(ReadinessResult("BLOCKED", subject, ("x",), ()).to_bytes())
+        damaged.append(json.dumps({**blocked, "reasons": ["\ud800"]}).encode())
+        for raw in damaged:
+            with self.subTest(raw=raw[:60]), self.assertRaises(ReadinessError):
+                ReadinessResult.from_bytes(raw)
 
     def test_readiness_passes_only_for_matching_open_exact_subject_and_all_evidence(self):
         subject, context, pr_binding, pr, passed, check, acceptance, audit, review = setup()

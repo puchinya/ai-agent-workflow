@@ -389,20 +389,23 @@ class GitHubPRAdapterTests(unittest.TestCase):
         self.assertIsNone(raised.exception.__cause__)
 
     def test_subprocess_run_terminates_and_reaps_a_timed_out_child(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            pid_file = Path(temporary) / "child.pid"
-            code = (
-                "import os,pathlib,sys,time; "
-                "pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(30)"
-            )
-            with self.assertRaises(subprocess.TimeoutExpired):
-                subprocess.run(
-                    [sys.executable, "-c", code, str(pid_file)],
-                    check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=0.5,
-                )
-            child_pid = int(pid_file.read_text())
-            with self.assertRaises(OSError):
-                os.kill(child_pid, 0)
+        started = []
+
+        class RecordingPopen(subprocess.Popen):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                started.append(self)
+
+        # The parent knows the child, so the result does not depend on how fast the child starts.
+        with patch("subprocess.Popen", RecordingPopen), self.assertRaises(subprocess.TimeoutExpired):
+            subprocess.run([sys.executable, "-c", "import time; time.sleep(30)"],
+                           check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=0.5)
+        self.assertEqual(1, len(started))
+        # A child that ends by itself has the return code 0.
+        self.assertNotIn(started[0].returncode, (None, 0))
+        if os.name == "posix":
+            with self.assertRaises(ProcessLookupError):
+                os.kill(started[0].pid, 0)
 
     def test_current_adc_reader_fetches_newest_comment_pages_without_full_pagination(self):
         newest = [{"id": 101, "body": "recent"}]

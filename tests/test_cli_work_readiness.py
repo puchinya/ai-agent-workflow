@@ -457,8 +457,17 @@ class NextConditionTests(unittest.TestCase):
                 self.assertEqual("MISSING", row["status"], row)
                 self.assertIn(reason, row["reason"])
                 self.assertRegex(row["next_step"], r"fix its findings in a new commit.*audit independent 40 64")
+                self.assertIn("let the same reviewer subagent (for the first review, a new one) review", row["next_step"])
                 self.assertEqual("independent-review", result["next"])
                 self.assertEqual("WAITING", rows["phase-verification"]["status"])
+
+    def test_a_head_without_a_review_asks_for_the_same_reviewer(self):
+        for path in (self.root / ".p_ases").rglob("independent-*.json"):
+            path.unlink()
+        row = self.evaluate()[1]["independent-review"]
+        self.assertEqual(("MISSING", "no result exists for the current pull request HEAD"),
+                         (row["status"], row["reason"]))
+        self.assertIn("let the same reviewer subagent (for the first review, a new one) review", row["next_step"])
 
     def test_a_passing_review_with_a_non_blocking_finding_is_satisfied(self):
         path = self.save("independent_review", "audits", "independent-1.json")
