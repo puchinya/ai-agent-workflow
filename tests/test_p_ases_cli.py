@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT / "runtime"))
 
 from p_ases.adc import publish_adc
 from p_ases.approval_order import (
-    ApprovalOrderError, presentation_text, record_answer, record_reply, register_plan, require_recorded_approval,
+    ApprovalOrderError, record_answer, record_reply, register_plan, require_recorded_approval,
 )
 from p_ases.cli import (
     CLI_ADVANCE_TARGETS, CLIError, OwnerAuthorizationError, _activation_v2_proof,
@@ -352,6 +352,7 @@ class PasesCLITests(unittest.TestCase):
                                 "quality_status": "NOT_RUN",
                                 "prohibited_operations": ["merge", "issue-close"]},
                 }) as plan_write, \
+                patch("p_ases.cli._request_text", return_value=("text", None)), \
                 patch("p_ases.cli._approval_request", return_value={"presentation": "text"}) as request, \
                 contextlib.redirect_stdout(output):
             status = main([
@@ -1408,9 +1409,9 @@ class PasesCLITests(unittest.TestCase):
                     "--subject-file", str(subject), "--repo", "puchinya/ai-agent-workflow",
                     "--root", temp_dir,
                 ]
-                register_plan(Path(temp_dir), plan)
+                register_plan(Path(temp_dir), plan, "依頼の文")
                 record_reply(Path(temp_dir), "session", "承認する")
-                record_answer(Path(temp_dir), "session", presentation_text(plan))
+                record_answer(Path(temp_dir), "session", "依頼の文")
                 self.assertEqual(2, main(command))
                 self.assertIn("APPROVAL_ORDER_MISSING", output.getvalue())
                 authorize.assert_not_called()
@@ -2097,11 +2098,11 @@ class PasesCLITests(unittest.TestCase):
                     patch("p_ases.cli.GitHub", return_value=SimpleNamespace(repo="puchinya/ai-agent-workflow")), \
                     patch("p_ases.cli.read_authorization_plan", return_value=plan), \
                     patch("sys.stdin", stdin), contextlib.redirect_stdout(io.StringIO()) as output:
-                register_plan(Path(temp_dir), plan)
+                register_plan(Path(temp_dir), plan, "依頼の文")
                 self.assertEqual(status, main([
                     "delivery", "owner-authorize-confirm", "--plan", "plan.json",
                     "--repo", "puchinya/ai-agent-workflow", "--root", temp_dir]))
-                self.assertEqual(terminal, "承認の計画" in output.getvalue())
+                self.assertEqual(terminal, "依頼の文" in output.getvalue())
                 if status:
                     with self.assertRaises(ApprovalOrderError):
                         require_recorded_approval(Path(temp_dir), plan)

@@ -280,8 +280,8 @@ class EntryDocumentTests(unittest.TestCase):
             "removes the ambient GitHub token variables", "Do not use another credential route.",
             "Stop before you plan, apply, create a Setup PR, or record Activation",
             "never proof that protection is absent", "not a cryptographic proof of the host",
-            "Ruleset apply, Setup PR merge, Activation, Issue close, and the merge of an implementation PR need "
-            "separate authorizations.",
+            "Ruleset apply, Setup PR merge, Activation, and Issue close need separate authorizations.",
+            "needs the approval of a User Review whose request named this merge, or its own approval.",
             # Guard
             "`python -m p_ases project guard install --root .` adds two Git hooks that stop a commit or push with a "
             "path outside the approved edit scope.",
@@ -296,8 +296,8 @@ class EntryDocumentTests(unittest.TestCase):
             "If no such target remains, block",
             "Only after direct approval of that exact plan in this conversation, run "
             "`delivery owner-authorize-commit` once, with `--from-records`; it records V5 `CHANGES_REQUESTED`, never an approval.",
-            "Show the plan SHA, approval-scope SHA, feedback scope, source/remote HEAD relationship, and resulting "
-            "action in the user's language.",
+            "Show the `presentation` text unchanged, and name the feedback that the rework covers in the user's language "
+            "before it.",
             "Then run `python -m p_ases user-review sync ISSUE auto --rework-plan REWORK_PLAN_PATH --repo OWNER/REPO "
             "--root .` with the same plan, or `status` in place of `sync`.",
             "Only exact evidence may return the Issue from `user-review` to `execution`.",
@@ -326,7 +326,7 @@ class EntryDocumentTests(unittest.TestCase):
                           "needs administrator permission, so P-ASES does not require one in `solo_owner` review mode",
                           "before an ordinary merge in this mode",
                           "the approved ADC scope, Verification, Acceptance, required CI, and Independent Review",
-                          "the final User Review decision and the owner's separate approval to merge that PR",
+                          "the final User Review decision, whose request names the merge of that PR",
                           "The `external_reviewer` mode is the default. It needs readable branch protection",
                           "it blocks without them",
                           "An exception merge needs its own decision by the owner and does not claim that these "
@@ -339,7 +339,7 @@ class EntryDocumentTests(unittest.TestCase):
                              "管理者権限が必要なため、P-ASESはレビュー方式が`solo_owner`の場合にRulesetを必須としていません",
                              "通常のマージの前に、次を同じPR HEADについて確認します",
                              "承認済みADCの範囲、Verification、Acceptance、必須CI、独立レビュー",
-                             "User Reviewの最終判断と、そのPRのマージに対する所有者の別の承認",
+                             "User Reviewの最終判断（承認の依頼に、そのPRのマージを明記します）",
                              "既定のレビュー方式は`external_reviewer`です。",
                              "ブランチ保護を読み取れることが必要で、なければ停止します",
                              "例外としてのマージには所有者の個別の判断が必要で、上の確認に合格したとは扱いません",
@@ -482,6 +482,21 @@ class DistributionMigrationTests(unittest.TestCase):
         for name, text in (("README.md", "a review of that HEAD by the same native child"),
                            ("README.ja.md", "同じ子エージェントが新しいHEADを独立レビューします")):
             self.assertIn(text, (ROOT / name).read_text(encoding="utf-8"))
+
+    def test_no_text_asks_for_a_second_approval_of_the_reviewed_merge(self):
+        old = ("is separate from User Review and cannot", "User Review does not grant merge authority",
+               "keeps merge permission separate", "User Review is not merge authorization",
+               "the separate `PR_MERGE` authorization remain", "separately authorized merge",
+               "Keep this approval separate from `PR_MERGE`")
+        paths = [ROOT / "README.md", *(ROOT / "docs" / "specs").glob("*.md"), *(ROOT / "docs" / "design").glob("*.md"),
+                 *(ROOT / "workflow").rglob("*.md"), *(ROOT / "adapters").rglob("*.md"), *(ROOT / "dist").rglob("*.md")]
+        for path in paths:
+            text = path.read_text(encoding="utf-8")
+            for words in old:
+                with self.subTest(path=path.relative_to(ROOT).as_posix(), words=words):
+                    self.assertNotIn(words, text)
+        skill = (ROOT / "workflow" / "skills" / "delivery-control" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("asks in any words to wait or to stop after an approval, do not merge", skill)
 
     def test_no_skill_example_asks_for_a_copied_identifier(self):
         from p_ases import record_refs

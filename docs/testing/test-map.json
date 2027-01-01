@@ -52,6 +52,8 @@
   "TST-GRD-001": [
    "test_owner_authorization.ApprovalOrderTests.test_the_correct_order_is_accepted_and_stores_no_message_text",
    "test_owner_authorization.ApprovalOrderTests.test_every_other_order_is_rejected",
+   "test_owner_authorization.ApprovalOrderTests.test_a_changed_request_text_is_no_presentation",
+   "test_owner_authorization.ApprovalOrderTests.test_an_active_plan_with_a_new_request_text_needs_a_new_approval",
    "test_owner_authorization.ApprovalOrderTests.test_an_interrupted_presentation_is_requested_once",
    "test_owner_authorization.ApprovalOrderTests.test_two_plans_in_one_answer_are_returned_to_the_agent",
    "test_owner_authorization.ApprovalOrderTests.test_damaged_or_foreign_records_never_approve",
@@ -63,7 +65,9 @@
    "test_p_ases_cli.PasesCLITests.test_an_approved_adc_of_an_ordinary_issue_needs_its_owner_decision",
    "test_p_ases_cli.PasesCLITests.test_a_wrong_kind_label_never_hides_that_an_owner_decision_is_needed",
    "test_p_ases_cli.PasesCLITests.test_owner_authorize_confirm_needs_an_interactive_terminal",
-   "test_distribution.DistributionMigrationTests.test_the_approval_hooks_are_exact_for_each_host"
+   "test_distribution.DistributionMigrationTests.test_the_approval_hooks_are_exact_for_each_host",
+   "test_owner_authorization.ApprovalOrderTests.test_two_plans_never_share_one_request_text",
+   "test_owner_authorization.ApprovalOrderTests.test_a_rejection_withdraws_every_approval_of_the_conversation"
   ],
   "TST-GRD-002": [
    "test_git_identity.ScopeGuardTests.test_commits_and_pushes_inside_the_scope_pass",
@@ -251,6 +255,48 @@
    "test_verification_cli.TestEvidenceCommandTests.test_the_real_distribution_tests_are_enough",
    "test_verification_cli.TestEvidenceCommandTests.test_a_stored_plan_needs_a_requirement_that_the_contract_gets_later",
    "test_verification_cli.TestEvidenceCommandTests.test_each_item_of_the_real_matrix_has_a_heading"
+  ],
+  "TST-APR-001": [
+   "test_owner_authorization.ApprovalSummaryTests.test_the_three_lists_are_read_in_both_languages",
+   "test_owner_authorization.ApprovalSummaryTests.test_an_incomplete_summary_is_refused",
+   "test_owner_authorization.ApprovalTextTests.test_the_contract_request_shows_the_summary_and_the_complete_text",
+   "test_owner_authorization.ApprovalTextTests.test_the_review_request_names_the_merge_the_checks_and_what_is_left",
+   "test_owner_authorization.ApprovalTextTests.test_every_other_operation_has_a_readable_request",
+   "test_owner_authorization.ApprovalRequestTests.test_the_review_request_reads_the_checks_from_the_records",
+   "test_owner_authorization.ApprovalRequestTests.test_the_other_requests_show_the_facts_of_their_plan",
+   "test_owner_authorization.ApprovalRequestTests.test_a_review_cannot_start_without_a_request_that_can_be_written",
+   "test_owner_authorization.ApprovalOrderTests.test_every_operation_has_an_effect_in_its_request",
+   "test_user_review_cli.UserReviewCliRegressionTests.test_solo_owner_start_sync_and_status_wait_on_valid_historical_v4_v5",
+   "test_owner_authorization.ApprovalSummaryTests.test_normal_words_numbers_and_joined_lines_are_kept",
+   "test_owner_authorization.ApprovalRequestTests.test_a_review_that_began_without_a_summary_asks_only_for_the_result"
+  ],
+  "TST-APR-002": [
+   "test_owner_authorization.ApprovalProposalTests.test_the_same_contract_is_shown_once_with_a_link",
+   "test_owner_authorization.ApprovalProposalTests.test_a_proposal_does_not_start_the_phases_of_an_issue_without_a_label",
+   "test_owner_authorization.ApprovalProposalTests.test_only_an_unchanged_comment_of_the_owner_counts",
+   "test_owner_authorization.ApprovalProposalTests.test_an_unconfirmed_write_is_read_back_and_not_repeated",
+   "test_owner_authorization.ApprovalProposalTests.test_a_closed_issue_is_refused_before_the_write",
+   "test_owner_authorization.ApprovalProposalTests.test_the_command_checks_the_summary_before_the_write",
+   "test_owner_authorization.ApprovalRequestTests.test_a_contract_request_has_a_link_or_names_the_file_to_attach",
+   "test_owner_authorization.ApprovalRequestTests.test_the_contract_is_not_recorded_after_its_comment_changed",
+   "test_owner_authorization.ApprovalRequestTests.test_no_contract_plan_exists_without_the_link_or_the_choice_to_attach",
+   "test_owner_authorization.ApprovalProposalTests.test_a_person_without_the_permission_to_publish_writes_nothing"
+  ],
+  "TST-APR-003": [
+   "test_owner_authorization.ApprovalOrderTests.test_the_approved_user_review_permits_its_exact_merge",
+   "test_owner_authorization.ApprovalOrderTests.test_every_other_merge_still_needs_its_own_approval",
+   "test_owner_authorization.ApprovalOrderTests.test_a_review_plan_may_bind_only_a_digest_as_its_merge",
+   "test_owner_authorization.ApprovalRequestTests.test_a_permitted_merge_returns_no_text_to_present",
+   "test_cli_work_readiness.NextConditionTests.test_the_merge_needs_no_approval_after_a_review_that_named_it",
+   "test_user_review_cli.UserReviewCliRegressionTests.test_user_review_owner_context_produces_canonical_profile_digest",
+   "test_owner_authorization.ApprovalOrderTests.test_a_rejection_of_the_merge_stops_it_and_every_later_plan_of_it",
+   "test_owner_authorization.ApprovalOrderTests.test_a_merge_can_be_approved_after_the_approval_of_the_review_was_damaged",
+   "test_owner_authorization.ApprovalRequestTests.test_one_approval_reaches_the_merge",
+   "test_owner_authorization.ApprovalRequestTests.test_every_change_after_the_approval_stops_the_merge",
+   "test_user_review_cli.UserReviewCliRegressionTests.test_a_review_without_a_summary_or_of_a_special_issue_permits_no_merge",
+   "test_distribution.DistributionMigrationTests.test_no_text_asks_for_a_second_approval_of_the_reviewed_merge",
+   "test_owner_authorization.ApprovalOrderTests.test_a_damaged_record_never_keeps_an_approval_after_a_rejection",
+   "test_owner_authorization.ApprovalOrderTests.test_a_rejection_of_an_unreadable_merge_ends_the_review"
   ]
  },
  "manual": {},

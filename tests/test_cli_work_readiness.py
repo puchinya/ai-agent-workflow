@@ -349,6 +349,15 @@ class NextConditionTests(unittest.TestCase):
         self.assertTrue(rows["merge"]["owner_approval_required"])
         self.assertEqual([name for name, _needs, _function in next_action.CONDITIONS], list(rows))
 
+    def test_the_merge_needs_no_approval_after_a_review_that_named_it(self):
+        with patch("p_ases.next_action.merge_reviews", return_value=[{}]) as reviews:
+            row = self.evaluate()[1]["merge"]
+        reviews.assert_called_once_with(self.root, 40, 64, HEAD)
+        self.assertFalse(row["owner_approval_required"])
+        self.assertIn("without a new question", row["next_step"])
+        self.assertIn("otherwise present its text", row["next_step"])
+        self.assertIn("present the text of the output, and after the approval", self.evaluate()[1]["merge"]["next_step"])
+
     def test_the_list_can_end_at_one_condition(self):
         names = [name for name, _needs, _function in next_action.CONDITIONS]
         _result, rows = self.evaluate(until="closes")

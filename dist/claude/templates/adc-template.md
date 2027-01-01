@@ -7,6 +7,20 @@ Assigned requirements: <REQ-AREA-NNN, ...>
 Dependencies: <issue numbers>
 Target release: <explicit value or unspecified>
 
+## Approval summary
+
+### What changes
+
+- <one result for the user, in plain words>
+
+### What stays the same
+
+- <one limit of the work>
+
+### What to know
+
+- <one risk, one open question, or one fact that was not checked; `- なし` when there is none>
+
 ## Issue and scope
 
 State the user-visible problem, change kind, boundaries, and implementation owner.

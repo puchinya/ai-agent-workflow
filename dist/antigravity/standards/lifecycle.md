@@ -56,7 +56,7 @@ CLI commands are one-shot mutations and readbacks. Skills and host guides own th
 - Run them only from an owner-controlled local interactive terminal, for example local Codex, local Claude Code, or an owner-controlled local VM. Hosted, cloud, CI, SSH, remote, noninteractive, and unconfirmed contexts stop before any write.
 - The only Admin path is `isolated-gh-device` with a fresh private `GH_CONFIG_DIR` of mode 0700. It removes the ambient GitHub token variables from the Admin children. Do not use another credential route.
 - Stop before you plan, apply, create a Setup PR, or record Activation when the local confirmation, the device authentication, the owner identity, or the complete Admin policy readback is unavailable. A `403` or an incomplete read is `UNAVAILABLE` or `BLOCKED`, never proof that protection is absent.
-- The local confirmation is an operational trust assumption, not a cryptographic proof of the host. Ruleset apply, Setup PR merge, Activation, Issue close, and the merge of an implementation PR need separate authorizations.
+- The local confirmation is an operational trust assumption, not a cryptographic proof of the host. Ruleset apply, Setup PR merge, Activation, and Issue close need separate authorizations. The merge of an implementation PR needs the approval of a User Review whose request named this merge, or its own approval.
 
 ## Commit and push guard
 

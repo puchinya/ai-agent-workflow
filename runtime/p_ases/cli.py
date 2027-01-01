@@ -20,8 +20,8 @@ from pathlib import Path, PureWindowsPath
 from typing import Any, Callable, NoReturn
 
 from .adc import (
-    ADCError, adc_forward_generation_session, inspect_adc_pointer_repair,
-    inspect_adc_supersede_repair, is_ordinary_issue_target, parse_adc, publish_adc,
+    ADCError, adc_forward_generation_session, find_proposal, inspect_adc_pointer_repair,
+    inspect_adc_supersede_repair, is_ordinary_issue_target, parse_adc, propose_adc, publish_adc,
     refresh_adc_forward_generation_session, restore_adc, validate_approval_ready_adc,
     verify_adc, verify_adc_generation, verify_adc_forward_generations,
     ADCPointer, POINTER_RECORD_SENTINEL, PUBLISH_TXN_FIELDS, PUBLISH_TXN_SENTINEL,
@@ -31,7 +31,11 @@ from .adc_preflight import (
     ADCPreflightError, approved_path_scope, candidate_preflight,
 )
 from .approval_order import (
-    confirm_in_terminal, hooks_observed, presentation_text, register_plan, require_recorded_approval,
+    confirm_in_terminal, covering_review, hooks_observed, merge_scope_sha256, register_plan, request_number,
+    require_recorded_approval, save_attachment,
+)
+from .approval_request import (
+    ApprovalRequestError, contract_request, other_request, plain_fact, read_summary, review_request,
 )
 from .admin_auth import AdminAuthError, temporary_admin_client
 from .local_execution import (
@@ -4193,6 +4197,12 @@ def _user_review_owner_facts(args: argparse.Namespace, repository: str, root: Pa
         ),
         "verifier_user_id": verifier_id,
     }
+    if (_production_legacy_target(repository, issue_number) is None
+            and _names_the_merge(github, verification_subject.pr_number)):
+        # The approval of this request also permits this exact merge.
+        details["merge_scope_sha256"] = merge_scope_sha256(ordinary_merge_details(
+            github, issue_number=issue_number, pr_number=verification_subject.pr_number,
+            pr_head_sha40=verification_subject.pr_head_sha40))
     subject_sha256 = hashlib.sha256(_canonical({
         "repository": repository, "issue_number": issue_number,
         "pr_number": verification_subject.pr_number, **details,
@@ -4334,6 +4344,16 @@ def _build_owner_authorization_plan(
             }
         if adc_scope_preflight is not None:
             details = bind_adc_candidate_preflight(details, adc_scope_preflight)
+        if ordinary_target and operation != "ADC_POINTER_REPAIR":
+            read_summary(raw.decode("utf-8"), "the contract")
+            proposal = None if getattr(args, "attach_contract", False) else find_proposal(github, adc_issue, raw)
+            if proposal is not None:
+                details = {**details, "proposal_comment_id": proposal[0]}
+            elif not getattr(args, "attach_contract", False):
+                raise OwnerAuthorizationError(
+                    "the owner has no link to the complete contract; run `python -m p_ases adc propose "
+                    f"{adc_issue} {path}` first, or, when it cannot write the comment, add --attach-contract and "
+                    "attach the file to the request")
     elif operation == "RULESET_PLAN_APPLY":
         if args.ruleset_plan is None or args.subject_file is not None:
             raise OwnerAuthorizationError("RULESET_PLAN_APPLY plan requires --ruleset-plan")
@@ -4472,10 +4492,95 @@ def _build_owner_authorization_plan(
     return plan, adc_scope_preflight, subject_sha256, target_issue, pr_number, pr_head
 
 
-def _approval_request(root: Path, plan: dict[str, Any]) -> dict[str, Any]:
-    """Register the plan and return the text that the agent must present."""
-    register_plan(root, plan)
-    return {"approval_scope_sha256": plan["approval_scope_sha256"], "presentation": presentation_text(plan),
+def _request_text(args: argparse.Namespace, repository: str, root: Path, github: Any,
+                  plan: dict[str, Any]) -> tuple[str, tuple[str, bytes] | None]:
+    """Write the request for the owner from the subject and the records. Return it with a file to attach."""
+    operation, issue = plan["operation"], plan["target_issue_number"] or plan["issue_number"]
+    details = plan["details"]
+    title, number, pr = github.issue(issue).get("title"), request_number(root, plan), plan["pr_number"]
+    ordinary = _production_legacy_target(repository, issue) is None
+    if ordinary and operation in {"ADC_APPROVE", "ADC_SUPERSEDE"}:
+        raw, comment = args.subject_file.read_bytes(), details.get("proposal_comment_id")
+        # The name has the number of the request, so a file of an earlier request is not the named one.
+        name = f"contract-{issue}-request-{number}.md"
+        link = None if comment is None else f"https://github.com/{repository}/issues/{issue}#issuecomment-{comment}"
+        return contract_request(operation, issue=issue, title=title, link=link, file_name=name, number=number,
+                                summary=read_summary(raw.decode("utf-8"), "the contract")), (
+            None if link is not None else (name, raw))
+    if operation == "USER_REVIEW" and "merge_scope_sha256" in details:
+        pull = github.pull_request(pr)
+        records = _record_search(issue, repository, root, github)
+        review = read_independent_review(records.value("independent_review"))
+        open_findings = [f"{plain_fact(item.description)}（重大度 {item.severity}）"
+                         for item in review.findings if not item.resolved]
+        return review_request(
+            issue=issue, title=title, pr=pr, base=pull["base"]["ref"], number=number,
+            pr_url=f"https://github.com/{repository}/pull/{pr}",
+            summary=read_summary(pull.get("body"), "the pull request"),
+            checks=len(read_plan(records.value("plan").read_bytes()).entries),
+            ci=[name for name, _app in load_profile(root).required_checks],
+            review_limited=getattr(review, "reviewer_id", None) is None, explained=open_findings), None
+    facts: list[str] = []
+    effect = None
+    if operation in {"OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE"}:
+        facts = [f"理由：{details['reason']}", f"通っていない検査：{'、'.join(sorted(details['gates']))}",
+                 *(f"残る危険：{row}" for row in details["residual_risks"])]
+    elif operation == "OWNER_RECOVERY":
+        facts = [*(f"止まっている理由：{row}" for row in details["blockers"]),
+                 f"戻る段階：{details['target_phase']}"]
+    elif operation == "USER_REVIEW_REWORK":
+        facts = [f"対象の指摘：{len(details['remediation_targets'])}件（PR と Issue にある、あなたのコメント）"]
+    elif operation == "USER_REVIEW" and ordinary:
+        facts = ["PR の本文に承認の要約がありません。変わることは、PR の本文で確かめてください。",
+                 "取り込みの承認は、この後に別にお願いします。"]
+    elif operation == "PR_MERGE" and details.get("schema") == "PASES_OWNER_EXCEPTION_MERGE_SCOPE_V1":
+        facts = [f"通っていない検査：{'、'.join(sorted(details['unmet_gates']))}",
+                 *(f"残る危険：{row}" for row in details["residual_risks"])]
+    elif operation == "PR_MERGE" and details.get("schema") == "PASES_CONSUMER_ACTIVATION_SKIP_MERGE_SCOPE_V1":
+        facts = ["P-ASES の導入設定だけを変える PR です。"]
+    elif operation == "PR_MERGE" and ordinary and covering_review(root, plan) is None:
+        facts = ["この取り込みに使える承認が、手元の記録にありません。"]
+    if operation == "PR_MERGE" and isinstance(details.get("pr_base_ref"), str):
+        closes = details.get("association_mode") == "auto_close"
+        effect = (f"PR #{pr} を {details['pr_base_ref']} に取り込み" + (f"、Issue #{issue} を閉じます。" if closes
+                  else "ます。Issue は閉じません。"))
+    return other_request(operation, issue=issue, title=title, pr=pr, number=number, facts=facts, effect=effect), None
+
+
+def _names_the_merge(github: Any, pr: int) -> bool:
+    """Return whether the pull request has the summary that a request for the result and its merge needs.
+
+    A User Review that began before this rule can lack it. Its text cannot change without an invalid
+    Readiness, so its request then asks only for the result, and the merge needs its own approval.
+    """
+    try:
+        read_summary(github.pull_request(pr).get("body"), "the pull request")
+    except ApprovalRequestError:
+        return False
+    return True
+
+
+def _require_review_request(github: Any, repository: str, issue: int, pr: int, head: str) -> None:
+    """Stop before the review begins when its request could not be written.
+
+    After the start, a change of the pull request text makes the Readiness invalid.
+    """
+    if _production_legacy_target(repository, issue) is None:
+        read_summary(github.pull_request(pr).get("body"), "the pull request")
+        ordinary_merge_details(github, issue_number=issue, pr_number=pr, pr_head_sha40=head)
+
+
+def _approval_request(root: Path, plan: dict[str, Any], text: str,
+                      attachment: tuple[str, bytes] | None = None) -> dict[str, Any]:
+    """Register the plan and return the text that the agent must present.
+
+    No text is returned for a merge that the approved User Review already permits.
+    """
+    register_plan(root, plan, text)
+    saved = None if attachment is None else save_attachment(root, *attachment)
+    covered = covering_review(root, plan) is not None
+    return {"approval_scope_sha256": plan["approval_scope_sha256"], "approval_required": not covered,
+            "presentation": None if covered else text, "attachment": saved,
             "approval_hooks_observed": hooks_observed(root)}
 
 
@@ -4497,9 +4602,10 @@ def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
                           issue_number=args.target_issue):
         plan, adc_scope_preflight, subject_sha256, target_issue, pr_number, pr_head = (
             _build_owner_authorization_plan(args, repository, root, github))
+        text, attachment = _request_text(args, repository, root, github, plan)
     write_authorization_plan(args.output, plan)
     _json({"status": "PLANNED", "operation": operation, "output": str(args.output),
-           **_approval_request(root, plan),
+           **_approval_request(root, plan, text, attachment),
            "subject_sha256": subject_sha256, "plan_sha256": plan["plan_sha256"],
            "repository": repository, "issue": plan["issue_number"], "target_issue": target_issue,
            "preflight_report_sha256": (None if adc_scope_preflight is None
@@ -4558,6 +4664,10 @@ def _validate_owner_authorization_source(args: argparse.Namespace, plan: dict[st
                 raise OwnerAuthorizationError(f"ADC_SUPERSEDE candidate is not approval-ready: {exc}") from exc
         else:
             _validate_ordinary_adc_authorization_subject(github, plan, raw)
+            if "proposal_comment_id" in plan["details"]:
+                proposal = find_proposal(github, issue_number, raw)
+                if proposal is None or proposal[0] != plan["details"]["proposal_comment_id"]:
+                    raise OwnerAuthorizationError("the comment with the proposed contract changed after the request")
             _verify_adc_candidate_preflight_binding(args, plan, repository, raw)
     elif plan["operation"] == "RULESET_PLAN_APPLY":
         if args.ruleset_plan is None or args.ruleset_plan.is_symlink() or not args.ruleset_plan.is_file():
@@ -6407,6 +6517,8 @@ def _user_review_evaluation(
             )
         if args.verb != "start":
             raise UserReviewError("User Review sync/status requires an existing immutable exact-subject session")
+        if review_mode == "solo_owner":
+            _require_review_request(github, repository, args.issue, args.pr, args.head)
         session_started_at = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
         session = write_review_session(
             session_path, UserReviewSession(user_review_subject, session_started_at),
@@ -7824,6 +7936,11 @@ def _parser() -> argparse.ArgumentParser:
     validate.add_argument("issue", type=_positive_number)
     validate.add_argument("source", type=Path)
     validate.add_argument("--repo", help="repository owner/name; defaults to origin")
+    propose = adc_commands.add_parser(
+        "propose", help="show the complete contract on its Issue, so that the owner can open it before the approval")
+    propose.add_argument("issue", type=_positive_number)
+    propose.add_argument("source", type=Path)
+    propose.add_argument("--repo", help="repository owner/name; defaults to origin")
     publish = adc_commands.add_parser("publish")
     publish.add_argument("issue", type=_positive_number)
     publish.add_argument("source", type=Path)
@@ -8208,6 +8325,8 @@ def _parser() -> argparse.ArgumentParser:
         "EXECUTION_ADOPTION"))
     owner_plan.add_argument("--subject-file", type=Path,
                             help="exact candidate ADC bytes for ADC_APPROVE, ADC_SUPERSEDE, or ADC_POINTER_REPAIR")
+    owner_plan.add_argument("--attach-contract", action="store_true",
+                            help="request the approval of a contract without a link; the agent attaches the file")
     owner_plan.add_argument("--ruleset-plan", type=Path, help="canonical Ruleset plan for RULESET_PLAN_APPLY")
     owner_plan.add_argument("--adoption-plan", type=Path,
                             help="complete exact-HEAD Issue #63 / PR #64 adoption plan")
@@ -8553,7 +8672,7 @@ def _run(args: argparse.Namespace) -> int:
                            "repository": repository, "issue": args.issue, "pr": args.pr,
                            "head": plan["pr_head_sha40"], "plan_sha256": plan["plan_sha256"],
                            "subject_sha256": plan["subject_sha256"],
-                           **_approval_request(root, plan),
+                           **_approval_request(root, plan, *_request_text(args, repository, root, github, plan)),
                            "target_phase": details["target_phase"], "gates": details["gates"],
                            "allowed_paths": details["allowed_paths"],
                            "residual_risks": details["residual_risks"],
@@ -8591,7 +8710,7 @@ def _run(args: argparse.Namespace) -> int:
                            "issue": args.issue, "pr": args.pr,
                            "head": plan["pr_head_sha40"], "plan_sha256": plan["plan_sha256"],
                            "subject_sha256": plan["subject_sha256"],
-                           **_approval_request(root, plan),
+                           **_approval_request(root, plan, *_request_text(args, repository, root, github, plan)),
                            "target_phase": details["target_phase"],
                            "allowed_paths": details["allowed_paths"],
                            "blockers": details["blockers"],
@@ -8983,6 +9102,14 @@ def _run(args: argparse.Namespace) -> int:
                 _json({"status": "VALID", "issue": args.issue, "repository": repository,
                        "adc_sha256": contract.sha256, "byte_length": contract.byte_length,
                        "requirement_ids": contract.requirement_ids, "child_key": contract.child_key})
+                return 0
+            if args.verb == "propose":
+                raw = args.source.read_bytes()
+                validate_approval_ready_adc(raw, repository, args.issue)
+                read_summary(raw.decode("utf-8"), "the contract")
+                comment_id, link = propose_adc(GitHub(repository), args.issue, raw)
+                _json({"status": "PROPOSED", "issue": args.issue, "comment_id": comment_id, "link": link,
+                       "approved": False})
                 return 0
             if args.verb == "preflight":
                 root = _repo_root(str(args.root)).resolve()

@@ -27,7 +27,7 @@ flowchart TD
     verify --> review[user-review]
     review -->|in-scope changes| exec
     review -->|new scope| req
-    review -->|final user decision and separate merge authorization| merge[merge]
+    review -->|final user decision, which also permits the merge| merge[merge]
     merge --> closed[GitHub Issue closed]
   end
 ```
@@ -136,7 +136,7 @@ P-ASES uses **fail-closed** gates for missing or stale evidence.
 A GitHub Ruleset needs administrator permission, so P-ASES does not require one in `solo_owner` review mode. Without a Ruleset, P-ASES still checks the following for the same PR HEAD before an ordinary merge in this mode:
 
 - the approved ADC scope, Verification, Acceptance, required CI, and Independent Review
-- the final User Review decision and the owner's separate approval to merge that PR
+- the final User Review decision, whose request names the merge of that PR
 
 The `external_reviewer` mode is the default. It needs readable branch protection on GitHub that requires the configured checks and a pull request review, and it blocks without them.
 

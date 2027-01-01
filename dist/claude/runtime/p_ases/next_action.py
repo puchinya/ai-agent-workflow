@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .acceptance import read_acceptance_result
+from .approval_order import merge_reviews
 from .audits import IndependentReviewV3, read_independent_review, read_self_audit
 from .commit_guard import guard_status
 from .delivery import read_readiness
@@ -366,9 +367,15 @@ def _user_review(state: State) -> Outcome:
 
 
 def _merge(state: State) -> Outcome:
+    pull = state.values["pr"]
+    included = bool(merge_reviews(state.root, state.issue_number, pull["number"], pull["head"]["sha"]))
+    commit = f"{CLI} delivery owner-authorize-commit --plan PLAN_PATH --from-records --root ."
+    after = (f"when the output has `approval_required: false`, run {commit} without a new question; otherwise "
+             "present its text and run the command after the approval" if included
+             else "present the text of the output, and after the approval run " + commit)
     return Outcome(False, f"the pull request is open; {COMMENT_NOTICE}",
                    f"{CLI} delivery owner-authorize-plan PR_MERGE --target-issue {state.issue_number} "
-                   "--from-records --output PLAN_PATH", owner_approval=True)
+                   f"--from-records --output PLAN_PATH; {after}", owner_approval=not included)
 
 
 # Name, conditions that must be satisfied before this one can be read, function.

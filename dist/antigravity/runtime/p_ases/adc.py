@@ -3208,3 +3208,56 @@ def restore_adc(github: GitHub, issue_number: int, destination: Path) -> Verifie
         temporary.unlink(missing_ok=True)
         raise
     return verified
+
+
+# No PASES_ marker: the phase check reads a comment with such a marker as a record of started work.
+PROPOSAL_HEADER = ("> **承認前の契約案です。** まだ承認されていません。"
+                   "承認された契約は、別のコメントで公開します。\n\n")
+
+
+def _proposal(github: GitHub, issue_number: int, data: bytes) -> tuple[int, str] | None:
+    """Find the newest comment that shows exactly this contract before its approval."""
+    body = PROPOSAL_HEADER + data.decode("utf-8", errors="strict")
+    owner_id = _repository_owner_id(github)
+    roles: dict[str, tuple[int, str | None]] = {}
+    for row in reversed(github.issue_comments(issue_number)):
+        if (isinstance(row, dict) and row.get("body") == body and type(row.get("id")) is int
+                and _comment_carrier_role(github, row, owner_id, roles) is not None):
+            return row["id"], f"https://github.com/{github.repo}/issues/{issue_number}#issuecomment-{row['id']}"
+    return None
+
+
+def find_proposal(github: GitHub, issue_number: int, data: bytes) -> tuple[int, str] | None:
+    """Return the comment ID and the link of the proposal, or None when no comment has the exact text."""
+    try:
+        return _proposal(github, issue_number, data)
+    except (GitHubError, UnicodeError) as exc:
+        raise ADCError(f"the comment of the proposed contract could not be read: {exc}") from exc
+
+
+def propose_adc(github: GitHub, issue_number: int, data: bytes) -> tuple[int, str]:
+    """Show the complete contract on its Issue before the approval. The same text is written only once.
+
+    The comment is no contract carrier: it changes no pointer, and no reader accepts it as an approval.
+    """
+    parse_adc(data, github.repo, issue_number)
+    try:
+        issue = _check_issue(github.issue(issue_number), github.repo, issue_number)
+        if issue.get("state") != "open":
+            raise ADCError("a contract can only be proposed on an open Issue")
+        _require_current_publisher(github, "draft")
+        found = _proposal(github, issue_number, data)
+        if found is None:
+            try:
+                github.create_issue_comment(issue_number, PROPOSAL_HEADER + data.decode("utf-8", errors="strict"))
+            except GitHubError as exc:
+                found = _proposal(github, issue_number, data)
+                if found is None:
+                    raise ADCError(f"the comment of the proposed contract was not confirmed; no retry: {exc}") from exc
+            else:
+                found = _proposal(github, issue_number, data)
+    except (GitHubError, UnicodeError) as exc:
+        raise ADCError(f"the contract could not be proposed: {exc}") from exc
+    if found is None:
+        raise ADCError("the comment of the proposed contract differs from the file")
+    return found

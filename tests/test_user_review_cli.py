@@ -17,6 +17,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
 
+from p_ases.approval_order import merge_scope_sha256
 from p_ases.delivery import ReadinessResult
 from p_ases.evidence_store import VerificationSubject
 from p_ases.git import GitError
@@ -440,11 +441,21 @@ class UserReviewCliRegressionTests(unittest.TestCase):
                 state="approved", comment_id=subject.adc_comment_id,
                 sha256=subject.adc_sha256,
             ))
-            status, result, transition = self._run_review(
-                root, github, "start", readiness=readiness, current_adc=current_adc,
-                review_mode="solo_owner", real_pr_subject=True, real_feedback=True,
-                repository=repository, issue_number=issue_number, pr_number=pr_number,
-            )
+            def start():
+                return self._run_review(
+                    root, github, "start", readiness=readiness, current_adc=current_adc,
+                    review_mode="solo_owner", real_pr_subject=True, real_feedback=True,
+                    repository=repository, issue_number=issue_number, pr_number=pr_number,
+                )
+
+            # A request that cannot be written stops before the session is saved.
+            with patch("p_ases.cli._require_review_request", side_effect=CLIError("no request")):
+                status, result, _transition = start()
+            self.assertEqual((status, result["reasons"], github.phase), (2, ["no request"], "verification"))
+            self.assertFalse(review_session_path(root, review_subject).exists())
+            with patch("p_ases.cli._require_review_request") as request:
+                status, result, transition = start()
+            self.assertEqual((repository, issue_number, pr_number, HEAD), request.call_args.args[1:])
             self.assertEqual((status, result["status"]), (2, "PENDING"), result)
             self.assertEqual(github.phase, "user-review")
             self.assertEqual(github.label_writes, [["kind:child", "phase:user-review"]])
@@ -782,7 +793,8 @@ class UserReviewCliRegressionTests(unittest.TestCase):
                     self.assertRaisesRegex(OwnerAuthorizationError, "did not close the exact target Issue"):
                 _merge_readback(github, plan)
 
-    def test_user_review_owner_context_produces_canonical_profile_digest(self):
+    def owner_details(self, issue_number=128, *, named=True):
+        """Return the details of the User Review plan, the profile bytes, and the read of the merge data."""
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / ".agent").mkdir()
@@ -792,7 +804,7 @@ class UserReviewCliRegressionTests(unittest.TestCase):
             )
             (root / ".agent" / "project.json").write_bytes(crlf_profile_bytes)
             verification_subject = SimpleNamespace(
-                repository="puchinya/ai-agent-workflow", issue_number=128, pr_number=129,
+                repository="puchinya/ai-agent-workflow", issue_number=issue_number, pr_number=129,
                 pr_head_sha40=HEAD, adc_sha256="a" * 64,
             )
             subject = SimpleNamespace(
@@ -812,15 +824,28 @@ class UserReviewCliRegressionTests(unittest.TestCase):
                     patch("p_ases.cli._review_payload_from_github", return_value=current), \
                     patch("p_ases.cli.merge_feedback_history", return_value=current), \
                     patch("p_ases.user_review.validate_review_approval_feedback"), \
+                    patch("p_ases.cli._names_the_merge", return_value=named), \
+                    patch("p_ases.cli.ordinary_merge_details", return_value={"pr_base_sha40": "d" * 40}) as merge, \
                     patch("p_ases.cli._read_user_review_relay_approval", return_value=None):
                 result = _user_review_owner_context(
                     args, "puchinya/ai-agent-workflow", root,
-                    ReadOnlyGitHub("puchinya/ai-agent-workflow"), issue_number=128,
+                    ReadOnlyGitHub("puchinya/ai-agent-workflow"), issue_number=issue_number,
                 )
-            self.assertEqual(
-                result["details"]["project_profile_sha256"],
-                canonical_project_profile_sha256(profile_bytes),
-            )
+            return result["details"], profile_bytes, merge
+
+    def test_user_review_owner_context_produces_canonical_profile_digest(self):
+        details, profile_bytes, merge = self.owner_details()
+        self.assertEqual(details["project_profile_sha256"], canonical_project_profile_sha256(profile_bytes))
+        self.assertEqual(details["merge_scope_sha256"],
+                         merge_scope_sha256({"pr_base_sha40": "d" * 40, "final_delivery_sha256": "e" * 64}))
+        self.assertEqual({"issue_number": 128, "pr_number": 129, "pr_head_sha40": HEAD}, merge.call_args.kwargs)
+
+    def test_a_review_without_a_summary_or_of_a_special_issue_permits_no_merge(self):
+        for values in ({"named": False}, {"issue_number": 57}, {"issue_number": 63}):
+            with self.subTest(values):
+                details, _profile_bytes, merge = self.owner_details(**values)
+                self.assertNotIn("merge_scope_sha256", details)
+                merge.assert_not_called()
 
     def test_user_review_parser_leaves_kind_unset_unless_explicitly_requested(self):
         for verb in ("start", "sync", "status"):
