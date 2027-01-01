@@ -89,6 +89,10 @@
   - [25.2 REQ-RUN-002 One command runs the mechanical steps](#252-req-run-002-one-command-runs-the-mechanical-steps)
   - [25.3 REQ-RUN-003 The command stops for another role and continues later](#253-req-run-003-the-command-stops-for-another-role-and-continues-later)
   - [25.4 REQ-RUN-004 The actions are visible before and after the run](#254-req-run-004-the-actions-are-visible-before-and-after-the-run)
+- [26 Issue #130 Approval requests](#26-issue-130-approval-requests)
+  - [26.1 REQ-APR-001 The owner can read the request](#261-req-apr-001-the-owner-can-read-the-request)
+  - [26.2 REQ-APR-002 The owner can open the complete contract](#262-req-apr-002-the-owner-can-open-the-complete-contract)
+  - [26.3 REQ-APR-003 The approval of User Review permits its merge](#263-req-apr-003-the-approval-of-user-review-permits-its-merge)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -153,6 +157,9 @@
 - [REQ-RUN-002](#req-run-002) — 25.2 REQ-RUN-002 One command runs the mechanical steps
 - [REQ-RUN-003](#req-run-003) — 25.3 REQ-RUN-003 The command stops for another role and continues later
 - [REQ-RUN-004](#req-run-004) — 25.4 REQ-RUN-004 The actions are visible before and after the run
+- [REQ-APR-001](#req-apr-001) — 26.1 REQ-APR-001 The owner can read the request
+- [REQ-APR-002](#req-apr-002) — 26.2 REQ-APR-002 The owner can open the complete contract
+- [REQ-APR-003](#req-apr-003) — 26.3 REQ-APR-003 The approval of User Review permits its merge
 <!-- heading-map:end -->
 
 
@@ -164,7 +171,7 @@ Define observable behavior for the Python 3.10+ P-ASES runtime, invoked as `pyth
 <a id="scope"></a>
 ## 2 Scope
 
-The public CLI namespaces are `project`, `context`, `adc`, `issue`, `docs`, `work`, `pr`, `verification`, `acceptance`, `audit`, `user-review`, `delivery`, and `recovery`. Their verbs are defined by `python -m p_ases --help` and the canonical Skills. The route set includes `project status`, `project guard install/status/uninstall`, `context show`, ADC validate/publish/verify/restore, Issue validate-split/split/advance/integration-check/execution-epoch-restart inspect/apply/phase-epoch-rebaseline/phase-rework/verification-rework, docs validate/format, work base/branch/bind/recover, PR ensure, verification plan-form/plan/collect/validate/final/published, acceptance prepare/validate/publish/verify, audit self/independent, user-review start/sync/record/status, `recovery plan/apply`, and delivery next/run/readiness/final/finalize/parent/gate-policy/bootstrap-check/parent-evidence/parent-migrate-labels/consumer-activation-setup/consumer-activation-verify/consumer-activation-preflight/consumer-activation-ruleset-plan/consumer-activation-ruleset-apply/consumer-activation-admin-plan/consumer-activation-admin-apply/owner-authorize-plan/owner-authorize-confirm/owner-authorize-commit/owner-authorize-push/owner-authorize-resume.
+The public CLI namespaces are `project`, `context`, `adc`, `issue`, `docs`, `work`, `pr`, `verification`, `acceptance`, `audit`, `user-review`, `delivery`, and `recovery`. Their verbs are defined by `python -m p_ases --help` and the canonical Skills. The route set includes `project status`, `project guard install/status/uninstall`, `context show`, ADC validate/propose/publish/verify/restore, Issue validate-split/split/advance/integration-check/execution-epoch-restart inspect/apply/phase-epoch-rebaseline/phase-rework/verification-rework, docs validate/format, work base/branch/bind/recover, PR ensure, verification plan-form/plan/collect/validate/final/published, acceptance prepare/validate/publish/verify, audit self/independent, user-review start/sync/record/status, `recovery plan/apply`, and delivery next/run/readiness/final/finalize/parent/gate-policy/bootstrap-check/parent-evidence/parent-migrate-labels/consumer-activation-setup/consumer-activation-verify/consumer-activation-preflight/consumer-activation-ruleset-plan/consumer-activation-ruleset-apply/consumer-activation-admin-plan/consumer-activation-admin-apply/owner-authorize-plan/owner-authorize-confirm/owner-authorize-commit/owner-authorize-push/owner-authorize-resume.
 
 The detailed command semantics retained in Sections 3.3–7 below are the explicitly legacy `agent-workflow` runtime specification. They preserve historical requirement identifiers for traceability; their retired command names, profile schema, and data contracts do not define the current P-ASES interface.
 
@@ -533,7 +540,7 @@ For ordinary open same-repository Issues only, `python -m p_ases issue verificat
 
 `issue advance ISSUE verification` rejects an active pending correction Intent and requires a newer descendant commit after the latest Applied. Re-run all exact-HEAD technical gates without cross-HEAD caching before user review. A User Review session starts a separate authority boundary; the only later correction path is authenticated CHANGES_REQUESTED.
 
-For ordinary `delivery owner-authorize-plan PR_MERGE`, supply `--target-issue`, `--pr`, `--head`, and current `--delivery-plan`, `--readiness`, `--verification`, `--acceptance`, `--self-audit`, `--independent-review`, and `--user-review-record` evidence, or `--target-issue` with `--from-records` in place of all the others ([REQ-AID-001](#req-aid-001)). Plan creation requires Final Delivery PASS and freezes its hash and subject plus the PR's base ref/SHA, title/body and merge method. After the owner decision is published, its verified PR_MERGE carrier is not counted as a new user-review question; all actual feedback remains subject to exact-snapshot comparison. PR_MERGE must be a distinct authorization from ADC and User Review; the final gate and base identity are rechecked before an at-most-once merge. Ordinary Issues use the V4 operator-reported CLI route in §11. #57/#63 retain their specialized flows.
+For ordinary `delivery owner-authorize-plan PR_MERGE`, supply `--target-issue`, `--pr`, `--head`, and current `--delivery-plan`, `--readiness`, `--verification`, `--acceptance`, `--self-audit`, `--independent-review`, and `--user-review-record` evidence, or `--target-issue` with `--from-records` in place of all the others ([REQ-AID-001](#req-aid-001)). Plan creation requires Final Delivery PASS and freezes its hash and subject plus the PR's base ref/SHA, title/body and merge method. After the owner decision is published, its verified PR_MERGE carrier is not counted as a new user-review question; all actual feedback remains subject to exact-snapshot comparison. The merge needs its own plan. The owner approves it with the User Review whose request named this merge ([REQ-APR-003](#req-apr-003)), or separately; the final gate and base identity are rechecked before an at-most-once merge. Ordinary Issues use the V4 operator-reported CLI route in §11. #57/#63 retain their specialized flows.
 
 <a id="issue-81-standard-host-owner-authorization-runtime"></a>
 <a id="11-issue-81-standard-host-owner-authorization-runtime"></a>
@@ -546,13 +553,13 @@ For self-host Issue #81, `owner-authorize-plan USER_REVIEW_REWORK` distinguishes
 
 If that exact V5 was already posted but the Phase write did not occur because the event was omitted from the typed evaluation snapshot, Issue #81 alone may use `USER_REVIEW_REWORK_RECOVERY`. Its plan binds the old plan and V5 comment/body/author/timestamps, old session/Readiness/feedback, current approved ADC, unchanged old remote PR HEAD, and the corrected direct-child source commit plus exact path/scope. Under ADC #7255561938, the plan also binds the sole allowed post-V5 feedback event, PR conversation comment #7253706085 (owner ID/type, created/updated time, body SHA-256, and URL). Require exact direct/list/direct equality for this event, reject any other feedback drift, and include it with the old snapshot, the single original-plan PR review event carrying both remediation targets, and V5 in the full evaluation snapshot. The original feedback digest remains unchanged because that remediation review event is bound by the original plan and this comment is separately bound by the current ADC/recovery plan. A distinct direct approval permits one `PASES_USER_REVIEW_REWORK_RECOVERY_V1` `RECOVERY_AUTHORIZED` record. Complete direct/list/direct readback is required before `user-review sync --recovery-plan` reevaluates the original V5 and performs the exact `user-review` to `execution` transition. This route never posts another V5 and never retries a possibly successful recovery decision or label write. Only after Phase readback may the same plan push that exact commit once. The recovery carrier is not a User Review result or merge authorization.
 
-`delivery owner-authorize-plan OPERATION --output PATH` remains read-only and creates one canonical, create-only exact plan. For ordinary Issue plans, `ADC_APPROVE` binds the exact ADC bytes and requires no current pointer; `ADC_SUPERSEDE` binds the exact approved predecessor pointer and successor bytes. `USER_REVIEW` binds its exact session, readiness, ADC, PR HEAD, and prior complete feedback snapshot. `PR_MERGE` binds the exact PR HEAD, base, Final Delivery subject, and current Verification, Acceptance, Self-Audit, Independent Review, Required CI, and User Review evidence. An operation-specific preview presents the complete approval scope before the agent asks the user.
+`delivery owner-authorize-plan OPERATION --output PATH` remains read-only and creates one canonical, create-only exact plan. For ordinary Issue plans, `ADC_APPROVE` binds the exact ADC bytes and requires no current pointer; `ADC_SUPERSEDE` binds the exact approved predecessor pointer and successor bytes. `USER_REVIEW` binds its exact session, readiness, ADC, PR HEAD, and prior complete feedback snapshot. `PR_MERGE` binds the exact PR HEAD, base, Final Delivery subject, and current Verification, Acceptance, Self-Audit, Independent Review, Required CI, and User Review evidence. The output contains the request for the owner ([REQ-APR-001](#req-apr-001)).
 
 After and only after the direct same-conversation approval described in REQ-OAC-001, `delivery owner-authorize-commit --plan PATH` consumes that plan and the same regular operation subject files used to build it. For a User Review or merge plan, `--from-records` finds them ([REQ-AID-001](#req-aid-001)). It requires the local approval record defined by [REQ-GRD-001](#req-grd-001). It accepts no consent flag, confirmation text, approval file, stdin consent, or claimed host/role/conversation fields. The local record comes from host events or the owner's terminal and is not host attestation; the evidence channel therefore says `operator_reported_cli_v1` and makes no host-attestation claim.
 
 For ordinary Issues, the Owner-decision record is a canonical `PASES_OWNER_DECISION_V4` comment on the target Issue. Its closed payload binds the repository and Issue, operation and exact subject digest, exact plan and operation-plan digests, approval-scope digest, optional PR/HEAD, configured owner ID, `operator_reported_cli_v1`, and predecessor comment ID. User Review approval writes a separate canonical `PASES_USER_REVIEW_DECISION_V4` carrier on the target Issue, binding the exact review session, readiness, ADC, PR HEAD, feedback digest, plan, approval scope, owner ID, channel, and predecessor. `USER_REVIEW_REWORK` writes the dedicated V5 `CHANGES_REQUESTED` carrier with those historical session fields plus the current ADC pointer, source HEAD, remediation targets, and scope digest. The fixed Issue #81 recovery writes `PASES_USER_REVIEW_REWORK_RECOVERY_V1` with `RECOVERY_AUTHORIZED`, binding the exact original V5 body digest and owner/timestamps, original plan and scope, corrected source, current ADC, old session/Readiness/feedback, and recovery-plan/scope digests. Neither V5 nor the recovery carrier can satisfy User Review approval or merge checks. V4/V5/recovery schemas are additive to V1/V2/V3 and do not reinterpret or rewrite those histories. #57 Ruleset/Activation and #63 legacy paths retain their existing carriers.
 
-Immediately before each dependent write, the runtime rechecks repository/owner identity, authenticated GitHub actor, clean source HEAD, current Issue, exact plan and subject bytes, ADC pointer, Phase and Binding where required, and all existing operation-specific gates. ADC publication uses the existing ADC pointer writer. User Review sends the V4 decision through the existing exact-feedback evaluator. PR_MERGE invokes only the existing ordinary merge writer after Final Delivery PASS and a separate PR_MERGE approval. One plan cannot authorize multiple operations.
+Immediately before each dependent write, the runtime rechecks repository/owner identity, authenticated GitHub actor, clean source HEAD, current Issue, exact plan and subject bytes, ADC pointer, Phase and Binding where required, and all existing operation-specific gates. ADC publication uses the existing ADC pointer writer. User Review sends the V4 decision through the existing exact-feedback evaluator. PR_MERGE invokes only the existing ordinary merge writer after Final Delivery PASS and an approval of this merge ([REQ-APR-003](#req-apr-003)). One plan writes one operation.
 
 The decision carrier and each operation writer use at-most-once writes followed by exact direct/list/direct readback. If a response is ambiguous, `owner-authorize-resume` performs read-only reconciliation; it never repeats a possibly successful POST, pointer update, label update, or merge. A V5 rework decision is verified by `user-review sync/status`; only exact feedback and current subject readback may advance `user-review` to `execution`. For bootstrap Issue #81, `owner-authorize-push` is limited to the exact approved `USER_REVIEW_REWORK` plan, its V5 decision, the execution-phase readback, and one clean direct-child commit; it pushes once without force and confirms both the branch ref and PR HEAD. If V5 is already present but the old Phase write did not happen, the separate `USER_REVIEW_REWORK_RECOVERY` plan/decision is verified by `user-review sync --recovery-plan`; the original V5 is not reposted. Recovery sync performs at most one exact label write after complete decision and V5 readback. Recovery push requires that same exact plan, `RECOVERY_AUTHORIZED` record, execution-phase readback, and clean direct-child source. For ordinary PR_MERGE recovery, preserve open Issue V3 and #57/#63 paths. A canonical durable attempt intent must bind the exact plan and decision carrier; if GitHub shows that exact PR was merged by the configured owner at the authorized HEAD and its auto-close closed an ordinary target Issue, resume may read only the exact V4 decision and then must complete exact merge readback. This exception is read-only and does not authorize another merge attempt. Without that intent and exact merged-PR evidence, closed-Issue owner-decision reads remain blocked. A #63 legacy `ADC_SUPERSEDE` plan with `target_issue_number=null` keeps its V3 result and status path. Missing or malformed history, duplicate or changed carriers, failed pagination, actor mismatch, scope drift, an untrusted Issue post, or any stale plan subject returns a bounded failure before the dependent operation. GitHub API reads and writes use only `gh` through `runtime/p_ases/github.py`; Git uses the existing boundary.
 
@@ -802,15 +809,15 @@ These requirements stop procedural mistakes before they reach GitHub. They add t
 <a id="req-grd-001-recorded-approval-order"></a>
 ### 21.1 REQ-GRD-001 Recorded approval order
 
-For an ordinary Issue, an owner decision is written only when the local records show this order: the plan was created, the exact plan was presented, and the owner's next message approved it. `delivery owner-authorize-plan` and the recovery plan commands register the plan and return a presentation text made from the plan. It names the repository, the Issue, the operation, the subject, the plan SHA, the approval-scope SHA, the effects, and the accepted replies.
+For an ordinary Issue, an owner decision is written only when the local records show this order: the plan was created, the exact plan was presented, and the owner's next message approved it. `delivery owner-authorize-plan` and the recovery plan commands register the plan and return the request for the owner ([REQ-APR-001](#req-apr-001)). The registration stores this text with the plan SHA and the approval-scope SHA. It refuses a text that an earlier plan for the same Issue and operation already has, so each text belongs to exactly one plan.
 
-The host reports two events. When the agent finishes an answer, the answer counts as a presentation if it contains both the plan SHA and the approval-scope SHA of exactly one registered plan. When the owner sends the next message in the same session, it counts as an approval if the whole message equals one of the existing approval phrases. A scheduled prompt or a subagent report can also arrive as a message, so no part of a longer text is accepted. The runtime does not read the conversation file and does not store message text. It stores the SHAs, a digest of the session identifier, digests of the two messages, and the times.
+The host reports two events. When the agent finishes an answer, the answer counts as a presentation if it contains the complete, unchanged request text of exactly one registered plan. Only line ends and the spaces before them may differ. When the owner sends the next message in the same session, it counts as an approval if the whole message equals one of the existing approval phrases. A scheduled prompt or a subagent report can also arrive as a message, so no part of a longer text is accepted. The runtime does not read the conversation file and does not store the text of a message. It stores the SHAs, a digest of the session identifier, digests of the two messages, and the times.
 
 `delivery owner-authorize-commit` stops before any GitHub access when the record is missing, is incomplete, belongs to another plan, or cannot be verified. It also stops when an approval came before the presentation, after another answer, or after an answer with more than one plan. The error names the reason and the next step. No option or environment variable skips this check.
 
 While a presented plan waits for a reply, an answer that does not present it is held back once, and the agent is told to present the plan again. This wait ends when the owner approves the plan, sends a rejection phrase, the source HEAD changes, or a newer plan for the same Issue and operation is registered.
 
-When hooks are not available, the owner runs `delivery owner-authorize-confirm --plan PATH` in their own terminal. It shows the presentation, reads the reply, and records the approval. A rejection phrase ends the plan and also withdraws an approval that was not used yet, as it does in a conversation. The command refuses to run without an interactive terminal.
+When hooks are not available, the owner runs `delivery owner-authorize-confirm --plan PATH` in their own terminal. It shows the presentation, reads the reply, and records the approval. A rejection phrase ends the plan, as it does in a conversation. In a conversation it also withdraws every approval that the owner gave in the same conversation. This includes a recorded User Review whose merge is still open. A completed write does not change. A damaged local record does not stop the withdrawal of the others, and the hook reports it. A rejection of a merge plan also withdraws the approval of the User Review that would permit this merge. The command refuses to run without an interactive terminal.
 
 For an ordinary Issue, `adc publish --state approved` requires the matching owner decision for the exact ADC bytes. It stops when the Issue kind cannot be decided or a `kind:*` label contradicts it ([REQ-KIND-004](workflow-spec.md#req-kind-004)), so a wrong or missing label cannot hide this requirement. The existing special routes of this repository, Issues 57 and 63 and the bootstrap Issues, do not change. The schema and bytes of GitHub records do not change. These local records prevent procedural mistakes. They are not host attestation and do not stop deliberate falsification.
 
@@ -1125,3 +1132,57 @@ When the command is interrupted, by the keyboard, by a termination request, or b
 A normal run names each step and each command on the error output before it starts. The result lists the steps with their seconds and their number of requests to GitHub, so a slow step is visible. The references of new comments stand under `writes`. An equal comment that existed before is not named there.
 
 An agent still writes the text of the pull request. The runtime already publishes the results of Verification, Acceptance, and the review as comments, so a generated status text would be a second copy that can become old.
+
+<a id="issue-130-approval-requests"></a>
+## 26 Issue #130 Approval requests
+
+Owning Issue: [Issue #130](https://github.com/puchinya/ai-agent-workflow/issues/130)
+
+An owner decides about a change, its limits, and its effects. A digest does not help with this decision.
+
+<a id="req-apr-001"></a>
+### 26.1 REQ-APR-001 The owner can read the request
+
+Each request names the work by its title and number, says what the approval does, and ends with the accepted replies. It shows no SHA and no operation name, and no comment ID outside the address of a link. The plan file and the output of the command keep these values, and every check still uses them. Each request has a number, which is unique for its Issue in one checkout. Two requests for the same Issue and operation therefore never have the same text.
+
+The request for a contract and the request for User Review also show what changes, what stays the same, and what the owner should know. This text comes from one section of the contract or of the pull request text:
+
+~~~md
+## Approval summary
+
+### What changes
+
+- <one result for the user>
+
+### What stays the same
+
+- <one limit>
+
+### What to know
+
+- <one risk, one open question, or one fact that was not checked>
+~~~
+
+The titles can also be Japanese: `承認の要約`, `何が変わるか`, `変わらないこと`, and `知っておくこと`. Each part is a list. A part without content has the entry `- なし`. The first part must name a change. A missing, repeated, or empty part and other text stop the command. A SHA, a short SHA with a digit and a letter, a number with nine or more digits, and an operation name also stop it. In a text that comes from a record, the request replaces them with a placeholder.
+
+The request for User Review adds the results of the saved records: the number of planned checks, the required checks of CI, the verdict of the Independent Review, the description of each finding that stays open, and a missing identifier of the reviewer. It states a pass only for a result that Readiness required. Requests for a rework, a recovery, or an exception show the facts of their plan.
+
+`user-review start` checks the section in the pull request text and the data of the merge before it saves a session. After the start, a change of this text makes the Readiness invalid. For a User Review that began before this rule without the section, the request asks only for the result and says that the merge needs its own approval.
+
+<a id="req-apr-002"></a>
+### 26.2 REQ-APR-002 The owner can open the complete contract
+
+The request for a contract has a link to its complete text. The link works on every device that can open GitHub. `adc propose ISSUE FILE` writes the text as a comment on the Issue. The comment starts with the statement that the contract is not approved. It is no carrier: it sets no pointer, and no gate reads it as an approval. The command writes the same text only once and reads it back. It writes nothing for a closed Issue, an invalid contract, or a contract without the approval summary. The contract is never committed to the Git repository for this purpose.
+
+`delivery owner-authorize-plan` stops when no comment of a trusted publisher has exactly the bytes of the candidate. The plan names the comment. `delivery owner-authorize-commit` reads the comment again and stops when it is missing, was changed, or is another comment.
+
+When the comment cannot be written, `--attach-contract` makes a request without a link. The command saves a copy of the exact bytes below `.p_ases/requests/`. The name of this file has the number of the request. The request names the file, and the output gives its path under `attachment`. The agent attaches this file to the request.
+
+<a id="req-apr-003"></a>
+### 26.3 REQ-APR-003 The approval of User Review permits its merge
+
+In `solo_owner` mode, the request for User Review of an ordinary Issue says that the approval also merges the pull request and closes the Issue. The plan binds the state of the pull request that the merge needs: the HEAD, the base, the title, the text, the commits, the Issue that closes, and the merge method.
+
+The merge still has its own plan, its own decision record, and all its checks. `delivery owner-authorize-commit` accepts the merge plan without another reply when the recorded approval belongs to a User Review plan with the same repository, Issue, pull request, and state. The output of `delivery owner-authorize-plan PR_MERGE` then has `approval_required: false` and no request. The decision record of this merge keeps its form. It can therefore rest on the approval of the User Review, and it does not prove that the owner saw a separate request for the merge. All gates run again directly before the only merge attempt. A failed check, a new finding or comment, and a moved HEAD or base stop the merge.
+
+In every other case the output has `approval_required: true`, and the merge needs its own approval. Examples are an approval whose request did not name the merge, a base that moved after the approval, a damaged approval record, and an approval that the owner withdrew with a rejection phrase before the merge. A rejection of the merge plan also withdraws the approval of the User Review. When the owner asks in other words to wait or to stop, the agent does not merge. The Setup pull request of Consumer Activation, an exception merge, a Ruleset, a release, a tag, and the close of a parent Issue keep their own approval. The meaning of existing GitHub records does not change.

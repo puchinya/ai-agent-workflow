@@ -111,6 +111,10 @@
   - [19.2 DES-RUN-002 One command runs the mechanical steps](#192-des-run-002-one-command-runs-the-mechanical-steps)
   - [19.3 DES-RUN-003 The command stops for another role and continues later](#193-des-run-003-the-command-stops-for-another-role-and-continues-later)
   - [19.4 DES-RUN-004 The actions are visible before and after the run](#194-des-run-004-the-actions-are-visible-before-and-after-the-run)
+- [20 Issue #130 Approval requests](#20-issue-130-approval-requests)
+  - [20.1 DES-APR-001 The owner can read the request](#201-des-apr-001-the-owner-can-read-the-request)
+  - [20.2 DES-APR-002 The owner can open the complete contract](#202-des-apr-002-the-owner-can-open-the-complete-contract)
+  - [20.3 DES-APR-003 The approval of User Review permits its merge](#203-des-apr-003-the-approval-of-user-review-permits-its-merge)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -199,6 +203,9 @@
 - [DES-RUN-002](#des-run-002) — 19.2 DES-RUN-002 One command runs the mechanical steps
 - [DES-RUN-003](#des-run-003) — 19.3 DES-RUN-003 The command stops for another role and continues later
 - [DES-RUN-004](#des-run-004) — 19.4 DES-RUN-004 The actions are visible before and after the run
+- [DES-APR-001](#des-apr-001) — 20.1 DES-APR-001 The owner can read the request
+- [DES-APR-002](#des-apr-002) — 20.2 DES-APR-002 The owner can open the complete contract
+- [DES-APR-003](#des-apr-003) — 20.3 DES-APR-003 The approval of User Review permits its merge
 <!-- heading-map:end -->
 
 
@@ -901,9 +908,9 @@ The V3 setup merge scope is derived from the live marked Activation Issue and sa
 
 `approval_order.py` owns the local records below `.p_ases/state/approval-order/`: one registration and one approval per plan, and one state file per session. Files are replaced atomically and carry their own digest. A file that does not verify is treated as missing for an approval and as an error for the operator.
 
-The hook entry point reads one JSON object from standard input. It finds the checkout from the working directory of the event and returns without a write when no plan is registered there. `Stop` sets the presented plan of the session or clears it. `UserPromptSubmit` always clears it, and first writes the approval when the message matches. This order makes an approval possible only directly after a presentation. A hook failure ends with a non-blocking error, so a message is never lost and no approval appears.
+The hook entry point reads one JSON object from standard input. It finds the checkout from the working directory of the event and returns without a write when no plan is registered there. `Stop` searches the answer for the stored request text and sets the presented plan of the session or clears it. `UserPromptSubmit` always clears it, and first writes the approval when the message matches. This order makes an approval possible only directly after a presentation. A hook failure ends with a non-blocking error, so a message is never lost and no approval appears.
 
-`write_authorization_plan` in `owner_authorization.py` remains a plain writer. The CLI registers the plan after it. `authorize_operator_reported_plan` requires an approval check from its caller and calls it before the first GitHub access, so no caller can reach the write without a decision about the order. `capture_direct_chat_confirmation` and the hook share one phrase set. `cli.py` adds the presentation to the plan output, adds the terminal command, and requires the owner decision before an approved ADC is published.
+`write_authorization_plan` in `owner_authorization.py` remains a plain writer. The CLI registers the plan after it. `authorize_operator_reported_plan` requires an approval check from its caller and calls it before the first GitHub access, so no caller can reach the write without a decision about the order. `capture_direct_chat_confirmation` and the hook share one phrase set. `cli.py` adds the request to the plan output, adds the terminal command, and requires the owner decision before an approved ADC is published.
 
 - Implementation modules for REQ-GRD-001: `runtime/p_ases/approval_order.py`; `runtime/p_ases/owner_authorization.py`; `runtime/p_ases/cli.py`.
 
@@ -1161,3 +1168,35 @@ The folder in `.p_ases/runs/` has the digest of the subject as its name. A new H
 The preview follows the same path as the run, and each step stops before its action. It cannot know a result that does not exist yet, so it states the condition. The seconds and the requests come from the existing command diagnostics.
 
 - Implementation modules for REQ-RUN-004: `runtime/p_ases/delivery_run.py`; `runtime/p_ases/cli.py`.
+
+<a id="issue-130-approval-requests"></a>
+## 20 Issue #130 Approval requests
+
+| Requirement | Design | Test |
+|---|---|---|
+| [REQ-APR-001](../specs/runtime-spec.md#req-apr-001) | [DES-APR-001](#des-apr-001) | `ORA-APR-001`; `TST-APR-001` |
+| [REQ-APR-002](../specs/runtime-spec.md#req-apr-002) | [DES-APR-002](#des-apr-002) | `ORA-APR-002`; `TST-APR-002` |
+| [REQ-APR-003](../specs/runtime-spec.md#req-apr-003) | [DES-APR-003](#des-apr-003) | `ORA-APR-003`; `TST-APR-003` |
+
+<a id="des-apr-001"></a>
+### 20.1 DES-APR-001 The owner can read the request
+
+`approval_request.py` reads the summary and writes the text. It reads no file and no GitHub data, so the same facts always give the same text. `cli.py` collects the facts through the existing record search. The author writes the summary, because the runtime cannot say in plain words what a change means. The Independent Review and the owner see the same section. The runtime writes every result, because an author could state a pass that no record has.
+
+The earlier rule searched an answer for two SHAs. The registration now stores the request text, and the rule searches for this text. This binds the reply to what the owner read, which two SHAs did not do. A new plan for the same Issue and operation ends the older one. Two plans can have equal facts, for example after a new commit with the same summary. The number of the request keeps their texts different, and the registration refuses an equal text. An old text therefore never approves a newer plan.
+
+- Implementation modules for REQ-APR-001: `runtime/p_ases/approval_request.py`; `runtime/p_ases/approval_order.py`; `runtime/p_ases/cli.py`.
+
+<a id="des-apr-002"></a>
+### 20.2 DES-APR-002 The owner can open the complete contract
+
+A draft publication was rejected, because it sets a pointer and the first approval requires that none exists. A file in the repository was rejected by the owner. A comment on the Issue needs no new permission and opens on a phone. `owner-authorize-plan` stays read-only, so the write is a command of its own. The marker of the comment is not one of the carrier markers, and the publisher never reuses this comment, because its bytes differ from those of the contract.
+
+- Implementation modules for REQ-APR-002: `runtime/p_ases/adc.py`; `runtime/p_ases/owner_authorization.py`; `runtime/p_ases/cli.py`.
+
+<a id="des-apr-003"></a>
+### 20.3 DES-APR-003 The approval of User Review permits its merge
+
+`merge_scope_sha256` is the digest of `ordinary_merge_details` without the values of Final Delivery, which do not exist before the approval. The User Review plan carries it, so the plan SHA and the approval scope cover it. An older plan has no such value and permits no merge. `require_recorded_approval` first checks the merge plan itself, so a rejected or replaced plan stops. When the plan has no approval of its own, the function looks for an approved User Review plan with the same value. Both paths use one function that verifies an approval, so a damaged record counts as none and the merge can still get its own approval. A rejection reads the approvals of the session, because one session can hold more than one unused approval. The writer and the merge function do not change, so every gate, the decision record, and the single merge attempt stay. `delivery next` reads the same local record to say whether an approval is needed.
+
+- Implementation modules for REQ-APR-003: `runtime/p_ases/approval_order.py`; `runtime/p_ases/owner_authorization.py`; `runtime/p_ases/next_action.py`; `runtime/p_ases/cli.py`.

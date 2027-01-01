@@ -194,6 +194,13 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [12.3.1 ORA-RUN-003 A run continues and repeats nothing](#1231-ora-run-003-a-run-continues-and-repeats-nothing)
   - [12.4 TST-RUN-004 The actions are visible before and after the run](#124-tst-run-004-the-actions-are-visible-before-and-after-the-run)
     - [12.4.1 ORA-RUN-004 The preview writes nothing](#1241-ora-run-004-the-preview-writes-nothing)
+- [13 Issue #130 Approval requests tests](#13-issue-130-approval-requests-tests)
+  - [13.1 TST-APR-001 The owner can read the request](#131-tst-apr-001-the-owner-can-read-the-request)
+    - [13.1.1 ORA-APR-001 The request is complete and shows no SHA](#1311-ora-apr-001-the-request-is-complete-and-shows-no-sha)
+  - [13.2 TST-APR-002 The owner can open the complete contract](#132-tst-apr-002-the-owner-can-open-the-complete-contract)
+    - [13.2.1 ORA-APR-002 The link shows exactly the approved bytes](#1321-ora-apr-002-the-link-shows-exactly-the-approved-bytes)
+  - [13.3 TST-APR-003 The approval of User Review permits its merge](#133-tst-apr-003-the-approval-of-user-review-permits-its-merge)
+    - [13.3.1 ORA-APR-003 Only the named merge needs no other reply](#1331-ora-apr-003-only-the-named-merge-needs-no-other-reply)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -370,6 +377,12 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
 - [ORA-RUN-003](#ora-run-003) — 12.3.1 ORA-RUN-003 A run continues and repeats nothing
 - [TST-RUN-004](#tst-run-004) — 12.4 TST-RUN-004 The actions are visible before and after the run
 - [ORA-RUN-004](#ora-run-004) — 12.4.1 ORA-RUN-004 The preview writes nothing
+- [TST-APR-001](#tst-apr-001) — 13.1 TST-APR-001 The owner can read the request
+- [ORA-APR-001](#ora-apr-001) — 13.1.1 ORA-APR-001 The request is complete and shows no SHA
+- [TST-APR-002](#tst-apr-002) — 13.2 TST-APR-002 The owner can open the complete contract
+- [ORA-APR-002](#ora-apr-002) — 13.2.1 ORA-APR-002 The link shows exactly the approved bytes
+- [TST-APR-003](#tst-apr-003) — 13.3 TST-APR-003 The approval of User Review permits its merge
+- [ORA-APR-003](#ora-apr-003) — 13.3.1 ORA-APR-003 Only the named merge needs no other reply
 <!-- heading-map:end -->
 
 
@@ -811,7 +824,7 @@ Only a canonical plan whose local and live subjects still match can reach its op
 <a id="ora-oac-004"></a>
 #### 3.3.1 ORA-OAC-004 Expected result
 
-Ordinary Issue decisions round-trip only as their designated V4 or V5 carrier with the exact operation subject and predecessor. V4 User Review binds its prior-feedback digest through final evaluation and remains eligible for the existing solo-owner Final Delivery gates. V5 records only `CHANGES_REQUESTED`, cannot satisfy approval, and requires the exact feedback digest. User Review/rework and PR_MERGE are distinct, and no operation authorizes another. V1/V2/V3/V4 fixtures preserve their bytes and historical meanings; #57/#63 history is not reinterpreted.
+Ordinary Issue decisions round-trip only as their designated V4 or V5 carrier with the exact operation subject and predecessor. V4 User Review binds its prior-feedback digest through final evaluation and remains eligible for the existing solo-owner Final Delivery gates. V5 records only `CHANGES_REQUESTED`, cannot satisfy approval, and requires the exact feedback digest. User Review/rework and PR_MERGE keep distinct plans and records. Only a User Review whose request named the merge also permits this merge ([ORA-APR-003](#ora-apr-003)); no other operation authorizes another. V1/V2/V3/V4 fixtures preserve their bytes and historical meanings; #57/#63 history is not reinterpreted.
 
 <a id="tst-oac-005"></a>
 ### 3.4 TST-OAC-005 At-most-once writes and recovery
@@ -1238,13 +1251,13 @@ Exercise V3 setup merge planning for a non-production consumer identity, exact H
 
 Requirement: [REQ-GRD-001](../specs/runtime-spec.md#req-grd-001). Design: [DES-GRD-001](../design/runtime-design.md#des-grd-001).
 
-**Setup and action:** Send host events in the correct order and in each wrong order: an approval before the plan is presented, no presentation, a reply for another plan, two plans in one answer, another answer in between, a reply that only contains an approval phrase, a subagent report, pasted text, another session, a rejection followed by an approval, a damaged record, and a hook failure. Repeat the presentation after an interruption. Run the terminal command with and without an interactive terminal, and reject a plan there after an approval. Read the presentation from outputs with and without Japanese letters. Publish an approved ADC with and without its owner decision, with wrong `kind:*` labels, and without labels.
+**Setup and action:** Send host events in the correct order and in each wrong order: an approval before the plan is presented, no presentation, a reply for another plan, two plans in one answer, two plans with an equal request text, another answer in between, a changed request text, a reply that only contains an approval phrase, a subagent report, pasted text, another session, a rejection followed by an approval, a damaged record, and a hook failure. Repeat the presentation after an interruption. Run the terminal command with and without an interactive terminal, and reject a plan there after an approval. Read the request from outputs with and without Japanese letters. Publish an approved ADC with and without its owner decision, with wrong `kind:*` labels, and without labels.
 
 <a id="ora-grd-001"></a>
 <a id="ora-grd-001-only-a-recorded-order-permits-a-write"></a>
 #### 8.1.1 ORA-GRD-001 Only a recorded order permits a write
 
-The correct order permits exactly one owner decision with unchanged bytes. Every wrong order stops with no GitHub access, names the reason, and leaves no approval record. An interrupted presentation is requested once and the owner replies only once. No message text is stored. An ADC without a matching owner decision is not published.
+The correct order permits exactly one owner decision with unchanged bytes. Every wrong order stops with no GitHub access, names the reason, and leaves no approval record. An interrupted presentation is requested once and the owner replies only once. No text of a message is stored. An ADC without a matching owner decision is not published.
 
 <a id="tst-grd-002"></a>
 <a id="tst-grd-002-scope-check-before-commit-and-push"></a>
@@ -1539,3 +1552,42 @@ Requirement: [REQ-RUN-004](../specs/runtime-spec.md#req-run-004). Design: [DES-R
 #### 12.4.1 ORA-RUN-004 The preview writes nothing
 
 The preview names each command and each write, and no file, comment, or phase changes. A normal run names each command before it starts. The result contains the seconds and the requests of each step, and the references of its new comments only.
+
+<a id="issue-130-approval-request-tests"></a>
+## 13 Issue #130 Approval requests tests
+
+<a id="tst-apr-001"></a>
+### 13.1 TST-APR-001 The owner can read the request
+
+Requirement: [REQ-APR-001](../specs/runtime-spec.md#req-apr-001). Design: [DES-APR-001](../design/runtime-design.md#des-apr-001).
+
+**Setup and action:** Read complete summaries in both languages and with both line ends. Remove, repeat, and empty each part, and add other text, a complete and a short SHA, a comment ID, and an operation name. Keep normal words, numbers, and wrapped lines. Write the request of every operation. Use a review with a closed finding, an open finding, and a missing identifier. Start User Review with a pull request text without the summary, and with data that cannot be merged. Write the request of a review that began without the summary.
+
+<a id="ora-apr-001"></a>
+#### 13.1.1 ORA-APR-001 The request is complete and shows no SHA
+
+Every request names the work, the effect, and the replies, and has no SHA and no operation name. An incomplete summary stops with the expected form, and no session is saved. The results equal the saved records. The description of an open finding and a missing identifier are visible, and a closed finding is not. A review without the summary asks only for the result.
+
+<a id="tst-apr-002"></a>
+### 13.2 TST-APR-002 The owner can open the complete contract
+
+Requirement: [REQ-APR-002](../specs/runtime-spec.md#req-apr-002). Design: [DES-APR-002](../design/runtime-design.md#des-apr-002).
+
+**Setup and action:** Propose the same contract twice, after an unconfirmed write, on a closed Issue, and without the summary. Change the comment, its author, and its number before the plan and after the approval. Propose it as a person who cannot publish. Make a request with and without a link, and change the working file after the request.
+
+<a id="ora-apr-002"></a>
+#### 13.2.1 ORA-APR-002 The link shows exactly the approved bytes
+
+One comment exists, and its text after the notice equals the bytes of the contract. Nothing is written for a refused contract. No plan exists without an equal comment or the explicit choice to attach the file. The attached copy keeps the bytes of its plan, and its name has the number of the request. A comment that changed after the request stops the publication.
+
+<a id="tst-apr-003"></a>
+### 13.3 TST-APR-003 The approval of User Review permits its merge
+
+Requirement: [REQ-APR-003](../specs/runtime-spec.md#req-apr-003). Design: [DES-APR-003](../design/runtime-design.md#des-apr-003).
+
+**Setup and action:** Approve a User Review that names the merge, and use the later merge plan. Change the HEAD, the pull request, the Issue, the repository, the base, and the title. Use an exception merge, an approval that did not name the merge, a withdrawn approval, a damaged approval record, and a User Review of a special Issue. Reject the merge plan in another conversation and in the terminal. Reject after several approvals in one conversation, also with a damaged plan, a plan in the older form, and a damaged session record. Run the command from the approval to the merge, and change the pull request, a gate, and the approval before it.
+
+<a id="ora-apr-003"></a>
+#### 13.3.1 ORA-APR-003 Only the named merge needs no other reply
+
+The exact merge needs no other reply, its command returns no request, and the merge is requested exactly once. A change or a rejection after the approval makes no merge request. After a damaged approval, the merge can still get its own approval. Each other merge stops until the owner approves it. The list of the next steps says which case applies. The gates directly before the merge still run.
