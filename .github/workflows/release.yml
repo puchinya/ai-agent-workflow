@@ -65,7 +65,7 @@ jobs:
       - name: Check committed distributions before mutation
         run: python tools/build_dist.py --check
       - name: Unit tests
-        run: python -m unittest discover -s tests -p "test_*.py"
+        run: python tools/run_tests.py --output .p_ases/test-results.json
       - name: Validate repository documentation
         run: python -m p_ases docs validate --root .
       - name: Check repository documentation formatting
