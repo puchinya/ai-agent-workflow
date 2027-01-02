@@ -475,7 +475,8 @@
   ],
   "TST-RT-037": [
    "test_pr_ensure.PREnsureTests.test_a_different_title_or_body_is_reported_and_never_written",
-   "test_pr_ensure.PREnsureTests.test_after_the_start_of_user_review_no_change_of_the_pull_request_is_proposed"
+   "test_pr_ensure.PREnsureTests.test_after_the_start_of_user_review_no_change_of_the_pull_request_is_proposed",
+   "test_owner_authorization.ApprovalRequestTests.test_pr_ensure_names_each_difference_and_a_wrong_summary_apart"
   ],
   "TST-APR-005": [
    "test_pr_ensure.PREnsureTests.test_a_wrong_or_long_approval_summary_is_reported_for_a_new_and_an_existing_pull_request",

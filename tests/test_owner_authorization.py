@@ -4115,6 +4115,31 @@ class ApprovalRequestTests(unittest.TestCase):
                         name, gate), merge)
                 github.merge_pull_request.assert_not_called()
 
+    def test_pr_ensure_names_each_difference_and_a_wrong_summary_apart(self):
+        profile = SimpleNamespace(required_checks=(("linux", 1),), final_delivery_review_mode="solo_owner")
+        issue = {**self.github.issue(130), "labels": [{"name": "phase:execution"}]}
+        pull = {**self.github.pull_request(131), "title": "Work", "head": {"sha": "6" * 40}}
+
+        def result(title, wanted, **live):
+            with patch("p_ases.cli.load_profile", return_value=profile):
+                return cli._pr_text_result(SimpleNamespace(issue=130, title=title), REPOSITORY, self.root, issue,
+                                           {**pull, **live}, wanted)
+
+        for title, body in (("Work", SUMMARY), (" Work ", "\r\n" + SUMMARY.replace("\n", "\r\n") + "\r\n")):
+            self.assertEqual(("PR_READY", []), result(title, body))
+        for title, body, names in (("Other", SUMMARY, "the title of pull request 131 differs"),
+                                   ("Work", SUMMARY + "x", "the body of pull request 131 differs"),
+                                   ("Other", SUMMARY + "x", "the title and the body of pull request 131 differ ")):
+            with self.subTest(names):
+                status, (reason,) = result(title, body)
+                self.assertEqual("PR_TEXT_NEEDS_CHANGE", status)
+                self.assertIn(names, reason)
+        status, (difference, summary) = result("Other", "Closes #130", body="Closes #130")
+        self.assertEqual("PR_TEXT_NEEDS_CHANGE", status)
+        self.assertIn("the title of pull request 131 differs", difference)
+        self.assertIn("exactly one approval summary", summary)
+        self.assertEqual(0, self.github.writes)
+
     def test_a_review_cannot_start_without_a_request_that_can_be_written(self):
         profile = SimpleNamespace(required_checks=(("linux", 1),), final_delivery_review_mode="solo_owner")
         with patch("p_ases.cli.ordinary_merge_details") as details, patch("p_ases.cli.load_profile", return_value=profile):
