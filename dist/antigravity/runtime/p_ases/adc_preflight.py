@@ -873,7 +873,7 @@ def add_request_findings(report: dict[str, Any], raw: bytes, repository: str, is
                             f"characters without the title of the Issue, but it can have at most {REQUEST_LIMIT:,} "
                             f"with the title; shorten the approval summary ({scope})")
         elif space < TITLE_LIMIT:
-            notices.append(f"the request for the approval has space for an Issue title of at most {space} characters; "
+            notices.append(f"the request for the approval has limited space for the title of the Issue (maximum length: {space}); "
                            "`adc propose` checks it with the title. Shorten the approval summary when the title is longer")
     except (ApprovalRequestError, UnicodeError) as exc:
         blockers.append(f"{exc} ({scope})")

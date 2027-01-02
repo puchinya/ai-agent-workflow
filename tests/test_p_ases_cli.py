@@ -244,8 +244,8 @@ class PasesCLITests(unittest.TestCase):
             space = title_space(repository="puchinya/ai-agent-workflow", issue=86, summary=read_summary(
                 summary.format("x"), "the contract"))
             for size, status, blocker, notice in (
-                    (space - 255, 0, None, None), (space - 254, 0, None, "at most 255 characters"),
-                    (space, 0, None, "at most 1 characters"), (space + 1, 2, "has 1,900 characters without", None)):
+                    (space - 255, 0, None, None), (space - 254, 0, None, "(maximum length: 255)"),
+                    (space, 0, None, "(maximum length: 1)"), (space + 1, 2, "has 1,900 characters without", None)):
                 candidate.write_bytes(summary.format("x" * size).encode())
                 output.clear()
                 with self.subTest(size=size), patch("p_ases.cli._repo_root", return_value=ROOT), \

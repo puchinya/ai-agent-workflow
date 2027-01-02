@@ -2007,7 +2007,7 @@ A rejection in the dialog withdraws the same approvals as a message. A host with
 
 Requirement: [REQ-APR-005](../specs/runtime-spec.md#req-apr-005). Design: [DES-APR-005](../design/runtime-design.md#des-apr-005).
 
-**Setup and action:** Use `tests/test_owner_authorization.py`, `tests/test_verification_cli.py`, and `tests/test_p_ases_cli.py`. Use a missing summary, a wrong form, a SHA, and a request with the exact limit and with one more character, also with emoji. Give them to `pr ensure`, `delivery run`, its preview, `user-review start`, `adc preflight --candidate`, `adc propose`, and the plan for a contract. Repeat the pull request commands in `external_reviewer` mode, without a readable profile, in the phase `verification`, and after the start of User Review. Compare the early length with every form of the real request. Use long and short descriptions of open findings.
+**Setup and action:** Use `tests/test_owner_authorization.py`, `tests/test_pr_ensure.py`, `tests/test_verification_cli.py`, and `tests/test_p_ases_cli.py`. Use a missing summary, a wrong form, a SHA, and a request with the exact limit and with one more character, also with emoji. Give them to `pr ensure`, `delivery run`, its preview, `user-review start`, `adc preflight --candidate`, `adc propose`, and the plan for a contract. Repeat the pull request commands in `external_reviewer` mode, without a readable profile, in the phase `verification`, and after the start of User Review. Compare the early length with every form of the real request. Use long and short descriptions of open findings. Make a plan for a pointer repair of a contract without a summary.
 
 <a id="ora-apr-005"></a>
 <a id="ora-apr-005-every-early-check-gives-the-reason"></a>

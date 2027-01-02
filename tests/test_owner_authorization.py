@@ -3911,6 +3911,22 @@ class ApprovalRequestTests(unittest.TestCase):
         with self.assertRaises(ApprovalRequestError):
             build()
 
+    def test_the_plan_of_a_pointer_repair_accepts_an_older_contract_without_a_summary(self):
+        self.path.write_bytes(b"# x\n")
+        args = SimpleNamespace(operation="ADC_POINTER_REPAIR", target_issue=130, subject_file=self.path, ruleset_plan=None)
+        pointer = SimpleNamespace(comment_id=7, sha256="a" * 64, byte_length=4, state="approved")
+        with patch("p_ases.cli.parse_adc", return_value=SimpleNamespace(sha256=hashlib.sha256(b"# x\n").hexdigest())), \
+                patch("p_ases.cli.inspect_adc_pointer_repair", return_value=(pointer, {"schema": "seen"})), \
+                patch("p_ases.cli.validate_approval_ready_adc"), \
+                patch("p_ases.cli.candidate_preflight", return_value={"status": "PASS", "source_head_sha40": "3" * 40}), \
+                patch("p_ases.cli.bind_adc_candidate_preflight", side_effect=lambda details, _report: details), \
+                patch("p_ases.cli.create_authorization_plan", side_effect=lambda *_args, **values: {
+                    **values, "source_head_sha40": "3" * 40}):
+            details = cli._build_owner_authorization_plan(args, REPOSITORY, self.root, self.github)[0]["details"]
+        self.assertEqual((7, {"schema": "seen"}), (details["predecessor_comment_id"], details["pointer_repair"]))
+        text = self.text(self.plan("ADC_POINTER_REPAIR", details=details))[0]
+        self.assertIn(EFFECTS["ADC_POINTER_REPAIR"], text)
+
     def test_the_contract_is_not_recorded_after_its_comment_changed(self):
         raw = self.path.read_bytes()
         plan = self.plan("ADC_APPROVE", subject_sha256=hashlib.sha256(raw).hexdigest(),
