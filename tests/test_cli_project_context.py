@@ -285,6 +285,23 @@ class ProjectContextCLITests(unittest.TestCase):
             self.assertIn("<workspace>", result["reason"])
             self.assertNotIn(json.dumps(str(root))[1:-1], text)
 
+    def test_an_unexpected_file_error_hides_the_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            failure = PermissionError(13, "Permission denied", str(root / ".p_ases" / "epoch.json"))
+            for target in ("current_epoch_paths", "path_has_symlink"):
+                output, errors = io.StringIO(), io.StringIO()
+                github = SimpleNamespace(issue=lambda number: {"number": number, "state": "open"})
+                with self.subTest(target=target), patch("p_ases.cli.GitHub", return_value=github), \
+                        patch("p_ases.cli.verify_adc", return_value=self.verified_adc()), \
+                        patch(f"p_ases.cli.{target}", side_effect=failure), \
+                        contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+                    status = main(["context", "show", "32", "--root", str(root), "--repo", "owner/repo"])
+                self.assertEqual((status, output.getvalue()), (2, ""))
+                self.assertIn("Permission denied", errors.getvalue())
+                self.assertIn("<workspace>", errors.getvalue())
+                self.assertNotIn(root.name, errors.getvalue())
+
     def test_the_hidden_root_includes_the_windows_forms(self):
         from p_ases.cli import _without_workspace_path
 

@@ -488,7 +488,7 @@ The parser of the comments still accepts the channel. A refusal in the parser wo
 
 - Implementation modules for REQ-OAC-014: `runtime/p_ases/current_base.py`.
 
-`current_base.py` reads the profile of a commit with `git.py::activation_profile_bytes_at_commit`. A test reads the syntax tree of every runtime module and finds a Git command that a module starts outside `git.py`.
+`current_base.py` reads the profile of a commit with `git.py::activation_profile_bytes_at_commit`. A test fixes the list of the modules that can start a program. It also finds a Git command in a string of such a module outside `git.py`.
 
 <a id="issue-71-main-integration-runtime"></a>
 <a id="main-integration-runtime"></a>

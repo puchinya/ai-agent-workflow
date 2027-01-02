@@ -851,20 +851,15 @@ class OwnerRecoveryTests(unittest.TestCase):
             row = self.chat_exception(github, plan)
             with self.assertRaisesRegex(OwnerDecisionError, "chat-only approval"):
                 read(plan)
-            # An application stops before a comment or a label changes, also when it continues an Intent.
-            for intent in (False, True):
-                with self.subTest(intent=intent):
-                    if intent:
-                        github.create_issue_comment(ISSUE, f"<!-- {EXCEPTION_INTENT_SCHEMA}\n{{}}\n-->")
-                    before = [dict(item) for item in github.comments]
-                    with patch("p_ases.owner_recovery._snapshot", return_value=dict(plan["details"]["facts"])), \
-                            patch("p_ases.owner_recovery._exception_gate_observations",
-                                  return_value=plan["details"]["gates"]), \
-                            patch("p_ases.owner_recovery.worktree_clean", return_value=True), \
-                            self.assertRaises(OwnerRecoveryError):
-                        apply_exception(github, root, plan, approval_comment_id=row["id"])
-                    self.assertEqual((github.comments, github.label_writes), (before, []))
-            github.comments = github.comments[:1]
+            # An application stops before a comment or a label changes.
+            before = [dict(item) for item in github.comments]
+            with patch("p_ases.owner_recovery._snapshot", return_value=dict(plan["details"]["facts"])), \
+                    patch("p_ases.owner_recovery._exception_gate_observations",
+                          return_value=plan["details"]["gates"]), \
+                    patch("p_ases.owner_recovery.worktree_clean", return_value=True), \
+                    self.assertRaisesRegex(OwnerRecoveryError, "chat-only approval"):
+                apply_exception(github, root, plan, approval_comment_id=row["id"])
+            self.assertEqual((github.comments, github.label_writes), (before, []))
             # The history stays readable, and a new plan with an ordinary approval is accepted.
             renewed = make_exception_plan(root, operation="OWNER_EXCEPTION_COMPLETE", target_phase=None)
             new_row = github.create_issue_comment(ISSUE, _decision_body_v4(renewed, row["id"]))
@@ -967,6 +962,14 @@ class OwnerRecoveryTests(unittest.TestCase):
                 with patch("p_ases.owner_recovery._set_stage", side_effect=crash_after_label_write):
                     with self.assertRaisesRegex(RuntimeError, "simulated crash"):
                         apply_exception(github, root, plan, approval_comment_id=decision_row["id"])
+                if channel == "operator_reported_chat_v1":
+                    # The Intent exists and the Applied record does not. This decision cannot continue it.
+                    self.assertTrue(github.comments[-1]["body"].startswith(f"<!-- {EXCEPTION_INTENT_SCHEMA}\n"))
+                    before = ([dict(item) for item in github.comments], list(github.label_writes))
+                    with patch("p_ases.owner_recovery.read_verified_owner_decision", read_verified_owner_decision), \
+                            self.assertRaisesRegex(OwnerRecoveryError, "chat-only approval"):
+                        apply_exception(github, root, plan, approval_comment_id=decision_row["id"])
+                    self.assertEqual((github.comments, github.label_writes), before)
                 result = apply_exception(github, root, plan, approval_comment_id=decision_row["id"])
                 retry = apply_exception(github, root, plan, approval_comment_id=decision_row["id"])
                 active = read_current_epoch(github, root, ISSUE)

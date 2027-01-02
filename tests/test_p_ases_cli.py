@@ -1647,6 +1647,24 @@ class PasesCLITests(unittest.TestCase):
         visit(ast.parse(source), None, [])
         return found
 
+    @staticmethod
+    def admin_login_uses(source):
+        """Name each use of the login in one module: its definition, its import, a direct call, or another use."""
+        name, tree = "temporary_admin_client", ast.parse(source)
+        called = {id(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
+        uses = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef) and node.name == name:
+                uses.append("definition")
+            elif isinstance(node, ast.alias) and name in (node.name, node.asname):
+                uses.append("other" if node.asname else "import")
+            elif isinstance(node, ast.Name) and node.id == name:
+                uses.append("call" if id(node) in called else "other")
+            elif (isinstance(node, ast.Attribute) and node.attr == name
+                  or isinstance(node, ast.Constant) and isinstance(node.value, str) and name in node.value):
+                uses.append("other")
+        return sorted(uses, key=["definition", "import", "call", "other"].index)
+
     def listed_logins(self, logins):
         """Count the logins of each listed operation, and return the logins outside the list."""
         counts, outside = dict.fromkeys(self.ADMIN_LOGINS, 0), []
@@ -1662,12 +1680,17 @@ class PasesCLITests(unittest.TestCase):
     def test_every_admin_login_is_in_the_list_of_the_specification(self):
         runtime = ROOT / "runtime/p_ases"
         sources = {path.name: path.read_text(encoding="utf-8") for path in sorted(runtime.glob("*.py"))}
-        # An import under another name would hide a call from this check.
-        for name, source in sources.items():
-            for node in ast.walk(ast.parse(source)):
-                if isinstance(node, ast.ImportFrom):
-                    self.assertEqual([item.asname for item in node.names
-                                      if item.name == "temporary_admin_client" and item.asname], [], name)
+        # Any other use of the name could start a login that the list does not show.
+        self.assertEqual({name: uses for name, source in sources.items() if (uses := self.admin_login_uses(source))},
+                         {"admin_auth.py": ["definition"], "cli.py": ["import"] + ["call"] * 9})
+        for added in ("login = temporary_admin_client\nlogin(repository)",
+                      "functools.partial(temporary_admin_client, repository)()",
+                      'getattr(admin_auth, "temporary_admin_client")(repository)',
+                      "admin_auth.temporary_admin_client(repository)",
+                      "from .admin_auth import temporary_admin_client as login"):
+            with self.subTest(added=added):
+                self.assertNotEqual(self.admin_login_uses(sources["cli.py"] + "\n" + added + "\n"),
+                                    ["import"] + ["call"] * 9)
         users = [name for name, source in sources.items() if self.admin_logins(source)]
         self.assertEqual(users, ["cli.py"])
         logins = self.admin_logins(sources["cli.py"])

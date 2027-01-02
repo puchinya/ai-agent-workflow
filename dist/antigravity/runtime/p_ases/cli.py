@@ -8692,7 +8692,13 @@ def _run(args: argparse.Namespace) -> int:
         if args.namespace == "context":
             root = _runtime_root(args)
             repository = args.repo or discover_repository(root)
-            return _context_show(args.issue, repository, root, operation_client(GitHub(repository)))
+            try:
+                return _context_show(args.issue, repository, root, operation_client(GitHub(repository)))
+            except (OSError, ValueError) as exc:
+                hidden = _without_workspace_path(str(exc), root)
+                if hidden == str(exc):
+                    raise
+                raise CLIError(hidden) from None
 
         if args.namespace in {"work", "pr", "audit", "delivery", "user-review", "recovery"}:
             root = _runtime_root(args)

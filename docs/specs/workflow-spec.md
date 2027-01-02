@@ -691,7 +691,7 @@ Only these operations may request the temporary administrator login:
 
 | Operation | Condition |
 |---|---|
-| `delivery consumer-activation-admin-plan`, `delivery consumer-activation-admin-apply` | Always, after the checks of the approval |
+| `delivery consumer-activation-admin-plan`, `delivery consumer-activation-admin-apply` | Always. When the plan needs a write, `consumer-activation-admin-apply` first verifies both approvals |
 | `delivery consumer-activation-preflight`, `delivery consumer-activation-ruleset-plan` | Always |
 | `delivery consumer-activation-ruleset-apply` | The plan changes nothing, and the command verifies the Ruleset |
 | `delivery consumer-activation-setup` | Without `--skip-ruleset`: the profile has the mode `solo_owner`. With `--skip-ruleset`: the local checkpoint has the policy status `WRITE_DENIED` |

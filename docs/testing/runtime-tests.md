@@ -895,7 +895,7 @@ No result contains the root path or the recorded workspace path. `STALE_BINDING`
 <a id="ora-rt-036-expected-result"></a>
 #### 2.32.1 ORA-RT-036 Expected result
 
-Only a missing file and an explicit replacement change the destination. A replacement has a verified backup with the old bytes. Every other case keeps the destination byte for byte, leaves no temporary file, and returns exit code 2 with a reason. `changed` and `backup` describe the writes correctly.
+Only a missing file and an explicit replacement change the destination. A replacement has a verified backup with the old bytes. The same bytes give a success without a write. Every other case keeps the destination byte for byte, leaves no temporary file, and returns exit code 2 with a reason. `changed` and `backup` describe the writes correctly.
 
 <a id="tst-f01-205"></a>
 <a id="tst-f01-205-two-approval-comments-of-a-ruleset-write"></a>
@@ -913,13 +913,13 @@ The correct two IDs give one write request and an applied record with the ID of 
 <a id="tst-f01-206-list-of-administrator-logins"></a>
 ### 2.34 TST-F01-206 List of administrator logins
 
-**Setup and action:** Use `tests/test_p_ases_cli.py`. Find every call of `temporary_admin_client` in the syntax tree of the runtime, with the operation that contains it. Compare the calls with the table of the specification. Add a call in a copy of the source and compare again. Run the conditional operations with each value of their condition.
+**Setup and action:** Use `tests/test_p_ases_cli.py`. Find every use of the name `temporary_admin_client` in the syntax tree of the runtime, and the operation that contains each call. Compare the calls with the table of the specification. Add a direct call and an indirect use in a copy of the source and compare again. Run the conditional operations with each value of their condition.
 
 <a id="ora-f01-206"></a>
 <a id="ora-f01-206-expected-result"></a>
 #### 2.34.1 ORA-F01-206 Expected result
 
-The calls and the table are equal, and the added call is found. Each conditional operation opens a session only when its condition is true.
+The calls and the table are equal, no other use exists, and each added use is found. Each conditional operation opens a session only when its condition is true.
 
 <a id="issue-81-standard-host-owner-authorization-runtime-tests"></a>
 <a id="owner-authorization-runtime-tests"></a>
@@ -1017,13 +1017,13 @@ Both entries refuse the exception operations with zero GitHub requests. No new a
 <a id="tst-oac-014-git-commands-only-in-the-git-module"></a>
 ### 3.7 TST-OAC-014 Git commands only in the Git module
 
-**Setup and action:** Use `tests/test_owner_authorization.py`. Search the syntax tree of every runtime module for a started Git command. Add such a call to a copy of a module. Read the profile of a commit through `current_base.py`, and repeat with a commit that has no profile.
+**Setup and action:** Use `tests/test_owner_authorization.py`. Find the runtime modules that can start a program, directly or through `process.py`. Search each of them, except `git.py`, for a Git command in any string. Add such a command to a copy of a module, and add a program start to another module. Read the profile of a commit through `current_base.py`, and repeat with a commit that has no profile.
 
 <a id="ora-oac-014"></a>
 <a id="ora-oac-014-expected-result"></a>
 #### 3.7.1 ORA-OAC-014 Expected result
 
-Only `git.py` starts a Git command, and the added call is found. The profile bytes equal the bytes in the commit. A missing profile stops the check.
+The modules that can start a program are the known ones. Only `git.py` has a Git command, except the fixed verification command in `gate_policy.py`. Each addition is found. The profile bytes equal the bytes in the commit. A missing profile stops the check.
 
 <a id="main-integration-owner-recovery-and-edit-scope-tests"></a>
 ## 4 Main integration, Owner Recovery, and edit scope tests

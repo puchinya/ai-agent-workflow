@@ -206,7 +206,7 @@ A valid binding is summarized only by identity, digest, base/HEAD, branch, and c
 
 - `BOUND` and `STALE_BINDING` have no `work_directory`. `ACTIVE_EPOCH` and `ADOPTED` have no `workspace_attachment`.
 - `STALE_BINDING` has `workspace_matches` in `frozen_context`. Its value tells whether the recorded workspace is the current one.
-- When the `reason` of a failure contains the path of the root, the command prints `<workspace>` in its place. This includes the form with doubled backslashes that an operating system error uses on Windows.
+- When the `reason` of a failure, or an error on standard error, contains the path of the root, the command prints `<workspace>` in its place. This includes the form with doubled backslashes that an operating system error uses on Windows.
 
 The local records keep their format and their digests.
 

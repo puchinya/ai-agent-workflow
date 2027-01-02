@@ -382,7 +382,9 @@
    "test_issue_neutral_authority.RulesetAuthorityTests.test_noop_uses_exact_plan_and_live_owner_without_decision",
    "test_ruleset_management.RulesetManagementTests.test_admin_apply_reaches_one_write_with_the_two_comment_ids",
    "test_ruleset_management.RulesetManagementTests.test_wrong_approvals_never_log_in_or_write",
-   "test_ruleset_management.RulesetManagementTests.test_ruleset_apply_with_correct_approvals_only_names_the_admin_command"
+   "test_ruleset_management.RulesetManagementTests.test_ruleset_apply_with_correct_approvals_only_names_the_admin_command",
+   "test_p_ases_cli.PasesCLITests.test_consumer_ruleset_routes_parse_exact_approval_arguments",
+   "test_p_ases_cli.PasesCLITests.test_ruleset_write_route_never_self_authorizes_from_a_plan_or_admin_credential"
   ],
   "TST-F01-206": [
    "test_p_ases_cli.PasesCLITests.test_every_admin_login_is_in_the_list_of_the_specification",
@@ -412,7 +414,9 @@
    "test_cli_project_context.ProjectContextCLITests.test_no_state_of_the_context_shows_a_workspace_path",
    "test_cli_project_context.ProjectContextCLITests.test_an_epoch_shows_no_path_of_its_local_attachment",
    "test_cli_project_context.ProjectContextCLITests.test_the_reason_of_a_failure_hides_the_root",
-   "test_cli_project_context.ProjectContextCLITests.test_the_hidden_root_includes_the_windows_forms"
+   "test_cli_project_context.ProjectContextCLITests.test_the_hidden_root_includes_the_windows_forms",
+   "test_cli_project_context.ProjectContextCLITests.test_an_unexpected_file_error_hides_the_root",
+   "test_issue_phases.PhaseEvidenceCollectionTests.test_new_approved_adc_generation_can_reenter_the_same_phase_transition"
   ],
   "TST-RT-036": [
    "test_adc_intake.RestoreTests.test_a_missing_file_is_created_with_its_folders",

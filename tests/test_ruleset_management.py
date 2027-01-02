@@ -436,7 +436,7 @@ class RulesetManagementTests(unittest.TestCase):
                 apply_ruleset_plan(Path(tmp), github, path, 900)
         self.assertEqual(github.write_calls, 0)
 
-    def run_apply_command(self, verb, ids, *, decision_schema="PASES_OWNER_DECISION_V3"):
+    def run_apply_command(self, verb, ids, *, decision_schema="PASES_OWNER_DECISION_V3", change=None):
         """Run a command from its arguments to the write request, with a fake GitHub only."""
         from p_ases.cli import main
 
@@ -451,6 +451,10 @@ class RulesetManagementTests(unittest.TestCase):
         if decision_schema == "PASES_OWNER_DECISION_V2":
             del payload["approval_scope_sha256"]
             payload["evidence_channel"] = "owner_local_tty_v1"
+        elif decision_schema == "PASES_OWNER_DECISION_V1":
+            for name in ("approval_scope_sha256", "operation_plan_sha256", "plan_sha256"):
+                del payload[name]
+            payload["evidence_channel"] = "delegated_github_relay"
 
         class ActivationGitHub(FakeApprovalGitHub):
             def __init__(self):
@@ -498,6 +502,8 @@ class RulesetManagementTests(unittest.TestCase):
                         "source_type": source_type}
 
         github = ActivationGitHub()
+        if change is not None:
+            change(github.rows)
         policy = EffectiveBranchPolicy(
             REPOSITORY, "main", ("branch", "effective-rules", "ruleset-details"), "solo_owner",
             "VERIFIED", (("ci", 15368),), True, 0, True, 0, (), (), (), "d" * 64,
@@ -535,7 +541,20 @@ class RulesetManagementTests(unittest.TestCase):
             ("approval only", self.BOTH[2:], {}, "PENDING_APPROVAL"),
             ("exchanged", ("--owner-decision-comment-id", "900", "--approval-comment-id", "800"), {}, "BLOCKED"),
             ("unknown decision", ("--owner-decision-comment-id", "7", "--approval-comment-id", "900"), {}, "BLOCKED"),
+            ("V1", self.BOTH, {"decision_schema": "PASES_OWNER_DECISION_V1"}, "BLOCKED"),
             ("V2", self.BOTH, {"decision_schema": "PASES_OWNER_DECISION_V2"}, "BLOCKED"),
+            ("no decision for the plan", self.BOTH, {"change": lambda rows: rows[0].update(
+                body=rows[0]["body"].replace(make_plan()["plan_sha256"], "7" * 64))}, "PENDING_APPROVAL"),
+            ("approval of another plan", self.BOTH, {"change": lambda rows: rows[1].update(
+                body=rows[1]["body"].replace(make_plan()["plan_sha256"], "7" * 64))}, "BLOCKED"),
+            ("decision on another Issue", self.BOTH, {"change": lambda rows: rows[0].update(
+                issue_url=f"https://api.github.com/repos/{REPOSITORY}/issues/63")}, "BLOCKED"),
+            ("approval on another Issue", self.BOTH, {"change": lambda rows: rows[1].update(
+                issue_url=f"https://api.github.com/repos/{REPOSITORY}/issues/63")}, "BLOCKED"),
+            ("edited decision", self.BOTH, {"change": lambda rows: rows[0].update(
+                updated_at="2026-10-18T00:00:00Z")}, "BLOCKED"),
+            ("edited approval", self.BOTH, {"change": lambda rows: rows[1].update(
+                updated_at="2026-10-18T00:00:00Z")}, "BLOCKED"),
         )
         for verb in ("consumer-activation-admin-apply", "consumer-activation-ruleset-apply"):
             for name, ids, options, expected in cases:

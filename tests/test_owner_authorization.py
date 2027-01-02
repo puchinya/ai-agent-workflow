@@ -6,6 +6,7 @@ import json
 import hashlib
 import io
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -4042,46 +4043,59 @@ class ApprovalRequestTests(unittest.TestCase):
 class GitBoundaryTests(unittest.TestCase):
     """Only git.py starts a Git command."""
 
+    DIRECT = {"admin_auth.py", "git.py", "github.py", "implementation_scope.py", "process.py"}
+    THROUGH_PROCESS = {"delivery_run.py", "gate_policy.py"}
+
     @staticmethod
-    def git_calls(source):
-        """Find each call that starts a program and contains a Git command, also through a variable."""
-        tree = ast.parse(source)
-
-        def is_git(node):
-            if isinstance(node, (ast.List, ast.Tuple)) and node.elts:
-                return is_git(node.elts[0])
-            if isinstance(node, ast.BinOp):
-                return is_git(node.left)
-            return (isinstance(node, ast.Constant) and isinstance(node.value, str)
-                    and node.value.split(" ", 1)[0].rsplit("/", 1)[-1] in {"git", "git.exe"})
-
-        variables = {target.id for node in ast.walk(tree) if isinstance(node, (ast.Assign, ast.AnnAssign))
-                     and node.value is not None and is_git(node.value)
-                     for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
-                     if isinstance(target, ast.Name)}
-        starters = {"run", "Popen", "call", "check_call", "check_output", "getoutput", "getstatusoutput",
-                    "system", "popen", "run_process", "run_command"}
-        found = []
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            name = getattr(node.func, "attr", getattr(node.func, "id", ""))
-            values = [*node.args, *(item.value for item in node.keywords)]
-            if (name in starters or name.startswith(("exec", "spawn"))) and any(
-                    is_git(value) or isinstance(value, ast.Name) and value.id in variables for value in values):
-                found.append(node.lineno)
+    def program_starts(source):
+        """Tell how a module can start a program: directly, through process.py, or not at all."""
+        found = set()
+        for node in ast.walk(ast.parse(source)):
+            imported = ([item.name for item in node.names] if isinstance(node, ast.Import)
+                        else [node.module or "", *(item.name for item in node.names)]
+                        if isinstance(node, ast.ImportFrom) else [])
+            names = imported + ([node.attr] if isinstance(node, ast.Attribute) else [])
+            if isinstance(node, ast.Call):  # For example, importlib.import_module("subprocess").
+                names += [item.value for item in node.args if isinstance(item, ast.Constant)
+                          and item.value in {"subprocess", "pty"}]
+            if isinstance(node, ast.ImportFrom) and node.module == "process" or "run_process" in names:
+                found.add("process")
+            if any(re.fullmatch(r"subprocess|_posixsubprocess|pty|system|popen|startfile|create_subprocess_\w+"
+                                r"|exec[lv]\w*|spawn[lv]\w*|posix_spawn\w*", name) for name in names):
+                found.add("direct")
         return found
+
+    @staticmethod
+    def git_words(source):
+        """Find each string, also a part of an f-string, that is or starts with a Git program."""
+        return [node.value for node in ast.walk(ast.parse(source))
+                if isinstance(node, ast.Constant) and isinstance(node.value, str)
+                and re.match(r"\s*(\S*[/\\])?git(\.exe)?(\s|$)", node.value)]
 
     def test_only_the_git_module_starts_a_git_command(self):
         runtime = ROOT / "runtime/p_ases"
         sources = {path.relative_to(runtime).as_posix(): path.read_text(encoding="utf-8")
                    for path in sorted(runtime.rglob("*.py"))}
-        self.assertEqual([name for name, source in sources.items() if self.git_calls(source)], ["git.py"])
-        for added in ('subprocess.run(["git", "show", ref], cwd=root)', 'subprocess.Popen(("git", "status"))',
-                      'subprocess.run(["git"] + words)', 'os.system("git status")', 'run(["/usr/bin/git", "log"])',
-                      'command = ["git", "show"]\nsubprocess.run(command)'):
+        starts = {name: self.program_starts(source) for name, source in sources.items()}
+        self.assertEqual({name for name, kinds in starts.items() if "direct" in kinds}, self.DIRECT)
+        self.assertEqual({name for name, kinds in starts.items() if "process" in kinds}, self.THROUGH_PROCESS)
+        commands = {name: words for name in (self.DIRECT | self.THROUGH_PROCESS) - {"git.py"}
+                    if (words := self.git_words(sources[name]))}
+        # The verification runner gets this one fixed command as data.
+        self.assertEqual(commands, {"gate_policy.py": ["git"]})
+        self.assertEqual(sources["gate_policy.py"].count('("git", "diff", "--check")'), 1)
+        for added in ("import subprocess", "from subprocess import run as r", "from os import system",
+                      'os.system("git status")', 'os.execvp("git", words)', "asyncio.create_subprocess_exec(program)",
+                      'importlib.import_module("subprocess")', "from .process import run_process",
+                      "from . import process\nprocess.run_process(words)"):
             with self.subTest(added=added):
-                self.assertNotEqual(self.git_calls(sources["current_base.py"] + "\n" + added + "\n"), [])
+                self.assertTrue(self.program_starts(sources["current_base.py"] + "\n" + added + "\n"))
+        for added in ('G = "git"\nsubprocess.run([G, "show"])', 'subprocess.run(["env", "git", "show"])',
+                      'os.system(f"git show {ref}")', 'subprocess.run("git show".split())',
+                      'subprocess.run([shutil.which("git"), "show"])', 'subprocess.run([*["git"], "show"])',
+                      'subprocess.run(["/usr/bin/git", "log"])', 'subprocess.run(["C:\\\\bin\\\\git.exe"])'):
+            with self.subTest(added=added):
+                self.assertTrue(self.git_words(sources["process.py"] + "\n" + added + "\n"))
 
     def test_the_target_profile_comes_from_the_exact_commit(self):
         from p_ases import current_base
