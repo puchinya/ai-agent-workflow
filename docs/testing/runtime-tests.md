@@ -650,7 +650,9 @@ The owner, the repository, the GitHub actor, the URLs, the operation, and the pr
 
 A Ruleset write requires both the exact owner decision and the exact Issue #57 comment. Any difference or a 403 causes zero Ruleset writes, and an exact owned policy is a zero-write `NOOP`.
 
-A User Review without a decision of the current session stays `PENDING`, keeps its session, and writes no approval or change request. One exact V4 decision gives `APPROVED`; a V5 decision never does. The decision must be created later than the session start, and the first decision of a session names no predecessor. The result is saved as `PASES_USER_REVIEW_RESULT_V2`. Feedback without that carrier must equal the bound digest, and no unresolved thread or later feedback may remain. Final Delivery reads the history and snapshot again and reproduces the exact result. Invalid or incomplete evidence is `BLOCKED`.
+A User Review without a decision of the current session stays `PENDING`, keeps its session, and writes no approval or change request. One exact V4 decision gives `APPROVED`; a V5 decision never does. The decision must be created later than the session start.
+
+The first decision in the history of the pull request names no predecessor, and each later one names the decision directly before it, also across sessions. The result is saved as `PASES_USER_REVIEW_RESULT_V2`. Feedback without that carrier must equal the bound digest, and no unresolved thread or later feedback may remain. Final Delivery reads the history and snapshot again and reproduces the exact result. Invalid or incomplete evidence is `BLOCKED`.
 
 Each merge needs the exact plan and current gates of its HEAD, and the approval of one merge never permits another merge. A lost response is resolved only by reads, and no second decision or merge request is sent.
 
@@ -766,7 +768,7 @@ A legacy-protection 404 is NOT_CONFIGURED only with complete consistent reposito
 
 **Setup and action:** Using `tests/test_verification_rework.py`, inject pending Intent after a successful label write, executor A/B handoff and successor recovery without a repeated PUT, repeated advance at the same HEAD, outsider comments (malformed rework and fake User Review markers), foreign Verification Plan digest/repository/ADC comment, missing normative Oracle/Test trace, synthetic FAIL without live check/evidence corroboration, wrong PR HEAD, three completed corrections, lost POST/PUT responses and changed Phase receipts.
 
-Use `tests/test_issue79_generic_merge.py` to mutate a frozen target base and recomputed Final Delivery after plan approval; exercise the generic merge adapter without issuing a real remote merge. Exercise `tests/test_review_triage.py` against V3/V2 finding schemas and the readiness blocking predicate.
+Use `tests/test_issue79_generic_merge.py` to mutate a frozen target base and recomputed Final Delivery after plan approval; exercise the generic merge adapter without issuing a real remote merge. Use `tests/test_owner_authorization.py` for the setup PR of Issue #57 with a V3 decision, and for the fixed PR of Issue #63. Exercise `tests/test_review_triage.py` against V3/V2 finding schemas and the readiness blocking predicate.
 
 <a id="ora-rt-033"></a>
 <a id="2331-ora-rt-033-expected-result"></a>
@@ -776,6 +778,8 @@ Use `tests/test_issue79_generic_merge.py` to mutate a frozen target base and rec
 Only a matching approved subject and trusted actor may add one rework Intent, one complete-label PUT and one Applied. A missing Applied forbids ordinary advance until exact recovery; no second PUT occurs after uncertainty. Existing sessions, expired HEAD, foreign evidence, and excess cycles block. Optional D never blocks by its severity; historical review bytes do not change. An authenticated owner PR_MERGE comment must not invalidate previously approved exact User Review feedback; an ordinary post-approval human question must.
 
 A changed base/Final Delivery blocks ordinary PR merge before any attempt record or API mutation. Old merge records of the special Issues #57 and #63 stay readable.
+
+The merge route of the Activation Issue #57 of this repository does not change. Its setup PR needs an exact V3 decision and the setup gate of the exact HEAD, and a V4 decision is refused. Only a setup plan that skips the Ruleset and an exception merge use a V4 decision. The route of Issue #63 accepts only PR #64 and needs an open Issue and an open PR. Both are closed, so the route sends no merge request.
 
 <a id="tst-rt-026"></a>
 <a id="226-tst-rt-026-issue-71-epoch-3-cli-and-generation-reader"></a>
@@ -1089,13 +1093,15 @@ Every in-scope path in one command receives the same reader context. Parsing is 
 
 Requirement: [REQ-PERF-003](../specs/runtime-spec.md#req-perf-003). Design: [DES-PERF-003](../design/runtime-design.md#des-perf-003).
 
-**Setup and action:** Use tests/test_phase_evidence.py, tests/test_adc_intake.py, and tests/test_p_ases_cli.py. Exercise symlinks at every tree level, a submodule, non-regular leaf modes, missing or duplicate path entries, blob digest mismatch, malformed commit/tree/blob IDs, truncated trees, cross-repository reads, and mutable refs. Exercise expired permission, edited/deleted comments, ADC pointer and HEAD drift, changed labels, ambiguous API responses, a 403 failure, and a same-key concurrent read batch. Count maximum active reads and every fake GitHub write.
+**Setup and action:** Use tests/test_phase_evidence.py, tests/test_adc_intake.py, and tests/test_p_ases_cli.py. Exercise symlinks at every tree level, a submodule, non-regular leaf modes, missing or duplicate path entries, blob digest mismatch, malformed commit/tree/blob IDs, truncated trees, cross-repository reads, and mutable refs. Exercise expired permission, edited/deleted comments, ADC pointer and HEAD drift, changed labels, ambiguous API responses, 403/429 rate-limit failures with and without a Retry-After value, and a same-key concurrent read batch. Count maximum active reads and every fake GitHub write.
 
 <a id="ora-perf-003"></a>
 <a id="ora-perf-003-fail-closed-parity"></a>
 #### 5.3.1 ORA-PERF-003 Fail-closed parity
 
-Unsafe or incomplete objects and changed live subjects remain rejected. A 403 failure does not trigger a retry or a write. Active immutable reads never exceed eight. Negative-case rejection and write counts match the unoptimized path; the object cache never holds a live read, and live reads preserve their original direct/list/direct and pre/post-write boundaries.
+Unsafe or incomplete objects and changed live subjects remain rejected. A read respects a rate-limit response and its Retry-After value. A 403/429 failure stops with a reason and does not trigger a retry or a write. Active immutable reads never exceed eight. Negative-case rejection and write counts match the unoptimized path; the object cache never holds a live read, and live reads preserve their original direct/list/direct and pre/post-write boundaries.
+
+**Note:** No automated test covers 429 or Retry-After on this path, and the runtime does not read the wait time ([#140](https://github.com/puchinya/ai-agent-workflow/issues/140)).
 
 <a id="tst-perf-004"></a>
 <a id="tst-perf-004-diagnostics-and-progress"></a>
@@ -1103,13 +1109,15 @@ Unsafe or incomplete objects and changed live subjects remain rejected. A 403 fa
 
 Requirement: [REQ-PERF-004](../specs/runtime-spec.md#req-perf-004). Design: [DES-PERF-004](../design/runtime-design.md#des-perf-004).
 
-**Setup and action:** Use tests/test_cli_work_readiness.py and tests/test_p_ases_cli.py with known REST endpoint classes, object hit/miss sequences, Git subprocesses, history sizes, and a large-history progress fixture. Capture stdout and stderr separately. Inspect the fields of the report in `operation_metrics.py`.
+**Setup and action:** Use tests/test_cli_work_readiness.py, tests/test_p_ases_cli.py, and tests/test_phase_evidence.py. Send a known number of REST, GraphQL, and write requests. Repeat reads of one object, start Git subprocesses, and read a Phase history with one decision and no restart. Report one stage with a target count, and capture stdout and stderr separately. Put a secret-shaped token and a marked comment body in the inputs.
 
 <a id="ora-perf-004"></a>
 <a id="ora-perf-004-observable-metrics-without-schema-drift"></a>
 #### 5.4.1 ORA-PERF-004 Observable metrics without schema drift
 
-Diagnostics contain wall-clock time, endpoint-class GET counts, cache hits/misses, Git subprocess count, history count, and stage/target progress. Counts match the fake activity. Machine-readable stdout keeps its existing schema, and the report holds only stage names, times, and counts, so it contains no secret and no comment body.
+Diagnostics contain wall-clock time, endpoint-class GET counts, cache hits/misses, Git subprocess count, history count, and stage/target progress. Counts match the fake activity. Machine-readable stdout keeps its existing schema, and neither secrets nor comment bodies appear in stdout or stderr.
+
+**Note:** No automated test puts a secret or a comment body in the inputs and checks the output, and none checks the counters for cache hits, cache misses, and GETs of each endpoint class ([#140](https://github.com/puchinya/ai-agent-workflow/issues/140)).
 
 <a id="tst-perf-005"></a>
 <a id="tst-perf-005-fixed-history-performance-and-verdict-parity"></a>
@@ -1125,7 +1133,7 @@ The replay of the real gates runs only when `PASES_GATE_REPLAY_ROOT` names a loc
 <a id="ora-perf-005-measured-reduction-and-unchanged-evidence"></a>
 #### 5.5.1 ORA-PERF-005 Measured reduction and unchanged evidence
 
-The fixture reports actual before/after counters and wall time. The optimized GET count is at least 80 percent lower for the fixed shared-object fixture; if a fixture subcase cannot reach that target, its count and reason are explicit. Every complete normal gate produces an equal verdict, subject, and evidence digest. Every negative case preserves its rejection and write count. No live Issue history is changed.
+The fixture reports actual before/after counters and wall time. The optimized immutable-object fetch count is at least 80 percent lower for the fixed shared-object fixture; if a fixture subcase cannot reach that target, its count and reason are explicit. Every complete normal gate produces an equal verdict, subject, and evidence digest. Every negative case preserves its rejection and write count. No live Issue history is changed.
 
 <a id="tst-perf-006"></a>
 <a id="tst-perf-006-shared-reads-within-one-verification-pass"></a>
@@ -1345,7 +1353,9 @@ Requirement: [REQ-URR-001](../specs/runtime-spec.md#req-urr-001). Design: [DES-U
 
 Make three successive approvals, and replay the digest of each earlier approval. Add feedback on several surfaces in the same second. Remove, change, and delete saved events. Add owner feedback after an approval and start rework. Merge an ordinary auto-close PR and a deferred-close PR, and repeat each command.
 
-Add change requests, unresolved threads, and reserved carriers from a verified collaborator and from a nonparticipant. Fail the permission lookup, and omit a thread author. Use an explicitly authenticated read-only reviewer in `external_reviewer` mode. Plan a V3 setup merge for a consumer repository, and change its HEAD and base.
+Add change requests, unresolved threads, and reserved carriers from a verified collaborator and from a nonparticipant. Give one collaborator several events and count the permission lookups. Fail the permission lookup, and omit a thread author. Use an explicitly authenticated read-only reviewer in `external_reviewer` mode. Plan a V3 setup merge for a consumer repository, and change its HEAD and base. Then read back the PR that the owner merged.
+
+Create owner plans from the command for a target Issue and a repository. Executable tests: `tests/test_user_review_cli.py` (permission lookups), `tests/test_consumer_activation.py` (setup plan and merge readback), and `tests/test_owner_authorization.py` (command target and repository).
 
 <a id="ora-urr-001"></a>
 <a id="ora-urr-001-reconfirmation-outcomes"></a>
@@ -1363,7 +1373,9 @@ A change request or unresolved thread of a verified participant blocks planning,
 
 A reserved carrier of a nonparticipant is ignored. A carrier of an eligible account that is not the owner, or an unknown permission, blocks before a write, and the predecessor chain of the owner stays valid.
 
-A V3 setup merge works for a consumer repository. It binds the exact HEAD and base, requires an independent review and trusted checks, and rejects an auto-close reference. The V2 setup keeps its identity restrictions.
+A V3 setup merge works for a consumer repository. It binds the exact HEAD and base and requires trusted checks. It also requires an independent approval on the exact HEAD or the solo-owner review that the exact merge plan selects. It rejects an auto-close reference. The V2 setup keeps its identity restrictions.
+
+The permission of each participant is read once for one check. An owner plan contains the target Issue and the repository of the command. After a V3 setup merge, the readback proves the exact HEAD, the approved details, and the merge by the owner, and the Activation Issue stays open.
 
 <a id="issue-101-process-guards-tests"></a>
 <a id="process-guards-tests"></a>

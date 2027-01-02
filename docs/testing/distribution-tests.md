@@ -146,25 +146,29 @@ Each host package is independently inspectable and includes only its required sh
 <a id="tst-dist-007-credential-and-network-boundary"></a>
 ### 2.7 TST-DIST-007 Credential and network boundary
 
-**Setup and action:** Build twice, compare the packages with the canonical files, and read the imports of the build and validation tools. No automated test blocks the network; this part is an inspection.
+**Setup and action:** Run the build and the validation without network access, and inspect the generated outputs. Build twice and compare the packages with the canonical files.
 
 <a id="ora-dist-007"></a>
 <a id="ora-dist-007-expected-result"></a>
 #### 2.7.1 ORA-DIST-007 Expected result
 
-Each package contains exactly the generated files, so it holds no credentials and no consumer state. The build and validation tools contain no network access and fetch no external schema.
+The packages contain no credentials, no service endpoints, and no copied consumer state. The build and the validation need no network access and fetch no external schema.
+
+**Note:** No automated test blocks the network or searches the packages for credentials ([#140](https://github.com/puchinya/ai-agent-workflow/issues/140)).
 
 <a id="tst-dist-008"></a>
 <a id="tst-dist-008-failure-and-publication-boundary"></a>
 ### 2.8 TST-DIST-008 Failure and publication boundary
 
-**Setup and action:** Package with invalid tags and with a changed generated file. Inspect the jobs of the Release workflow and its handling of release lookup and upload errors. No automated test simulates these GitHub errors.
+**Setup and action:** Package with an invalid tag, a schema error, and a changed generated file. Use a failed `verify` matrix and GitHub release lookup and upload errors. Inspect the order and the permissions of the jobs in the Release workflow.
 
 <a id="ora-dist-008"></a>
 <a id="ora-dist-008-expected-result"></a>
 #### 2.8.1 ORA-DIST-008 Expected result
 
-An invalid tag or a changed generated file creates no asset and repairs nothing. The publish job needs the complete `verify` matrix, and it is the only job with write permission. A lookup error other than `release not found` stops the job. A retry replaces the expected assets of the existing release. No step changes the source or the tag.
+Each failure stops the publication, and the source and the tag do not change. An invalid tag or a changed generated file creates no asset and repairs nothing. The publish job needs the complete `verify` matrix, and it is the only job with write permission. A lookup error other than `release not found` or an upload error fails the job. A retry replaces the expected assets of the existing release.
+
+**Note:** No automated test simulates a schema error during packaging, a failed matrix, or a GitHub lookup or upload error ([#140](https://github.com/puchinya/ai-agent-workflow/issues/140)).
 
 <a id="tst-dist-009"></a>
 <a id="tst-dist-009-entry-documents-describe-current-work-only"></a>

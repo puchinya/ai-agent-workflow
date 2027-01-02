@@ -881,7 +881,7 @@ The order is preflight, Intent with one-shot attempt, at most one label PUT, App
 <a id="req-f01-173-apply-one-eventpublication-window-to-v2-and-v3"></a>
 ### 9.34 REQ-F01-173 Apply one event/publication window to V2 and V3
 
-Each V3 rework Intent and Applied record must be published 0 to 300 seconds after its event time, for every Issue. Both times are canonical UTC values that end in `Z`. The publication time is the `created_at` of the GitHub comment. A V2 record is accepted only when the current ADC pins its exact ID and digest. Preserve all existing record bytes and treat a complete pair as read-only; do not rewrite records or issue another Intent, Applied, or label update.
+Each V2 or V3 rework Intent and Applied record must be published 0 to 300 seconds after its event time, for every Issue. Both times are canonical UTC values that end in `Z`. The publication time is the `created_at` of the GitHub comment. In addition, a V2 record is accepted only when the current ADC pins its exact ID and digest. Preserve all existing record bytes and treat a complete pair as read-only; do not rewrite records or issue another Intent, Applied, or label update.
 
 <a id="req-f01-174"></a>
 <a id="req-f01-174-validate-the-immutable-v3-origin-and-active-pair"></a>

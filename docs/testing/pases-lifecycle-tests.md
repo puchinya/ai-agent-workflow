@@ -543,7 +543,7 @@ Also test a matching owned Ruleset, an owned drift requiring one authorized PUT,
 
 In `external_reviewer`, verify a missing required-check identity is `INPUT_REQUIRED` with no setup PR and that the complete inventory reports the solo-owner managed Ruleset as `UNSUPPORTED` while preserving V1 behavior.
 
-Test the choice to skip the Ruleset in `solo_owner`. Return HTTP 403 for the Ruleset access, run setup, and then run it again with the skip option. Repeat with another blocker, with restored access, and after the setup PR merge without a successful check or an independent approval.
+Test the choice to skip the Ruleset in `solo_owner`. Return HTTP 403 for the Ruleset access, run setup, and then run it again with the skip option. Repeat with another blocker, with restored access, and after the setup PR merge without a successful check, and with neither an independent approval nor the solo-owner review.
 
 <a id="ora-f01-008"></a>
 <a id="ora-f01-008-expected-result"></a>
@@ -553,7 +553,7 @@ Empty policy is a resumable exact-plan/approval stage, not a missing-Ruleset set
 
 V2 is recorded only when branch, effective rules, Ruleset details, legacy protection, mode, checks, and admin identity are all readable and match. A 403 is `UNAVAILABLE`, never “not configured.” Stale profile/branch/plan inputs, missing trusted checks, unowned collision, or legacy conflict cannot produce an ACTIVE result. The external-reviewer inventory is complete and reports only mode-inapplicable solo-owner policy as `UNSUPPORTED`; missing required checks remain `INPUT_REQUIRED` and cannot be reported as ACTIVE.
 
-The owner can skip the Ruleset only while GitHub returns HTTP 403 for it. Setup first returns `RULESET_SKIP_DECISION_REQUIRED` and creates no PR. After the explicit choice, setup creates a V3 setup PR, reports the Ruleset as `SKIPPED`, and claims no verified policy. The merge of that PR still needs its Required Checks and an independent approval.
+The owner can skip the Ruleset only while GitHub returns HTTP 403 for it. Setup first returns `RULESET_SKIP_DECISION_REQUIRED` and creates no PR. After the explicit choice, setup creates a V3 setup PR, reports the Ruleset as `SKIPPED`, and claims no verified policy. The merge of that PR still needs its Required Checks, and an independent approval on the exact HEAD or the solo-owner review that the exact merge plan selects ([REQ-E2E-001](../specs/workflow-spec.md#req-e2e-001)).
 
 <a id="tst-f01-009"></a>
 <a id="tst-f01-009-exact-approved-ruleset-plan"></a>
@@ -613,7 +613,7 @@ Existing Issue reads validate exactly the Activation prefix through their select
 <a id="tst-f01-013-deferred-issue-close-and-activation-ordering"></a>
 ### 2.19 TST-F01-013 Deferred Issue close and Activation ordering
 
-**Setup and action:** For an ordinary PR with `Closes #N`, let GitHub close the Issue after the merge. Verify that `delivery finalize` reports the result and sends no close write. Make the Ruleset and effective-policy APIs return 403 or become unavailable, and verify that Final Delivery never calls them.
+**Setup and action:** For an ordinary PR with `Closes #N`, let GitHub close the Issue after the merge. Verify that `delivery finalize` reports the result and sends no close write. Make the Ruleset and effective-policy APIs return 403 or become unavailable, and verify that Final Delivery never calls them. Give the merge gate valid and malformed Final Delivery records of V1, V2, and V3.
 
 For a PR with exactly one standalone `Refs #N`, use different Issue numbers. Merge the PR, and then vary the Activation history: no V2 record, only V1 records, a V3 record that skipped the Ruleset, a V2 record that is older than the merge, policy drift, and a 403 response. Also close the Issue without a matching intent, lose the close response, and keep an intent while the Issue stays OPEN. Count every Issue PATCH.
 
@@ -621,13 +621,13 @@ Test the closing-reference detector with `close`/`closes`/`closed`, `fix`/`fixes
 
 For the Activation base transition, construct base A, one profile-only setup commit, its merge B, and a PR HEAD that contains B. Then vary the setup PR, the merge SHA, the profile bytes, the code patch, the target identity, and the evidence.
 
-Executable tests: `tests/test_generic_deferred_delivery.py`, `tests/test_deferred_issue_close.py`, `tests/test_final_delivery.py`, and `tests/test_current_base_advance.py`.
+Executable tests: `tests/test_generic_deferred_delivery.py`, `tests/test_deferred_issue_close.py`, `tests/test_final_delivery.py`, `tests/test_p_ases_cli.py`, and `tests/test_current_base_advance.py`.
 
 <a id="ora-f01-013"></a>
 <a id="ora-f01-013-expected-result"></a>
 #### 2.19.1 ORA-F01-013 Expected result
 
-An ordinary PR keeps a standalone `Closes #N`, and GitHub closes the Issue. Final Delivery binds the P-ASES evidence of the exact HEAD. It does not read or require a Ruleset or an effective policy; GitHub applies its own branch and merge rules at the merge. V1 and V2 Final Delivery records keep their bytes and digests.
+An ordinary PR keeps a standalone `Closes #N`, and GitHub closes the Issue. Final Delivery binds the P-ASES evidence of the exact HEAD. It does not read or require a Ruleset or an effective policy; GitHub applies its own branch and merge rules at the merge. V1 and V2 Final Delivery records keep their bytes and digests. The merge gate refuses a record with a malformed shape.
 
 Any Issue can use `Refs #N`; no rule depends on the Issue number. Before the merge, the PR body, all commit messages, the planned merge message, and the GitHub closing metadata must prove that the merge cannot close the Issue. A closing reference, a wrong association, or an incomplete read blocks with zero merge requests. The detector compares the repository name without letter case, so the same number in another repository is a different Issue.
 
@@ -910,7 +910,7 @@ The Ruleset plan and the setup PR merge each need their own exact current approv
 
 **Setup and action:** Give an ordinary Issue an approved ADC with one canonical `PASES_EXECUTION_EPOCH_RESET_AUTH_V1` marker. Run the epoch reset for two different Issue numbers, and run `issue phase-epoch-rebaseline` and its retry. Count the GitHub writes and read the local epoch and attachment files.
 
-Before the first write, use a missing or duplicate marker, a duplicate JSON key, broken or noncanonical JSON, and a wrong Issue or field. Also use a duplicate `kind:*` label, an `attention:*` label, a changed Issue body, owner, or ADC pointer, an existing V1 Binding, a pending Intent on an earlier comment page, and a comment that appears during the scan. After the first write, interrupt the operation at each step and lose a POST or PUT response.
+Before the first write, use a missing or duplicate marker, a duplicate JSON key, broken or noncanonical JSON, and a wrong Issue or field. Also use a duplicate `kind:*` label, an `attention:*` label, a changed Issue body, owner, or ADC pointer, an existing V1 Binding, a pending Intent on an earlier comment page, and a comment that appears during the scan. After the first write, interrupt the operation at each step, lose a POST or PUT response, and make a readback fail.
 
 For `--restore-local`, remove both local files, remove only one, and change a published record. Also advance the new generation with a receipt of an earlier generation.
 
@@ -925,6 +925,8 @@ One valid operation writes one Intent, one complete label replacement to `phase:
 Every invalid marker, record, or subject stops before the first write. An interrupted or ambiguous write is never repeated. A receipt of an earlier generation cannot advance the new generation.
 
 `--restore-local` writes nothing to GitHub. It restores both files byte for byte from the published records, and it requires that both files are missing. A missing, duplicate, changed, or foreign record blocks the restore.
+
+**Note:** No automated test makes a readback of the epoch reset fail ([#140](https://github.com/puchinya/ai-agent-workflow/issues/140)).
 
 <a id="tst-f01-073"></a>
 <a id="tst-f01-073-readiness-identity-evidence-paths"></a>

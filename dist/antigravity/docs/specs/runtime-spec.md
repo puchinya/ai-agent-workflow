@@ -877,7 +877,7 @@ This check assumes that each planned edit changes the copied content, so a plan 
 
 `delivery readiness` does not pass when an ordinary merge plan could not be created for the same pull request. It uses the same function as the plan and checks the pull request body, title, base, commit messages, and the Issues that GitHub will close. For a pull request that closes its Issue later, the existing rule stays unchanged. The result schema does not change.
 
-`acceptance prepare` fills the observations from stored evidence for the exact subject. For each required kind it writes the kind, the observed commit, the outcome, the reference, and the digest of the newest evidence. When no evidence exists, when the newest evidence is ambiguous, or when its outcome is not `PASS`, `FAIL`, or `BLOCKED`, the kind stays empty and is reported as missing. `acceptance validate` still checks every value.
+`acceptance prepare` fills the observations from stored evidence for the exact subject. For each required kind it writes the kind, the observed commit, the outcome, the reference, and the digest of the newest evidence. When no evidence exists, or when the newest evidence is ambiguous, the kind stays empty and is reported as missing. `acceptance validate` still checks every value.
 
 <a id="req-grd-004"></a>
 <a id="req-grd-004-list-of-missing-conditions"></a>
