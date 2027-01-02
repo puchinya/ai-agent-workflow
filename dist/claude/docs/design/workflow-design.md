@@ -2,10 +2,6 @@
 <!-- agent-doc-schema: 2 -->
 # Portable Workflow Design
 
-- Historical progress snapshot (before the later #63 exception close): Issue #63 was OPEN at `phase:requirements`. Its then-current ADC comment #6471580482 had SHA-256 `22ec1585a11d9a791eaf9b0e89baf604775e5168b3f5844a290485a7aab5d218`; its Phase V2 Intent/Applied pair was #6472026312/#6472411402. The V3 recovery generations were #6469356263/#6469538910 and #6469619562/#6470070164. PR #64 HEAD immediately before that documentation update was `5d1267f1ba436d3681ea261372aca6ea084a757e`; it had no current-head Independent Review V2, Readiness PASS, or User Review record.
-
-  This is a retained historical snapshot, not the current Issue state.
-- Current reconciliation (2026-11-21): PR #64 is MERGED and Issue #63 is CLOSED under the one-time development exception. This was not normal P-ASES Final Delivery success. Ruleset and Activation V2 work remains with Issue #71.
 - Owning Issue: [Issue #7](https://github.com/puchinya/ai-agent-workflow/issues/7)
 - Related specification: [Portable Workflow Specification](../specs/workflow-spec.md)
 
@@ -63,8 +59,6 @@
 - [13 Owner authorization in standard hosts](#13-owner-authorization-in-standard-hosts)
   - [13.1 DES-OAC-001 Host-mediated explicit authorization](#131-des-oac-001-host-mediated-explicit-authorization)
   - [13.2 DES-OAC-005 User Review rework orchestration](#132-des-oac-005-user-review-rework-orchestration)
-  - [13.3 Self-host bootstrap sequencing](#133-self-host-bootstrap-sequencing)
-  - [13.4 recovery sequence](#134-recovery-sequence)
 - [14 Successor ADC Phase receipt lifecycle](#14-successor-adc-phase-receipt-lifecycle)
   - [14.1 Successor receipt sequence](#141-successor-receipt-sequence)
 - [15 Portable exceptions and consumer acceptance](#15-portable-exceptions-and-consumer-acceptance)
@@ -150,22 +144,21 @@ Legacy design note: detailed procedures below that still mention the former flat
 | One semantic owner per rule | Workflow phase policy lives in this specification; CLI data and failure semantics live in the [Runtime specification](../specs/runtime-spec.md). |
 | Seventeen host-portable Skills | The exact canonical inventory lives under `workflow/skills/`; the distribution builder copies it unchanged. |
 | Compact context routing | The runtime emits validated paths and identifiers rather than document contents. |
-| Review is evidence, not approval | Self-review and independent-review records bind claims to contract units, checklist, and exact PR HEAD. The host must spawn and join a native child even when optional host IDs are unavailable; those IDs affect recorded confidence, not whether the review runs. Runtime context-ID validation does not authenticate the host session. |
-| Self-review covers the complete approved contract | A schema-v2 contract-conformance layer records evidence for deterministic H2 units; safely normalized new Reviewer Checklist H2 may be excluded, while legacy/non-canonical historical checklist H2 remains covered as a unit. The Reviewer Checklist remains a separate concise summary. |
-| Durable documents agree in the final result | The Issue carries Specification, Design, and Status decisions; implementation checks them against the final diff, and self-review verifies alignment. Artifact creation/edit order is not an acceptance condition. |
-| Four evidence gates precede Required Checks | The delivery gate checks Final Verification, self-review, QA, and Independent Review in order before Required Checks for the same current HEAD. |
+| Review is evidence, not approval | The self-audit and the independent review bind claims to requirements, checklist items, and the exact PR HEAD. The host must spawn and join a native child even when optional host IDs are unavailable; those IDs affect recorded confidence, not whether the review runs. Runtime context-ID validation does not authenticate the host session. |
+| The self-audit covers the complete approved ADC | One result for each requirement and each checklist item. |
+| Durable documents agree in the final result | The ADC carries the specification, design, testing, and status decisions. Implementation checks them against the final diff. Artifact creation/edit order is not an acceptance condition. |
+| Readiness combines independent records | `delivery.py` needs Verification with its Required Checks, Acceptance, the self-audit, and the independent review for one HEAD. |
 | Host-specific packages differ | The builder emits three isolated packages from shared sources and adapters. |
 | Work context is reproducible | `work base`, `work branch`, and `work bind` freeze identity; `work recover` verifies an existing immutable binding and cannot synthesize a missing one. |
-| Approved Contract execution has a stable workspace | The Contract execution Skill asks the host to reuse/create its native isolated workspace according to policy, then writes a local Issue execution binding before edits; host lifecycle stays outside the runtime. |
-| Execution authorization continues to the review PR | An approved Issue contract covers routine Issue-scoped commit/push/PR/review-phase/self-review/check operations; Skills do not add a PR-specific prompt. |
+| Approved Contract execution has a stable workspace | The `work-execution` Skill asks the host to reuse or create its native isolated workspace according to policy, then writes a local Issue execution binding before edits; host lifecycle stays outside the runtime. |
+| Execution authorization continues to User Review | An approved ADC covers routine commits, normal pushes, the pull request, phase changes, evidence records, and the reading of checks; Skills do not add a PR-specific prompt. |
 | Activation administrator authority is temporary and owner-mediated | Only the two explicit Activation admin commands create a private browser-device-auth child session; ordinary commands retain ambient authentication and never escalate. |
-| Implementation owns end-to-end handoff | The implementation flow continues through a review-ready PR, exact-HEAD self-review, and delivery gate before reporting completion. |
-| New Contract layout is checked without changing legacy publication | A separate read-only preflight validates the canonical template's physical H2 structure before new-template contracts are saved or published; the historical comment and mirror path remains unchanged. |
+| Implementation owns end-to-end handoff | The implementation flow continues through the pull request, the exact-HEAD evidence, and the delivery gate before reporting completion. |
 | Chat project instructions work across hosts | One Japanese project-instructions body uses one repository URL substitution and describes only capabilities available to the active chat; it does not depend on installing this workflow plugin. |
-| [REQ-F01-171](../specs/workflow-spec.md#req-f01-171) | [DES-F01-101](#des-f01-101): Two complete journal snapshots bound one selected ADC range; per-generation direct reads and exact immutable fingerprints remain mandatory. |
+| [REQ-F01-171](../specs/workflow-spec.md#req-f01-171) | [DES-F01-101](#des-f01-101): The current ADC reader finds the newest pointer first and then reads only the ADC comment that it names. |
 | [REQ-F01-172](../specs/workflow-spec.md#req-f01-172) | [DES-F01-102](#des-f01-102): The append-only V3 phase-rework generation preserves V2 bytes and permits one exact one-shot transition. |
 | [REQ-F01-197](../specs/workflow-spec.md#req-f01-197) | [DES-F01-127](runtime-design.md#des-f01-127): ADC repair uses the same ordinary-Issue eligibility rule as Owner V4 and carries one exact observation to publication. |
-| [REQ-F01-198](../specs/workflow-spec.md#req-f01-198) | [DES-F01-128](runtime-design.md#des-f01-128): Historical integration authorization and current-ADC continuation remain separate evidence scopes. |
+| [REQ-F01-198](../specs/workflow-spec.md#req-f01-198) | [DES-F01-128](runtime-design.md#des-f01-128): The scope of an earlier integration and the scope of the current continuation stay separate. |
 | [REQ-F01-199](../specs/workflow-spec.md#req-f01-199) | [DES-F01-129](runtime-design.md#des-f01-129): Successor behavior inherits timestamp pins from its direct predecessor and uses canonical Recovery. |
 | [REQ-F01-202](../specs/workflow-spec.md#req-f01-202) | [DES-F01-132](runtime-design.md#des-f01-132): A successor ADC receives a new append-only receipt chain only after prior Phase progress is verified. |
 | [REQ-F01-203](../specs/workflow-spec.md#req-f01-203) | [DES-F01-133](runtime-design.md#des-f01-133): A bounded pre-edit plan and exact post-commit record track additions within the ADC boundary. |
@@ -193,53 +186,51 @@ consumer Issue + .agent/project.json
           └── authenticated GitHub API boundary
 ```
 
-`workflow/`, `runtime/`, and `adapters/` are canonical hand-authored trees. `dist/**` is generated and MUST NOT be hand-edited. The CLI is a one-shot Python 3.10+ application using the standard library. GitHub transport is isolated in one module. Git lifecycle commands are isolated in `git.py`; they use subprocess argv, never shell interpolation. Tests replace those boundaries with fakes and do not use network credentials.
+`workflow/`, `runtime/`, and `adapters/` are canonical hand-authored trees. `dist/**` is generated and MUST NOT be hand-edited. The CLI is a one-shot Python 3.10+ application using the standard library. Tests replace the external boundaries with fakes and do not use network credentials.
 
-The ordinary single/child phase path is `requirements -> [specification] -> [design] -> ready -> execution -> verification -> user-review -> closed`. Parent Issues keep `requirements -> ready -> execution -> integration -> user-review -> closed`. The only optional-phase edges are the two single skips and the combined skip from requirements to ready; each skip has an independent ADC-backed reason. `closed` remains an internal terminal state and is never a repository label. Fixed parent #26 and Bootstrap #27–#32 bypass the new ordinary evidence gate.
+GitHub API calls are isolated in `github.py`. The one exception is the administrator login: `admin_auth.py` runs `gh auth login`. Git commands are isolated in `git.py`; they use subprocess argv, never shell interpolation.
+
+Note: `current_base.py` also runs `git show` directly; [#140](https://github.com/puchinya/ai-agent-workflow/issues/140) decides the correction.
+
+The ordinary single/child phase path is `requirements -> [specification] -> [design] -> ready -> execution -> verification -> user-review -> closed`. Parent Issues keep `requirements -> ready -> execution -> integration -> user-review -> closed`. The only optional-phase edges are the two single skips and the combined skip from requirements to ready; each skip has an independent ADC-backed reason. `closed` remains an internal terminal state and is never a repository label. The closed migration Issues #26 to #32 keep their own gate ([section 10](#migration-gate-routing)).
 
 <a id="des-wf-002"></a>
 <a id="des-wf-002-data-flow-and-artifact-ownership"></a>
 <a id="des-wf-002-data-flow-and-ownership"></a>
 ## 4 DES-WF-002 Data flow and ownership
 
-1. A Skill starts from an Issue and reads only the routing data and documents relevant to that task. The Issue declares structured document decisions; older link-only sections remain routable.
-2. A consumer's `.agent/project.json` is parsed and fully validated before profile-dependent output or hook execution.
-3. Context resolution emits a compact, deterministic manifest. It never writes consumer-controlled files.
-4. Contract, receipt, QA, and review payloads are validated locally before GitHub mutations. New contract input with a recognizable legacy Reviewer Checklist H2 is structurally normalized before its exact payload SHA is computed; item text/order and bytes outside the checklist remain unchanged, and ambiguous prose fails closed. Historical approved bytes remain readable and restorable unchanged. Final Verification requires a clean worktree and exact local/PR HEAD equality, then publishes only command identities and hashes.
-
-   Self-review binds the named approved contract ID and verified SHA, derives exact-byte section identities, and keeps contract conformance separate from checklist review. QA remains a separate HEAD/contract-bound result. A dedicated host-native subagent authors Independent Review after reading the exact subject, complete approved Contract, checklist, full diff, and tests. The host owns spawn/join/cancel and provenance; the runtime does not spawn agent binaries or treat distinct context IDs as proof of host identity. The parent ingests the child's unedited result through the existing audit route.
-
-   Each immutable comment is read back by exact ID before its pointer is changed; a failed readback or changed state leaves orphan evidence.
+1. A Skill reads the Issue, the approved ADC, and the documents that the ADC names.
+2. A command that needs the project profile validates it before use.
+3. `context show` prints the identity of the Issue, the ADC, and the work. It does not select documents.
+4. Evidence is validated before it is published. Each comment is read back. The independent review comes from a separate agent of the host, and the runtime does not start that agent.
 5. Current work routes through ADC and Issue validation, exact-base work binding, PR establishment, subject-bound Verification and Acceptance evidence, separate Audit and User Review, and the delivery gate. Each mutation is followed by exact readback; any new subject commit invalidates evidence bound to the previous HEAD.
 6. `build_dist.py` constructs each host package in memory from canonical source and adapter metadata, then writes a deterministic path set.
 
-`phase_evidence.py` owns the `PASES_PHASE_DECISION_V1` model, canonical JSON codec, document hashing, generation-scoped predecessor lookup, and two complete direct/list/direct identity snapshots. The record is a technical receipt derived from the current approved ADC, not a user approval. `ExecutionBinding` records the dedicated Issue branch and the `work` route appends an immutable binding generation when the approved ADC is explicitly superseded, retaining the original base, branch, worktree, and initial HEAD.
+`phase_evidence.py` owns the `PASES_PHASE_DECISION_V1`, V2, and V3 models, canonical JSON codec, document hashing, generation-scoped predecessor lookup, and two complete direct/list/direct identity snapshots. The record is a technical receipt derived from the current approved ADC, not a user approval. `ExecutionBinding` records the dedicated Issue branch and the `work` route appends an immutable binding generation when the approved ADC is explicitly superseded, retaining the original base, branch, worktree, and initial HEAD.
 
 Specification receipts inspect only specification artifacts; design receipts also verify the unchanged specification predecessor; ready receipts verify the completed predecessor chain and ready-stage documents. A changed prior artifact blocks dependent receipts. Ready resolves each `REQ`/`DES`/`ORA`/`TST` link to a canonical file in the same commit, checks the actual anchor, verifies the ADC path or explicit unchanged decision, and reads each executable test source from the commit tree.
 
-`github.py` reads and writes comments, Issues, labels, definitions, and branch refs; `git.py` supplies the local branch, HEAD, and ancestry checks. Every ordinary single/child phase transition verifies the actual kind, approved ADC, current Activation/Gate Selection, branch, and binding. `ready -> execution` rebuilds the ready decision on the current HEAD before any label write. Advance re-reads the Issue and evidence immediately before its label mutation and then reads the full Issue state back. Unchanged labels survive the transition.
-
-Existing child Issues are checked in place and never reset to requirements.
+`github.py` reads and writes comments, Issues, labels, definitions, and branch refs; `git.py` supplies the local branch, HEAD, and ancestry checks. Every ordinary single/child phase transition verifies the actual kind, approved ADC, Gate Selection with the Activation that it pins, branch, and binding. `ready -> execution` rebuilds the ready decision on the current HEAD before any label write. Advance re-reads the Issue and evidence immediately before its label mutation and then reads the full Issue state back. Unchanged labels survive the transition.
 
 <a id="des-f01-workflow-consumer-activation"></a>
 <a id="des-f01-consumer-gate-routing-and-history"></a>
 ## 5 DES-F01 Consumer gate routing and history
 
-Migration routing is selected only for the exact P-ASES repository plus its fixed #26–#32 cohort. The consumer path is selected for other repository/Issue pairs even when the Issue number overlaps that cohort. The project locator names the consumer's one marked Activation Issue; it is not proof. ADC comments and their pointer journal define the proposed and approved policy generations.
+Migration routing is selected only for the closed #26–#32 cohort of the exact P-ASES repository. The consumer path is selected for other repository/Issue pairs even when the Issue number overlaps that cohort. The project locator names the consumer's one marked Activation Issue; it is not proof. ADC comments and their pointer journal define the proposed and approved policy generations.
 
 Consumer Activation is a resumable seven-stage transaction: `DISCOVER_AND_PREFLIGHT`, `PREPARE_SETUP_BRANCH`, `POLICY_PLAN`, `AWAIT_OWNER_POLICY_DECISION` when a write is needed, `APPLY_AND_READBACK`, `SETUP_PR_REVIEW_AND_MERGE`, then `ACTIVATION_RECORD`. The typed checkpoint binds the repository/owner, Activation Issue and ADC generation, default-branch base, predecessor record, committed setup profile SHA, canonical plan SHA, policy evidence, and current stage.
 
-Stage 2 creates or resumes only the one-file setup branch; its name binds the default-branch base, and it never creates the V2 setup PR. A create/update plan waits for one exact V3 chat-confirmed `RULESET_PLAN_APPLY` owner decision and the existing two-line #57 approval, followed by isolated browser device Admin auth; no owner-local approval TTY is required. Exact owned policy is a zero-write `NOOP`. Only after verified double readback does Activation create/reuse the policy-bound V2 setup PR.
+Stage 2 creates or resumes only the one-file setup branch; its name binds the default-branch base, and it never creates the V2 setup PR. A create/update plan waits for one exact V3 chat-confirmed `RULESET_PLAN_APPLY` owner decision and the two-line approval on the Activation Issue, followed by isolated browser device Admin auth; no owner-local approval TTY is required. Exact owned policy is a zero-write `NOOP`. Only after verified double readback does Activation create/reuse the policy-bound V2 setup PR.
 
 If current policy no longer matches an open setup proposal, Activation leaves that immutable PR untouched, prepares a new branch generation bound to the current policy, and recomputes the canonical plan before creating another PR. Repeated calls recompute exact subjects and safely resume; stale branch/profile/plan state, 403, collisions, or legacy conflicts remain blocked. The Admin credential is never passed to the regular PR writer.
 
-Ruleset discovery, planning, apply, ownership proof, and effective-policy checks belong to this Activation transaction; normal Phase, Verification, Readiness, User Review, Final Delivery, and owner merge evaluation do not invoke them. Complete Consumer Activation V2 only after #64 merges. No phase label changes during setup or Activation verification. No-op and pending statuses include a complete mode-specific setting inventory; external-reviewer V1 marks the solo-owner Ruleset as `UNSUPPORTED`, which is outside its mandatory settings.
+Ruleset discovery, planning, apply, ownership proof, and effective-policy checks belong to this Activation transaction; normal Phase, Verification, Readiness, User Review, Final Delivery, and owner merge evaluation do not invoke them. No phase label changes during setup or Activation verification. No-op and pending statuses include a complete mode-specific setting inventory; external-reviewer V1 marks the solo-owner Ruleset as `UNSUPPORTED`, which is outside its mandatory settings.
 
 Each successful Activation comment is linked to the previous record ID. For each Required Check, issuance selects the latest run created no later than the exact PR `merged_at`, with Check Run ID as the deterministic tie-breaker for equal `created_at`; that run must be completed successfully at or before merge. A pending or failed run at merge cannot be rescued by a post-merge rerun.
 
 History reads validate every comment, ADC generation, PR subject and setup branch, main ancestry, pinned Required Check Run IDs/results and their completion-before-merge bound, merger, and predecessor, then compare complete marker snapshots before returning. A partial approval without its Activation record is never treated as active; an exact retry can finish that same PR only.
 
-The setup PR's verified `merged_at` controls strict Issue creation-time routing; the later record-comment timestamp is retained and checked as history. A later Activation appends a successor and does not change older Gate Selection payloads. New selection chooses the latest merged Activation before the Issue's `created_at`; re-running gate-policy follows an existing selection's exact Activation Comment ID and digest through history. Phase validation resolves the same historical authority.
+For V1, the setup PR's verified `merged_at` controls strict Issue creation-time routing; the later record-comment timestamp is retained and checked as history. [DES-F01-012](#des-f01-012) defines the time for V2. A later Activation appends a successor and does not change older Gate Selection payloads. New selection chooses the latest Activation that became effective before the Issue's `created_at`; re-running gate-policy follows an existing selection's exact Activation Comment ID and digest through history. Phase validation resolves the same historical authority.
 
 The consumer path stores the Activation Issue number in the Gate Selection while preserving the existing fixed-cohort payload shape.
 
@@ -247,7 +238,7 @@ The consumer path stores the Activation Issue number in the Gate Selection while
 <a id="des-f01-008-effective-branch-policy-assessment"></a>
 ### 5.1 DES-F01-008 Effective branch-policy assessment
 
-`branch_policy.py` remains pure: it combines the branch flag, legacy protection read, effective branch rules, Ruleset details, current profile mode, and exact trusted checks into the #62-compatible `EffectiveBranchPolicy`. `github.py` owns the GitHub reads and reports HTTP status codes without logging credentials. A 403 is `UNAVAILABLE`; only a verified 404 is evidence that legacy protection is absent. Consumer Activation V2 issuance requires `VERIFIED` plus the active repository Ruleset and readable policy endpoints.
+`branch_policy.py` remains pure: it combines the branch flag, legacy protection read, effective branch rules, Ruleset details, current profile mode, and exact trusted checks into `EffectiveBranchPolicy`. `github.py` owns the GitHub reads and reports HTTP status codes without logging credentials. A 403 is `UNAVAILABLE`; only a verified 404 is evidence that legacy protection is absent. Consumer Activation V2 issuance requires `VERIFIED` plus the active repository Ruleset and readable policy endpoints.
 
 This assessment is not part of ordinary Final Delivery or owner merge-gate evaluation.
 
@@ -255,11 +246,13 @@ This assessment is not part of ordinary Final Delivery or owner merge-gate evalu
 <a id="des-f01-009-exact-plan-ruleset-writes"></a>
 ### 5.2 DES-F01-009 Exact-plan Ruleset writes
 
-`ruleset_management.py` builds the one canonical plan from repository/owner identity, the configured Activation Issue, the exact committed setup-branch profile SHA, default-branch policy, the one same-name repository Ruleset, its ownership predecessor, and open PRs. The plan digest also binds the ADC/predecessor/setup-branch generation for Activation. A create/update plan stays pending until the exact V3 chat-confirmed decision and existing owner-authenticated Issue #57 approval are read back.
+`ruleset_management.py` builds the one canonical plan from repository/owner identity, the configured Activation Issue, the exact committed setup-branch profile SHA, default-branch policy, the one same-name repository Ruleset, its ownership predecessor, and open PRs. The plan digest also binds the ADC/predecessor/setup-branch generation for Activation. A create/update plan stays pending until the exact V3 chat-confirmed decision and the owner-authenticated approval on the Activation Issue are read back.
 
 The isolated browser device Admin client then calls the existing `apply_ruleset_plan`; it is the only Ruleset writer. Before a POST or PUT it atomically writes a local intent bound to the plan, approval ID, and predecessor. A retry after `WRITE_STARTED` performs reads only: it verifies the original preconditions, the unique exact Ruleset ID/body, and the effective policy, then appends or reuses the one matching ownership record. An exact already-owned policy is a zero-write `NOOP`. No intent means an unowned same-name Ruleset cannot be adopted.
 
 Ambiguous state blocks without a second write or rollback. Ordinary Activation users do not run a separate Ruleset preparation workflow.
+
+The Ruleset write works only for the Activation of `puchinya/ai-agent-workflow`, with its fixed repository ID, owner ID, and Activation Issue #57 ([REQ-F01-009](../specs/workflow-spec.md#req-f01-009)). `delivery consumer-activation-ruleset-apply` only verifies an unchanged Ruleset.
 
 The managed state is `P-ASES Final Delivery (managed)` at repository scope, active on `~DEFAULT_BRANCH`, with no bypass actors, the exact trusted Required Check set, zero required approvals, resolved review threads, supported merge methods, and `non_fast_forward`. The exact body digest, owner-approval comment ID, and predecessor form append-only ownership evidence on the configured Activation Issue. Future PUTs require the prior ruleset ID and digest from that evidence. Other Rulesets and legacy protection are never mutated.
 
@@ -289,29 +282,25 @@ For V1, `activated_at` remains the setup PR `merged_at`. For V2, the record's Gi
 <a id="des-f01-013-bootstrap-and-independent-delivery-gates"></a>
 ### 5.6 DES-F01-013 Bootstrap and independent delivery gates
 
-**Historical delivery sequence, superseded by the one-time development exception:** the former #63 route described implementation; successor ADC and Phase receipts; PR #64 current-HEAD gates and `Refs #63` merge; then Activation V2, Ruleset readback, and one-shot Issue closure. PR #64 is merged and Issue #63 is closed. The exception close did not establish normal Final Delivery success; outstanding Ruleset/Activation V2 work is tracked by Issue #71. Preserve this sequence and its evidence only as history; do not replay it.
-
 Final Delivery's P-ASES evidence includes exact HEAD/ADC/Binding/Phase, Verification, Acceptance, Self-Audit, Independent Review, User Review, trusted Required Checks, PR identity and mergeability. For `solo_owner`, the normal `PASES_FINAL_DELIVERY_V3` explicitly has no branch-policy digest; V1/V2 stored result bytes and hashes remain unchanged. Final Delivery and owner merge gates do not read Rulesets or require a managed/effective policy. GitHub enforces its native branch/merge constraints at merge time and a rejection blocks without bypass or retry.
 
-Historically, #63 used the deferred association while ordinary PRs kept standalone `Closes #N` and normal GitHub auto-close behavior. The shared closing-reference detector recognizes case-insensitive GitHub close/closes/closed, fix/fixes/fixed, and resolve/resolves/resolved forms with optional colons and supports both `#N` and `OWNER/REPO#N`; repository-qualified references are compared against the target repository case-insensitively.
+Ordinary PRs have a standalone `Closes #N` line and use normal GitHub auto-close behavior. A PR with a deferred close has a standalone `Refs #N` line. The shared closing-reference detector recognizes case-insensitive GitHub close/closes/closed, fix/fixes/fixed, and resolve/resolves/resolved forms with optional colons and supports both `#N` and `OWNER/REPO#N`; repository-qualified references are compared against the target repository case-insensitively.
 
-The former #64 merge preflight applied this detector to PR title/body, all commits and the planned merge message, then also checks GitHub `closingIssuesReferences` and Issue cross-reference metadata. Any auto-close token/relation or incomplete read blocks; merge and merged-commit readbacks use the same detector. Activation `ACTIVE` is post-merge completion evidence and does not gate the earlier #64 merge; its `created_at` must be later than the #64 merge. PR #62 later reuses the shared branch-policy and profile APIs without changing its #60 ADC or closing association.
+The merge preflight of a deferred close applies this detector to PR title/body, all commits and the planned merge message, then also checks GitHub `closingIssuesReferences` and Issue cross-reference metadata. Any auto-close token/relation or incomplete read blocks; merge and merged-commit readbacks use the same detector. An `ACTIVE` Activation is evidence for the later Issue close and does not gate the merge ([DES-WF-006](#des-wf-006)).
 
 Before User Review readiness, the host starts and joins one dedicated native Independent Review subagent and obtains its actual result. The child authors the raw context artifact and the parent ingests it unchanged. The V2 review record reports `HIGH` when all spawn/session, reviewer, and implementation-binding identifiers are available and match, or `LIMITED` when any are unavailable. Missing identifiers alone do not block an actual child review or Readiness.
 
 No child result, failed or unknown spawn/join, known implementation-context result, stale HEAD, malformed result, available mismatching binding, or blocking finding blocks. A complete current PASS set triggers one automatic User Review session start; that pending session is not an approval.
 
-`ExecutionBinding` uses the current nine-field row, including `branch_ref`, either as a single record or inside the append-only history wrapper. The prior eight-field form is outside the supported contract and may be rejected by read/resume commands; callers must not assume compatibility, branch inference, migration, or automatic rewrite. At `ready`, a linked test source file must already exist in the branch commit, but it may be a failing scaffold awaiting implementation; the receipt binds its path and bytes without claiming a test pass.
+`ExecutionBinding` uses the nine-field row, including `branch_ref`, either as a single record or inside the append-only history wrapper. A reader rejects an older row with eight fields. Only `work bind` converts it, and it uses the branch that the caller names. At `ready`, a linked test source file must already exist in the branch commit, but it may be a failing scaffold awaiting implementation; the receipt binds its path and bytes without claiming a test pass.
 
 Execution may extend that source, and later verification establishes the outcome.
 
 After `issue advance` attempts its label PUT, both a normal response and an error/lost response take the same readback path. The runtime checks Issue number, repository URL, non-PR/open identity, unchanged body and complete intended label set, including kind, phase, and attention. Ordinary Issues also revalidate the current approved ADC pointer and comment generation. Any mismatch returns `BLOCKED` and states that the PUT may already have applied; the runtime does not roll labels back or retry automatically.
 
-The existing `kind:parent` definition remains migration-owned; ordinary procedures create no kind label ([DES-KIND-002](#des-kind-002)). `issue_graph.py` owns only the child initialization definition `phase:requirements` (`0e8a16`, `Workflow phase: requirements`). It checks the repository definition before creating a child, creates a missing definition with exact readback, then creates the child with that label and existing `enhancement`. Existing children may have one matching `kind:child` label, and must have at most one valid phase and at most one attention label.
+Ordinary procedures create no kind label ([DES-KIND-002](#des-kind-002)). `issue_graph.py` owns only the child initialization definition `phase:requirements` (`0e8a16`, `Workflow phase: requirements`). It checks the repository definition before creating a child, creates a missing definition with exact readback, then creates the child with that label and existing `enhancement`. Existing children may have one matching `kind:child` label, and must have at most one valid phase and at most one attention label.
 
-Fixed legacy Bootstrap children #27–#32 are read without automatic relabeling. A create response lost after GitHub writes is recovered only when one exact child marker can be read back.
-
-The structural Contract preflight is a separate local flow: the CLI reads the explicit source path, `contracts.py` reuses `_prepare_contract_input` and `_contract_h2_headings`, and bounded JSON reports the normalized payload identity. It neither writes a mirror nor contacts GitHub. The implementation Skill invokes it before saving or publishing new contracts created from the canonical template; legacy contract APIs and historical reads do not depend on it.
+A create response lost after GitHub writes is recovered only when one exact child marker can be read back.
 
 <a id="des-f01-014"></a>
 <a id="des-f01-014-activation-scoped-administrator-session"></a>
@@ -329,9 +318,11 @@ Before an Admin plan or apply, the selected authenticated client verifies owner/
 <a id="des-f01-015-chat-confirmed-decisions-and-separated-operations"></a>
 ### 5.8 DES-F01-015 Chat-confirmed decisions and separated operations
 
-`owner_consent.py` preserves V1 delegated and V2 owner-local-TTY semantics and adds V3 `chat_confirmed_gh_v1` records. V3 means operator-reported direct same-conversation user approval followed by an authenticated GitHub owner action. It does not provide an independent broker, signed chat, or cryptographic user-role provenance. `approval_scope_sha256` binds the exact presentation and is not a signature. The chat host must provide a real direct user-role event; otherwise the path blocks as `CHAT_PROVENANCE_UNAVAILABLE` and does not write.
+`owner_consent.py` preserves V1 delegated, V2 owner-local-TTY, and V3 `chat_confirmed_gh_v1` semantics. Ordinary Issues use V4 ([section 13](#owner-authorization-in-standard-hosts)); for them, V3 records are only read. V3 means operator-reported direct same-conversation user approval followed by an authenticated GitHub owner action. It does not provide an independent broker, signed chat, or cryptographic user-role provenance. `approval_scope_sha256` binds the exact presentation and is not a signature.
 
-The standard route has no owner-local approval TTY, SHA retyping, GitHub UI, `--approved`, or file-based consent. CLI `owner-authorize-commit` fails closed; only the in-process chat integration passes an ephemeral typed grant to the writer.
+The chat host must provide a real direct user-role event; otherwise the path blocks as `CHAT_PROVENANCE_UNAVAILABLE` and does not write.
+
+The V3 route has no owner-local approval TTY, SHA retyping, GitHub UI, `--approved`, or file-based consent. `owner-authorize-commit` cannot write a V3 record; only the in-process chat integration passes an ephemeral typed grant to the writer.
 
 `owner_authorization.py` builds and revalidates a canonical exact-scope plan, verifies the configured owner actor and current subject, appends once through the `GitHub` adapter, and performs complete direct/list/direct readback. V3 binds repository/Issue/operation/subject, plan and approval-scope digests, optional PR/HEAD, owner ID, channel, and predecessor. V1/V2 history remains append-only and unchanged. GitHub API reads and writes stay in `github.py` and invoke only `gh`; JSON request bodies use stdin. Repository refs and Git objects use the existing Git boundary for fetch/push/readback.
 
@@ -339,24 +330,16 @@ No connector, SDK, direct HTTP, or UI write is accepted.
 
 History collection recognizes owner decisions only when the body starts with the exact owner-decision HTML marker prefix, and recognizes User Review decisions from the top-level JSON `schema`. Unknown or malformed carrier-shaped records block; ordinary contract prose that mentions schema names is ignored. This keeps unrelated Issue comments out of the append-only carrier chain without weakening validation of actual records.
 
-The four operation classes are separate: ADC_SUPERSEDE binds exact successor bytes and the direct current approved predecessor, then uses the existing ADC publisher. The former Issue #63-specific automatic Phase Intent/Applied writer is retired; active Phase state uses generic/current-only readers, and sealed V1 adoption remains immutable compatibility.
+The operation classes are separate. ADC_SUPERSEDE binds exact successor bytes and the direct current approved predecessor, then uses the existing ADC publisher. The publication does not change the Phase.
 
-RULESET_PLAN_APPLY binds the exact plan and additionally verifies the existing exact two-line #57 approval before the single Ruleset writer; USER_REVIEW uses a dedicated V3 carrier bound to session, Readiness, ADC, HEAD, feedback and plan scope and enters the existing full evaluator; Setup PR and #64 each use independent exact-HEAD PR_MERGE decisions. The GitHub read verifier is a transport identity distinct from the pinned repository owner and PR author. It never supplies owner identity or approval authority. Final Delivery repeats User Review carrier and snapshot reads.
+RULESET_PLAN_APPLY binds the exact plan and additionally verifies the exact two-line approval on the Activation Issue before the single Ruleset writer. USER_REVIEW uses a dedicated carrier bound to session, Readiness, ADC, HEAD, feedback and plan scope and enters the existing full evaluator. Each merge, including a setup PR merge, uses an independent exact-HEAD PR_MERGE decision. The GitHub read verifier is a transport identity distinct from the repository owner and PR author. It never supplies owner identity or approval authority. Final Delivery repeats User Review carrier and snapshot reads.
 
 Merge gates, durable intent and read-only recovery remain unchanged.
 
-**Status: RETIRED; historical design record only.** `phase_rebaseline.py` no longer exists as an active writer and MUST NOT be restored or invoked. This preserved #63 account describes its former validation of the approved ADC pointer chain from the pinned baseline. The original V1 Intent/Applied pair remains immutable evidence for the first physical `ready -> requirements` label update; active runtime does not replay the retired writer or traverse old ADC bodies.
-
-Both published V1 payloads recorded `executor_user_id`, checked against the stable GitHub User author and paired Applied author; the backward-compatible form could omit that optional field. The two incomplete #63 ADC edges were authorized by the then-current ADC and recorded through V3 pairs under DES-F01-018. Later ordinary ADC generations used V2 pairs linked to the preceding Applied ID and payload digest. V2 `adopt_existing_requirements` bound the Issue body digest and complete sorted labels, required `requirements` and `kind:single`, and made no label update.
-
-The historical runtime reread carrier history, Issue state, and ADC generation before Applied; interrupted Intent recovery appended only its exact matching Applied record. These details describe the retired route; active lifecycle paths use generic/current-only validation, and the immutable #63 journal remains historical evidence.
-
-For a new approved ADC publication, the shared `validate_approval_ready_adc` check is run from owner-plan preview, chat-confirmed commit, `publish_adc`, and direct CLI publication before the first write. It checks final title/header/status and, for a successor, exact equality between the candidate's declared predecessor Issue/comment/SHA and the currently verified approved pointer. It never rewrites bytes after approval.
+For a new approved ADC publication, the shared `validate_approval_ready_adc` check is run from owner-plan preview, its commit, `publish_adc`, and direct CLI publication before the first write. It checks final title/header/status and, for a successor, exact equality between the candidate's declared predecessor Issue/comment/SHA and the currently verified approved pointer. It never rewrites bytes after approval.
 
 `parse_adc` and `verify_adc_generation` remain structural/history readers so a prior immutable approved pointer whose body contains draft-only text remains readable; draft publication is unchanged.
 
-<a id="des-f01-018"></a>
-<a id="des-f01-018-exact-phase-evidence-recovery"></a>
 <a id="des-f01-016"></a>
 <a id="des-f01-016-native-independent-review-execution-and-confidence"></a>
 ### 5.9 DES-F01-016 Native Independent Review execution and confidence
@@ -375,43 +358,45 @@ V1/V2 bytes and readers remain unchanged for historical inspection, but cannot s
 <a id="des-f01-031-generic-adc-authorized-phase-rebaseline"></a>
 ### 5.10 DES-F01-031 Generic ADC-authorized Phase rebaseline
 
-The former Issue #63-specific `phase_rebaseline.py` route is retired. The ordinary restart path remains generic: `issue phase-restart ISSUE` verifies the exact current approved ADC and parses one canonical `PASES_PHASE_RESTART_AUTHORIZATION_V1` block outside code fences. It accepts only an open single or child Issue at `phase:execution`, with a matching current ExecutionBinding generation and the exact `execution -> requirements` declaration. No Issue number, SHA, title, or prose sentence is embedded in the generic policy.
+`issue phase-restart ISSUE` (alias `phase-rebaseline`) verifies the exact current approved ADC and parses one canonical `PASES_PHASE_RESTART_AUTHORIZATION_V1` block outside code fences. It accepts only an open single or child Issue at `phase:execution`, with a matching current ExecutionBinding generation and the exact `execution -> requirements` declaration. No Issue number, SHA, title, or prose sentence is embedded in the generic policy.
 
 The operation serializes canonical Intent and Applied comment records. Intent is persisted and read back before the final live-state recheck. The sole full-label update is permitted only while the complete label set still matches the planned before-state. Applied is written only after exact after-state readback. Each carrier is verified by complete direct/list/direct snapshots, stable GitHub User identity, exact Issue/repository URLs, immutable created/updated timestamp, and byte-identical body.
 
 Restart history discovery retains malformed/edited reserved marker candidates even when bounded comment punctuation/whitespace edits (including separated hyphens) change their first line; ordinary prose mentions outside a header are ignored. These candidates block rather than disappear from the journal. Lost responses are reconciled by reads and cannot cause a second update. There is no atomic GitHub ETag/CAS guarantee for the label endpoint; the workflow assumes one P-ASES writer and blocks on any observed competing state.
 
-An Applied record defines the active Phase generation for its exact ADC and Binding. Existing V1 phase decisions need no schema rewrite. While a restart Applied record is active, new phase receipts use `PASES_PHASE_DECISION_V2` and bind the Applied comment ID and exact body digest; V1 serialization stays byte-identical. The reader recognizes the reserved plain-text `PASES_PHASE_DECISION_V*` marker family, parses only canonical V1/V2 bodies, and verifies recognized history direct/list/direct against the authenticated GitHub User.
+An Applied record defines the active Phase generation for its exact ADC and Binding. Existing V1 phase decisions need no schema rewrite. While a restart Applied record is active, new phase receipts bind the Applied comment ID and exact body digest. They use `PASES_PHASE_DECISION_V3` when the ADC has an implementation boundary table, and V2 in other cases; V1 serialization stays byte-identical. The reader recognizes the reserved plain-text `PASES_PHASE_DECISION_V*` marker family, parses only canonical bodies of a known version, and verifies recognized history direct/list/direct against the authenticated GitHub User.
 
 A malformed edited header remains a history candidate and blocks the operation. Generation lookup compares the initial candidate IDs/bodies with the later verified history, blocking an edit or deletion between reads. With no restart marker, generation lookup parses every reserved Decision candidate before returning: malformed candidates and canonical V2 without an Applied predecessor block, while valid V1-only history preserves the pre-restart route. The current approved ADC, current Binding, and matching restart Applied record are revalidated at each later phase transition.
 
-Old decisions remain historical and cannot satisfy the restarted generation even when they name the same ADC. A completed restart replay is a NOOP only at its exact after-label snapshot or when an unbroken same-generation V2 chain explains the live labels.
+Old decisions remain historical and cannot satisfy the restarted generation even when they name the same ADC. A completed restart replay is a NOOP only at its exact after-label snapshot or when an unbroken same-generation receipt chain explains the live labels.
 
 Each receipt in that chain is revalidated read-only against ADC-declared paths, authorized skip reasons, regular branch blobs and SHA-256 values at the receipt commit, and normal READY traceability constraints; linked documents for authorized skipped specification/design roles are fetched from that same historical commit, while executable sources are loaded only for current ADC requirement rows. Existing path, anchor, skip, allowlist, committed-blob, digest, and source checks remain authoritative; later working-tree state is not used to invent historical evidence.
 
 A later execution label also requires READY proof revalidation. For a later authorized restart, the predecessor is the newest valid Applied or Phase Decision event; a later decision therefore supersedes an older Applied event as the immediate predecessor. An incomplete restart Intent from any prior ADC generation blocks all further Phase operations. If no restart record exists for a normal execution, the ordinary ADC/Binding generation remains active. A later successor ADC requires its own authorized generation and cannot inherit the prior restart authority.
 
-The exact approved ADC is the only authorization for a single rebaseline. Intent/Applied receipts are technical records. The typed authorization marker is one-shot, current-pointer-bound, and has a fixed transition pair and `max_applications=1`; absent, duplicate, edited, stale, malformed, or mismatched markers block before writes. The former Issue #63 `phase_rebaseline.py` writer is retired; sealed V1 adoption and all published V1/V2/V3 records remain immutable compatibility history. Current Phase operations use generic/current-only validation without Issue-number-specific routing.
+The exact approved ADC is the only authorization for a single restart. Intent/Applied receipts are technical records. The typed authorization marker is one-shot, current-pointer-bound, and has a fixed transition pair and `max_applications=1`; absent, duplicate, edited, stale, malformed, or mismatched markers block before writes. Current Phase operations use generic/current-only validation without Issue-number-specific routing.
 
 <a id="des-f01-038"></a>
 <a id="des-f01-038-historical-binding-provenance"></a>
 ### 5.11 DES-F01-038 Historical Binding provenance
 
-Treat the missing old ExecutionBinding as an absent capability with a stable BLOCKED_BINDING_PROVENANCE_MISSING result. Preserve the five-generation digest only as an opaque historical reference with provenance UNVERIFIED. The epoch selector has its own schema and cannot insert a fabricated row into execution-binding.json.
+Treat the missing old ExecutionBinding as an absent capability. Work stops, and no command reconstructs, relabels, or overwrites the Binding history. A new execution epoch is a separate generation with its own schema. It cannot insert a row into `execution-binding.json`, and the provenance of the earlier Binding stays `UNVERIFIED`.
 
 <a id="des-f01-042"></a>
 <a id="des-f01-042-current-evidence-selection"></a>
 ### 5.12 DES-F01-042 Current evidence selection
 
-After the approved epoch-3 rebaseline, the Issue #71 active selector verifies the complete `PASES_ISSUE_EXECUTION_EPOCH_V3` journal, current approved ADC, immutable attachment, Issue body/labels, branch and remote HEAD. The epoch-2 V2 journal remains immutable predecessor history and cannot satisfy the current selector. Phase evidence uses the active epoch-3 Applied ID/body digest as the Phase generation. PRBinding V4 and WorkCheckpoint V3 carry only the active `execution_epoch_sha256`; readiness verifies that bridge against the current epoch.
+`current_epoch.py` selects the active epoch for any Issue. It verifies the local epoch and attachment files, the Applied record that they name, the current approved ADC, the branch, and the remote HEAD. Phase evidence uses the Applied ID and body digest as the Phase generation. PRBinding V4 and WorkCheckpoint V3 carry only the active `execution_epoch_sha256`; a main-integration successor uses a later PRBinding schema. Readiness verifies that bridge against the current epoch.
 
-Current-epoch PR ensure validates the exact standalone association mode declared by the requested body against the live PR and leaves PR metadata unchanged; Issue #71 retains its deferred-close `Refs #71` association. Generic Issues still use ExecutionBinding and generic Phase restart; Issue 63 retains its adopted-epoch selector. No selector falls back from an invalid Issue 71 epoch to V1 or epoch-2 history.
+The persisted files select the identity: the epoch and its attachment, the V1 Binding, or the sealed adoption of Issue #63. The Issue number does not select it. An active epoch must not coexist with a V1 Binding, and an invalid epoch never falls back to another identity. Readiness cites only the files of the validated identity, and each cited file must exist.
+
+`pr ensure` validates the exact standalone association mode declared by the requested body against the live PR and leaves PR metadata unchanged.
 
 <a id="des-f01-043"></a>
 <a id="des-f01-043-shared-local-eligibility-guard"></a>
 ### 5.13 DES-F01-043 Shared local eligibility guard
 
-One capability check guards every live Activation and administrative CLI and direct-runtime entrypoint. It checks known Cloud/hosted/CI/SSH/remote markers, requires interactive stdin and visible output, and asks the operator to confirm control of the local host. Authenticated owner identity and complete current Admin policy readback are checked through the isolated device client before a plan or apply. Local Codex, local Claude Code and owner-controlled VMs receive the same treatment; no agent name or missing marker proves locality.
+One capability check guards every live Admin operation and Activation V2 operation, in the CLI and in the direct runtime ([REQ-F01-008](../specs/workflow-spec.md#req-f01-008)). It checks known Cloud/hosted/CI/SSH/remote markers, requires interactive stdin and visible output, and asks the operator to confirm control of the local host. Authenticated owner identity and complete current Admin policy readback are checked through the isolated device client before a plan or apply. Local Codex, local Claude Code and owner-controlled VMs receive the same treatment; no agent name or missing marker proves locality.
 
 Cloud, hosted, CI, remote, noninteractive and unconfirmed contexts fail before writes. The operator statement remains an operational trust assumption, not machine attestation.
 
@@ -427,20 +412,24 @@ The existing isolated-gh-device route creates a fresh private mode-0700 GH_CONFI
 
 Keep ruleset_management.py::apply_ruleset_plan as the only Ruleset writer. A newly computed exact plan and separate RULESET_PLAN_APPLY decision are required before it runs; a separate exact-HEAD PR_MERGE decision is required before Setup PR merge. Neither ADC, migration, authentication, CI, nor review substitutes for these authorities. Missing chat provenance produces no approval-dependent write.
 
-<a id="des-wf-003"></a>
-<a id="des-wf-003-workspace-execution-flow"></a>
-<a id="5-des-wf-003-workspace-execution-flow"></a>
 <a id="des-f01-067"></a>
 <a id="des-f01-067-issue-71-epoch-3-phase-generation"></a>
 <a id="des-f01-067-execution-epoch-reset-and-active-identity"></a>
 ### 5.16 DES-F01-067 Execution epoch reset and active identity
 
-A repository- and Issue-scoped bootstrap validates the typed authorization against the current ADC and immutable predecessor evidence, then uses one forward-only state machine: direct/list/direct preflight; one Intent; a second complete preflight; at most one complete-label replacement; label readback; one matching Applied record; and a canonical local epoch identity plus workspace attachment. Durable Issue comments remain the source of journal truth, while the local files attach that verified identity to this exact branch/worktree.
+`epoch_lifecycle.reset_execution_epoch` validates the typed `PASES_EXECUTION_EPOCH_RESET_AUTH_V1` marker of the current approved ADC. It accepts any open ordinary Issue that has no V1 Binding and no earlier reset record. It has no Issue-number rule.
 
-The epoch-3 reader is the only active-generation selector for Issue #71. It checks the current approved ADC, exact repository/Issue identity and body, the Issue kind `single`, the unique phase label, branch/base ancestry, canonical local files and attachment paths, and the immutable Intent/Applied chain. Phase receipt generation and restart lookup use the Applied comment ID and exact body digest. Legacy V1 Binding, epoch-2 records, and old READY receipts remain readable history but cannot satisfy the new generation.
+The writer uses one forward-only sequence: preflight; a create-only local attempt; one Intent; a second complete preflight; at most one complete-label replacement; label readback; one matching Applied record; and the canonical local epoch identity plus workspace attachment. Each GitHub record is read direct/list/direct. The Issue comments are the source of journal truth. The local files attach that identity to this exact branch and worktree.
 
-Ordinary Issues and Issue #63 continue through their existing independent readers.
+An existing valid epoch returns `NOOP`. An uncertain response blocks, and no write is repeated. `--restore-local` rebuilds missing local files from the one published pair without a GitHub write.
 
+`current_epoch.read_current_epoch` is the only reader of an active epoch. Phase receipt generation and restart lookup use the Applied comment ID and exact body digest. A V1 Binding, records of an earlier epoch, and old READY receipts remain readable history but cannot satisfy the new generation.
+
+An Issue without epoch files uses its `ExecutionBinding`.
+
+<a id="des-wf-003"></a>
+<a id="des-wf-003-workspace-execution-flow"></a>
+<a id="5-des-wf-003-workspace-execution-flow"></a>
 ## 6 DES-WF-003 Workspace execution flow
 
 ```text
@@ -466,19 +455,11 @@ The child authors its raw result; the parent does not edit findings, review unit
 
 Verification and Acceptance bind the current open, non-draft, same-repository PR and its exact HEAD for every Issue. Their common PR readback accepts the sole standalone `Closes #N` or `Refs #N` association without Issue-number-specific PR/branch exceptions; frozen branch/base constraints are checked by the active execution identity, PRBinding, and operation-specific gates, not a hardcoded Verification table. Acceptance derives upstream dependency blockers only from the current ADC `Dependencies` section, never from an Issue-number fallback.
 
-Absent declarations do not silently inject legacy dependency edges. Tests in `tests/test_verification_cli.py` cover arbitrary Issue/PR subjects, both association modes, invalid PR identity, and declared dependencies. Verification/Acceptance immutable result publication uses `cli._matching_immutable_evidence_comments`: stream the complete Issue comment range newest-first without materializing unrelated bodies, detect duplicate identical evidence bodies across pages, and verify the Issue comment count before reuse or POST.
+Absent declarations do not silently inject dependency edges. Tests in `tests/test_verification_cli.py` cover arbitrary Issue/PR subjects, both association modes, invalid PR identity, and declared dependencies. Verification/Acceptance immutable result publication uses `cli._matching_immutable_evidence_comments`: stream the complete Issue comment range newest-first without materializing unrelated bodies, detect duplicate identical evidence bodies across pages, and verify the Issue comment count before reuse or POST.
 
 After a no-match, another count read immediately before POST rejects intervening comments; an ambiguous POST outcome triggers a fresh unique-body readback, never a blind retry. Without a durable evidence comment ID, no earlier Issue/ADC cutoff is assumed. `tests/test_immutable_evidence_comment_scan.py` covers multi-page scans, duplicate detection, empty histories, ambiguous POST and count drift.
 
-The host Skills and adapters own the single orchestration sequence; there is no persistent parallel phase state machine. `delivery run` performs the mechanical part of this sequence from the Plan to Readiness and keeps no state. After ADC approval/rebaseline and exact Binding, the host establishes the specification/design/Oracle artifacts and receipts, enters `ready` and `execution`, and implements at the exact current HEAD. While still in `execution`, it completes current Verification, Acceptance, Self-Audit, and a current Independent Review.
-
-Every finding that the work can fix is fixed before phase advancement, also a nonblocking C or a D, and requires a new HEAD that the same child reviews. Missing host identifiers lower provenance confidence but do not block an otherwise valid review. Only after every prerequisite passes does the host run `issue advance ... verification`, then `delivery readiness`, then `user-review start`.
-
-The runtime independently prevents ordinary single/child readiness PASS outside `verification`, except identical-session recomputation in `user-review`; it checks Issue phase before User Review creates local session or feedback evidence. User Review CLI kind is derived from the Issue's native relations when `--kind` is omitted; an explicit value must match, and contradicting or duplicate kind labels block before writes. A matching session written before an interrupted Phase update is resumed by `sync` without changing `started_at`, followed by the ordinary Phase update/readback.
-
-`PENDING` with verified session, feedback snapshot, and `phase:user-review` is normal waiting, not failure or approval. Once `verification` is reached, the phase graph has no backward edge to `execution`; required code rework blocks for a separate decision.
-
-The host Skills and adapters own the single orchestration sequence; there is no persistent parallel phase state machine. `delivery run` performs the mechanical part of this sequence from the Plan to Readiness and keeps no state. After ADC approval/rebaseline and exact Binding, the host establishes the specification/design/Oracle artifacts and receipts, enters `ready` and `execution`, and implements at the exact current HEAD. While still in `execution`, it completes current Verification, Acceptance, Self-Audit, and a current Independent Review.
+The host Skills and adapters own the single orchestration sequence; there is no persistent parallel phase state machine. `delivery run` performs the mechanical part of this sequence from the Plan to Readiness and keeps no state. After the ADC approval, an optional phase restart, and the exact Binding, the host establishes the specification/design/Oracle artifacts and receipts, enters `ready` and `execution`, and implements at the exact current HEAD. While still in `execution`, it completes current Verification, Acceptance, Self-Audit, and a current Independent Review.
 
 Every finding that the work can fix is fixed before phase advancement, also a nonblocking C or a D, and requires a new HEAD that the same child reviews. Missing host identifiers lower provenance confidence but do not block an otherwise valid review. Only after every prerequisite passes does the host run `issue advance ... verification`, then `delivery readiness`, then `user-review start`.
 
@@ -486,64 +467,54 @@ The runtime independently prevents ordinary single/child readiness PASS outside 
 
 `PENDING` with verified session, feedback snapshot, and `phase:user-review` is normal waiting, not failure or approval. Once `verification` is reached, the ordinary `advance` graph still has no backward edge. The separate `runtime/p_ases/verification_rework.py::verification_rework` command verifies an exact-HEAD unresolved A finding or failing Verification result, current ADC/Binding/PR and committed Phase generation, and the absence of an existing User Review session.
 
-It appends one immutable Intent, applies at most one complete-label `verification → execution` update, and appends one Applied record. Journal history is direct/list/direct verified and chained by predecessor digest; errors and ambiguous PUTs do not blindly retry. Three successful corrections per ADC generation are allowed; a subsequent `execution → verification` requires a new descendant HEAD (`require_rework_progress`). Old evidence remains historical only, and each new HEAD needs new QA and CI, and the same child reviews it.
+It appends one immutable Intent, applies at most one complete-label `verification → execution` update, and appends one Applied record. Journal history is direct/list/direct verified and chained by predecessor digest; errors and ambiguous PUTs do not blindly retry. Three successful corrections per ADC generation are allowed; a subsequent `execution → verification` requires a new descendant HEAD (`require_rework_progress`). Old evidence remains historical only. Each new HEAD needs new Verification, Acceptance, Self-Audit, and CI, and the same child reviews it.
 
 C/D findings alone do not authorize this transition, so they are fixed while the Issue is still in `execution`, as [REQ-GRD-007](../specs/runtime-spec.md#req-grd-007) requires.
 
-**Generic Owner authorization and completion contract (current):** Ruleset plans retain their own repository, repository-ID, owner-ID, Activation Issue, Required Checks and plan digest. The operator supplies the exact approval comment ID; the reader identifies the decision's carrier Issue from the direct GitHub comment's repository-scoped `issue_url`, then verifies the *entire* typed Owner decision against that Issue, owner and plan digest. Missing or mismatched approval cannot authorize an Admin write.
+**Owner authorization and completion.** Ruleset plans retain their own repository, repository-ID, owner-ID, Activation Issue, Required Checks and plan digest. The operator supplies the exact approval comment ID; the reader identifies the decision's carrier Issue from the direct GitHub comment's repository-scoped `issue_url`, then verifies the *entire* typed Owner decision against that Issue, owner and plan digest. Missing or mismatched approval cannot authorize an Admin write.
 
-The ordinary Authorization Plan for `RULESET_PLAN_APPLY` binds its decision Issue and target to the plan's configured Activation Issue; historical V2 plans with an owner decision on #63 remain readable only through their exact existing comment IDs, with no fallback search. Admin writes still require isolated local device credentials and repeated Ruleset/policy readback. The first-party Owner authorization repository/owner identity remains pinned in `owner_authorization.py`; changing repository-level ownership is not part of this migration.
+The ordinary Authorization Plan for `RULESET_PLAN_APPLY` binds its decision Issue and target to the plan's configured Activation Issue; historical V2 plans with an owner decision on #63 remain readable only through their exact existing comment IDs, with no fallback search. Admin writes still require isolated local device credentials and repeated Ruleset/policy readback. The owner identity of the production repository remains pinned in `owner_authorization.py`. A consumer uses its verified identity ([DES-E2E-001](#des-e2e-001)).
 
 For ordinary `PR_MERGE` on a deferred-close `Refs #N` Issue, `owner_authorization.deferred_merge_details` binds the requested Issue/PR/HEAD and rejects competing close references in PR body, title, commits, GitHub closing-Issue metadata and Issue-side cross references. The exact plan contains its safe merge title/message and a one-shot merge attempt record. `delivery finalize` derives the Issue and PR from the command's exact subject, the Activation locator from the validated project profile, and only closes after a fresh ACTIVE V2 policy proof effective *after* PR merge.
 
-A durable Issue-close intent is created exclusively before the single PATCH; ambiguous closure is recovered only through direct/list/direct state readback and never retried. An unrelated Issue, altered plan or missing isolated Admin policy proof must not be treated as approved. The historical Issue #63/PR #64 deferred-merge helper remains a read-compatible adapter that preserves previously approved bytes, not a new authorization shortcut.
+A durable Issue-close intent is created exclusively before the single PATCH; ambiguous closure is recovered only through direct/list/direct state readback and never retried. An unrelated Issue, altered plan or missing isolated Admin policy proof must not be treated as approved. An Activation that skipped the Ruleset uses schema version 3 and cannot give this proof; [#140](https://github.com/puchinya/ai-agent-workflow/issues/140) decides the correction.
 
-For newly authorized execution-origin recovery, the generic `epoch_lifecycle.reset_execution_epoch` and `phase_rework_lifecycle.apply_phase_rework` consume current typed ADC authorization for any valid Issue; their post/label one-shot boundaries remain authoritative. The historical `execution_adoption.py` V1 plan and its exact Issue #63/PR #64/ADC hashes are sealed compatibility records, **not** a template for creating new V1 adoption records under arbitrary Issues.
+For execution-origin recovery, the generic `epoch_lifecycle.reset_execution_epoch` and `phase_rework_lifecycle.apply_phase_rework` consume current typed ADC authorization for any valid Issue; their post/label one-shot boundaries remain authoritative.
 
-Generic Verification and work-status adopted-state checks use the persisted repository/Issue identity and exact ADC/PRBinding, never Issue-number-only shortcuts. This rejects the alternative of editing or reinterpreting V1 adoption histories to manufacture new owner approval or Binding provenance. A genuinely new adopted-epoch V2 schema, if required beyond typed generic epoch reset, needs separately reviewed requirements and an explicit owner-consent contract.
+`execution_adoption.py` and the `work adoption-*` commands served only the closed Issue #63. Their records stay readable, and no new execution can use them.
 
-**Historical Issue #63 / PR #64 exception; completed and sealed.** The following adoption and continuation paragraphs describe the completed exception only. Issue #63 is closed under the development exception, not normal P-ASES Final Delivery; do not replay these Issue-specific operations. Its unfinished Ruleset/Activation V2 work belongs to Issue #71.
-
-The one-time Issue #63 / PR #64 adoption is a separate prospective origin, not a repair of missing history. Bootstrap implementation is permitted before adoption; after the final bootstrap HEAD is pushed and exact-HEAD Required Checks pass, the host emits the full deterministic plan, obtains one V3 `EXECUTION_ADOPTION` Owner decision for that exact plan and PR HEAD, and calls the explicit apply/readback route.
-
-It records `historical_binding_provenance=UNVERIFIED`, preserves the selected base SHA separately from the observed PR start HEAD, and creates only an adopted epoch plus a physical workspace attachment and first PRBinding. The journal payload's canonical UTC `created_at` is captured before POST; GitHub's immutable carrier `created_at` and `updated_at` are separate persistence timestamps and need not be equal to the payload timestamp. An absent or invalid original tuple never becomes an ordinary `ExecutionBinding`.
-
-Before adoption, no ordinary Phase receipts, Verification, Acceptance, Self-Audit, Independent Review, Readiness, or User Review PASS may be produced. After adoption, the host resumes the usual requirements→specification→design→ready→execution lifecycle and all ordinary QA/Review/User Review gates. The exact adoption approval does not authorize User Review, Ruleset writes, Activation, or merge.
-
-The adopted epoch is the immutable execution origin, while the latest PRBinding is the generation-specific authority. For the single adopted #63/#64 execution, a new approved ADC must first form a complete forward chain from the epoch ADC and have its own completed V2 Phase pair. A dedicated `work adoption-refresh 63` then appends one PRBinding V3 preserving adoption ID, Issue, PR, frozen base and branch while binding the current ADC and exact current PR HEAD; its V2 checkpoint retains the original epoch SHA.
-
-Before that append, normal verification blocks as `ADC_REFRESH_REQUIRED`; before the current generation's Applied receipt it blocks as `ADC_REFRESH_PENDING_PHASE_REBASELINE`. The operation revalidates the immutable remote adoption history and all local/remote ancestry immediately before its create-only append. If only the checkpoint is absent on retry, it appends that one artifact; if both records exist, it is a zero-write NOOP. `work recover` never refreshes, and `pr ensure` can only append a same-current-generation HEAD row. No generic adoption journal or V1 Binding migration is introduced.
+Generic Verification and work-status checks use the persisted repository/Issue identity and exact ADC/PRBinding, never Issue-number-only shortcuts. No command edits or reinterprets an old record to make a new owner approval or Binding provenance.
 
 Git cleanliness sees untracked content in the main checkout. Claude Code’s default `.claude/worktrees/` location is nested under that checkout, but host settings or `WorktreeCreate` hooks can place worktrees elsewhere. Project-owned ignore rules are therefore guidance and configuration, not runtime host-path inference or a universal preflight. This does not change host-owned worktree lifecycle or PR gates. If a local original binding is lost, an exact PR continuation by itself is not evidence for that original base, worktree, or initial HEAD.
 
-The current runtime blocks `work recover` without an authenticated binding. The distinct one-time Issue #63 / PR #64 adoption route above is historical and sealed; no new execution may invoke it. Durable remote anchors and workspace reattachment for ordinary new work remain a separate follow-up.
+`work recover` blocks without an authenticated binding.
 
 <a id="des-f01-097"></a>
 <a id="537-des-f01-097-combined-phase-continuation-and-issue-71-user-review"></a>
 <a id="des-f01-097-combined-phase-continuation-and-solo-owner-identity"></a>
 ### 6.1 DES-F01-097 Combined Phase continuation and solo-owner identity
 
-The current ADC reader discovers the newest approved pointer, verifies its directly addressed ADC body and exact subject, and parses the typed current authorization marker. It does **not** traverse or validate the ordered historical ADC predecessor chain. Current PR/HEAD and any marker-derived commit boundaries are checked independently. Historical ADC bodies stay opaque and do not authorize current operations.
+The current ADC reader discovers the newest approved pointer, verifies its directly addressed ADC body and exact subject, and parses the typed current authorization marker. It does **not** traverse or validate the ordered historical ADC predecessor chain. [DES-F01-098](#des-f01-098) names the operations that do. Current PR/HEAD and any marker-derived commit boundaries are checked independently. Historical ADC bodies stay opaque and do not authorize current operations.
 
-The ADC declares structured Specification, Design, and Testing paths in the Artifact impact section. The strict generic phase-evidence reader parses those roles and paths; the combined ADC reader verifies the same exact section against the approved current contract. A prose-only or mismatched declaration fails before any receipt write.
+The ADC declares structured Specification, Design, and Testing paths in the Artifact impact section. The strict generic phase-evidence reader parses those roles and paths; the ADC reader verifies the same exact section against the approved current contract. A prose-only or mismatched declaration fails before any receipt write.
 
 Historical Phase receipts are checked against their immutable ADC, Phase generation, source commit, authors, and document blobs. Replacement receipts separately bind the exact current Specification/Design bytes authorized by the current-document snapshot. The two snapshots may differ across generations; each must match its own exact subject.
 
-The generic solo_owner identity reader uses a dedicated GET-only client and the current approved ADC, without approved-history chain verification or Issue-number-specific routing. User Review and V3 authorization retain repository, Issue, PR, profile, verifier, HEAD, session, Readiness, feedback, actor, carrier, and direct-chat checks. The profile SHA is computed from UTF-8 bytes after normalizing CRLF pairs to LF, rejects bare CR, and never parses or reserializes JSON.
+The generic solo_owner identity reader uses a dedicated GET-only client and the current approved ADC, without approved-history chain verification or Issue-number-specific routing. User Review authorization retains repository, Issue, PR, profile, verifier, HEAD, session, Readiness, feedback, actor, carrier, and direct-chat checks. The profile SHA is computed from UTF-8 bytes after normalizing CRLF pairs to LF, rejects bare CR, and never parses or reserializes JSON.
 
 <a id="des-f01-099"></a>
 <a id="63-539-des-f01-099-approved-historical-commit-segment-map"></a>
 <a id="des-f01-099-approved-historical-commit-segment-map"></a>
 ### 6.2 DES-F01-099 Approved historical commit segment map
 
-The current approved ADC or operation marker supplies the start HEAD, exact parent rule, commit-count bound and changed-path allowlist. Validate only this current Git boundary and the live remote PR HEAD; do not replay approved-history commit segments or use historical ADC pointers as authorization. Subsequent Phase receipts, Independent Review and User Review remain separate current-subject gates. A complete Applied record returns read-only NOOP.
+A marker with a commit boundary supplies its own start HEAD, parent rule, commit bound, and changed-path allowlist. Validate only this current Git boundary and the live remote PR HEAD; do not replay approved-history commit segments or use historical ADC pointers as authorization. Subsequent Phase receipts, Independent Review and User Review remain separate current-subject gates. A complete Applied record returns read-only NOOP.
 
 <a id="des-f01-100"></a>
 <a id="64-540-des-f01-100-verification-phase-post-rework-label-validation"></a>
 <a id="des-f01-100-verification-phase-post-rework-label-validation"></a>
 ### 6.3 DES-F01-100 Verification-phase post-rework label validation
 
-The active phase-rework reader uses the same recognized phase vocabulary as the ordinary single/child lifecycle, including `verification`. It requires one known `phase:*` label, the exact Issue kind, and the required enhancement label. The reader validates state only; it never changes Issue labels or creates a backward transition. Unknown or duplicate phase labels fail closed.
+The active phase-rework reader uses the same recognized phase vocabulary as the ordinary single/child lifecycle, including `verification`. It requires one known `phase:*` label and the exact Issue kind from the native relations. A matching `kind:*` label is optional ([DES-KIND-002](#des-kind-002)). The reader validates state only; it never changes Issue labels or creates a backward transition. Unknown or duplicate phase labels fail closed.
 
 <a id="des-f01-098"></a>
 <a id="62-538-des-f01-098-generic-historical-adc-predecessor-validation"></a>
@@ -551,7 +522,11 @@ The active phase-rework reader uses the same recognized phase vocabulary as the 
 <a id="des-f01-098-current-adc-pointer-and-direct-predecessor-declaration"></a>
 ### 6.4 DES-F01-098 Current ADC pointer and direct predecessor declaration
 
-`adc.verify_adc` resolves the newest current approved pointer using `GitHub.issue_comment_pages_newest` and reads its directly addressed ADC content. It validates exact Issue/repository identity, pointer state, SHA and UTF-8 byte length, with competing newest-pointer detection. Older pointer histories are retained but not scanned in normal current readers. At new ADC publication, an optional predecessor suffix is limited to canonical `(N bytes)` and must equal the directly observed current pointer byte length; no prior body is opened.
+`adc.verify_adc` resolves the newest current approved pointer using `GitHub.issue_comment_pages_newest` and reads its directly addressed ADC content. It validates exact Issue/repository identity, pointer state, SHA and UTF-8 byte length, with competing newest-pointer detection. Ordinary operations do not scan older pointers.
+
+An ADC can declare its predecessor in one line before its first `##` heading: `Predecessor ADC: Issue #<N> comment #<ID>, SHA-256 <64 hex> (<bytes> bytes)`. The byte length is optional. At a new publication, the values must equal the directly observed current pointer; no prior body is opened.
+
+Receipt reissue, local epoch restoration, scope-record history, and the comparison of a User Review session from before a rework also verify earlier approved generations ([REQ-F01-166](../specs/workflow-spec.md#req-f01-166)). A main-integration continuation reads the direct predecessor that its marker pins.
 
 The active lifecycle resolves typed authorization by marker/schema and observed Issue/PR/epoch fields, not by fixed Issue numbers.
 
@@ -559,7 +534,7 @@ The active lifecycle resolves typed authorization by marker/schema and observed 
 <a id="des-f01-101-batch-the-selected-adc-journal-range"></a>
 ### 6.5 DES-F01-101 Batch the selected ADC journal range
 
-The current-only reader performs bounded newest-pointer discovery and direct retrieval of exactly the named current ADC comment. The old two-full-snapshot, per-historical-body batch validator is not called by active lifecycle routes. Mutable subjects are re-read before and after writes; stale or competing current pointers, malformed bodies, draft state and changed direct evidence fail closed. Intent/Applied journal duplication checks are independent of ADC history.
+The current-only reader performs bounded newest-pointer discovery and direct retrieval of exactly the named current ADC comment. Mutable subjects are re-read before and after writes; stale or competing current pointers, malformed bodies, draft state and changed direct evidence fail closed. Intent/Applied journal duplication checks are independent of ADC history.
 
 A first epoch-reset write has no immutable origin comment that could bound prior attempts: `epoch_lifecycle._no_remote_epoch_journal` therefore streams all Issue comment pages newest-first, checking only the epoch-reset Intent/Applied schemas and retaining at most one page in memory; it stops immediately on a matching record. A changed Issue comment count before the Intent POST blocks. Do not replace this complete absence proof with a fixed recent-page limit or an unverified historical ADC cutoff.
 
@@ -569,19 +544,19 @@ A first epoch-reset write has no immutable origin comment that could bound prior
 
 `phase_rework_lifecycle.py` consumes typed `PASES_PHASE_REWORK_AUTH_V1` from the current approved ADC. It checks the active epoch through `current_epoch.py`, current Issue/PR/HEAD and fresh PASS Readiness, then writes Intent, one-shot local attempt, at most one Phase label PUT, Applied and direct readback. Ambiguity prevents replay. A complete exact V3 pair is zero-write NOOP. Before any new V3 Intent, the remote anti-replay check scans newest-first Issue comment pages only down to the immutable epoch origin Applied comment.
 
-Any post-origin V3 Intent or Applied blocks, including an incomplete attempt; a missing origin, malformed page/comment or changed Issue comment count fails closed before POST. The second live Issue readback must retain the initial comment count. Pre-origin Issue comments and historical ADC chains are not traversed for this check. Old V2/V3 bodies remain immutable but are not searched as ADC authority. Any blocked attention, duplicate kind or stale subject blocks.
+Any post-origin V3 Intent or Applied blocks, including an incomplete attempt; a missing origin, malformed page/comment or changed Issue comment count fails closed before POST. The second live Issue readback must retain the initial comment count. Pre-origin Issue comments and historical ADC chains are not traversed for this check. Old V2/V3 bodies remain immutable but are not searched as ADC authority. Any attention label, contradicting or duplicate kind label, or stale subject blocks.
 
 <a id="des-f01-103"></a>
 <a id="des-f01-103-resolve-continuation-labels-from-the-current-phase-graph"></a>
 ### 6.7 DES-F01-103 Resolve continuation labels from the current Phase graph
 
-The ordinary Phase vocabulary and exact typed current ADC authorization determine valid Phase transitions for all Issues. Exactly one recognized kind and one Phase label are required, and any `attention:*` label blocks a new mutation. Historic continuation marker graphs and old ADC chains do not introduce additional allowed edges. PR/branch/HEAD and direct receipts are checked at every write boundary.
+The ordinary Phase vocabulary and exact typed current ADC authorization determine valid Phase transitions for all Issues. The native relations give the kind, and a matching `kind:*` label is optional. Exactly one Phase label is required, and any `attention:*` label blocks a new mutation. Earlier continuation markers and old ADC chains do not introduce additional allowed edges. PR/branch/HEAD and direct receipts are checked at every write boundary.
 
 <a id="des-f01-104"></a>
 <a id="des-f01-104-validate-event-and-publication-timestamps-uniformly"></a>
 ### 6.8 DES-F01-104 Validate event and publication timestamps uniformly
 
-The phase-rework timestamp policy maps V2 and V3 Intent to their embedded `created_at` event and Applied to `applied_at`, then compares each event with its GitHub comment's server `created_at`. V2 records are read only through exact ID/SHA references in the current ADC marker; V3 details are checked from that marker and the post-origin journal. Strict UTC parsing and the inclusive 0..300 second window are shared across all four schemas; older ADC generations are never traversed.
+The phase-rework timestamp policy maps V2 and V3 Intent to their embedded `created_at` event and Applied to `applied_at`, then compares each event with its GitHub comment's server `created_at`. This check applies to V3 records of every Issue. V2 records are read only through exact ID/SHA references in the current ADC marker; V3 details are checked from that marker and the post-origin journal. Strict UTC parsing and the inclusive 0..300 second window are shared across all four schemas; older ADC generations are never traversed.
 
 Existing V2/V3 records remain immutable; complete records are reconciled as a read-only NOOP, with no second append or label write.
 
@@ -597,21 +572,21 @@ An unmatched Intent, duplicate, wrong epoch/owner/branch, order anomaly, missing
 <a id="des-f01-106-bind-one-marker-derived-continuation-commit"></a>
 ### 6.10 DES-F01-106 Bind one marker-derived continuation commit
 
-The current marker pins its start HEAD, current PR subject, and sorted path allowlist. Its follow-up parent must equal that start. Git verifies no descendant before implementation, then exactly one direct child with the exact parent, the pushed remote HEAD, and changed paths contained by the allowlist. Continuation readers derive accepted labels from the verified current ADC's phase_edges. At the child HEAD, receipt reissue binds committed documents and preserves historical receipts; supported edges proceed through execution and verification.
+Git checks prove the exact parent, the pushed remote HEAD, and the changed paths of a marker that sets a commit boundary. [DES-F01-110](#des-f01-110) describes this for a main integration. Receipt reissue binds the committed documents at the new HEAD and preserves historical receipts.
 
-Verification, Acceptance, two-stage Self-Audit, Independent Review, and Readiness are exact-subject gates. User Review begins once after Readiness PASS and remains PENDING.
+Verification, Acceptance, Self-Audit, Independent Review, and Readiness are exact-subject gates in this order. User Review begins once after Readiness PASS and remains PENDING.
 
 <a id="des-f01-107"></a>
 <a id="des-f01-107-parse-generic-current-continuation-markers"></a>
 ### 6.11 DES-F01-107 Parse generic current continuation markers
 
-A current typed marker is parsed by schema and verified against the latest approved ADC, current predecessor declaration, exact repository/Issue/epoch, start HEAD, sorted path list and any explicit checklist count. Historical marker versions remain unchanged but are not read to authorize a live operation. Unknown, stale, duplicate or non-canonical current markers and malformed path constraints block before mutation.
+A current typed marker is parsed by its declared schema. Its own fields are verified against the latest approved ADC and the live repository, Issue, and epoch. Historical marker versions remain unchanged but are not read to authorize a live operation. Unknown, stale, duplicate or non-canonical current markers and malformed path constraints block before mutation.
 
 <a id="des-f01-108"></a>
 <a id="des-f01-108-reuse-command-local-adc-history-safely"></a>
 ### 6.12 DES-F01-108 Reuse command-local ADC history safely
 
-The outer command may reuse its one exact verified current ADC for nested readers on the same client, repository and Issue. There is no command-local historical approved-range cache on the current path and no full-history fallback on cache misses. Mutable labels, Issue/PR, branch/HEAD, direct operation journals and feedback are read live at their required boundaries. A pointer change or mutation invalidates the current proof.
+The outer command may reuse its one exact verified current ADC for nested readers on the same client, repository and Issue. An operation that verifies earlier generations keeps them only in its command-local `adc_forward_generation_session`. Mutable labels, Issue/PR, branch/HEAD, direct operation journals and feedback are read live at their required boundaries. A pointer change or mutation invalidates the current proof.
 
 <a id="des-f01-109"></a>
 <a id="des-f01-109-bound-github-api-child-processes"></a>
@@ -624,13 +599,13 @@ The outer command may reuse its one exact verified current ADC for nested reader
 <a id="6-des-wf-004-failure-handling"></a>
 ## 7 DES-WF-004 Failure handling
 
-Malformed profiles and Document impact declarations fail closed before hooks or scoped validation. Unknown selected components and invalid doc selectors never broaden scope. Host or target requirement mismatches skip commands and remain unverified. Self-review contract `fail`/`untested`, checklist `fail`, Final Verification other than PASS, QA other than PASS/N/A, independent contract units not all PASS, independent checklist `fail`, and blocking A/B/C findings block handoff.
+An invalid profile or an invalid Artifact impact section stops the command. Readiness does not pass when Verification, Acceptance, or the self-audit does not pass, when a review unit fails, or when an A, B, or blocking C finding is open.
 
-Independent D findings and checklist `untested` remain non-blocking by themselves; unresolved D cannot carry `blocks_readiness=true`. Category A must identify a current approved-ADC violation and a reachable failure, B a material unresolved ambiguity, C a new requirement, and D optional work outside current obligations.
+D findings do not block by themselves, and an unresolved D cannot carry `blocks_readiness=true`. Category A must identify a current approved-ADC violation and a reachable failure, B a material unresolved ambiguity, C a new requirement, and D optional work outside current obligations.
 
-No child result, unavailable child delegation, failed or unknown spawn/join, known implementation-context result, stale HEAD, malformed result, available mismatching binding, or same-HEAD no-progress retry blocks as `INDEPENDENT_SUBAGENT_UNAVAILABLE` or the exact stale/failure status; missing spawn/session, reviewer, or implementation-binding identifiers alone yield `LIMITED` confidence and do not block an otherwise valid child review. No second prompt to the implementation agent, human, or User Review fallback creates Independent Review PASS.
+No child result, unavailable child delegation, failed or unknown spawn/join, known implementation-context result, stale HEAD, malformed result, available mismatching binding, or same-HEAD no-progress retry blocks. The Skill reports `INDEPENDENT_SUBAGENT_UNAVAILABLE` or the exact stale/failure status; missing spawn/session, reviewer, or implementation-binding identifiers alone yield `LIMITED` confidence and do not block an otherwise valid child review. No second prompt to the implementation agent, human, or User Review fallback creates Independent Review PASS.
 
-The same child reviews a HEAD that a fix changed ([REQ-GRD-008](../specs/runtime-spec.md#req-grd-008)). After Independent Review PASS, any missing/stale Phase, Binding, Verification, Acceptance, Self-Audit, or Required CI evidence blocks automatic progression. Only a complete current PASS set permits `delivery readiness`; only its PASS automatically starts `user-review start`. Starting User Review never records user approval. Legacy schema-v1 self-reviews remain diagnostic-only. GitHub ambiguity fails closed. Atomic local replacements preserve the old verified bytes on failure.
+The same child reviews a HEAD that a fix changed ([REQ-GRD-008](../specs/runtime-spec.md#req-grd-008)). After Independent Review PASS, any missing/stale Phase, Binding, Verification, Acceptance, Self-Audit, or Required CI evidence blocks automatic progression. Only a complete current PASS set permits `delivery readiness`; only its PASS automatically starts `user-review start`. Starting User Review never records user approval. GitHub ambiguity fails closed. Atomic local replacements preserve the old verified bytes on failure.
 
 Build/check mismatches identify drift without silently accepting edited generated output.
 
@@ -649,11 +624,11 @@ A feedback snapshot may retain outsider discussion for display and audit but mus
 <a id="7-des-wf-005-authorization-boundary-and-pr-handoff"></a>
 ## 8 DES-WF-005 Authorization boundary and PR handoff
 
-The approved Issue contract is the authority for routine work through a review-ready PR. The implementation Skill retains ownership after local verification and invokes the delivery Skill for PR establishment and gates. A separate decision is reserved for material scope/architecture changes, contract supersession, ambiguous ownership/base, destructive Git operations, merge/release, permission escalation, unrelated GitHub mutation, or an explicit request to stop.
+The approved Issue contract is the authority for routine work through a review-ready PR. The implementation Skill retains ownership after local verification and invokes the delivery Skill for PR establishment and gates. A separate decision is reserved for material scope/architecture changes, ADC supersession, ambiguous ownership/base, destructive Git operations, merge/release, permission escalation, unrelated GitHub mutation, or an explicit request to stop.
 
-A missing PR is an implementation blocker, not a reason to return a “next step.” Pending CI leaves the PR in place and reports blocked delivery. For ordinary Issues other than #57/#63, `owner_authorization.py::ordinary_merge_details` binds the Issue-local PR_MERGE plan to one open non-draft same-repository PR, full HEAD, standalone `Closes #N` body, and body/title digests. The exact chat-confirmed owner decision is published and verified against that Issue's own append-only history, not against Issue #63.
+A missing PR is an implementation blocker, not a reason to return a “next step.” Pending CI leaves the PR in place and reports blocked delivery. For ordinary Issues, `owner_authorization.py::ordinary_merge_details` binds the Issue-local PR_MERGE plan to one open non-draft same-repository PR, full HEAD, standalone `Closes #N` body, and body/title digests. The exact owner decision is published and verified against that Issue's own append-only history.
 
-`cli._owner_merge_gate` re-evaluates the final delivery gates for the current target Issue/HEAD before one merge attempt. Owner approval of ADC or User Review cannot imply PR_MERGE; Ruleset/Admin operations remain distinct. Issue #57 Setup and #63 deferred-close retain their existing behavior.
+`cli._owner_merge_gate` re-evaluates the final delivery gates for the current target Issue/HEAD before one merge attempt. An ADC approval cannot imply PR_MERGE. A User Review approval covers the merge only under [REQ-APR-003](../specs/runtime-spec.md#req-apr-003). Ruleset/Admin operations remain distinct. The special routes of Issues #57 and #63 work only in the production repository ([DES-E2E-001](#des-e2e-001)).
 
 <a id="alternatives-considered"></a>
 <a id="8-alternatives-considered"></a>
@@ -668,21 +643,15 @@ A missing PR is an implementation blocker, not a reason to return a “next step
 <a id="9-migration-gate-routing"></a>
 ## 10 Migration gate routing
 
-`runtime/p_ases/gate_policy.py` owns a versioned gate decision alongside, not inside, `delivery.evaluate_readiness`. Only Issues #26–#32 in `puchinya/ai-agent-workflow` select `bootstrap-legacy-v1`; repository identity comparisons are case-insensitive and all other repositories fail closed. A `PASES_GATE_SELECTION_V1` Issue comment pins the selection. Other Issues require a unique, exact-readback `PASES_ACTIVATION_V1` plus an explicit earlier `PASES_ACTIVATION_APPROVAL_V1`; without them routing is `UNDETERMINED` and stops.
+`runtime/p_ases/gate_policy.py` owns a versioned gate decision alongside, not inside, `delivery.evaluate_readiness`. A `PASES_GATE_SELECTION_V1` Issue comment pins the selection. An Issue with a valid record keeps the Activation that the record names. Another Issue uses the newest verified Activation that became effective before the creation of the Issue. Without one, no gate is selected.
 
-`delivery bootstrap-check` reads the current approved ADC and PR, runs the bounded local verification commands, and reads current-head Check Runs and the Actions workflow run through `github.py`. Review comments, review citations, and independent-context artifacts are not inputs to this fixed-cohort technical decision. A new result records `review_mode=WAIVED_BOOTSTRAP`; technical success is `BOOTSTRAP_TECHNICAL_READY`, with reviewer/context IDs null, review evidence empty, the separate-context flag false, and final-user-review eligibility false.
-
-The checkout is rechecked after local tests, after GitHub evidence collection, and immediately before publishing. The full PR identity and body, ADC pointer, and immutable gate selection are re-read before and after publication. If any field changes after a result is published, a newer `BOOTSTRAP_BLOCKED` observation is appended and read back as latest. Failed or stale technical inputs return machine-readable `BOOTSTRAP_BLOCKED`; normal P-ASES readiness, phase advancement, and review requirements remain unchanged. This policy does not grant PR merge permission or close an Issue.
-
-When the Bootstrap evaluator lives on a downstream stacked PR, run its CLI from that evaluator checkout and pass `--root` pointing to a separate clean checkout of the earlier target PR's exact current HEAD. The evaluator fingerprint comes from the evaluator checkout while local checks and cleanliness checks run against the target checkout; do not copy evaluator code into the target branch.
+Only the closed Issues #26 to #32 in `puchinya/ai-agent-workflow` select `bootstrap-legacy-v1`; repository identity comparisons are case-insensitive. `delivery bootstrap-check` produced the results of this cohort. Its records stay readable, and no new operation uses them.
 
 For legacy Issue-body ADC pointers, retain the original `## Agent Development Contract` block as the first journal record's predecessor anchor (or record `none` when absent); do not edit or delete the old anchor during migration.
 
-`gate_policy.py` treats the V1 integration comment only as an envelope that names the typed Verification and Acceptance V2 comments. It verifies their complete direct/list/direct comment identities, reconstructs both referenced Actions runs through `parent_gate.py` on the Activation commit SHA and approved parent ADC, checks App ID 15368 and the fixed job/step/check sets, and verifies all six actual child merge SHAs are in that commit.
+`gate_policy.py` also reads the `PASES_ACTIVATION_V1` records of the migration parent #26 as history. It treats the V1 integration comment only as an envelope that names the typed Verification and Acceptance V2 comments. It verifies their complete direct/list/direct comment identities, reconstructs both referenced Actions runs through `parent_gate.py` on the Activation commit SHA and approved parent ADC, checks App ID 15368 and the fixed job/step/check sets, and verifies all six actual child merge SHAs are in that commit.
 
-Activation approval, Activation record, and evidence comments must be unique and unedited (`created_at == updated_at`), attached to Issue #26, and authored by the repository owner's stable GitHub User identity. Identity equality includes ID, case-normalized login, type, body, timestamps, and canonical URLs while ignoring avatar/profile presentation fields. Every API error, deletion, duplicate, identity mismatch, or direct/list/direct change blocks. At issuance the activation SHA must be on main; later main advances preserve the record while that SHA remains an ancestor.
-
-Existing activation history is read-only. No activation record is issued during child implementation.
+These comments must be unique and unedited (`created_at == updated_at`), attached to Issue #26, and authored by the repository owner's stable GitHub User identity. Identity equality includes ID, case-normalized login, type, body, timestamps, and canonical URLs while ignoring avatar/profile presentation fields. Every API error, deletion, duplicate, identity mismatch, or direct/list/direct change blocks.
 
 <a id="des-wf-006"></a>
 <a id="10-des-wf-006-human-review-and-final-delivery"></a>
@@ -693,29 +662,27 @@ For ordinary single/child Issues, new Readiness PASS is limited to `phase:verifi
 
 If attention appears after session creation, retain the session and stop before snapshot/result or Phase writes. User Review also validates the allowed Phase transition before creating local state: verification may create one session, user-review may resume only that exact session, and other phases fail closed. `sync` recovers a session in verification after interruption and preserves its original timestamp.
 
-Immediately before the Phase update the runtime re-reads kind, phase, and attention; after a lost write response it confirms the complete intended label state and does not repeat a confirmed write. PENDING remains exit code 2; a host calls it `WAITING_USER_REVIEW_DECISION` only after verifying session, complete snapshot, and the GitHub `phase:user-review` label. CHANGES_REQUESTED advances to execution, and a separately triaged scope change advances to requirements. No implicit rework edge leaves verification.
+Immediately before the Phase update the runtime re-reads kind, phase, and attention; after a lost write response it confirms the complete intended label state and does not repeat a confirmed write. PENDING remains exit code 2; a host calls it `WAITING_USER_REVIEW_DECISION` only after verifying session, complete snapshot, and the GitHub `phase:user-review` label. CHANGES_REQUESTED advances to execution, and a separately triaged scope change advances to requirements. `issue advance` has no backward edge from verification. Only the explicit routes of [REQ-WF-001](../specs/workflow-spec.md#req-wf-001) leave it backward.
 
 user_review.py owns the subject-bound human decision, immutable session start, and feedback snapshots. A child session binds the current ADC, PR HEAD, plan, and Readiness digest; older approvals and change requests cannot satisfy a newly started session. After an Independent Review PASS and all current Phase, Binding, Verification, Acceptance, Self-Audit, and Required CI evidence pass, the host runs `delivery readiness`; a PASS automatically starts `user-review start`.
 
 No extra confirmation is needed to start this session, but the user's explicit exact-subject decision is still required to complete it. ChatGPT may be the Owner-selected User Review method for code review; this satisfies the method choice without demanding a duplicate code review, but the chat review alone is not the formal User Review approval record. Ordinary comments from verified workflow participants are questions; nonparticipant comments are visible nonblocking discussion.
 
-The only comment-driven execution transition is the exact whole-body P-ASES-DECISION / P-ASES-HEAD pair from the authenticated human; inline comments must name their GitHub commit ID. `github.py` is the only network boundary and uses only `gh`, paginating feedback and GraphQL review-thread state. Review history retains immutable snapshots and deletion tombstones. Review evaluation derives the owner from pinned repository authority, PR author from the current PR, and read verifier from its authenticated GitHub client; the verifier may differ from the owner and never becomes approval evidence.
+The only comment-driven execution transition is the exact whole-body P-ASES-DECISION / P-ASES-HEAD pair from the authenticated human; inline comments must name their GitHub commit ID. `github.py` is the GitHub API boundary and uses only `gh`, paginating feedback and GraphQL review-thread state. Review history retains immutable snapshots and deletion tombstones. Review evaluation derives the owner from the trusted repository identity, PR author from the current PR, and read verifier from its authenticated GitHub client; the verifier may differ from the owner and never becomes approval evidence.
 
-External reviewers can use native formal review. For a self-authored `solo_owner` PR, V1 relay and V2 local-TTY records remain read-compatible; V3 `chat_confirmed_gh_v1` binds an operator-reported direct same-chat user approval to exact session, Readiness, ADC, HEAD, feedback, plan and scope. It is not a host signature. If the chat host cannot supply a direct user-role event, approval blocks. The typed V3 record enters the ordinary complete feedback/thread evaluator; Final Delivery re-reads the carrier and snapshot. Formal self-approval remains invalid.
+External reviewers can use native formal review. For a self-authored `solo_owner` PR, an ordinary Issue uses the V4 carrier with `operator_reported_cli_v1` ([DES-OAC-001](#des-oac-001)). V1 relay, V2 local-TTY, and V3 `chat_confirmed_gh_v1` records remain read-compatible. The record enters the complete feedback/thread evaluator; Final Delivery re-reads the carrier and snapshot. Formal self-approval remains invalid.
 
-`integration.py` owns the fixed parent child set, native dependency DAG, merged PR/Issue readback, main ancestry, and typed Integration Verification/Acceptance evidence. `parent_gate.py` owns shared reconstruction of these evidence bundles from GitHub Actions run, job, step, and Check Run APIs; the #26 comments are discoverable pointers/cache and cannot prove execution on their own. This resolves Git's self-reference conflict by keeping proof outside the named commit, while deletion or edit fails closed.
+`integration.py` owns the parent child set, native dependency DAG, merged PR/Issue readback, main ancestry, and typed Integration Verification/Acceptance evidence. The current code is fixed to the closed parent Issue #26; [#140](https://github.com/puchinya/ai-agent-workflow/issues/140) decides the support of other parents.
 
-`delivery parent-evidence <issue> <kind> <run-id>` reconstructs new evidence from those API records and requires the latest matching run and attempt on exact main. New Verification requires all four configured matrix jobs, App ID 15368, and successful compile, committed/generated distribution checks, unit tests, documentation validation, distribution build/validation, generated-path stability, and committed-diff whitespace steps.
+`parent_gate.py` owns shared reconstruction of the evidence bundles of Issue #26 from GitHub Actions run, job, step, and Check Run APIs. The Issue comments are discoverable pointers and cannot prove execution on their own. The proof stays outside the named commit, while deletion or edit of a comment fails closed. The reader rejects caller-supplied PASS JSON even when all supplied artifact hashes match.
 
-New Acceptance requires the latest exact-main `parent-integration.yml` workflow_dispatch run and successful specification/design/test-oracle traceability, exact 16-Skill package, generated-distribution consistency, and distribution validation. Each referenced job Check Run URL must name the same repository and resolve to that App's completed/success Check Run on the exact SHA. The reader rejects caller-supplied PASS JSON even when all supplied artifact hashes match.
+When it validates an issued parent Activation, `parent_gate.py` uses the exact run ID/attempt embedded in the referenced V2 evidence comment and the attempt-specific GitHub Actions run/jobs APIs; it verifies that attempt's workflow, event, branch, repository, SHA, jobs, steps, and Check Runs without comparing it to the latest attempt. If the historical attempt cannot be fetched or any API provenance is incomplete, it blocks with no comment/cache fallback.
 
-When validating an already-issued Activation, `parent_gate.py` uses the exact run ID/attempt embedded in the referenced V2 evidence comment and the attempt-specific GitHub Actions run/jobs APIs; it verifies that attempt's workflow, event, branch, repository, SHA, jobs, steps, and Check Runs without comparing it to the latest attempt. If the historical attempt cannot be fetched or any API provenance is incomplete, it blocks with no comment/cache fallback. Thus retries do not erase valid historical evidence while issuance still rejects stale results.
+Each Activation read emits a debug diagnostic with the GitHub API request count and cumulative client-observed latency; these metrics do not affect or skip evidence checks. The Issue evidence comment remains editable/deletable GitHub storage: exact comment ID/body/actor/repository/subject are double-read, detected mutation blocks, and no intrinsic immutability is claimed.
 
-Each Activation read emits a debug diagnostic with the GitHub API request count and cumulative client-observed latency; these metrics do not affect or skip evidence checks. Since parent #26 predates ADC pointer journals, the shared module obtains its pinned ADC digest and source declaration from the approved child #31 ADC and verifies the pinned migration-contract source. The Issue evidence comment remains editable/deletable GitHub storage: exact comment ID/body/actor/repository/subject are double-read, detected mutation blocks, and no intrinsic immutability is claimed.
+Parent User Review binds the ADC, the child merge pairs, and the Integration result digest; approval never activates, closes, or merges the parent.
 
-The dedicated parent-label migration remains read-only by default and mutates labels only under explicit `--apply`; parent delivery never applies it implicitly. After Integration PASS, parent User Review binds the ADC, six child merge pairs, and Integration result digest; approval never activates, closes, or merges the parent.
-
-The CLI performs phase transitions only after re-reading the Issue and confirming its current labels. An in-scope request returns the same Issue to execution; an explicitly triaged new scope returns it to requirements. Finalize is a readback command and has no merge or close mutation. Parent final delivery remains blocked until child Integration and the separate parent review/activation gates are satisfied.
+The CLI performs phase transitions only after re-reading the Issue and confirming its current labels. An in-scope request returns the same Issue to execution; an explicitly triaged new scope returns it to requirements. `delivery finalize` never merges. For `Closes #N` it reads only. For `Refs #N` it can close the Issue one time.
 
 <a id="issue-79-design-decisions-and-ownership"></a>
 <a id="verification-rework-and-merge-decisions"></a>
@@ -727,7 +694,7 @@ The CLI performs phase transitions only after re-reading the Issue and confirmin
 <a id="des-f01-110-main-integration-gate-flow"></a>
 ### 12.1 DES-F01-110 Main integration gate flow
 
-The execution epoch keeps its frozen origin A while each authorized integration edge advances the PR's effective base. The first edge is validated from the existing PRBinding V4 to a new V6; a later edge is V6→V6 and names its exact predecessor proof. V1–V5 canonical bytes remain unchanged, and main-integration evidence remains separate from Activation current-base proof. Each operation writes one Evidence V2 comment, PRBinding V6, then WorkCheckpoint V3, with exact readback between writes.
+The execution epoch keeps its frozen origin A while each authorized integration edge advances the PR's effective base. The first edge is validated from the existing PRBinding V4 to a new V6; a later edge is V6→V6 and names its exact predecessor proof. Canonical bytes of the other PRBinding versions remain unchanged, and main-integration evidence remains separate from Activation current-base proof. Each operation writes one Evidence V2 comment, PRBinding V6, then WorkCheckpoint V3, with exact readback between writes.
 
 Every consumer uses the same current resolver for the latest proof while historical edges are checked only against their immutable references. Verification and later gates bind the latest proof digest. Path sets and digests derive from the exact current marker and Git facts; runtime does not pin final path counts. The operation does not change Phase or grant merge, Ruleset, Admin, Activation, or Issue-close authority.
 
@@ -767,7 +734,7 @@ The local immutable User Review session and canonical authenticated owner decisi
 ### 12.7 DES-F79-006 Exact merge approval
 `ordinary_merge_details` captures the PR's target base ref/SHA, method `merge`, head, closure association, title/body digests, and complete PR commit-list digest. The normal path requires the repository default branch; it validates every PR-title/commit closer against its sole Issue and checks GitHub's computed closing set plus target cross-references at planning and again before merge. Mismatched or unavailable closure evidence blocks rather than selecting another issue. Post-merge readback requires that Issue to be CLOSED, otherwise completion is blocked pending read-only recovery.
 
-At plan creation `_owner_merge_gate` must pass Final Delivery and freeze its result and subject hashes. Authorization stays Issue-local. Machine PR_MERGE decisions are filtered from User Review feedback only after verified immutable owner decision history readback, while genuine feedback still invalidates a stale approval; before the one merge call the same gate, head and base are rechecked, with no blind retry on an uncertain response. Only #57/#63 retain specialized paths.
+At plan creation `_owner_merge_gate` must pass Final Delivery and freeze its result and subject hashes. Authorization stays Issue-local. Machine PR_MERGE decisions are filtered from User Review feedback only after verified immutable owner decision history readback, while genuine feedback still invalidates a stale approval; before the one merge call the same gate, head and base are rechecked, with no blind retry on an uncertain response.
 
 <a id="des-f79-007"></a>
 <a id="des-f79-007-stable-document-and-package-boundary"></a>
@@ -780,7 +747,7 @@ At plan creation `_owner_merge_gate` must pass Final Delivery and freeze its res
 ## 13 Owner authorization in standard hosts
 
 Owning Issue: [Issue #81](https://github.com/puchinya/ai-agent-workflow/issues/81)
-Normative behavior: [Workflow specification, REQ-OAC-001–010](../specs/workflow-spec.md#issue-81-standard-host-owner-authorization)
+Normative behavior: [Workflow specification, section 11](../specs/workflow-spec.md#owner-authorization-in-standard-hosts)
 Runtime ownership: [Runtime design](runtime-design.md#issue-81-standard-host-owner-authorization-runtime)
 Requirement traceability: REQ-OAC-001 and REQ-OAC-002 map to DES-OAC-001.
 
@@ -798,26 +765,16 @@ The same interaction is available through the canonical Skills for Codex and Cla
 <a id="des-oac-005-user-review-rework-orchestration"></a>
 ### 13.2 DES-OAC-005 User Review rework orchestration
 
-`USER_REVIEW_REWORK` is a host mediated operator decision with a frozen exact plan. The plan captures the old User Review session and Readiness, the session ADC and PR HEAD, the current approved ADC pointer, current source HEAD, full pre-decision feedback digest, remediation target list, and scope digest. Remediation targets are restricted to owner-authored feedback created or last edited after the immutable session began; older comments remain bound as history, and an empty selection blocks planning.
+`USER_REVIEW_REWORK` is a host mediated operator decision with a frozen exact plan. The plan captures the old User Review session and Readiness, the session ADC and PR HEAD, the current approved ADC pointer, current source HEAD, full pre-decision feedback digest, remediation target list, and scope digest. Remediation targets are restricted to owner-authored feedback created or last edited after the immutable session began; older comments remain bound as history, and an empty selection blocks planning. When the session already has an approval, the start is the creation time of that approval.
 
 The standard Codex host presents those values and waits for a direct user approval before the one-shot V5 decision write. V5 records only `CHANGES_REQUESTED`; it is not User Review approval, merge authority, or general permission to change scope.
 
-The host then runs `user-review sync` or `status` against the same session, Readiness, feedback snapshot, plan, and PR HEAD. The runtime reads the complete owner carrier history through one validator and all feedback surfaces. It permits only the immediately adjacent same-session V2/V3/V4 approval → V5 pair with identical repository/Issue/PR/owner/Readiness/ADC/HEAD subjects; a valid current-session history without a carrier evaluates to `PENDING` when all other checks pass. V5 never becomes approval.
+The host then runs `user-review sync` or `status` against the same session, Readiness, feedback snapshot, plan, and PR HEAD. The runtime reads the complete owner carrier history through one validator and all feedback surfaces. It permits a V5 as the first decision of the session or directly after a same-session V2/V3/V4 approval with identical repository/Issue/PR/owner/Readiness/ADC/HEAD subjects. It also permits an authorized V4 reconfirmation of an approval ([REQ-URR-001](../specs/runtime-spec.md#req-urr-001)).
 
-Edited/deleted feedback, subject drift, unresolved threads, incomplete reads, or new scope remain `BLOCKED`. Approval writers, resume, and Final Delivery still require the exact current-session V1–V4 approval. Only a fully matching V5 result permits the existing `user-review` to `execution` phase transition. A subsequent bootstrap push is a separate, Issue #81-only command that requires the same V5 evidence and execution-phase readback; all current-HEAD delivery gates are rebuilt after the resulting commit.
+Other pairs block. A valid current-session history without a carrier evaluates to `PENDING` when all other checks pass. V5 never becomes approval.
 
-<a id="self-host-bootstrap-sequencing"></a>
-### 13.3 Self-host bootstrap sequencing
+Edited/deleted feedback, subject drift, unresolved threads, incomplete reads, or new scope remain `BLOCKED`. Approval writers, resume, and Final Delivery still require the exact current-session V1–V4 approval. Only a fully matching V5 result permits the existing `user-review` to `execution` phase transition. All current-HEAD delivery gates are rebuilt after the resulting commit.
 
-Issue #81's prior review session is immutable and references an ADC generation that is no longer current. The host first confirms the original work Binding, appends the current ADC generation with the existing base and branch values, and verifies the unchanged history prefix. It then creates one local direct-child commit while the remote PR stays at its reviewed HEAD. The exact rework plan separates historical session/Readiness/feedback from the current ADC and local source commit.
-
-The host obtains direct approval, writes V5 once, verifies the full rework result and `phase:execution`, and only then invokes the fixed bootstrap push. The push is at most once; exact remote branch and PR-head readback confirms its result. All later gates bind the pushed HEAD.
-
-<a id="issue-81-recovery-sequence"></a>
-<a id="recovery-sequence"></a>
-### 13.4 recovery sequence
-
-The recovery sequence for REQ-OAC-010 is specified by [DES-OAC-008](runtime-design.md#des-oac-008). Keep its plan, carrier, exact phase readback, and one-time push in that order. The existing V5 remains immutable; recovery does not create a new review decision, approval, or merge authorization. The current ADC binds the only allowed post-V5 PR comment, and the exact recovery plan preserves the historical feedback digest while including all separately bound remediation events in its evaluation snapshot.
 <a id="issue-86-successor-phase-receipt-lifecycle"></a>
 <a id="successor-adc-phase-receipt-lifecycle"></a>
 ## 14 Successor ADC Phase receipt lifecycle
@@ -830,6 +787,7 @@ The implementation ledger separates immutable ADC policy from concrete path addi
 A record can never change the requirement set, acceptance thresholds, security boundary, compatibility, non-goals, or protected exclusions.
 
 Phase receipt recovery first proves historical progress from the newest valid predecessor generation, then appends current-subject receipts with exact HEAD and per-edge scope digest. A source or relevant record change creates a new receipt subject and invalidates only intersecting evidence. Old and partial receipts remain unchanged, exact retries do not write, and the Issue Phase label never moves backward.
+
 Runtime design: [DES-F01-132](runtime-design.md#des-f01-132)
 
 <a id="des-f01-132"></a>
@@ -865,7 +823,7 @@ V3 takes effect at record creation time. V1 and V2 history retain their original
 
 `_production_legacy_target` confines the historical Issue #57 and #63 routes to the production repository. `_merge_readback` checks the closed Issue against the repository bound by the approved plan. The V4 User Review carrier still rejects Issue numbers 57 and 63 in every repository, so a consumer Issue with either number remains blocked at approval.
 
-Codex and Claude Code run the same normal Issue path from the canonical Skills. Each host reaches a fresh current-head Verification, Acceptance, Independent Review, Readiness, and exact PENDING User Review snapshot. Host provenance is recorded per run; one host's result cannot stand in for the other. The run never writes production Activation/Ruleset policy, revisits Issue #71, attaches evidence to a closed historical Issue, or changes ordinary quality gates.
+Codex and Claude Code run the same normal Issue path from the canonical Skills. Each host reaches a fresh current-head Verification, Acceptance, Independent Review, Readiness, and exact PENDING User Review snapshot. Host provenance is recorded per run; one host's result cannot stand in for the other. The run never writes production Activation/Ruleset policy, attaches evidence to a closed historical Issue, or changes ordinary quality gates.
 
 <a id="des-e2e-002"></a>
 <a id="des-e2e-002-host-instruction-parity"></a>

@@ -212,31 +212,20 @@
 
 The CLI must be easy to run from a consumer checkout, fakeable in tests, and safe when GitHub or local state is uncertain. Python 3.10+ standard library supplies filesystem, hashing, process, and JSON support. There is no MCP server, dependency service, or daemon.
 
-Legacy design note: detailed module behavior below describes the former flat Agent Workflow runtime where it names retired commands or profile semantics. Current P-ASES routes are the `python -m p_ases <namespace> <verb>` interface documented in the README and canonical Skills.
+The interface is `python -m p_ases <namespace> <verb>`. The `--help` output of each command lists its options.
 
 <a id="requirements-traceability"></a>
 ## 2 Requirements traceability
 
 | Requirement | Design consequence |
 |---|---|
-| GitHub operations have one owner | `github.py` is the only module that invokes `gh api`; callers use typed repository/Issue/PR operations. |
-| Safe branch publication has one owner | `git.py` validates the Issue branch/base/worktree, pushes only the current branch without force, and verifies remote HEAD. |
-| PR establishment is deterministic and retryable | `delivery.py` sequences validation, verified push, exact head/base query, create/reuse, phase replacement, and readback; retries reuse the same PR. |
-| Fail before side effects on malformed input | `profile.py`, `contracts.py`, and `review.py` expose pure validators used before `process.py` or GitHub calls. |
-| Exact published bytes and atomic mirrors | `contracts.py` first bounds and validates source bytes, then structurally normalizes only a recognizable Reviewer Checklist H2; checklist items and bytes outside it remain exact. Hashes bind the normalized payload. Historical reads/restores do not normalize. A shared atomic writer uses sibling temporary files and `os.replace`. |
-| New template contracts have an opt-in structural preflight | `validate_contract_structure` reuses `_prepare_contract_input` and `_contract_h2_headings`; the CLI reads only the explicit path and returns bounded JSON without GitHub, Git, mirror, or other writes. The preflight rejects partial marker pairs while preserving safe marker-free legacy normalization; legacy publication APIs do not call it. |
-| Stable sequential hook composition | `profile.py` returns an ordered immutable command/skip plan before `process.py` executes it. |
-| Current state gates delivery | `delivery.py` uses the initial Issue/PR pair as the evidence snapshot, validates Final Verification, self-review, QA, and Independent Review before evaluating Required Checks on the current HEAD, then re-reads Issue/PR and requires unchanged HEAD, exact bodies, open/draft/merged state, and `phase:review` presence. |
-| Document decisions are structured and scoped | `documents.py` parses canonical decisions plus legacy links; `context.py` reports decisions and owners; `git.py` resolves changed-doc ranges. |
-| Review and QA findings block handoff | `delivery.py` blocks non-pass verification, QA other than PASS/N/A, non-passing independent contract units, checklist failures, and blocking A/B/C findings; non-blocking checklist `untested` and D findings remain visible but do not block. A new review with an unresolved finding also needs the reason of [DES-GRD-007](#des-grd-007). |
-| Complete contract conformance is machine-bound | `contracts.py` shares structural Reviewer Checklist H2 classification between safe Markdown-checkbox normalization, publication validation, and review derivation; `review.py` derives units only from actual Markdown H2 headings, excludes only strict-canonical checklist H2, and binds schema v2 to the approved contract comment ID/SHA, unit identities, checklist, and exact HEAD. |
-| Stacked branch creation is fail-closed | `git.py` fetches the selected same-repository remote branch, verifies an optional expected SHA before switching, and never rebases existing targets. |
-| Hook diagnostics are safe and temporary | `process.py` keeps output silent by default and emits only a redacted bounded tail from temporary capture files on diagnostic failure. |
-| Milestones and branches follow consumer policy | `versioning.py` resolves an approved Issue target or configured fallback; `git.py` owns only argv-based local Git lifecycle; remote metadata and milestone mutations remain in `github.py`. |
-| Workspace policy is enforced at execution start | `execution.py` verifies the approved Contract and atomically binds an Issue to a selected workspace/base; `git.py` reports Git metadata and publishes an isolated execution to its frozen canonical branch. The host owns creation, access control, resume, and cleanup. |
-| Missing local identity fails closed | Current `work recover` validates an existing immutable V1 binding and never synthesizes a missing original base/worktree/initial HEAD from a PR continuation. The exact one-time #63/#64 adoption is a separate discriminated prospective epoch, never a generic recovery or Schema 2 migration. |
-| Adopted ADC generations advance through one PRBinding bridge | Keep the adoption epoch and its original ADC immutable. Verify a current approved forward ADC chain and completed Phase V2 pair before the Issue-63-only refresh appends a current-generation PRBinding V3 and V2 checkpoint. Normal reads block until that append; `work recover` remains read-only and same-generation `pr ensure` cannot refresh it. |
-| Contract outcomes do not impose authoring chronology | The template lists final outputs without a required edit/commit order; `contracts.py` enforces only the ten physical H2 sections in document order. |
+| [REQ-RT-001](../specs/runtime-spec.md#req-rt-001) | `profile.py` validates the profile. `cli.py` reads the Issue, the ADC, and the local identity. |
+| [REQ-RT-003](../specs/runtime-spec.md#req-rt-003), [REQ-RT-004](../specs/runtime-spec.md#req-rt-004) | `work.py` selects the base and the branch through `git.py`. |
+| [REQ-RT-005](../specs/runtime-spec.md#req-rt-005) | `execution.py` owns the binding record. `work.py` checks the worktree before and after the write. |
+| [REQ-RT-006](../specs/runtime-spec.md#req-rt-006) | `work.py` owns the pull request and its binding. |
+| [REQ-RT-007](../specs/runtime-spec.md#req-rt-007) | `adc.py` owns the ADC comment, the pointer, and the restore. |
+| [REQ-RT-008](../specs/runtime-spec.md#req-rt-008) | `verification.py`, `acceptance.py`, and `audits.py` own the evidence. `delivery.py` combines it. |
+| [REQ-RT-009](../specs/runtime-spec.md#req-rt-009), [REQ-RT-012](../specs/runtime-spec.md#req-rt-012) | `github.py`, `git.py`, and `process.py` are the boundaries to other programs. |
 | [REQ-F01-197](../specs/workflow-spec.md#req-f01-197) | [DES-F01-127](#des-f01-127): Share one ordinary-Issue target predicate and exact repair observation across ADC planning and publication. |
 | [REQ-F01-198](../specs/workflow-spec.md#req-f01-198) | [DES-F01-128](#des-f01-128): Keep immutable historical integration evidence separate from current-ADC Binding continuation. |
 | [REQ-F01-199](../specs/workflow-spec.md#req-f01-199) | [DES-F01-129](#des-f01-129): Read timestamp pins from the direct predecessor and use the existing runtime Recovery authority. |
@@ -254,74 +243,52 @@ Legacy design note: detailed module behavior below describes the former flat Age
 <a id="des-rt-001-architecture"></a>
 ## 3 DES-RT-001 Architecture
 
-`cli.py` parses commands and converts domain errors into stable nonzero exit codes. `profile.py` validates Schema 1/2 and selects components/targets. `versioning.py` resolves and validates an Issue-scoped target or the configured fallback without dependencies; the existing `resolve_version()` API remains the fallback resolver. `git.py` owns branch lifecycle and changed-doc ref/diff subprocesses through argv; it coordinates clean-worktree checks, selected-base resolution, expected-SHA comparison, branch selection, safe cleanup, and the global switch-hook plan.
+`cli.py` parses the commands and prints the results. `profile.py` validates the project profile. `adc.py` owns the ADC. `execution.py` and `work.py` own the binding, the branch, the pull request, and the checkpoints. `phases.py` and `phase_evidence.py` own the phases and their receipts.
 
-`context.py` formats routing output, including structured document decisions. `documents.py` parses Issue document impact and validates durable Markdown structure and local links. `contracts.py` owns source-byte validation, safe Markdown checkbox normalization within a recognizable Reviewer Checklist H2, normalized exact-byte hashes, pointer format, mirror state, publication/restore flows, the shared structural classifier, and opt-in ten-section structure validation using the existing tokenizer.
+`verification.py`, `acceptance.py`, and `audits.py` own the evidence records. `delivery.py` and `user_review.py` own the final gates. `documents.py` and `document_format.py` own the documentation checks. `context.py` has only a typed record of the current work.
 
-`verification.py` owns exact-HEAD final hook plans, command-hash-only receipts, and immutable public evidence. `review.py` derives contract units only from actual Markdown H2 headings and extracts checklist items from the canonical marker block first, then the narrow Markdown Reviewer Checklist H2 fallback using Markdown checkbox syntax; it also owns self-review v2 and current-HEAD independent-review drafts/publication/staleness. `qa.py` owns separate functional QA records with PASS/N/A semantics and immutable public evidence.
+`github.py`, `git.py`, and `process.py` call other programs. Domain modules receive the GitHub client, so tests can replace it. GitHub functions return parsed JSON or raise an error with the operation; they do not print response data.
 
-`delivery.py` checks the four evidence gates before Required Checks and owns merged gates. `github.py` owns repository identity, default-branch metadata, Issue milestone state, and every `gh api` invocation. `process.py` executes configured non-GitHub hook commands sequentially; diagnostic output is captured temporarily and redacted before emission.
-
-The dependency direction is CLI -> domain modules -> injected GitHub/process boundaries. Pure validators do not make network calls. `git.py` invokes Git only through argument arrays and never invokes the trusted shell-hook boundary for Git operations. GitHub functions return parsed JSON or raise explicit operation errors; they do not print payloads. Runtime code never imports files from the reference repository.
+The dependency direction is CLI -> domain modules -> injected GitHub/process boundaries. Pure validators do not make network calls. Runtime code never imports files from the reference repository.
 
 <a id="des-rt-002"></a>
 <a id="des-rt-002-data-flow-and-ownership"></a>
 ## 4 DES-RT-002 Data flow and ownership
 
-1. Parse arguments and discover repository root.
-2. Load and validate all local profile/document state needed for the command.
-3. Resolve scope and build an immutable plan. For context, parse structured Document impact or preserve routing from legacy links.
-4. For milestone workflows, load the valid profile and same-repository Issue, then apply milestone policy before version resolution: disabled skips without a target override; otherwise an approved explicit Issue target bypasses the profile version source, while an absent target uses the configured fallback. Validate the selected title before any Milestone read that could lead to mutation.
+1. Read the arguments and find the repository root.
+2. Read the Issue, the approved ADC, and the local identity that the command needs.
+3. Build the exact subject and check every condition.
+4. Make one change.
+5. Read the result back and compare it with the plan.
+6. Store the local record in one step.
 
-   Branch workflows read authoritative repository/Issue state before mutation; fetch base refs only after a clean-worktree and same-repository Issue check, and compare an expected base SHA before any branch switch, cleanup, or hook.
-5. For receipt, QA, self-review, and independent-review publication, validate current Issue/contract/PR identities and local payloads first. After creating each immutable comment, fetch its exact ID and verify PR association and exact body. Re-read Issue/contract and PR HEAD before updating its pointer; a failed named readback or race leaves an unreferenced immutable comment. Final Verification also requires a clean local worktree and local HEAD equal to the full PR HEAD before and after hooks.
-
-   Independent-review publication accepts `fresh_context: true` only as a reviewer attestation and does not claim to prove provenance. For delivery, the initial Issue/PR pair is the shared validation snapshot; after the evidence gates and Required Checks, final readback compares exact Issue/PR body text, PR HEAD, Issue/PR state, and `phase:review` presence with that snapshot. Any difference fails handoff, and the final Issue body is parsed again for the approved contract as defense in depth.
-6. Perform one mutation only after preconditions pass; read it back and validate it. Milestone reuse and assignment are exact-title/idempotent; a different existing Issue Milestone fails without create/assign. Branch cleanup and hooks follow only an actual switch.
-7. Commit local state with atomic replacement only after remote verification, or keep old verified bytes on failure.
-8. Clean temporary files in `finally` paths and print bounded diagnostics. Hook diagnostics stay silent on success and emit only a redacted combined tail of at most 16 KiB on failure. Post-switch failures preserve and report the switched branch.
-
-Issue #71's successor-ADC bootstrap keeps execution origin separate from current authority. The epoch reader verifies the immutable execution origin and resolves only the directly current approved ADC pointer; its active view combines the unchanged epoch digest with that current pointer and active Phase Applied record. The dedicated `issue phase-rework` route rechecks current Issue, ADC, branch, remote branch, and PR identities around a single authorized verification-to-requirements label update. Generic Issue and Issue #63 paths do not use this reader or transition.
+When an execution epoch exists, `current_epoch.py` reads its fixed origin and the current approved ADC. All Issues use this reader. Its view combines the unchanged epoch digest with the current pointer and the active Phase Applied record. `issue phase-rework` uses it for one authorized label change from `verification` to `requirements`.
 
 <a id="des-rt-003"></a>
 <a id="des-rt-003-implementation-base-resolution-ownership"></a>
 ### 4.1 DES-RT-003 Implementation-base resolution ownership
 
-`execution.py` owns the implementation-base orchestration and authority checks: Schema 2 profile, origin repository identity, approved Issue/Contract, default branch, selected branch, and optional expected-SHA comparison. `git.py` remains the sole raw Git boundary and resolves/fetches a same-origin base through `fetch_base_ref`. `cli.py` parses and prints the bounded result only. The resolver performs no workspace lifecycle, hook, binding, source, or GitHub mutation and does not require a clean checkout.
-
-New execution setup carries its returned `(base_ref, base_sha)` unchanged through host capability evaluation and setup; an existing binding skips resolution and keeps its frozen tuple.
+`cli.py` selects the base ref and prints the result. `work.resolve_base` compares the expected SHA. `git.remote_branch_sha` reads the remote SHA and fetches nothing. An existing binding keeps its frozen base.
 
 <a id="des-rt-004"></a>
 <a id="des-rt-004-workspace-binding-and-publication"></a>
 ### 4.2 DES-RT-004 Workspace binding and publication
 
-The implementation Skill resolves the selected base ref and exact SHA before evaluating host capability for a new execution. Isolation is available only when the host can establish the workspace at that exact SHA; otherwise `auto` uses the current-checkout flow and `required` blocks. A valid managed linked worktree is reused; a new one is entered only after its starting base is verified. Before source edits, `prepare-implementation` verifies the Issue, exact approved Contract pointer, clean current workspace, base ref/SHA, initial HEAD, and execution mode.
+`execution.py` stores the binding as a history of rows. All rows have the same frozen fields, and only the ADC fields differ. `work.bind_work` checks the worktree before and after the write. The runtime selects an epoch, an adopted record, or a binding from the stored files, not from the Issue number.
 
-Current `work recover` requires an existing authenticated ExecutionBinding; an open PR continuation alone cannot recreate a missing original tuple. Normal execution remains the existing V1 identity, and explicit Contract supersession changes only its bound ADC generation.
+`work recover` needs an existing valid binding. An open pull request alone cannot recreate a missing base, worktree, or initial HEAD. Records of earlier executions stay readable and unchanged.
 
-The sole exception is the one-time #63/#64 prospective adoption. Bootstrap implementation is allowed before adoption, but ordinary Phase receipts and PASS evidence are not. After bootstrap changes are pushed and all Required Checks pass on the exact candidate HEAD, the host creates a read-only exact-scope plan and obtains a distinct authenticated V3 `EXECUTION_ADOPTION` decision before apply. The append-only epoch binds the selected base separately from the observed PR start, marks historic provenance `UNVERIFIED`, and attaches only the currently verified workspace.
+The host owns worktrees. The runtime does not create or remove them.
 
-Phase evidence, readiness, delivery, and Independent Review then validate this discriminated epoch through the same exact-subject gates; no generic recovery behavior changes. Durable remote anchors and reattachment for ordinary executions remain a separate follow-up.
-
-**Historical, completed, and sealed for Issue #63 / PR #64; inactive:** The following describes the one-time adopted-epoch continuation only. Issue #63 is closed; do not use or replay this path. Issue #71 resolves its directly current ADC pointer and does not traverse predecessor history.
-
-For an approved successor ADC on this existing epoch, `execution_adoption.py` computes the effective ADC from the current approved pointer only after `verify_adc_forward_generations` proves a contiguous chain from the epoch's immutable ADC and the current generation has its completed V2 Phase pair. Existing immutable PRBinding history validates each historical ADC edge as an exact subrange of that complete current chain, including edges whose endpoint is now an intermediate generation. Any newly appended PRBinding still must bind the current approved pointer.
-
-`verify_adopted_execution` remains strict by default: pending Phase evidence yields `ADC_REFRESH_PENDING_PHASE_REBASELINE`, and an older latest PRBinding yields `ADC_REFRESH_REQUIRED`. The dedicated refresh path enables a read-only preflight state, then revalidates the same owner decision, exact two-row adoption journal, attachment, Issue/PR identity, clean forward Git lineage, and full PRBinding history before creating the next V3 binding. It appends a V2 checkpoint with the unchanged epoch digest.
-
-Create-only writes permit recovery of a missing checkpoint without another PRBinding append; matching complete records produce a zero-write NOOP. All consumer gates compare current ADC authority with the newest PRBinding, not the epoch's origin ADC fields. The behavior is hard-scoped to Issue #63 / PR #64 and does not alter normal V1 identity semantics.
-
-`execution.py` receives a GitHub boundary and calls Git helpers; it owns no raw subprocess or GitHub transport. `git.py` detects a linked worktree by comparing Git's per-worktree git directory with its common git directory. For isolated mode it leaves the local host branch or detached HEAD unchanged, but pushes HEAD to the binding's canonical branch using the existing non-force and remote-readback protections. Current mode and no-binding calls retain the existing configured-feature-branch requirement. Neither module creates or cleans up worktrees.
+Compatibility: `execution_adoption.py` reads the adoption epoch of Issue #63 and PR #64. This Issue is closed, so the adoption commands always stop. The records cannot be used for new operations.
 
 <a id="des-rt-005"></a>
 <a id="des-rt-005-review-pr-establishment-sequence"></a>
 ### 4.3 DES-RT-005 Review-PR establishment sequence
 
-`execution.py` freezes the selected base ref/SHA and canonical branch in the execution binding. The CLI reads the required body file and delegates to `delivery.ensure_review_pr`. Delivery validates body structure, repository/Issue/default/base identity, and the requested title, then loads the current execution binding. A binding's `base_ref` selects the PR base in both current and isolated mode; conflicting explicit values fail before push or PR/label mutation. With no binding, the explicit/default selection remains unchanged.
+`work.ensure_pull_request` checks the binding, the worktree, and the remote HEAD. It searches the exact base and head, then reuses or creates one pull request. It reads the pull request back, adds a PRBinding to the forward-only history, and stores a checkpoint.
 
-`git.py` validates and publishes against that selected base, including selected-base ancestry, positive ahead count, and (for a bound execution) ancestry of the frozen base SHA. The remote base may advance as long as existing ancestry checks pass. With isolated mode it pushes HEAD to the frozen canonical Issue branch without changing the host-owned local branch; current mode and no binding retain the attached configured-feature-branch check.
-
-Delivery uses the published head branch and selected base for exact PR lookup/create/reuse, then replaces phase labels with exactly `phase:review`, preserving non-phase labels, and verifies fresh Issue and PR state. A failed phase transition retains PR identity for retry. No step merges the PR or weakens later self-review/Required Check gates.
+When the base moved, it needs the proof of the first pull request or of a verified Activation advance. An Issue with an epoch uses the effective base of [DES-F01-114](#des-f01-114). No step changes the Phase or merges the pull request.
 
 <a id="des-rt-006"></a>
 <a id="des-rt-006-failure-handling"></a>
@@ -329,18 +296,14 @@ Delivery uses the published head branch and selected base for exact PR lookup/cr
 
 All GitHub API I/O is invoked as `gh api` through `github.py`; JSON bodies use stdin with `--input -`, never command arguments or temporary payload files. Git repository operations use the existing Git boundary with argv arrays. Fetch, push, and remote-ref/object readback are the only GitHub-hosted transport exception and operate only on repository refs/objects; GitHub API state remains behind `gh`. Direct HTTP, SDK, connector and UI writes are excluded. The environment owns normal authentication; isolated Admin children receive only their private config/token context.
 
-Default hook output is suppressed; diagnostic capture is removed on all handled paths and credential-redacted before a bounded failure tail is emitted. Issue identifiers, repository owner/name, remote refs, expected SHAs, returned comment/PR associations, hashes, and lengths are checked before success. Atomic writes preserve previous verified data on ordinary failures.
+Issue identifiers, repository owner/name, remote refs, expected SHAs, returned comment/PR associations, hashes, and lengths are checked before success. Atomic writes preserve previous verified data on ordinary failures.
 
 <a id="migration-gate-policy"></a>
 ## 6 Migration gate policy
 
-`gate_policy.py` owns repository-scoped fixed-cohort routing, `PASES_GATE_SELECTION_V1`, Bootstrap subjects/results, append-only Bootstrap evidence, and activation validation. Each result fingerprints the gate evaluator and its CLI, GitHub, ADC, Git, process, and profile adapters so a tool update appends a new evidence attempt without changing the pinned Issue gate. It is not called by `delivery.evaluate_readiness` or phase advancement.
+For an ordinary Issue, `gate_policy.py` selects the gate from the newest verified consumer Activation ([DES-F01-005](#des-f01-005)) and pins it as `PASES_GATE_SELECTION_V1`. `cli.py` runs this selection as `delivery gate-policy`. The selection does not permit a merge.
 
-`cli.py` runs `delivery gate-policy` and `delivery bootstrap-check`; the latter executes the repository's fixed bounded local verification set and reads the exact current PR, ADC, Actions workflow run, and Check Runs through `github.py`. Bootstrap review artifacts remain parseable for historical records, but current technical evaluation neither reads nor requires self-review, independent-review, or separate-context artifacts.
-
-New evidence sets `review_mode=WAIVED_BOOTSTRAP` and reports technical success as `BOOTSTRAP_TECHNICAL_READY` without claiming review evidence or final-user-review eligibility. The clean checkout, complete PR identity/body, ADC pointer, and pinned gate selection are re-read before and after evidence publication. If publication races with a subject change, a newer BLOCKED observation is appended and read back as latest.
-
-Activation is read-only until all child merges, closed Issues, parent integration evidence, and a distinct explicit approval comment can be verified; no implementation command transitions an Issue or merges a PR. Ordinary P-ASES review gates are unchanged, and this policy does not grant permission to merge a PR.
+Compatibility: `gate_policy.py` also contains the fixed cohort of Issues #26–#32, the Bootstrap subjects, results, and review artifacts, and the command `delivery bootstrap-check`. These Issues are closed. Their records stay readable and unchanged, and they cannot be used for new operations. The ordinary review gates do not read them.
 
 <a id="des-f01-consumer-activation-setup"></a>
 ## 7 DES-F01 Consumer Activation setup
@@ -349,7 +312,7 @@ Activation is read-only until all child merges, closed Issues, parent integratio
 <a id="des-f01-001-repository-scoped-migration-routing"></a>
 ### 7.1 DES-F01-001 Repository-scoped migration routing
 
-Fixed migration dispatch requires both the exact P-ASES repository and its approved #26–#32 cohort. Other repositories use the consumer path even when their Issue numbers overlap.
+The fixed migration route requires both the exact P-ASES repository and its approved #26–#32 cohort. Other repositories use the consumer path even when their Issue numbers overlap.
 
 <a id="des-f01-002"></a>
 <a id="des-f01-002-activation-locator-and-setup"></a>
@@ -369,7 +332,7 @@ The post-merge verifier reconstructs the exact setup PR, its sole `.agent/projec
 
 A draft ADC is promoted through the append-only ADC publication API only after that merge is verified. Approval and Activation comments bind proposal and approved ADC IDs/digests, SHA-256 of canonical `{"issue_number": N}`, setup PR ID/number, merge SHA/time, merger ID/login/type, predecessor record ID, and each qualifying Check Run ID with its issuance-time identity, result, and timestamps. Later history reads fetch those exact runs by ID, verify the pinned result and that completion was no later than the recorded merge, and do not require a unique current run per name.
 
-The record's verified PR `merged_at` is the effective Activation time; comment timestamps remain part of immutable history validation.
+For a V1 record, the verified PR `merged_at` is the effective Activation time. V2 and V3 records become effective when the record is created. Comment timestamps remain part of immutable history validation.
 
 <a id="des-f01-004"></a>
 <a id="des-f01-004-admin-merge-as-approval"></a>
@@ -381,7 +344,7 @@ Only an exact setup PR merge by a current repository admin approves policy. The 
 <a id="des-f01-005-work-eligibility"></a>
 ### 7.5 DES-F01-005 Work eligibility
 
-`delivery gate-policy` reads the profile locator only after local schema validation. For a new selection, it chooses the latest verified Activation whose setup PR `merged_at` is strictly earlier than the same-repository non-PR Issue creation time. For an Issue with a valid existing Gate Selection, it resolves and reuses that exact historical Activation even after a successor. Existing Issues are not relabeled.
+`delivery gate-policy` reads the profile locator only after local schema validation. For a new selection, it chooses the latest verified Activation whose effective time is strictly earlier than the same-repository non-PR Issue creation time. For an Issue with a valid existing Gate Selection, it resolves and reuses that exact historical Activation even after a successor. Existing Issues are not relabeled.
 
 <a id="des-f01-006"></a>
 <a id="des-f01-006-historical-activation-pin"></a>
@@ -393,18 +356,15 @@ Consumer `PASES_GATE_SELECTION_V1` records the Activation Issue number, record C
 <a id="des-f01-007-successor-activation"></a>
 ### 7.7 DES-F01-007 Successor Activation
 
-Changing the Activation ADC or locator requires a successor setup PR and admin merge. Removing the locator blocks new Gate Selections; restoring it requires a successor. Existing records and selections are not edited. `issue_graph.py` remains unchanged because it validates caller-supplied decomposition plans and has no fixed migration cohort routing.
-
-The fixed policy names each accepted child base/head pair. Merging an upstream PR and retargeting a child changes its subject, so prior evidence is invalidated; add the new pair explicitly and cover it with a strict regression test before evaluating the retargeted PR. Missing pairs fail closed rather than being guessed from the dependency graph.
+Changing the Activation ADC or locator requires a successor setup PR and admin merge. Removing the locator blocks new Gate Selections; restoring it requires a successor. Existing records and selections are not edited.
 
 <a id="alternatives-considered"></a>
 <a id="7-alternatives-considered"></a>
 ## 8 Alternatives considered
 
-- One monolithic `agent_tool.py` would couple profile, GitHub, and review logic. Focused modules make fake transports and focused tests possible.
+- One module for all tasks would couple profile, GitHub, and review logic. Focused modules make fake transports and focused tests possible.
 - A general HTTP client would need a new credential boundary. The existing authenticated `gh api` transport is explicit and testable.
-- GitHub mutations carry user data as structured JSON over stdin and never interpolate payloads into a shell command. Explicit local hook strings run in the user's shell because the profile is trusted configuration; child output is suppressed by default, with an opt-in redacted diagnostic tail for failures.
-- Parallel hook execution would destroy declared order and complicate failure evidence. Hooks remain sequential.
+- GitHub mutations carry user data as structured JSON over stdin and never interpolate payloads into a shell command.
 
 <a id="issue-79-verification-correction-and-merge-boundaries"></a>
 <a id="verification-rework-and-merge-boundaries"></a>
@@ -414,7 +374,7 @@ The sole verification-to-execution correction writer is `runtime/p_ases/verifica
 
 The complete label update is attempted once only, and loss of its response cannot cause a second PUT. Any pending Intent prevents ordinary advance; recovery of an after-state must verify the full canonical Plan/Oracle/Test trace and live-recomputed failing mandatory Evidence before appending Applied, with a successor's own authenticated actor ID if the original executor changed. The next verification requires a new descendant commit and fresh evidence.
 
-Ordinary owner merge plans extend `owner_authorization.ordinary_merge_details` without reusing Issue #57/#63's lifecycle. `cli._owner_merge_gate` runs before creating the plan, then again before the single merge request; the plan binds the Final Delivery digest/subject, branch and base SHA, title/body hashes and `merge` method. Before calling GitHub, compare the live base and HEAD against the approved plan. After merge, verify the intended target branch and the exact merged PR. A changed target or ambiguous result fails closed.
+Ordinary owner merge plans use `owner_authorization.ordinary_merge_details`. `cli._owner_merge_gate` runs before creating the plan, then again before the single merge request; the plan binds the Final Delivery digest/subject, branch and base SHA, title/body hashes and `merge` method. Before calling GitHub, compare the live base and HEAD against the approved plan. After merge, verify the intended target branch and the exact merged PR. A changed target or ambiguous result fails closed.
 
 Authenticated append-only PR_MERGE machine decision comments are excluded from the User Review human-feedback digest only after owner history verification; unrelated human or forged comments are not excluded. The GitHub merge API accepts an expected head SHA but does not provide an atomic expected-base-SHA condition; post-merge base readback detects a target ref mismatch, but changes exactly between the last base read and the merge request cannot be prevented with that API alone.
 
@@ -422,10 +382,7 @@ Authenticated append-only PR_MERGE machine decision comments are excluded from t
 <a id="owner-authorization-runtime"></a>
 ## 10 Owner authorization runtime
 
-Owning Issue: [Issue #81](https://github.com/puchinya/ai-agent-workflow/issues/81)
-Normative behavior: [Runtime specification, Issue #81](../specs/runtime-spec.md#issue-81-standard-host-owner-authorization-runtime)
-Workflow orchestration: [Workflow design, DES-OAC-001](workflow-design.md#des-oac-001)
-Requirement traceability: REQ-OAC-003 maps to DES-OAC-002; REQ-OAC-004 maps to DES-OAC-003; REQ-OAC-005 and REQ-OAC-006 map to DES-OAC-004; REQ-OAC-008 maps to DES-OAC-006; REQ-OAC-009 maps to DES-OAC-007; REQ-OAC-010 maps to DES-OAC-008.
+The normative behavior is in the [Runtime specification, Owner authorization commands](../specs/runtime-spec.md#owner-authorization-commands). The workflow orchestration is in [DES-OAC-001](workflow-design.md#des-oac-001).
 
 <a id="des-oac-002"></a>
 <a id="des-oac-002-exact-plan-and-live-subject-gates"></a>
@@ -439,15 +396,23 @@ The plan and its approval-scope digest must match the displayed scope. Any stale
 <a id="des-oac-003-versioned-and-separated-decision-carriers"></a>
 ### 10.2 DES-OAC-003 Versioned and separated decision carriers
 
-Ordinary Issue `ADC_APPROVE`, `ADC_SUPERSEDE`, and `PR_MERGE` decisions use a closed `PASES_OWNER_DECISION_V4` carrier on the target Issue. `USER_REVIEW` uses the distinct `PASES_USER_REVIEW_DECISION_V4` carrier on its target Issue. `USER_REVIEW_REWORK` uses a separate V5 `CHANGES_REQUESTED` carrier bound to the old session/Readiness/ADC/HEAD, current ADC pointer/source HEAD, complete feedback digest, remediation targets, and scope.
+Ordinary Issue decisions use a closed `PASES_OWNER_DECISION_V4` carrier on the target Issue. It serves `ADC_APPROVE`, `ADC_SUPERSEDE`, `ADC_POINTER_REPAIR`, `PR_MERGE`, `ISSUE_CLOSE`, `OWNER_RECOVERY`, `OWNER_EXCEPTION_CONTINUE`, and `OWNER_EXCEPTION_COMPLETE`. `USER_REVIEW` uses the distinct `PASES_USER_REVIEW_DECISION_V4` carrier on its target Issue.
+
+`USER_REVIEW_REWORK` uses a separate V5 `CHANGES_REQUESTED` carrier bound to the old session/Readiness/ADC/HEAD, current ADC pointer/source HEAD, complete feedback digest, remediation targets, and scope.
+
+The evaluation snapshot keeps the exact verified V5 Issue-comment event. Only this control event is excluded from the feedback digest.
+
+Direct/list/direct checks compare the canonical comment fields and the stable identity of the author: ID, login, and type. Presentation metadata such as `avatar_url` is not identity.
 
 Remediation targets are only owner-authored feedback created or last edited after the immutable session began; the complete digest still binds older feedback as history, and the exact approval carrier is excluded from targets. Plan creation blocks when this selection is empty. Each reader verifies canonical payload, repository and Issue identity, exact plan/scope, configured owner, `operator_reported_cli_v1` channel, and predecessor identity. `ADC_APPROVE` is valid only with no current ADC pointer; `ADC_SUPERSEDE` pins the exact approved predecessor.
 
 User Review binds its exact session, Readiness, ADC, PR HEAD, and feedback snapshot. PR merge binds its exact PR HEAD/base and current Final Delivery evidence. A carrier grants only its named operation.
 
-Version dispatch is additive. V1/V2/V3/V4 schemas, bytes, readers, and specialized #57/#63 histories retain their existing meanings. One complete-history validator owns schema, actor, origin, direct/list/direct, predecessor, replay, and immutable-subject checks for approval and rework readers. It permits only an immediately adjacent same-session APPROVED V2/V3/V4 → V5 pair with identical repository/Issue/PR/owner/Readiness/ADC/HEAD fields; repeated decisions or any subject drift fail closed. A valid history with no current-session carrier yields no approval.
+Version dispatch is additive. V1/V2/V3/V4 schemas, bytes, and readers retain their existing meanings. The specialized histories of Issues #57 and #63 stay readable and cannot be used for new operations.
 
-The evaluator reports `PENDING` only when every other exact-subject, identity, feedback, and thread check passes, and otherwise remains `BLOCKED`. V5 is accepted only by the explicit rework reader and can never satisfy the User Review approval reader; approval writers, resume, and Final Delivery require an exact current-session V1–V4 approval.
+One complete-history validator owns schema, actor, origin, direct/list/direct, predecessor, replay, and immutable-subject checks for approval and rework readers. In one session, only a V4 approval or a V5 request may directly follow an APPROVED V2, V3, or V4 record. Its repository/Issue/PR/owner/Readiness/ADC/HEAD fields must be identical. A later V4 approval also needs new feedback, plan, and scope digests ([DES-URR-001](#des-urr-001)). Any other repeated decision or any subject drift fails closed. A valid history with no current-session carrier yields no approval.
+
+In `solo_owner` mode, the evaluator reports `PENDING` only when every other exact-subject, identity, feedback, and thread check passes, and otherwise remains `BLOCKED`. V5 is accepted only by the explicit rework reader and can never satisfy the User Review approval reader; approval writers, resume, and Final Delivery require an exact current-session V1–V4 approval.
 
 <a id="des-oac-004"></a>
 <a id="des-oac-004-single-use-write-and-read-only-recovery"></a>
@@ -463,7 +428,9 @@ The data path is the same for standard Codex and Claude Code: host Skills presen
 <a id="des-oac-006-compatibility-preserving-recovery"></a>
 ### 10.4 DES-OAC-006 Compatibility-preserving recovery
 
-Recovery schema selection is scoped by the old operation subject and live Issue state. `resume_authorization` preserves the target-null #63 `ADC_SUPERSEDE` result path, and it does not force the newer V4 schema on #57/#63 or an open ordinary Issue with a legacy V3 PR_MERGE attempt. Closed ordinary Issue recovery alone selects V4 and asks the existing owner-decision reader to verify the canonical intent, current exact plan/scope, owner-merged PR HEAD, and full direct/list/direct carrier history. Recovery is read-only in every case.
+The old operation subject and the live Issue state select the recovery schema. `resume_authorization` keeps the result path of the `ADC_SUPERSEDE` records of Issue #63, which have no target. It does not force the V4 schema on the records of Issues #57 and #63 or on an open ordinary Issue with a V3 PR_MERGE attempt.
+
+Recovery of a closed ordinary Issue selects V4 and asks the existing owner-decision reader to verify the canonical intent, current exact plan/scope, owner-merged PR HEAD, and full direct/list/direct carrier history. Recovery is read-only in every case.
 
 A failed or incomplete read returns the existing blocked result and never issues a second write.
 
@@ -495,7 +462,9 @@ Read only the directly verified current approved ADC. Require one canonical PASE
 <a id="des-f01-112-read-only-integration-evidence-validation"></a>
 ### 11.2 DES-F01-112 Read-only integration evidence validation
 
-The validator reconstructs live GitHub, Git, epoch, PRBinding, and worktree facts. Historical proof validation follows each exact evidence-comment reference, predecessor Binding, and Git facts. ADC comment IDs/SHA-256 values and marker digests remain opaque provenance fields; the reader does not fetch or parse a superseded ADC body or marker and never reapplies its authorization to historical commits. Current operation authorization uses the current approved ADC marker, while the resolver checks the newest proof against the live PR subject.
+The validator reconstructs live GitHub, Git, epoch, PRBinding, and worktree facts. Historical proof validation follows each exact evidence-comment reference, predecessor Binding, and Git facts. ADC comment IDs/SHA-256 values and marker digests remain opaque provenance fields; this validation does not fetch or parse a superseded ADC body or marker and never reapplies its authorization to historical commits.
+
+Current operation authorization uses the current approved ADC marker, while the resolver checks the newest proof against the live PR subject. A continuation also reads the predecessor ADC that its marker pins ([DES-F01-128](#des-f01-128)).
 
 Ordered merge parents, tree identity, Issue association, predecessor continuity, and canonical sorted-unique upstream/integrated path digests are recomputed from immutable comments, Bindings, and Git objects. Validation performs no writes.
 
@@ -519,7 +488,7 @@ When PR ensure sees a base beyond the frozen epoch origin, it first validates im
 <a id="des-f01-115-checkpoint-verification-and-delivery-binding"></a>
 ### 11.5 DES-F01-115 Checkpoint, Verification, and delivery binding
 
-WorkCheckpoint V3 records both the latest proof and Binding digests in its generic artifact list. Verification and Readiness use existing generic evidence digest fields. Final Delivery V4 binds the effective base plus the latest proof digest; prior V1–V3 serializer output and Activation-specific fields are preserved.
+WorkCheckpoint V3 records both the latest proof and Binding digests in its generic artifact list. Verification and Readiness use existing generic evidence digest fields. Final Delivery V4 binds the effective base plus the latest proof digest. Final Delivery V5 binds the effective base plus the base proof of the first pull request. V1–V3 serializer output and Activation-specific fields are preserved.
 
 <a id="des-f01-116"></a>
 <a id="des-f01-116-forward-base-advance-boundary"></a>
@@ -569,7 +538,7 @@ In particular, an invalid current ADC pointer or referenced body may be recorded
 
 It performs no operation outside the plan and does not bypass GitHub permissions or any normal quality gate.
 
-The ADC predecessor repair route follows the canonical ordinary-target predicate shared with Owner V4: open same-repository non-PR Issue, kind single or child, and no bootstrap or #57/#63 special target. It first verifies the current pointer journal and direct/list/direct snapshots of the pointer record and named ADC comment. The exact owner plan records the pointer tuple plus observed comment body digest/length or a fully read-back missing-comment state, along with exact successor bytes, plan digest, and scope digest. An exact `ADC_SUPERSEDE` decision authorizes only that subject.
+The ADC predecessor repair route follows the canonical ordinary-target predicate shared with Owner V4 ([DES-F01-127](#des-f01-127)). It first verifies the current pointer journal and direct/list/direct snapshots of the pointer record and named ADC comment. The exact owner plan records the pointer tuple plus observed comment body digest/length or a fully read-back missing-comment state, along with exact successor bytes, plan digest, and scope digest. An exact `ADC_SUPERSEDE` decision authorizes only that subject.
 
 The append-only publication writer rechecks the snapshot before its transaction marker, candidate comment, and pointer commit; any drift blocks. Malformed, competing, duplicate, incomplete, or non-owner records remain hard failures. The route never edits historical comments, changes Phase, creates a Recovery root, or becomes a general force path.
 
@@ -591,7 +560,9 @@ The Recovery Applied carrier is an explicit current-epoch reader input for a new
 <a id="des-f01-127-ordinary-issue-adc-predecessor-repair"></a>
 ### 11.15 DES-F01-127 Ordinary-Issue ADC predecessor repair
 
-`is_ordinary_issue_target` is the shared target predicate for Owner V4 and ADC repair. Repair planning and publication require an open same-repository non-PR Issue of kind single or child ([DES-KIND-004](workflow-design.md#des-kind-004)), excluding bootstrap Issues and the #57/#63 special routes. A read-only direct/list/direct observation binds the valid owner-authored pointer record and the missing or mismatched named ADC comment. Candidate bytes, predecessor tuple, observation, plan digest, and approval-scope digest are revalidated before the separately authorized publication.
+`is_ordinary_issue_target` is the shared target predicate for Owner V4 and ADC repair. Repair planning and publication require an open same-repository non-PR Issue of kind single or child ([DES-KIND-004](workflow-design.md#des-kind-004)). Issues #57 and #63 and the bootstrap Issues of this repository are excluded.
+
+A read-only direct/list/direct observation binds the valid owner-authored pointer record and the missing or mismatched named ADC comment. Candidate bytes, predecessor tuple, observation, plan digest, and approval-scope digest are revalidated before the separately authorized publication.
 
 No invalid, drifting, incomplete, foreign, or ambiguous observation reaches a write.
 
@@ -599,24 +570,25 @@ No invalid, drifting, incomplete, foreign, or ambiguous observation reaches a wr
 <a id="des-f01-128-historical-and-current-integration-scope"></a>
 ### 11.16 DES-F01-128 Historical and current integration scope
 
-The historical `PASES_MAIN_INTEGRATION_AUTH_V3` marker and its 83-path digest describe only the already completed integration edge. A separate `PASES_MAIN_INTEGRATION_CONTINUATION_AUTH_V1` marker binds the current approved ADC and its 88-path artifact scope. The continuation reuses the existing Integration Evidence V2, appends only a current PRBinding V6 successor and WorkCheckpoint, and does not create another merge, evidence comment, Phase transition, or Issue mutation. The historical marker and evidence remain byte-for-byte unchanged.
+A `PASES_MAIN_INTEGRATION_AUTH_V3` marker of an earlier ADC and its path digest describe only the completed integration edge. A separate `PASES_MAIN_INTEGRATION_CONTINUATION_AUTH_V1` marker binds the current approved ADC and states its own path scope, path count, and digest. The continuation reuses the existing Integration Evidence V2, appends only a current PRBinding V6 successor and WorkCheckpoint, and does not create another merge, evidence comment, Phase transition, or Issue mutation. The historical marker and evidence remain byte-for-byte unchanged.
 
 `main_integration.py` parses the continuation as one canonical JSON object with an exact schema and recomputed operation ID. It resolves the direct predecessor ADC by owner-authored direct/list/direct readback and verifies its exact byte length, SHA, and unchanged historical AUTH_V3 marker. It resolves the pinned Evidence V2 and V6 Binding without publishing new evidence.
 
-The live subject check rereads the approved ADC, epoch, Issue, PR, base, and branch, confirms the single deferred-close association, and proves that the pinned observed HEAD lies on the first-parent chain from the predecessor Binding to the clean current PR HEAD. Per-commit name-status checks reject any deletion or rename; the complete changed-path set must be a subset of the current ADC's exact 88-path allowlist. The writer then appends one current-ADC V6 Binding and one matching checkpoint; retries read back and reuse exact records, while drift blocks before another append.
+The live subject check rereads the approved ADC, epoch, Issue, PR, base, and branch, confirms the single deferred-close association, and proves that the pinned observed HEAD lies on the first-parent chain from the predecessor Binding to the clean current PR HEAD. Per-commit name-status checks reject any deletion or rename; the complete changed-path set must be a subset of the exact path allowlist of the current ADC. The writer then appends one current-ADC V6 Binding and one matching checkpoint; retries read back and reuse exact records, while drift blocks before another append.
 
 <a id="des-f01-129"></a>
 <a id="des-f01-129-direct-predecessor-pins-and-canonical-recovery"></a>
 ### 11.17 DES-F01-129 Direct-predecessor pins and canonical Recovery
 
-Timestamp continuation pins are inherited byte-for-byte from the exact direct predecessor ADC; runtime does not reconstruct them by walking to an older ADC. The successor's ordinary Recovery work uses the existing `recovery plan/apply` route and separate OWNER_RECOVERY authorization. Historical bootstrap/Recovery records, epoch, and Phase receipts are read-only, and Recovery status never becomes a normal Phase receipt or quality PASS.
+A successor ADC inherits timestamp pins only byte for byte from its direct predecessor. No reader goes back to an older ADC for them. Recovery uses `recovery plan` and `recovery apply` with a separate `OWNER_RECOVERY` decision, and creates no Phase receipt or quality PASS. Historical bootstrap and Recovery records, the epoch, and Phase receipts are read-only.
+
 <a id="des-f01-130"></a>
 <a id="des-f01-130-adc-scope-preflight"></a>
 ### 11.18 DES-F01-130 ADC scope preflight
 
-Issue #86 adds adc_preflight.py as the owner of candidate-map parsing, traceability closure, path classification, and deterministic report construction. adc.py continues to own ADC section structure and exact bytes; it does not read the repository matrix. The preflight reads every matching traceability row for every declared REQ, validates local paths and anchors, and unions repeated rows before comparing them with the candidate Requirement path map.
+`adc_preflight.py` owns candidate-map parsing, traceability closure, path classification, and deterministic report construction. `adc.py` owns ADC section structure and exact bytes; it does not read the repository matrix. The preflight reads every matching traceability row for every declared REQ, validates local paths and anchors, and unions repeated rows before comparing them with the candidate Requirement path map.
 
-New Issue-specific REQs without committed rows are represented by the explicit candidate mapping; later READY validation remains responsible for their committed anchors, sources, and rows.
+A new REQ without a committed row is represented by the explicit candidate mapping; later READY validation remains responsible for its committed anchors, sources, and rows.
 
 - Implementation modules for REQ-F01-200: `runtime/p_ases/adc.py`; `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/cli.py`; `runtime/p_ases/owner_authorization.py`.
 - Implementation modules for REQ-RT-014: `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/cli.py`.
@@ -663,9 +635,10 @@ The writer derives the completed edges from the current ADC impact and live Phas
 <a id="des-f01-133-append-only-implementation-scope-records"></a>
 ### 11.21 DES-F01-133 Append-only implementation-scope records
 
-Finalize defaults to current HEAD. A prior exact evidence commit may be selected only when it descends from the plan basis and is an ancestor of the clean current HEAD; historical evidence containing `dist/**` is rejected so the builder check runs at current HEAD.
+`implementation_scope.py` owns the canonical plan/applied payloads, append-only history walk, and prepare/finalize/verify operations. `adc.py` provides immutable contract bytes, `adc_preflight.py` parses path-family boundaries and audits the complete worktree diff, and `cli.py` exposes the exact routes. GitHub comment transport and Git reads remain behind the existing `github.py` and `git.py` boundaries.
 
-`implementation_scope.py` owns the canonical plan/applied payloads, append-only history walk, and prepare/finalize/verify operations. `adc.py` provides immutable contract bytes, `adc_preflight.py` parses path-family boundaries and audits the complete worktree diff, and `cli.py` exposes the exact routes. GitHub comment transport and Git reads remain behind the existing `github.py` and `git.py` boundaries; those modules are not modified.
+- Implementation modules for REQ-F01-203: `runtime/p_ases/adc.py`; `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/implementation_scope.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`; `runtime/p_ases/github.py`; `runtime/p_ases/git.py`.
+- Implementation modules for REQ-RT-014: `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`.
 
 The V2 plan binds repository and stable Issue identity, ADC comment/SHA, execution-binding digest and generation, branch, exact basis HEAD, predecessor record ID/digest, sorted entries, and an unpredictable nonce. Before append, new entries must match their role/path type and ADC boundary; all completed entries are revalidated against the exact basis. New core role entries resolve through the exact evidence commit's traceability matrix and Design implementation-module declarations before an Applied record can be written.
 
@@ -675,7 +648,7 @@ Exact ADC classifications and every earlier read-only entry take precedence; no 
 
 Existing V1 comments remain immutable under their original historical structural rules; their paths resolve into the effective map at a later exact basis or evidence commit when the then-current traceability files link them.
 
-Finalize requires the basis to be an ancestor of current HEAD, a clean tree, and equality between the full Git changed-path set since the basis and planned edit paths. Every evidence commit must postdate the immutable GitHub plan timestamp and end with exact `PASES-Scope-Plan` and `PASES-Scope-Nonce` trailers, binding the commit to values first returned after plan publication. Read-only entries are proven unchanged. Generated paths require the exact configured builder and a clean generated-output check.
+Finalize uses the clean current HEAD as the evidence commit; an earlier commit cannot be selected. It requires the basis to be an ancestor of current HEAD and equality between the full Git changed-path set since the basis and planned edit paths. Every evidence commit must postdate the immutable GitHub plan timestamp and end with exact `PASES-Scope-Plan` and `PASES-Scope-Nonce` trailers, binding the commit to values first returned after plan publication. Read-only entries are proven unchanged. Generated paths require the exact configured builder and a clean generated-output check.
 
 The V2 applied payload binds its plan comment/digest, exact evidence commit, observed changed paths, and resulting chain digest. A dangling plan is never permission to edit; an ambiguous write requires read-only reconciliation.
 
@@ -690,12 +663,12 @@ Legacy ADCs without a boundary table use only their immutable Exact changes and 
 <a id="shared-github-and-git-object-reads"></a>
 ## 12 Shared GitHub and Git object reads
 
-Owning Issue: [Issue #88](https://github.com/puchinya/ai-agent-workflow/issues/88). Specification: [REQ-PERF-001–005](../specs/runtime-spec.md#issue-88-shared-immutable-git-object-reads-and-performance-regression-controls). Oracle and test owners are in `runtime-tests.md`.
+The specification is in the [Runtime specification](../specs/runtime-spec.md#issue-88-shared-immutable-git-object-reads-and-performance-regression-controls). The Oracles and tests are in `docs/testing/runtime-tests.md`.
 
 <a id="context-and-goals-1"></a>
 ### 12.1 Context and goals
 
-Readiness, Verification, Acceptance, Phase receipt reissue, and scope-record validation currently reach the same immutable commits, trees, and blobs through repeated file-by-file reads. One command-scoped object reader will share only verified immutable objects and derived requirement/traceability parses. Current Issue/PR/ADC/comment/permission/label/HEAD reads keep their existing observation boundaries. `github.py` remains the sole GitHub transport and `git.py` remains the Git subprocess boundary; both are read-only for this Issue.
+Readiness, Verification, Acceptance, Phase receipt reissue, and scope-record validation need the same immutable commits, trees, and blobs. One command-scoped object reader shares only verified immutable objects and derived requirement/traceability parses. Current Issue/PR/ADC/comment/permission/label/HEAD reads keep their own observation boundaries. `github.py` is the sole transport for these reads, and `git.py` is the Git subprocess boundary.
 
 <a id="requirements-traceability-1"></a>
 ### 12.2 Requirements traceability
@@ -723,7 +696,7 @@ Readiness, Verification, Acceptance, Phase receipt reissue, and scope-record val
 
 For a commit SHA, the reader validates the returned commit SHA and root tree SHA. For a tree SHA, it validates the response shape, non-truncated status, unique child names, object type, mode, and full object SHA before retaining entries. Path traversal requires every parent to be a `040000` tree and the leaf to be a regular `100644` or `100755` blob. It rejects missing or duplicate names, malformed identities, symlinks, submodules, and non-file leaves. The existing contents endpoint independently resolves the exact commit and path.
 
-Its decoded Git blob digest must match the tree entry before the verified path is cached. Existing `regular_blob_sha_at_ref` and `regular_content_at_ref` stay unchanged for callers outside the approved integration set.
+Its decoded Git blob digest must match the tree entry before the verified path is cached. Callers outside an active object reader use the unshared `regular_blob_sha_at_ref` and `regular_content_at_ref`.
 
 Each object key has one in-flight fetch shared by concurrent callers. A semaphore caps distinct concurrent GitHub reads at eight. Only complete verified successes are retained; exceptions and malformed or truncated responses release waiters with a failure and leave the cache empty for that key. Immutable object reads accept only full commit/object IDs; mutable refs never reach the cache.
 
@@ -745,7 +718,7 @@ Requirement and traceability parse results are keyed by the complete ADC SHA-256
 
 The object context is used only for commit/tree/blob content reads. Issue, PR, ADC pointer and named comment, complete comment history, authenticated identity/permission, labels, branches, mutable refs, and HEAD are read through the current live code paths each time their existing gate requires them. Direct/list/direct comparisons, immediately-before-write validation, post-write readback, external participant filtering, and ambiguity reconciliation are unchanged. No write is parallelized.
 
-The new reader repeats the current path/mode/blob-digest checks before caching. It does not use a recursive tree response, so truncation is rejected rather than interpreted as a complete tree. A GitHub error or rate-limit response fails the operation closed; the immutable reader does not retry a failed key or launch additional work after the failed batch. The caller receives a bounded reason and can retry only after the service's applicable wait interval. The change does not edit `runtime/p_ases/github.py` or `runtime/p_ases/git.py`.
+The object reader repeats the path/mode/blob-digest checks before caching. It does not use a recursive tree response, so truncation is rejected rather than interpreted as a complete tree. A GitHub error or rate-limit response fails the operation closed; the immutable reader does not retry a failed key or launch additional work after the failed batch. The caller receives a bounded reason and can retry only after the service's applicable wait interval.
 
 - Implementation modules for REQ-PERF-003: `runtime/p_ases/github.py`; `runtime/p_ases/immutable_object_reads.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/implementation_scope.py`; `runtime/p_ases/adc_preflight.py`.
 
@@ -763,11 +736,11 @@ Set `PASES_OPERATION_DIAGNOSTICS=1` to emit stage and target counts and the fina
 <a id="des-perf-005-same-fixture-comparison-and-parity"></a>
 ### 12.7 DES-PERF-005 Same-fixture comparison and parity
 
-A deterministic #86-scale fixture supplies multiple ADC generations, scope records, and Phase receipts to the old and optimized read paths. The fixture runs the legacy GitHub content reader and the optimized reader against the same fake transport, input records, and measurement environment. It models receipt evidence checks rather than a complete live command. The comparison reports object fetches, total REST GETs by endpoint class, Git subprocesses, history rows, and wall time. Wall time is an observed value rather than a guaranteed duration.
+A deterministic fixture supplies multiple ADC generations, scope records, and Phase receipts to the unshared and shared read paths. The fixture runs both readers against the same fake transport, input records, and measurement environment. It models receipt evidence checks rather than a complete live command. The comparison reports object fetches, total REST GETs by endpoint class, Git subprocesses, history rows, and wall time. Wall time is an observed value rather than a guaranteed duration.
 
 A result below the 80 percent object-fetch target is reported with its endpoint and object-type breakdown rather than hidden by timing or other request reductions.
 
-The same fixture compares each gate verdict, evidence subject, and digest before and after. Focused negative cases assert rejection and write-count parity for unsafe tree modes, malformed/truncated objects, repository mismatch, scope cutoff drift, live permission/comment/pointer/HEAD drift, and ambiguous API outcomes. These cases use a fake GitHub boundary and make no writes to Issue #86, #85, or the live repository. The implementation changes no normative gate outcome or approval rule.
+The same fixture compares each gate verdict, evidence subject, and digest on both paths. Focused negative cases assert rejection and write-count parity for unsafe tree modes, malformed/truncated objects, repository mismatch, scope cutoff drift, live permission/comment/pointer/HEAD drift, and ambiguous API outcomes. These cases use a fake GitHub boundary and write nothing to a live repository. The shared reads change no gate outcome or approval rule.
 
 - Implementation modules for REQ-PERF-005: `runtime/p_ases/github.py`; `runtime/p_ases/git.py`; `runtime/p_ases/immutable_object_reads.py`; `runtime/p_ases/operation_metrics.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/implementation_scope.py`; `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/cli.py`.
 
@@ -776,16 +749,13 @@ The same fixture compares each gate verdict, evidence subject, and digest before
 
 - A process-global object cache was rejected because a later command could accidentally reuse data across repository identities, ADC generations, or evidence subjects.
 - Recursive tree lookup was rejected because a truncated GitHub tree could be mistaken for a complete path map; non-recursive verified tree objects are cached by their exact SHA instead.
-- Changes to `github.py` or `git.py` were rejected by the approved ADC's protected read-only scope. The new reader calls the existing GitHub request boundary, while metrics observe calls without adding a transport or subprocess path.
+- A second transport or subprocess path was rejected. The reader calls the existing GitHub request boundary, while metrics observe calls.
 - A third-party asynchronous client was rejected because it would add a new transport and dependency to the synchronous standard-library runtime.
 
 <a id="specification-impact"></a>
 ### 12.9 Specification impact
 
-The implementation changes internal object-read reuse and diagnostics only. It preserves the externally selected gate, evidence subject, verdict, and write boundaries defined by REQ-PERF-001–005.
-
-- Implementation modules for REQ-F01-203: `runtime/p_ases/adc.py`; `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/implementation_scope.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`; `runtime/p_ases/github.py`; `runtime/p_ases/git.py`.
-- Implementation modules for REQ-RT-014: `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`.
+The shared reads change only internal object-read reuse and diagnostics. They preserve the externally selected gate, evidence subject, verdict, and write boundaries defined by REQ-PERF-001–005.
 
 <a id="des-perf-006"></a>
 <a id="des-perf-006-shared-reads-within-one-verification-pass"></a>
@@ -803,7 +773,7 @@ Sharing at the request boundary was chosen over passing verified epochs between 
 
 `github.py` remains the only module that starts `gh`.
 
-`LocalObjects` in `immutable_object_reads.py` reads raw commits, tree listings, and blobs through the existing `run_git` boundary and recomputes each object ID. `git.py` is unchanged. Its text conversion can alter some bytes, such as CRLF or binary content; the hash then differs and the reader uses GitHub. `cli.py` selects the checkout once per command. No cache directory is created, because the checkout already stores these objects by hash. Saved copies of mutable responses were rejected: a local file could then stand in for an Owner approval.
+`LocalObjects` in `immutable_object_reads.py` reads raw commits, tree listings, and blobs through the existing `run_git` boundary and recomputes each object ID. The text conversion of `git.py` can alter some bytes, such as CRLF or binary content; the hash then differs and the reader uses GitHub. `cli.py` selects the checkout once per command. No cache directory is created, because the checkout already stores these objects by hash. Saved copies of mutable responses were rejected: a local file could then stand in for an Owner approval.
 
 - Implementation modules for REQ-PERF-006: `runtime/p_ases/github.py`; `runtime/p_ases/immutable_object_reads.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/cli.py`.
 
@@ -811,17 +781,17 @@ Sharing at the request boundary was chosen over passing verified epochs between 
 <a id="des-perf-007-verification-passes-for-every-slow-operation"></a>
 ### 12.11 DES-PERF-007 Verification passes for every slow operation
 
-`verification_reads.py` owns the pass. The code moves from `phase_evidence.py`, which keeps importing it. The pass stores GitHub GETs by endpoint and remote branch SHAs by root, remote, and ref. `shared_remote_branch_sha` returns the pass value, or calls `remote_branch_sha` in `git.py` when no pass is active. The closing read covers both kinds.
+`verification_reads.py` owns the pass, and `phase_evidence.py` imports it. The pass stores GitHub GETs by endpoint and remote branch SHAs by root, remote, and ref. `shared_remote_branch_sha` returns the pass value, or calls `remote_branch_sha` in `git.py` when no pass is active. The closing read covers both kinds.
 
 A read-only verifier enters a pass through the `verified_reads` decorator. A verifier called inside another pass joins it. Functions that write are never decorated; they contain separate passes between their writes. A local plan file is written only after its pass has closed. The final pull request read after a merge stays outside a pass, because that write cannot be repeated or undone. Owner Decision publication has two passes: the live subject with plan reconstruction, and the last complete check before the POST. The second pass never receives a response from the first.
 
 ADC publication has one pass before each of its writes and one for the final readback: the predecessor check, the marker search, the check after the marker, the candidate readback with the journal check, and the pointer readback. The commands that publish read the Owner Decision and the current ADC in one pass before it, and `verify_adc` runs in a pass after it. The pointer repair route writes its local attempt journal between its first reads, so there each inspection has its own pass.
 
-A check that evaluates its evidence twice, such as Readiness, User Review, and Final Delivery, calls `renew_verification_reads` between the two evaluations. The call reads every live result again, compares it, and serves the second evaluation from these fresh values. The same call runs before a local result is saved. A change between the evaluations therefore blocks, as it did when both evaluations read separately.
+A check that evaluates its evidence twice, such as Readiness, User Review, and Final Delivery, calls `renew_verification_reads` between the two evaluations. The call reads every live result again, compares it, and serves the second evaluation from these fresh values. The same call runs before a local result is saved. A change between the evaluations therefore blocks.
 
 User Review, its rework and rework recovery, and Final Delivery require `ReadOnlyGitHub`, whose instance must stay unmodified. `shared_read_client` first verifies that client. It then returns a separate client for the pass, whose REST and GraphQL reads still go through the GET-only client. Checks that demand the GET-only type receive the original client. A client whose methods were replaced keeps its own unshared reads. Readiness and Final Delivery print their result only after the pass has closed, so a failed closing read yields one BLOCKED result and never a PASS before it.
 
-Sharing at the request boundary leaves each domain verifier and its rules unchanged. Per-operation caches were rejected because each would need its own invalidation rule. `git.py` and `github.py` remain unchanged.
+Sharing at the request boundary leaves each domain verifier and its rules unchanged. Per-operation caches were rejected because each would need its own invalidation rule.
 
 - Implementation modules for REQ-PERF-007: `runtime/p_ases/verification_reads.py`; `runtime/p_ases/cli.py`; `runtime/p_ases/phase_evidence.py`; `runtime/p_ases/owner_recovery.py`; `runtime/p_ases/owner_authorization.py`; `runtime/p_ases/current_epoch.py`; `runtime/p_ases/consumer_activation.py`; `runtime/p_ases/work.py`; `runtime/p_ases/current_base.py`; `runtime/p_ases/main_integration.py`; `runtime/p_ases/execution_adoption.py`; `runtime/p_ases/epoch_lifecycle.py`; `runtime/p_ases/phase_rebaseline.py`; `runtime/p_ases/phase_restart.py`; `runtime/p_ases/phase_rework_lifecycle.py`; `runtime/p_ases/verification_rework.py`; `runtime/p_ases/user_review_relay.py`; `runtime/p_ases/delivery.py`; `runtime/p_ases/adc.py`; `runtime/p_ases/implementation_scope.py`.
 
@@ -861,7 +831,7 @@ A bot keeps its ID and type, but its login is not converted. REST appends `[bot]
 
 A converter refuses an object that it cannot represent exactly. This includes a missing author, an empty Issue or pull request body, which REST can report as null, an open pull request without a computed merge commit, and a list that exceeds its limit. The pass then reads this name through REST. After a failed query, the command uses REST only.
 
-The former rejection of a combined closing read concerned a second set of verification rules. The converters avoid this: verifiers and their rules stay unchanged and receive REST-shaped values. Saved responses remain rejected. `github.py` and `git.py` stay unchanged.
+A second set of verification rules for a combined closing read was rejected. The converters avoid it: verifiers and their rules stay unchanged and receive REST-shaped values. Saved responses remain rejected.
 
 - Implementation modules for REQ-PERF-010: `runtime/p_ases/github_snapshot.py`; `runtime/p_ases/verification_reads.py`; `runtime/p_ases/consumer_activation.py`.
 
@@ -919,7 +889,7 @@ The PRBinding successor verifier receives the same validated epoch from the hist
 
 Exception continuation uses a new V4 Owner Decision operation, OWNER_EXCEPTION_CONTINUE, carried by the existing direct same-conversation Owner Decision path. It does not reuse OWNER_RECOVERY or infer a decision from text, labels, draft state, or earlier approvals. Its plan SHA, approval-scope SHA, Issue/PR identity, current HEAD/base/ADC, target Phase, waived gates, and allowed paths are re-read immediately before the first write. The writer uses a separately typed append-only Intent/Applied pair and a per-operation nonblocking lock.
 
-The Applied record says EXCEPTION_CONTINUED; each waived gate remains WAIVED or FAILED. The existing current-epoch reader may use this record only as an explicit new execution start and never as a Verification, Acceptance, Review, Readiness, User Review, or Delivery result. Subsequent ordinary gates bind the current subject.
+The Applied record says EXCEPTION_CONTINUED; each waived gate keeps its observed status, and the quality status is NOT_RUN. The existing current-epoch reader may use this record only as an explicit new execution start and never as a Verification, Acceptance, Review, Readiness, User Review, or Delivery result. Subsequent ordinary gates bind the current subject.
 
 <a id="des-oex-003"></a>
 <a id="des-oex-003-separated-completion-merge-and-close"></a>
@@ -975,13 +945,13 @@ The default reset route keeps refusing any published epoch, so restoration is al
 
 - Implementation modules for REQ-INT-001: `runtime/p_ases/main_integration.py`; `runtime/p_ases/current_base.py`; `runtime/p_ases/work.py`; `runtime/p_ases/checkpoint.py`.
 
-For a first PR whose base advanced before PR creation, work.py verifies the frozen base is an ancestor of both the live base and the branch HEAD, and that the exact remote refs and clean checkout agree. A new PRBinding schema records the initially observed base and the immutable originating execution binding and HEAD. Its proof is revalidated against the original binding history and live PR; it does not claim the branch contains the newer base. Later HEAD and ADC successors retain the original proof. A further base change requires a separately verified continuation and otherwise blocks.
+For a first PR whose base advanced before PR creation, work.py verifies the frozen base is an ancestor of both the live base and the branch HEAD, and that the exact remote refs and clean checkout agree. PRBinding V7 records the initially observed base and the immutable originating execution binding and HEAD. Its proof is revalidated against the original binding history and live PR; it does not claim the branch contains the newer base. Later HEAD and ADC successors retain the original proof. A further base change requires a separately verified continuation and otherwise blocks.
 
 GitHub merge protection remains authoritative.
 
 Each authorized continuation is one append-only edge from the latest verified PR Binding and direct-predecessor ADC to the next effective base and exact current PR HEAD. Historical Evidence remains pinned to the ADC that created it; a later ADC is only the continuation authority and cannot rewrite the evidence's original digest or predecessor. The resolver verifies every edge's exact repository/Issue/PR, ADC comment/body, operation marker, base ancestry, branch, first-parent path set, current ref, and resulting Binding/Checkpoint before accepting the new effective base.
 
-Multiple successor ADCs and HEADs form a validated generic chain, with no Issue-number branch. Self-host repairs are reviewed against the stable predecessor contract and tests; the runtime path being repaired cannot authorize its own change.
+Multiple successor ADCs and HEADs form a validated generic chain, with no Issue-number branch. A repair of this runtime is reviewed against the stable predecessor contract and tests; the runtime path being repaired cannot authorize its own change.
 
 For an authenticated execution epoch, Phase Decisions and implementation-scope records bind the immutable epoch digest instead of a missing legacy ExecutionBinding. The current ADC, Issue, branch, and workspace are verified by the epoch reader. Scope records retain the same append-only chain and commit ancestry checks. A present but invalid epoch must fail closed without falling back to a legacy binding.
 
@@ -1012,7 +982,7 @@ The shared User Review carrier reader verifies publisher permission before parsi
 
 Feedback collection records the verified participant events. Subsequent reads preserve that historical snapshot and merge it with the newly verified events. A later permission downgrade cannot remove an already recorded event from the approval baseline. Reconfirmation checks every event bound by the prior approval and requires new feedback from a current participant. Older snapshots without historical permission evidence remain subject to the same conservative preservation rule.
 
-The V3 setup merge scope is derived from the live marked Activation Issue and same-repository setup PR. The existing PR_MERGE owner-decision route binds the PR content and base, rechecks required checks and independent review, and verifies the owner merge readback. It does not require a prior consumer Activation record for this bootstrap operation.
+The V3 setup merge scope is derived from the live marked Activation Issue and same-repository setup PR. The existing PR_MERGE owner-decision route binds the PR content and base, rechecks required checks and the selected review, and verifies the owner merge readback. It does not require a prior consumer Activation record for this bootstrap operation.
 
 <a id="issue-101-process-guards-design"></a>
 <a id="process-guards-design"></a>
@@ -1268,7 +1238,7 @@ For a commit, the values of the approved plan are the expected ones, and the cur
 <a id="des-aid-003-the-runtime-calculates-digests-and-forms"></a>
 ### 18.3 DES-AID-003 The runtime calculates digests and forms
 
-The digests were calculated by scripts of the agents before. The runtime reads the same files for its checks, so it can calculate them without a new trust. A missing field is filled, but a wrong one is never corrected, because a wrong digest can show that a file changed.
+The runtime reads the same files for its checks, so it can calculate the digests without a new trust. A missing field is filled, but a wrong one is never corrected, because a wrong digest can show that a file changed.
 
 `audit fill-digests` is a separate command, so `audit independent` still receives the unchanged output of the reviewer. It checks every reference before it writes, and it replaces the file in one step. The saved formats need no new version.
 
@@ -1278,7 +1248,7 @@ The digests were calculated by scripts of the agents before. The runtime reads t
 <a id="des-aid-004-the-instructions-need-no-copied-identifier"></a>
 ### 18.4 DES-AID-004 The instructions need no copied identifier
 
-`next_action.py` prints the short forms, and the Skills show the same forms. `commit_guard.py` shows the rebind command with `--base-sha auto`, which keeps the bound base. The rule and its exceptions stand in the specification, and the lifecycle standard contains one short rule with a link to the independent-review Skill. The steps between the commands stay as they are. A command that runs all steps is another task.
+`next_action.py` prints the short forms, and the Skills show the same forms. `commit_guard.py` shows the rebind command with `--base-sha auto`, which keeps the bound base. The rule and its exceptions stand in the specification, and the lifecycle standard contains one short rule with a link to the independent-review Skill.
 
 - Implementation modules for REQ-AID-004: `runtime/p_ases/next_action.py`; `runtime/p_ases/commit_guard.py`.
 
@@ -1296,7 +1266,7 @@ The digests were calculated by scripts of the agents before. The runtime reads t
 <a id="des-run-001-the-plan-input-comes-from-the-traceability-matrix"></a>
 ### 19.1 DES-RUN-001 The Plan input comes from the traceability matrix
 
-`plan_form.py` turns matrix rows into Plan entries and reads no GitHub state and no project file itself: the CLI gives it the readers. It only searches the `PATH` for a program. The scripts of earlier deliveries made the same input from the same table. For Issue #84, the form gives the same 63 entries and the same expected behavior as the script of that Issue.
+`plan_form.py` turns matrix rows into Plan entries and reads no GitHub state and no project file itself: the CLI gives it the readers. It only searches the `PATH` for a program.
 
 The form is a separate file, and `delivery run` does not make it silently. The Plan decides what is tested, so its author must be able to read and change it before it is frozen. The commands come from options and not from a new project setting, because the evidence for Acceptance differs between Issues.
 
@@ -1314,7 +1284,7 @@ Two functions got an addition. The gate of `verification final` can leave out a 
 
 Planned commands run through `process.py`, without a shell, with a time limit and a limit for the output. They run one after another. The Plan does not state that two commands are independent, and a test suite already uses several processors.
 
-The runtime did not run planned commands before, because it cannot know whether the machine is the environment of an entry. `--environment` keeps this statement with the agent, as in an observation that an agent writes.
+The runtime cannot know whether the machine is the environment of an entry. `--environment` keeps this statement with the agent, as in an observation that an agent writes.
 
 - Implementation modules for REQ-RUN-002: `runtime/p_ases/delivery_run.py`; `runtime/p_ases/cli.py`.
 
@@ -1326,7 +1296,7 @@ A file with the progress was rejected. It would be a second source next to the r
 
 Only the evidence, the self-audit, and the review are reused, because their work is slow or belongs to another role. The gates are calculated again: this is cheap, finds a changed check, and repairs an old result without a special case. The time of a form is compared with the newest saved result and not only with a passing one. Publication was already safe to repeat, because it searches for the equal comment first.
 
-The review was already independent of the required checks in the runtime. Only the written order made agents wait, so the lifecycle standard changed and not this command.
+The Independent Review does not wait for the required checks in the runtime. The lifecycle standard gives the order of the work.
 
 The folder in `.p_ases/runs/` has the digest of the subject as its name. A new HEAD therefore gets new forms. `process.py` now ends its command when the caller is interrupted: it first sends the soft signal to the group, waits for one second, and then forces the end. A termination request and a closed terminal count as an interruption. A forced kill of the process cannot be handled.
 

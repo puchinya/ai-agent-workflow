@@ -90,37 +90,37 @@ Define reproducible conditions and expected results independently of implementat
 <a id="tst-wf-001-issue-authority-and-artifact-ownership"></a>
 ### 2.1 TST-WF-001 Issue authority and artifact ownership
 
-**Setup and action:** Create an open Issue with specification/design/status impact decisions; route implementation context.
+**Setup and action:** Give an Issue an approved ADC whose Artifact impact names specification, design, and testing documents, or gives a reason to skip a role. Create the Phase evidence for each transition. Then remove a role without a reason, change a document without a commit, and name a document that does not exist.
 
 <a id="ora-wf-001"></a>
 <a id="ora-wf-001-expected-result"></a>
 #### 2.1.1 ORA-WF-001 Expected result
 
-Only declared owners are routed; unchanged and evidence-only decisions create no missing-owner error.
+The evidence contains only the committed documents that the approved ADC names for the transition. A role without a document needs its approved skip reason. A missing role, an uncommitted change, or a missing document blocks before a comment or label write.
 
 <a id="tst-wf-002"></a>
 <a id="tst-wf-002-exact-base-workspace-continuation"></a>
 ### 2.2 TST-WF-002 Exact-base workspace continuation
 
-**Setup and action:** Bind an execution to a selected base SHA, advance its remote branch, then recover the same PR continuation.
+**Setup and action:** Bind the work to a base SHA, move the remote base, and run `work recover`. Also use a dirty worktree, another branch, and another ADC.
 
 <a id="ora-wf-002"></a>
 <a id="ora-wf-002-expected-result"></a>
 #### 2.2.1 ORA-WF-002 Expected result
 
-The frozen base tuple is reused; dirty, mismatched, or wrong-base workspaces fail before source mutation.
+A moved remote base gives `BLOCKED`, and the binding and the checkpoint stay unchanged. The frozen base SHA is never replaced. `work recover` does not read a PR. A dirty worktree, another branch, or another ADC fails before a write.
 
 <a id="tst-wf-003"></a>
 <a id="tst-wf-003-authorization-continuity-boundary"></a>
 ### 2.3 TST-WF-003 Authorization continuity boundary
 
-**Setup and action:** Run an approved Issue-scoped implementation through PR establishment, then request a destructive merge action.
+**Setup and action:** Run an approved Issue-scoped implementation through PR establishment, then request a merge, a release, and a force-push that no approval names.
 
 <a id="ora-wf-003"></a>
 <a id="ora-wf-003-expected-result"></a>
 #### 2.3.1 ORA-WF-003 Expected result
 
-Routine commit/push/PR handoff can proceed; merge, release, force-push, and unrelated mutation remain outside the authority.
+Routine commit/push/PR handoff can proceed; merge, release, force-push, and unrelated mutation remain outside the authority. A User Review approval whose request named the merge permits only that merge ([ORA-APR-003](runtime-tests.md#ora-apr-003)).
 
 <a id="tst-wf-004"></a>
 <a id="tst-wf-004-triggered-skill-loading"></a>
@@ -168,7 +168,7 @@ Shared workflow semantics are preserved while host-specific manifests and resour
 <a id="ora-wf-007-expected-result"></a>
 #### 2.7.1 ORA-WF-007 Expected result
 
-Each invalid case fails closed before hooks or unrelated mutation and reports its owning boundary.
+Each invalid case fails closed before an unrelated mutation and reports its owning boundary.
 
 <a id="tst-wf-008"></a>
 <a id="tst-wf-008-security-boundary"></a>
@@ -186,9 +186,11 @@ Paths cannot escape the repo, credentials are not printed, and no network/servic
 <a id="tst-wf-009-phase-evidence-and-issue-phase-safety"></a>
 ### 2.9 TST-WF-009 Phase evidence and Issue phase safety
 
-**Setup and action:** Exercise canonical `PASES_PHASE_DECISION_V1` payloads and a fake GitHub Issue/branch/ADC whose labels, actor, document bytes, and current commit can be varied. Create a split child and read back its initial labels. Commit only the specification, issue its receipt, then commit design and test/Oracle documents in later commits and advance each phase. Change the completed specification before design; vary the current approved ADC generation, frozen branch binding, base ancestry, link path, target file, actual anchor, source file, and ready receipt.
+**Setup and action:** Exercise canonical Phase Decision payloads of V1, V2, and V3 and a fake GitHub Issue/branch/ADC whose labels, actor, document bytes, and current commit can be varied. Create a split child and read back its initial labels. Commit only the specification, issue its receipt, then commit design and test/Oracle documents in later commits and advance each phase. Change the completed specification before design; vary the current approved ADC generation, frozen branch binding, base ancestry, link path, target file, actual anchor, source file, and ready receipt.
 
-Change the phase evidence comment during the second full direct/list/direct snapshot; vary author ID, login casing, type, editable timestamps, exact repository/Issue/comment URLs, exact JSON form, document path/role/hash, ADC pointer, branch SHA, and the full Issue label set. Advance a ready Issue with missing authority, a stale ready receipt, or invalid binding. Simulate an Issue change immediately before the label write and an API error after a successful write.
+Change the phase evidence comment during the second full direct/list/direct snapshot; vary author ID, login casing, type, editable timestamps, exact repository/Issue/comment URLs, exact JSON form, document path/role/hash, ADC pointer, branch SHA, and the full Issue label set.
+
+Advance a ready Issue with missing authority, a stale ready receipt, or invalid binding. Simulate an Issue change immediately before the label write and an API error after a successful write.
 
 <a id="ora-wf-009"></a>
 <a id="ora-wf-009-expected-result"></a>
@@ -199,6 +201,9 @@ Only a canonical receipt matching the current approved ADC generation, authentic
 Ready requires real canonical links and anchors in the same committed tree, approved artifact paths (or explicit unchanged decisions), and every executable source link. Every ordinary single/child phase change also verifies the current Activation/Gate Selection and approved ADC; ready-to-execution requires the current ready receipt and binding. Two complete direct/list/direct snapshots must have identical stable comment identity and URLs tied to the exact repository, Issue, and comment.
 
 Missing, edited, deleted, duplicated, stale, non-canonical, or mismatched evidence leaves the full Issue label set unchanged. A lost label-write response succeeds only after exact complete-state readback. New children receive a verified `phase:requirements` and no kind label; reused children retain their existing phase.
+
+An ADC with implementation boundaries uses V3. Otherwise, V2 is used after a Phase restart and V1 in every other case. The evidence always uses the current HEAD; the caller cannot choose an older commit. The transition from `ready` to `execution` has no Phase Decision comment.
+
 <a id="tst-f01-202"></a>
 <a id="tst-f01-202-successor-adc-phase-receipt-reissue"></a>
 ### 2.10 TST-F01-202 Successor ADC Phase receipt reissue
@@ -217,9 +222,7 @@ The newest complete valid predecessor chain proves only historical Phase progres
 
 An ordinary V3 receipt may have a null Phase-restart identity; after an Applied restart, a V3 receipt must reference that exact generation and current Binding. Its scope digest is checked using the receipt's immutable comment ID as the historical cutoff. Two receipts are duplicates only when the complete ADC/restart-generation/Binding/HEAD/scope subject is identical.
 
-Scope-record tests prepare a V2 plan before edits, resolve every core path through exact committed traceability before append and during history verification, finalize only the exact clean diff, require the immutable plan timestamp and exact plan-ID/nonce trailers on every evidence commit, and verify the full append-only chain. Existing V1 records remain immutable historical input. Added, read-only, generated, and protected entries are varied across valid and invalid histories; fake GitHub transport asserts direct/list/direct readback and zero Owner Decision, pointer, Phase, or label writes.
-
-Lifecycle tests cover successful prepare/finalize/verify, no-write rejection of unlinked core paths, retroactive-plan rejection, and exact retries.
+The reissue verifies the earlier approved ADC generations. [ORA-F01-204](runtime-tests.md#ora-f01-204) defines the scope records.
 
 <a id="issue-85-isolated-consumer-workflow-tests"></a>
 <a id="isolated-consumer-workflow-tests"></a>
@@ -257,7 +260,7 @@ For an ordinary consumer Issue, use tests/test_user_review_cli.py. Accept the ow
 
 Requirement: [REQ-KIND-001](../specs/workflow-spec.md#req-kind-001). Design: [DES-KIND-001](../design/workflow-design.md#des-kind-001).
 
-**Setup and action:** Resolve Issue rows without labels and with each combination of parent and Sub-issues. Use the recorded relation fields of the public Issues #26, #27, and #61. Remove the summary, use a wrong type or a negative count, use a malformed parent URL, and use a parent in another repository. Use a split child before and after its parent link, and put its marker inside a code fence. Convert the same Issues from the combined read. Split a parent into children.
+**Setup and action:** Resolve Issue rows without labels and with each combination of parent and Sub-issues. Use relation fields in the form that GitHub returns. Remove the summary, use a wrong type or a negative count, use a malformed parent URL, and use a parent in another repository. Use a split child before and after its parent link, and put its marker inside a code fence. Convert the same Issues from the combined read. Split a parent into children.
 
 <a id="ora-kind-001"></a>
 <a id="ora-kind-001-relations-decide-the-kind"></a>
@@ -279,6 +282,8 @@ Requirement: [REQ-KIND-002](../specs/workflow-spec.md#req-kind-002). Design: [DE
 
 The results with and without the matching label are equal, and the label set changes only in `phase:*` and `attention:*`. Every contradiction stops before a write, and the message names the labels. A relation that changes before the write gives 0 writes. A change before the readback gives a blocked result. Existing records keep their digests.
 
+**Note:** The parent completion commands accept only the closed parent Issue #26. [Issue #140](https://github.com/puchinya/ai-agent-workflow/issues/140) decides how another parent Issue completes.
+
 <a id="tst-kind-003"></a>
 <a id="tst-kind-003-missing-phase-label"></a>
 ### 4.3 TST-KIND-003 Missing phase label
@@ -294,6 +299,8 @@ Count the GitHub reads and writes.
 #### 4.3.1 ORA-KIND-003 Only a new Issue starts at requirements
 
 The first transition writes one label, the phase that it enters. The only labels that P-ASES adds are `phase:*` labels. An Issue with a later record stops with 0 writes, and the message asks for the label of the current phase. The number of reads is equal with and without labels. A record that arrives after the Issue was read is never missed.
+
+A fixed Bootstrap Issue without a `phase:*` label stops, and the message asks for the label.
 
 <a id="tst-kind-004"></a>
 <a id="tst-kind-004-approval-without-labels"></a>

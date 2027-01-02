@@ -23,6 +23,12 @@
     - [2.6.1 ORA-DOC-006 Expected result](#261-ora-doc-006-expected-result)
   - [2.7 TST-DOC-007 Read-only and write boundaries](#27-tst-doc-007-read-only-and-write-boundaries)
     - [2.7.1 ORA-DOC-007 Expected result](#271-ora-doc-007-expected-result)
+  - [2.8 TST-DOC-008 Record of retired requirements](#28-tst-doc-008-record-of-retired-requirements)
+    - [2.8.1 ORA-DOC-008 Expected result](#281-ora-doc-008-expected-result)
+  - [2.9 TST-DOC-009 Feature headings](#29-tst-doc-009-feature-headings)
+    - [2.9.1 ORA-DOC-009 Expected result](#291-ora-doc-009-expected-result)
+  - [2.10 TST-DOC-010 References to Python files](#210-tst-doc-010-references-to-python-files)
+    - [2.10.1 ORA-DOC-010 Expected result](#2101-ora-doc-010-expected-result)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -41,6 +47,12 @@
 - [ORA-DOC-006](#ora-doc-006) — 2.6.1 ORA-DOC-006 Expected result
 - [TST-DOC-007](#tst-doc-007) — 2.7 TST-DOC-007 Read-only and write boundaries
 - [ORA-DOC-007](#ora-doc-007) — 2.7.1 ORA-DOC-007 Expected result
+- [TST-DOC-008](#tst-doc-008) — 2.8 TST-DOC-008 Record of retired requirements
+- [ORA-DOC-008](#ora-doc-008) — 2.8.1 ORA-DOC-008 Expected result
+- [TST-DOC-009](#tst-doc-009) — 2.9 TST-DOC-009 Feature headings
+- [ORA-DOC-009](#ora-doc-009) — 2.9.1 ORA-DOC-009 Expected result
+- [TST-DOC-010](#tst-doc-010) — 2.10 TST-DOC-010 References to Python files
+- [ORA-DOC-010](#ora-doc-010) — 2.10.1 ORA-DOC-010 Expected result
 <!-- heading-map:end -->
 
 
@@ -135,3 +147,39 @@ Known changed fragments point to current slugs; external, unknown, and inline-co
 #### 2.7.1 ORA-DOC-007 Expected result
 
 Check changes no bytes; write is idempotent and atomic; unsafe targets are rejected.
+
+<a id="tst-doc-008"></a>
+<a id="tst-doc-008-record-of-retired-requirements"></a>
+### 2.8 TST-DOC-008 Record of retired requirements
+
+**Setup and action:** Read `docs/status/retired-requirements.md` and the normative documents of this repository. Then compare the list with a text that uses one retired ID again.
+
+<a id="ora-doc-008"></a>
+<a id="ora-doc-008-expected-result"></a>
+#### 2.8.1 ORA-DOC-008 Expected result
+
+The record says that it is not normative and names the main commit with 40 characters. It lists 79 requirements, 22 designs, 34 test conditions, and 34 Oracles, each with a reason and a place of the current rule. No normative document and no entry of `docs/testing/test-map.json` uses a listed ID. The comparison finds the ID that was used again.
+
+<a id="tst-doc-009"></a>
+<a id="tst-doc-009-feature-headings"></a>
+### 2.9 TST-DOC-009 Feature headings
+
+**Setup and action:** Make a small source repository with a correct document set. Add one heading at a time: with `#` and a number, with a number after `Issue`, `PR`, and `ADC`, and with a second number of the forms `10 9 Name` and `2.1 2.1 Name`. Also use `Existing Issue preservation`, `Seventeen Skills`, and a heading in fenced code. Put the wrong headings into a document outside the normative directories, and into a repository that contains only a distribution.
+
+<a id="ora-doc-009"></a>
+<a id="ora-doc-009-expected-result"></a>
+#### 2.9.1 ORA-DOC-009 Expected result
+
+Each wrong heading gives one error with the document, the line, and the title. The correct headings, the fenced example, the document outside the normative directories, and the consumer repository give no error.
+
+<a id="tst-doc-010"></a>
+<a id="tst-doc-010-references-to-python-files"></a>
+### 2.10 TST-DOC-010 References to Python files
+
+**Setup and action:** In the same small source repository, name a missing file with and without a directory, a file that exists only at another path, an absolute path, and a path that leaves the repository. Also name existing files in both forms, `test_*.py`, `<name>.py`, a missing file in fenced code, and a web address. Put a missing name into `docs/status/`, and into a repository that contains only a distribution.
+
+<a id="ora-doc-010"></a>
+<a id="ora-doc-010-expected-result"></a>
+#### 2.10.1 ORA-DOC-010 Expected result
+
+Each missing name gives one error with the document, the line, and the name. A file that exists only below `dist/` counts as missing. The other names, the document in `docs/status/`, and the consumer repository give no error. This repository has no error.

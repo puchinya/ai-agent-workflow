@@ -16,6 +16,9 @@
   - [3.3 DES-DOC-003 Anchor and link continuity](#33-des-doc-003-anchor-and-link-continuity)
   - [3.4 DES-DOC-004 Validation graph](#34-des-doc-004-validation-graph)
   - [3.5 DES-DOC-005 Atomic source updates](#35-des-doc-005-atomic-source-updates)
+  - [3.6 DES-DOC-006 Record of retired requirements](#36-des-doc-006-record-of-retired-requirements)
+  - [3.7 DES-DOC-007 Heading check](#37-des-doc-007-heading-check)
+  - [3.8 DES-DOC-008 Python reference check](#38-des-doc-008-python-reference-check)
 - [4 Data flow and ownership](#4-data-flow-and-ownership)
 - [5 Failure handling](#5-failure-handling)
 - [6 Alternatives considered](#6-alternatives-considered)
@@ -28,6 +31,9 @@
 - [DES-DOC-003](#des-doc-003) — 3.3 DES-DOC-003 Anchor and link continuity
 - [DES-DOC-004](#des-doc-004) — 3.4 DES-DOC-004 Validation graph
 - [DES-DOC-005](#des-doc-005) — 3.5 DES-DOC-005 Atomic source updates
+- [DES-DOC-006](#des-doc-006) — 3.6 DES-DOC-006 Record of retired requirements
+- [DES-DOC-007](#des-doc-007) — 3.7 DES-DOC-007 Heading check
+- [DES-DOC-008](#des-doc-008) — 3.8 DES-DOC-008 Python reference check
 <!-- heading-map:end -->
 
 
@@ -78,6 +84,32 @@ documents.py scans canonical specs, design, and testing trees, builds a unique d
 
 Formatting computes the complete docs tree result before writing. Each changed file is encoded as UTF-8 into a same-directory temporary file, flushed, assigned the original mode bits, and replaced atomically. Check mode uses the same deterministic calculation but never opens a write handle.
 
+<a id="des-doc-006"></a>
+<a id="des-doc-006-record-of-retired-requirements"></a>
+### 3.6 DES-DOC-006 Record of retired requirements
+
+- Implementation modules for REQ-DOC-008: `runtime/p_ases/documents.py`.
+
+`docs/status/retired-requirements.md` is a list, not a copy of the old text. It names one main commit that holds the full text, so a search finds only current rules in the normative documents. `docs/status/` has the `status` role, which no requirement path uses. `documents.py` validates the links of the list like those of every document. A repository test owns the comparison between the list and the normative documents, because only this repository has the list.
+
+<a id="des-doc-007"></a>
+<a id="des-doc-007-heading-check"></a>
+### 3.7 DES-DOC-007 Heading check
+
+- Implementation modules for REQ-DOC-009: `runtime/p_ases/documents.py`.
+
+`documents.py` removes one number of the formatter from each H2 to H6 title, and then it looks for a second number and for Issue, pull request, or ADC numbers. It uses the heading parser of `document_format.py`, so examples in code are not headings. The formatter does not change a wrong title, because it cannot know which number the author wants.
+
+<a id="des-doc-008"></a>
+<a id="des-doc-008-python-reference-check"></a>
+### 3.8 DES-DOC-008 Python reference check
+
+- Implementation modules for REQ-DOC-010: `runtime/p_ases/documents.py`.
+
+`documents.py` removes link targets and web addresses from each line outside fenced code, and then it compares each remaining `.py` name with the files of the repository. It collects the file names one time for each validation. It checks only file names, because a command name cannot be separated safely from ordinary words.
+
+One function decides whether the repository is the source repository. Consumer repositories keep the earlier result of `docs validate`.
+
 <a id="data-flow-and-ownership"></a>
 ## 4 Data flow and ownership
 
@@ -94,4 +126,5 @@ Malformed UTF-8, missing docs roots, symlinks, paths escaping the repository, ma
 - A prose rewriter could alter normative meaning; formatting is restricted to headings, generated maps, and link fragments.
 - A network Markdown renderer would make validation unavailable offline and could change behavior independently of the source tree.
 - Hand-authored contents maps drift; the formatter owns only marker-delimited generated blocks.
+- A full copy of the retired text below `docs/status/` would show old rules in each search; the list names a commit instead.
 - Writing each target directly risks truncating a document; sibling temporary files and atomic replacement preserve the prior source on ordinary failures.

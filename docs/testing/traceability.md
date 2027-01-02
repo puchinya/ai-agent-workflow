@@ -20,11 +20,9 @@
 <a id="test-purpose"></a>
 ## 1 Test purpose
 
-Provide a complete auditable link from every canonical requirement through its design and independent test Oracle to an executable evidence source. Issue #71 REQ-F01-038–075 covers its preserved V2 predecessor, epoch-3 Phase generation, local Activation V2 behavior, and current identity evidence.
+Provide a complete auditable link from every current requirement through its design and independent test Oracle to an executable evidence source.
 
-The stable traceability IDs are retained across the P-ASES interface migration. Evidence links point to the current focused test modules; legacy behavior remains required only where the migrated P-ASES runtime still owns it.
-
-The former Issue-specific V2 phase-rework module and its historical ADC-chain test suite have been retired. Rows retained for historical REQ-F01-090–152 lineage now link to the current-only generic phase-rework safety tests for active behavior; these tests do **not** revalidate historical ADC chains or assert retired writer semantics. The Issue #63 `phase_rebaseline.py` writer is retired; the sealed V1 adoption artifacts remain immutable compatibility evidence. Current authority and lifecycle requirements are exercised directly by REQ-F01-165–179 and their focused tests. Historical requirements and oracles remain documented as lineage, not as active acceptance gates.
+Each evidence link names the test modules that check the current behavior. Retired requirements have no row. The [record of retired requirements](../status/retired-requirements.md) lists them, and no row uses a retired ID again.
 
 <a id="test-conditions-and-oracles"></a>
 ## 2 Test conditions and oracles
@@ -95,6 +93,9 @@ A row is complete only when each linked stable ID resolves to its owning documen
 | [REQ-DOC-005](../specs/documentation-tooling-spec.md#req-doc-005) | [DES-DOC-003](../design/documentation-tooling-design.md#des-doc-003) | [ORA-DOC-005](documentation-tests.md#ora-doc-005) | [TST-DOC-005](documentation-tests.md#tst-doc-005) | [test source](../../tests/test_document_format.py) |
 | [REQ-DOC-006](../specs/documentation-tooling-spec.md#req-doc-006) | [DES-DOC-003](../design/documentation-tooling-design.md#des-doc-003) | [ORA-DOC-006](documentation-tests.md#ora-doc-006) | [TST-DOC-006](documentation-tests.md#tst-doc-006) | [test source](../../tests/test_document_format.py) |
 | [REQ-DOC-007](../specs/documentation-tooling-spec.md#req-doc-007) | [DES-DOC-005](../design/documentation-tooling-design.md#des-doc-005) | [ORA-DOC-007](documentation-tests.md#ora-doc-007) | [TST-DOC-007](documentation-tests.md#tst-doc-007) | [test source](../../tests/test_docs_cli.py) |
+| [REQ-DOC-008](../specs/documentation-tooling-spec.md#req-doc-008) | [DES-DOC-006](../design/documentation-tooling-design.md#des-doc-006) | [ORA-DOC-008](documentation-tests.md#ora-doc-008) | [TST-DOC-008](documentation-tests.md#tst-doc-008) | [test source](../../tests/test_documents.py) |
+| [REQ-DOC-009](../specs/documentation-tooling-spec.md#req-doc-009) | [DES-DOC-007](../design/documentation-tooling-design.md#des-doc-007) | [ORA-DOC-009](documentation-tests.md#ora-doc-009) | [TST-DOC-009](documentation-tests.md#tst-doc-009) | [test source](../../tests/test_documents.py) |
+| [REQ-DOC-010](../specs/documentation-tooling-spec.md#req-doc-010) | [DES-DOC-008](../design/documentation-tooling-design.md#des-doc-008) | [ORA-DOC-010](documentation-tests.md#ora-doc-010) | [TST-DOC-010](documentation-tests.md#tst-doc-010) | [test source](../../tests/test_documents.py) |
 | [REQ-F01-001](../specs/workflow-spec.md#req-f01-001) | [DES-F01-001](../design/runtime-design.md#des-f01-001) | [ORA-F01-001](pases-lifecycle-tests.md#ora-f01-001) | [TST-F01-001](pases-lifecycle-tests.md#tst-f01-001) | [routing tests](../../tests/test_gate_policy.py), [consumer activation tests](../../tests/test_consumer_activation.py) |
 | [REQ-F01-002](../specs/runtime-spec.md#req-f01-002) | [DES-F01-002](../design/runtime-design.md#des-f01-002) | [ORA-F01-002](pases-lifecycle-tests.md#ora-f01-002) | [TST-F01-002](pases-lifecycle-tests.md#tst-f01-002) | [profile and CLI tests](../../tests/test_cli_project_context.py), [consumer activation tests](../../tests/test_consumer_activation.py) |
 | [REQ-F01-003](../specs/workflow-spec.md#req-f01-003) | [DES-F01-003](../design/runtime-design.md#des-f01-003) | [ORA-F01-003](pases-lifecycle-tests.md#ora-f01-003) | [TST-F01-003](pases-lifecycle-tests.md#tst-f01-003) | [ADC tests](../../tests/test_adc_intake.py), [consumer activation tests](../../tests/test_consumer_activation.py) |
@@ -138,7 +139,7 @@ A row is complete only when each linked stable ID resolves to its owning documen
 | [REQ-F01-043](../specs/workflow-spec.md#req-f01-043) | [DES-F01-043](../design/workflow-design.md#des-f01-043) | [ORA-RT-025](runtime-tests.md#ora-rt-025) | [TST-RT-025](runtime-tests.md#tst-rt-025) | [Admin auth tests](../../tests/test_admin_auth.py), [CLI tests](../../tests/test_p_ases_cli.py) |
 | [REQ-F01-044](../specs/workflow-spec.md#req-f01-044) | [DES-F01-044](../design/workflow-design.md#des-f01-044) | [ORA-RT-025](runtime-tests.md#ora-rt-025) | [TST-RT-025](runtime-tests.md#tst-rt-025) | [Admin auth tests](../../tests/test_admin_auth.py), [local guard tests](../../tests/test_admin_auth.py), [CLI tests](../../tests/test_p_ases_cli.py), [Admin status](../status/issue-71-admin-auth.md) |
 
-| [REQ-F01-148](../specs/workflow-spec.md#req-f01-148) | [DES-F01-097](../design/workflow-design.md#des-f01-097) | [ORA-RT-030](runtime-tests.md#ora-rt-030) | [TST-RT-030](runtime-tests.md#tst-rt-030) | [Issue #71 CLI current-chain identity and LF/CRLF profile digest tests](../../tests/test_user_review_cli.py), [V3 current-chain identity and LF/CRLF profile digest tests](../../tests/test_owner_authorization.py) |
+| [REQ-F01-148](../specs/workflow-spec.md#req-f01-148) | [DES-F01-097](../design/workflow-design.md#des-f01-097) | [ORA-RT-030](runtime-tests.md#ora-rt-030) | [TST-RT-030](runtime-tests.md#tst-rt-030) | [solo-owner identity and LF/CRLF profile digest tests](../../tests/test_user_review_cli.py), [V3 current-chain identity and LF/CRLF profile digest tests](../../tests/test_owner_authorization.py) |
 | [REQ-F01-165](../specs/workflow-spec.md#req-f01-165) | [DES-F01-098](../design/workflow-design.md#des-f01-098) | [ORA-F01-098](pases-lifecycle-tests.md#ora-f01-098) | [TST-F01-098](pases-lifecycle-tests.md#tst-f01-098) | [Current ADC carrier trust, direct predecessor, and no-historical-read regressions](../../tests/test_adc_intake.py) |
 | [REQ-F01-166](../specs/workflow-spec.md#req-f01-166) | [DES-F01-098](../design/workflow-design.md#des-f01-098) | [ORA-F01-098](pases-lifecycle-tests.md#ora-f01-098) | [TST-F01-098](pases-lifecycle-tests.md#tst-f01-098) | [Issue-neutral current-epoch Intent/Applied tuple identity tests](../../tests/test_current_epoch.py) |
 | [REQ-F01-167](../specs/workflow-spec.md#req-f01-167) | [DES-F01-099](../design/workflow-design.md#des-f01-099) | [ORA-F01-099](pases-lifecycle-tests.md#ora-f01-099) | [TST-F01-099](pases-lifecycle-tests.md#tst-f01-099) | [Exact current epoch commit and one-shot safety tests](../../tests/test_epoch_lifecycle.py) |
@@ -255,7 +256,7 @@ A row is complete only when each linked stable ID resolves to its owning documen
 <a id="artifact-impact"></a>
 ## 3 Artifact impact
 
-- Specification: updated existing workflow/runtime/distribution specs and created the documentation-tooling specification.
-- Design: updated existing workflow/runtime/distribution designs and created the documentation-tooling design.
-- Testing: created workflow/runtime/distribution/documentation test specifications and the traceability matrix.
-- Status: evidence-only — verification results are recorded on Issue #28 and its PR.
+- Specification: each current requirement in `docs/specs/` has at least one row.
+- Design: each design decision in `docs/design/` has at least one row.
+- Testing: each test condition and Oracle in `docs/testing/` has at least one row.
+- Status: `docs/status/` has no row, because it is not normative.
