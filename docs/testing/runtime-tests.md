@@ -50,7 +50,7 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [2.18.1 ORA-RT-018 Expected result](#2181-ora-rt-018-expected-result)
   - [2.19 TST-RT-019 Exact chat approval, V3 history, and transport boundary](#219-tst-rt-019-exact-chat-approval-v3-history-and-transport-boundary)
     - [2.19.1 ORA-RT-019 Expected result](#2191-ora-rt-019-expected-result)
-  - [2.20 TST-RT-020 One-time Issue #63 / PR #64 execution adoption](#220-tst-rt-020-one-time-issue-63-pr-64-execution-adoption)
+  - [2.20 TST-RT-020 Sealed execution adoption records](#220-tst-rt-020-sealed-execution-adoption-records)
     - [2.20.1 ORA-RT-020 Expected result](#2201-ora-rt-020-expected-result)
   - [2.21 TST-RT-021 Adopted epoch ADC successor refresh](#221-tst-rt-021-adopted-epoch-adc-successor-refresh)
     - [2.21.1 ORA-RT-021 Expected result](#2211-ora-rt-021-expected-result)
@@ -60,25 +60,19 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [2.23.1 ORA-RT-023 Expected result](#2231-ora-rt-023-expected-result)
   - [2.24 TST-RT-024 Strict Phase restart authorization parsing](#224-tst-rt-024-strict-phase-restart-authorization-parsing)
     - [2.24.1 ORA-RT-024 Expected result](#2241-ora-rt-024-expected-result)
-  - [2.25 TST-RT-025 Issue #71 epoch-2 predecessor fixture and local Admin guard](#225-tst-rt-025-issue-71-epoch-2-predecessor-fixture-and-local-admin-guard)
-  - [2.26 2.33 TST-RT-033 Issue #79 exact correction and merge boundaries](#226-233-tst-rt-033-issue-79-exact-correction-and-merge-boundaries)
-    - [2.26.1 2.33.1 ORA-RT-033 Expected result](#2261-2331-ora-rt-033-expected-result)
-    - [2.26.2 2.25.1 ORA-RT-025 Expected result](#2262-2251-ora-rt-025-expected-result)
-  - [2.27 2.26 TST-RT-026 Issue #71 epoch-3 CLI and generation reader](#227-226-tst-rt-026-issue-71-epoch-3-cli-and-generation-reader)
-    - [2.27.1 2.26.1 ORA-RT-026 Expected result](#2271-2261-ora-rt-026-expected-result)
-  - [2.28 2.27 TST-RT-027 Issue #71 successor ADC Phase rework CLI](#228-227-tst-rt-027-issue-71-successor-adc-phase-rework-cli)
-    - [2.28.1 2.27.1 ORA-RT-027 Expected result](#2281-2271-ora-rt-027-expected-result)
-  - [2.29 2.28 TST-RT-028 Issue #71 pending rework Recovery CLI](#229-228-tst-rt-028-issue-71-pending-rework-recovery-cli)
-    - [2.29.1 2.28.1 ORA-RT-028 Expected result](#2291-2281-ora-rt-028-expected-result)
-  - [2.30 2.29 TST-RT-029 Issue #71 Applied timestamp reconciliation CLI](#230-229-tst-rt-029-issue-71-applied-timestamp-reconciliation-cli)
-    - [2.30.1 2.29.1 ORA-RT-029 Expected result](#2301-2291-ora-rt-029-expected-result)
-  - [2.31 2.30 TST-RT-030 Combined ADC receipts and Issue #71 User Review identity](#231-230-tst-rt-030-combined-adc-receipts-and-issue-71-user-review-identity)
-    - [2.31.1 2.30.1 ORA-RT-030 Expected result](#2311-2301-ora-rt-030-expected-result)
-  - [2.32 2.31 TST-RT-031 Issue #71 timestamp continuation context read](#232-231-tst-rt-031-issue-71-timestamp-continuation-context-read)
-    - [2.32.1 2.31.1 ORA-RT-031 Expected result](#2321-2311-ora-rt-031-expected-result)
-  - [2.33 2.32 TST-RT-032 Bounded and sanitized GitHub API child timeout](#233-232-tst-rt-032-bounded-and-sanitized-github-api-child-timeout)
-    - [2.33.1 2.32.1 ORA-RT-032 Expected result](#2331-2321-ora-rt-032-expected-result)
-- [3 Issue #81 — standard-host Owner authorization runtime tests](#3-issue-81-standard-host-owner-authorization-runtime-tests)
+  - [2.25 TST-RT-025 Local Admin guard](#225-tst-rt-025-local-admin-guard)
+  - [2.26 TST-RT-033 Exact verification rework and merge boundaries](#226-tst-rt-033-exact-verification-rework-and-merge-boundaries)
+    - [2.26.1 ORA-RT-033 Expected result](#2261-ora-rt-033-expected-result)
+    - [2.26.2 ORA-RT-025 Expected result](#2262-ora-rt-025-expected-result)
+  - [2.27 TST-RT-026 Execution epoch reset command](#227-tst-rt-026-execution-epoch-reset-command)
+    - [2.27.1 ORA-RT-026 Expected result](#2271-ora-rt-026-expected-result)
+  - [2.28 TST-RT-030 Combined ADC receipts and solo-owner identity](#228-tst-rt-030-combined-adc-receipts-and-solo-owner-identity)
+    - [2.28.1 ORA-RT-030 Expected result](#2281-ora-rt-030-expected-result)
+  - [2.29 TST-RT-031 Timestamp pins in a context read](#229-tst-rt-031-timestamp-pins-in-a-context-read)
+    - [2.29.1 ORA-RT-031 Expected result](#2291-ora-rt-031-expected-result)
+  - [2.30 TST-RT-032 Bounded and sanitized GitHub API child timeout](#230-tst-rt-032-bounded-and-sanitized-github-api-child-timeout)
+    - [2.30.1 ORA-RT-032 Expected result](#2301-ora-rt-032-expected-result)
+- [3 Owner authorization runtime tests](#3-owner-authorization-runtime-tests)
   - [3.1 TST-OAC-002 Operator-reported trust boundary](#31-tst-oac-002-operator-reported-trust-boundary)
     - [3.1.1 ORA-OAC-002 Expected result](#311-ora-oac-002-expected-result)
   - [3.2 TST-OAC-003 Exact plan and live-subject validation](#32-tst-oac-003-exact-plan-and-live-subject-validation)
@@ -90,11 +84,11 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
   - [3.5 TST-OAC-008 Legacy recovery compatibility](#35-tst-oac-008-legacy-recovery-compatibility)
     - [3.5.1 ORA-OAC-008 Expected result](#351-ora-oac-008-expected-result)
   - [3.6 V5 recovery runtime coverage](#36-v5-recovery-runtime-coverage)
-- [4 Issue #71 main integration runtime coverage](#4-issue-71-main-integration-runtime-coverage)
-  - [4.1 2.34 TST-RT-034 Generic Owner Recovery CLI and write boundary](#41-234-tst-rt-034-generic-owner-recovery-cli-and-write-boundary)
-    - [4.1.1 2.34.1 ORA-RT-034 Expected result](#411-2341-ora-rt-034-expected-result)
-  - [4.2 3.7 TST-OAC-011 Exact Owner Recovery decision scope](#42-37-tst-oac-011-exact-owner-recovery-decision-scope)
-    - [4.2.1 3.7.1 ORA-OAC-011 Expected result](#421-371-ora-oac-011-expected-result)
+- [4 Main integration, Owner Recovery, and edit scope tests](#4-main-integration-owner-recovery-and-edit-scope-tests)
+  - [4.1 TST-RT-034 Generic Owner Recovery CLI and write boundary](#41-tst-rt-034-generic-owner-recovery-cli-and-write-boundary)
+    - [4.1.1 ORA-RT-034 Expected result](#411-ora-rt-034-expected-result)
+  - [4.2 TST-OAC-011 Exact Owner Recovery decision scope](#42-tst-oac-011-exact-owner-recovery-decision-scope)
+    - [4.2.1 ORA-OAC-011 Expected result](#421-ora-oac-011-expected-result)
   - [4.3 TST-F01-200 Candidate ADC path-closure preflight](#43-tst-f01-200-candidate-adc-path-closure-preflight)
     - [4.3.1 ORA-F01-200 Expected result](#431-ora-f01-200-expected-result)
   - [4.4 TST-F01-201 Editable/read-only classification and diff audit](#44-tst-f01-201-editableread-only-classification-and-diff-audit)
@@ -103,7 +97,7 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [4.5.1 ORA-F01-203 Expected result](#451-ora-f01-203-expected-result)
   - [4.6 TST-F01-204 Implementation-scope records](#46-tst-f01-204-implementation-scope-records)
     - [4.6.1 ORA-F01-204 Expected result](#461-ora-f01-204-expected-result)
-- [5 Issue #88 — Shared immutable Git object reads and performance regression controls](#5-issue-88-shared-immutable-git-object-reads-and-performance-regression-controls)
+- [5 Shared GitHub and Git object reads](#5-shared-github-and-git-object-reads)
   - [5.1 TST-PERF-001 Immutable object reuse and single-flight](#51-tst-perf-001-immutable-object-reuse-and-single-flight)
     - [5.1.1 ORA-PERF-001 Object fetch result](#511-ora-perf-001-object-fetch-result)
   - [5.2 TST-PERF-002 Operation sharing and evidence identity](#52-tst-perf-002-operation-sharing-and-evidence-identity)
@@ -128,7 +122,7 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [5.11.1 ORA-PERF-011 No stale value reaches a write](#5111-ora-perf-011-no-stale-value-reaches-a-write)
   - [5.12 TST-PERF-012 Access counts and targets](#512-tst-perf-012-access-counts-and-targets)
     - [5.12.1 ORA-PERF-012 Counts are exact and unused reads are absent](#5121-ora-perf-012-counts-are-exact-and-unused-reads-are-absent)
-- [6 Issue #85 Owner Exception and Recovery runtime tests](#6-issue-85-owner-exception-and-recovery-runtime-tests)
+- [6 Owner Exception and Recovery runtime tests](#6-owner-exception-and-recovery-runtime-tests)
   - [6.1 TST-OEX-001 Action plan separation](#61-tst-oex-001-action-plan-separation)
     - [6.1.1 ORA-OEX-001 Distinct read-only plans](#611-ora-oex-001-distinct-read-only-plans)
   - [6.2 TST-OEX-002 Exact one-time Owner Decision](#62-tst-oex-002-exact-one-time-owner-decision)
@@ -143,7 +137,7 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [6.6.1 ORA-JRN-001 At-most-once side effects](#661-ora-jrn-001-at-most-once-side-effects)
 - [7 TST-URR-001 Review reconfirmation and plan preflight](#7-tst-urr-001-review-reconfirmation-and-plan-preflight)
   - [7.1 ORA-URR-001 Reconfirmation outcomes](#71-ora-urr-001-reconfirmation-outcomes)
-- [8 Issue #101 Process guards tests](#8-issue-101-process-guards-tests)
+- [8 Process guards tests](#8-process-guards-tests)
   - [8.1 TST-GRD-001 Approval order](#81-tst-grd-001-approval-order)
     - [8.1.1 ORA-GRD-001 Only a recorded order permits a write](#811-ora-grd-001-only-a-recorded-order-permits-a-write)
   - [8.2 TST-GRD-002 Scope check before commit and push](#82-tst-grd-002-scope-check-before-commit-and-push)
@@ -160,7 +154,7 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [8.7.1 ORA-GRD-007 A finding without a reason is not recorded](#871-ora-grd-007-a-finding-without-a-reason-is-not-recorded)
   - [8.8 TST-GRD-008 The same reviewer reviews every HEAD](#88-tst-grd-008-the-same-reviewer-reviews-every-head)
     - [8.8.1 ORA-GRD-008 The texts and the next step name one reviewer](#881-ora-grd-008-the-texts-and-the-next-step-name-one-reviewer)
-- [9 Issue #111 Test evidence tests](#9-issue-111-test-evidence-tests)
+- [9 Test evidence tests](#9-test-evidence-tests)
   - [9.1 TST-TEV-001 Test map](#91-tst-tev-001-test-map)
     - [9.1.1 ORA-TEV-001 Each test item has one state](#911-ora-tev-001-each-test-item-has-one-state)
   - [9.2 TST-TEV-002 Results of one test run](#92-tst-tev-002-results-of-one-test-run)
@@ -169,14 +163,14 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [9.3.1 ORA-TEV-003 Other tests do not replace a mapped test](#931-ora-tev-003-other-tests-do-not-replace-a-mapped-test)
   - [9.4 TST-TEV-004 Requirements of a test specification](#94-tst-tev-004-requirements-of-a-test-specification)
     - [9.4.1 ORA-TEV-004 The frozen links decide the coverage](#941-ora-tev-004-the-frozen-links-decide-the-coverage)
-- [10 Issue #113 Output of the reviewer tests](#10-issue-113-output-of-the-reviewer-tests)
+- [10 Output of the reviewer tests](#10-output-of-the-reviewer-tests)
   - [10.1 TST-RVO-001 The reviewer writes the output](#101-tst-rvo-001-the-reviewer-writes-the-output)
     - [10.1.1 ORA-RVO-001 Only a completed form is a review](#1011-ora-rvo-001-only-a-completed-form-is-a-review)
   - [10.2 TST-RVO-002 The record belongs to the unchanged output](#102-tst-rvo-002-the-record-belongs-to-the-unchanged-output)
     - [10.2.1 ORA-RVO-002 A difference stops the record](#1021-ora-rvo-002-a-difference-stops-the-record)
   - [10.3 TST-RVO-003 The result names the limits of its origin](#103-tst-rvo-003-the-result-names-the-limits-of-its-origin)
     - [10.3.1 ORA-RVO-003 An equal digest does not raise the confidence](#1031-ora-rvo-003-an-equal-digest-does-not-raise-the-confidence)
-- [11 Issue #84 Identifiers from records tests](#11-issue-84-identifiers-from-records-tests)
+- [11 Identifiers from records tests](#11-identifiers-from-records-tests)
   - [11.1 TST-AID-001 A command reads the identifiers from the records](#111-tst-aid-001-a-command-reads-the-identifiers-from-the-records)
     - [11.1.1 ORA-AID-001 Both forms give the same values](#1111-ora-aid-001-both-forms-give-the-same-values)
   - [11.2 TST-AID-002 A difference stops and names its cause](#112-tst-aid-002-a-difference-stops-and-names-its-cause)
@@ -185,7 +179,7 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [11.3.1 ORA-AID-003 A calculated digest equals the digest of the bytes](#1131-ora-aid-003-a-calculated-digest-equals-the-digest-of-the-bytes)
   - [11.4 TST-AID-004 The instructions need no copied identifier](#114-tst-aid-004-the-instructions-need-no-copied-identifier)
     - [11.4.1 ORA-AID-004 No instruction asks for a copied identifier](#1141-ora-aid-004-no-instruction-asks-for-a-copied-identifier)
-- [12 Issue #112 One command from the Plan to Readiness tests](#12-issue-112-one-command-from-the-plan-to-readiness-tests)
+- [12 One command from the Plan to Readiness tests](#12-one-command-from-the-plan-to-readiness-tests)
   - [12.1 TST-RUN-001 The Plan input comes from the traceability matrix](#121-tst-run-001-the-plan-input-comes-from-the-traceability-matrix)
     - [12.1.1 ORA-RUN-001 The form gives a complete Plan](#1211-ora-run-001-the-form-gives-a-complete-plan)
   - [12.2 TST-RUN-002 One command runs the mechanical steps](#122-tst-run-002-one-command-runs-the-mechanical-steps)
@@ -194,7 +188,7 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [12.3.1 ORA-RUN-003 A run continues and repeats nothing](#1231-ora-run-003-a-run-continues-and-repeats-nothing)
   - [12.4 TST-RUN-004 The actions are visible before and after the run](#124-tst-run-004-the-actions-are-visible-before-and-after-the-run)
     - [12.4.1 ORA-RUN-004 The preview writes nothing](#1241-ora-run-004-the-preview-writes-nothing)
-- [13 Issue #130 Approval requests tests](#13-issue-130-approval-requests-tests)
+- [13 Approval requests tests](#13-approval-requests-tests)
   - [13.1 TST-APR-001 The owner can read the request](#131-tst-apr-001-the-owner-can-read-the-request)
     - [13.1.1 ORA-APR-001 The request is complete and shows no SHA](#1311-ora-apr-001-the-request-is-complete-and-shows-no-sha)
   - [13.2 TST-APR-002 The owner can open the complete contract](#132-tst-apr-002-the-owner-can-open-the-complete-contract)
@@ -245,7 +239,7 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
 - [ORA-RT-018](#ora-rt-018) — 2.18.1 ORA-RT-018 Expected result
 - [TST-RT-019](#tst-rt-019) — 2.19 TST-RT-019 Exact chat approval, V3 history, and transport boundary
 - [ORA-RT-019](#ora-rt-019) — 2.19.1 ORA-RT-019 Expected result
-- [TST-RT-020](#tst-rt-020) — 2.20 TST-RT-020 One-time Issue #63 / PR #64 execution adoption
+- [TST-RT-020](#tst-rt-020) — 2.20 TST-RT-020 Sealed execution adoption records
 - [ORA-RT-020](#ora-rt-020) — 2.20.1 ORA-RT-020 Expected result
 - [TST-RT-021](#tst-rt-021) — 2.21 TST-RT-021 Adopted epoch ADC successor refresh
 - [ORA-RT-021](#ora-rt-021) — 2.21.1 ORA-RT-021 Expected result
@@ -255,24 +249,18 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
 - [ORA-RT-023](#ora-rt-023) — 2.23.1 ORA-RT-023 Expected result
 - [TST-RT-024](#tst-rt-024) — 2.24 TST-RT-024 Strict Phase restart authorization parsing
 - [ORA-RT-024](#ora-rt-024) — 2.24.1 ORA-RT-024 Expected result
-- [TST-RT-025](#tst-rt-025) — 2.25 TST-RT-025 Issue #71 epoch-2 predecessor fixture and local Admin guard
-- [TST-RT-033](#tst-rt-033) — 2.26 2.33 TST-RT-033 Issue #79 exact correction and merge boundaries
-- [ORA-RT-033](#ora-rt-033) — 2.26.1 2.33.1 ORA-RT-033 Expected result
-- [ORA-RT-025](#ora-rt-025) — 2.26.2 2.25.1 ORA-RT-025 Expected result
-- [TST-RT-026](#tst-rt-026) — 2.27 2.26 TST-RT-026 Issue #71 epoch-3 CLI and generation reader
-- [ORA-RT-026](#ora-rt-026) — 2.27.1 2.26.1 ORA-RT-026 Expected result
-- [TST-RT-027](#tst-rt-027) — 2.28 2.27 TST-RT-027 Issue #71 successor ADC Phase rework CLI
-- [ORA-RT-027](#ora-rt-027) — 2.28.1 2.27.1 ORA-RT-027 Expected result
-- [TST-RT-028](#tst-rt-028) — 2.29 2.28 TST-RT-028 Issue #71 pending rework Recovery CLI
-- [ORA-RT-028](#ora-rt-028) — 2.29.1 2.28.1 ORA-RT-028 Expected result
-- [TST-RT-029](#tst-rt-029) — 2.30 2.29 TST-RT-029 Issue #71 Applied timestamp reconciliation CLI
-- [ORA-RT-029](#ora-rt-029) — 2.30.1 2.29.1 ORA-RT-029 Expected result
-- [TST-RT-030](#tst-rt-030) — 2.31 2.30 TST-RT-030 Combined ADC receipts and Issue #71 User Review identity
-- [ORA-RT-030](#ora-rt-030) — 2.31.1 2.30.1 ORA-RT-030 Expected result
-- [TST-RT-031](#tst-rt-031) — 2.32 2.31 TST-RT-031 Issue #71 timestamp continuation context read
-- [ORA-RT-031](#ora-rt-031) — 2.32.1 2.31.1 ORA-RT-031 Expected result
-- [TST-RT-032](#tst-rt-032) — 2.33 2.32 TST-RT-032 Bounded and sanitized GitHub API child timeout
-- [ORA-RT-032](#ora-rt-032) — 2.33.1 2.32.1 ORA-RT-032 Expected result
+- [TST-RT-025](#tst-rt-025) — 2.25 TST-RT-025 Local Admin guard
+- [TST-RT-033](#tst-rt-033) — 2.26 TST-RT-033 Exact verification rework and merge boundaries
+- [ORA-RT-033](#ora-rt-033) — 2.26.1 ORA-RT-033 Expected result
+- [ORA-RT-025](#ora-rt-025) — 2.26.2 ORA-RT-025 Expected result
+- [TST-RT-026](#tst-rt-026) — 2.27 TST-RT-026 Execution epoch reset command
+- [ORA-RT-026](#ora-rt-026) — 2.27.1 ORA-RT-026 Expected result
+- [TST-RT-030](#tst-rt-030) — 2.28 TST-RT-030 Combined ADC receipts and solo-owner identity
+- [ORA-RT-030](#ora-rt-030) — 2.28.1 ORA-RT-030 Expected result
+- [TST-RT-031](#tst-rt-031) — 2.29 TST-RT-031 Timestamp pins in a context read
+- [ORA-RT-031](#ora-rt-031) — 2.29.1 ORA-RT-031 Expected result
+- [TST-RT-032](#tst-rt-032) — 2.30 TST-RT-032 Bounded and sanitized GitHub API child timeout
+- [ORA-RT-032](#ora-rt-032) — 2.30.1 ORA-RT-032 Expected result
 - [TST-OAC-002](#tst-oac-002) — 3.1 TST-OAC-002 Operator-reported trust boundary
 - [ORA-OAC-002](#ora-oac-002) — 3.1.1 ORA-OAC-002 Expected result
 - [TST-OAC-003](#tst-oac-003) — 3.2 TST-OAC-003 Exact plan and live-subject validation
@@ -283,10 +271,10 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
 - [ORA-OAC-005](#ora-oac-005) — 3.4.1 ORA-OAC-005 Expected result
 - [TST-OAC-008](#tst-oac-008) — 3.5 TST-OAC-008 Legacy recovery compatibility
 - [ORA-OAC-008](#ora-oac-008) — 3.5.1 ORA-OAC-008 Expected result
-- [TST-RT-034](#tst-rt-034) — 4.1 2.34 TST-RT-034 Generic Owner Recovery CLI and write boundary
-- [ORA-RT-034](#ora-rt-034) — 4.1.1 2.34.1 ORA-RT-034 Expected result
-- [TST-OAC-011](#tst-oac-011) — 4.2 3.7 TST-OAC-011 Exact Owner Recovery decision scope
-- [ORA-OAC-011](#ora-oac-011) — 4.2.1 3.7.1 ORA-OAC-011 Expected result
+- [TST-RT-034](#tst-rt-034) — 4.1 TST-RT-034 Generic Owner Recovery CLI and write boundary
+- [ORA-RT-034](#ora-rt-034) — 4.1.1 ORA-RT-034 Expected result
+- [TST-OAC-011](#tst-oac-011) — 4.2 TST-OAC-011 Exact Owner Recovery decision scope
+- [ORA-OAC-011](#ora-oac-011) — 4.2.1 ORA-OAC-011 Expected result
 - [TST-F01-200](#tst-f01-200) — 4.3 TST-F01-200 Candidate ADC path-closure preflight
 - [ORA-F01-200](#ora-f01-200) — 4.3.1 ORA-F01-200 Expected result
 - [TST-F01-201](#tst-f01-201) — 4.4 TST-F01-201 Editable/read-only classification and diff audit
@@ -486,7 +474,9 @@ Creation is followed by exact API readback; retries reuse one matching PR and am
 <a id="tst-rt-008-contract-byte-identity"></a>
 ### 2.8 TST-RT-008 Contract byte identity
 
-**Setup and action:** Validate, publish, verify, and restore a bounded ADC payload with exact bytes and named comment readback. For ordinary Issues #71 and #128, test the canonical ADC_SUPERSEDE repair path with a valid pointer journal and a missing or body-mismatched named ADC comment. Bind the complete direct/list/direct observation, successor bytes, plan digest, and approval-scope digest, then mutate the observation before publication and assert zero writes. Also reject bootstrap and #57/#63 targets, contradicting or duplicate kind labels, undecided kinds, corrupt or competing pointer records, and changed owner/subject data before any write.
+**Setup and action:** Validate, publish, verify, and restore a bounded ADC payload with exact bytes and named comment readback. For ordinary Issues #71 and #128, test the canonical ADC_SUPERSEDE repair path with a valid pointer journal and a missing or body-mismatched named ADC comment. Bind the complete direct/list/direct observation, successor bytes, plan digest, and approval-scope digest, then mutate the observation before publication and assert zero writes.
+
+Also reject bootstrap and #57/#63 targets, contradicting or duplicate kind labels, undecided kinds, corrupt or competing pointer records, and changed owner/subject data before any write.
 
 <a id="ora-rt-008"></a>
 <a id="ora-rt-008-expected-result"></a>
@@ -510,7 +500,9 @@ Only the exact current approved ADC authorizes implementation work; no caller bo
 <a id="tst-rt-010-review-and-delivery-evidence"></a>
 ### 2.10 TST-RT-010 Review and delivery evidence
 
-**Setup and action:** Supply current and stale Verification, Acceptance, self-Audit, independent review, User Review, and Required Check records to the delivery gate. Cover `solo_owner` and external-reviewer modes. For `solo_owner`, make Ruleset inventory/effective-policy endpoints fail with 403 or remain unimplemented and assert Final Delivery makes no call to them. Verify normal `PASES_FINAL_DELIVERY_V3` has a null branch-policy digest and exact User Review/Required Check evidence. Verify V1 and V2 payload hashes remain unchanged. For external-reviewer mode, retain its formal GitHub review and legacy branch-protection behavior without reading Ruleset inventory. Exercise the owner merge gate with valid V1/V2/V3 results and reject malformed schema/evidence shapes. Activation tests separately retain strict failure for Ruleset/policy 403.
+**Setup and action:** Supply current and stale Verification, Acceptance, self-Audit, independent review, User Review, and Required Check records to the delivery gate. Cover `solo_owner` and external-reviewer modes. For `solo_owner`, make Ruleset inventory/effective-policy endpoints fail with 403 or remain unimplemented and assert Final Delivery makes no call to them. Verify normal `PASES_FINAL_DELIVERY_V3` has a null branch-policy digest and exact User Review/Required Check evidence. Verify V1 and V2 payload hashes remain unchanged.
+
+For external-reviewer mode, retain its formal GitHub review and legacy branch-protection behavior without reading Ruleset inventory. Exercise the owner merge gate with valid V1/V2/V3 results and reject malformed schema/evidence shapes. Activation tests separately retain strict failure for Ruleset/policy 403.
 
 <a id="ora-rt-010"></a>
 <a id="ora-rt-010-expected-result"></a>
@@ -579,302 +571,400 @@ No credentials or Issue bodies are emitted, and local state stays scoped to its 
 Every invalid boundary returns a nonzero bounded error before an unrelated local or GitHub mutation.
 
 <a id="tst-rt-016"></a>
+<a id="tst-rt-016-effective-branch-policy-assessment"></a>
 ### 2.16 TST-RT-016 Effective branch-policy assessment
 
 **Setup and action:** Feed `assess_branch_policy` branch, legacy protection, effective rules, and Ruleset detail fixtures for exact `solo_owner` and `external_reviewer` policies. Vary missing sources, HTTP 403/404, duplicate Ruleset IDs/rules, branch scope, enforcement, source, bypass actors, Required Check contexts and App IDs, approval count, and force-push rule. Include legacy approvals of one with a valid `solo_owner` Ruleset requiring zero.
 
 <a id="ora-rt-016"></a>
+<a id="ora-rt-016-expected-result"></a>
 #### 2.16.1 ORA-RT-016 Expected result
 
 Policy status distinguishes `VERIFIED`, `NOT_CONFIGURED`, `UNAVAILABLE`, `UNVERIFIED`, and `MISMATCH` without treating forbidden reads as missing settings. Required Checks compare exact context/App ID pairs. A known legacy approval requirement remains an independent constraint and conflicting legacy/Ruleset values produce `MISMATCH`.
 
 <a id="tst-rt-017"></a>
+<a id="tst-rt-017-canonical-plan-and-write-boundary"></a>
 ### 2.17 TST-RT-017 Canonical plan and write boundary
 
-**Setup and action:** Build plans from fake GitHub responses and validate canonical plan digest round trips. Mutate every bound identity/evidence field, including repository/owner IDs, configured Activation Issue, ADC generation, setup-branch commit/generation, profile ref/digest, predecessor, and policy evidence. Verify a V2 plan may consume only its exact remote setup-branch HEAD and that `apply_ruleset_plan` rejects a file changed after owner-decision verification. Simulate one POST, one PUT, zero-write NOOP, process death after successful POST/PUT, exact retry recovery, an unowned same-name Ruleset without intent, lost responses, direct/list/direct approval mismatch, an old policy-bound open setup PR followed by a new branch/plan/PR generation, and corruption after an exact V2 applied-record prefix. Verify external-reviewer inventory marks solo-owner policy `UNSUPPORTED` but blocks missing required checks. Inspect the fake transport's complete request sequence.
+**Setup and action:** Build plans from fake GitHub responses and validate canonical plan digest round trips. Mutate every bound identity/evidence field, including repository/owner IDs, configured Activation Issue, ADC generation, setup-branch commit/generation, profile ref/digest, predecessor, and policy evidence. Verify a V2 plan may consume only its exact remote setup-branch HEAD and that `apply_ruleset_plan` rejects a file changed after owner-decision verification.
+
+Simulate one POST, one PUT, zero-write NOOP, process death after successful POST/PUT, exact retry recovery, an unowned same-name Ruleset without intent, lost responses, direct/list/direct approval mismatch, an old policy-bound open setup PR followed by a new branch/plan/PR generation, and corruption after an exact V2 applied-record prefix. Verify external-reviewer inventory marks solo-owner policy `UNSUPPORTED` but blocks missing required checks. Inspect the fake transport's complete request sequence.
 
 <a id="ora-rt-017"></a>
+<a id="ora-rt-017-expected-result"></a>
 #### 2.17.1 ORA-RT-017 Expected result
 
-Plan digests change when any bound input changes, including setup generation. Activation does not create a V2 setup PR before policy verification. If an existing proposal's immutable policy binding is stale, the old PR stays unchanged and a new setup branch, plan, and PR bind the current policy. Only a fresh exact `RULESET_PLAN_APPLY` V3 chat-confirmed decision plus the owner-authenticated two-line Issue #57 approval can reach the single managed Ruleset writer. A durable intent recovers the same exact Ruleset and approval after process death without a second POST/PUT; without intent, an unowned same-name Ruleset is rejected. An exact owned policy performs no write and requires no write approval. Historical V2 verification reads only through its bound applied-record ID while new issuance validates the full history. External-reviewer V1 reports the complete inventory and cannot be ACTIVE with missing required checks. Every ambiguous write result performs reads only and never triggers a second POST/PUT or rollback.
+Plan digests change when any bound input changes, including setup generation. Activation does not create a V2 setup PR before policy verification. If an existing proposal's immutable policy binding is stale, the old PR stays unchanged and a new setup branch, plan, and PR bind the current policy. Only a fresh exact `RULESET_PLAN_APPLY` V3 chat-confirmed decision plus the owner-authenticated two-line Issue #57 approval can reach the single managed Ruleset writer.
+
+A durable intent recovers the same exact Ruleset and approval after process death without a second POST/PUT; without intent, an unowned same-name Ruleset is rejected. An exact owned policy performs no write and requires no write approval. Historical V2 verification reads only through its bound applied-record ID while new issuance validates the full history. External-reviewer V1 reports the complete inventory and cannot be ACTIVE with missing required checks. Every ambiguous write result performs reads only and never triggers a second POST/PUT or rollback.
 
 <a id="tst-rt-018"></a>
+<a id="tst-rt-018-temporary-child-process-credential-isolation"></a>
 ### 2.18 TST-RT-018 Temporary child-process credential isolation
 
-**Setup and action:** Use fake `gh` children and a subprocess recorder to inspect every argument, environment mapping, output stream, and client state. Device auth is the only mode: fake successful and failed `gh auth login` calls, verify the exact argv, owner-local interactive confirmation, mode-0700 one-time `GH_CONFIG_DIR`, authenticated owner identity, later API use of the same directory, and cleanup on normal return, exception, SIGINT, and handled SIGTERM. Verify PAT and every unsupported auth mode block before login or client creation. Vary all four standard/enterprise token variables and the parent `GH_CONFIG_DIR`; assert ambient tokens are removed from isolated children and parent/default `gh` state is byte-for-byte unchanged. Cover identity/admin mismatch, 401/403/429/5xx, incomplete reads, stale plan, remote marker, non-TTY, declined confirmation, and failed device login as zero Ruleset writes, plus ambiguous request recovery as read-only. Inspect `os.environ`, unrelated child environments, temporary files, logs, and object representation during and after the device session.
+**Setup and action:** Use fake `gh` children and a subprocess recorder to inspect every argument, environment mapping, output stream, and client state. Device auth is the only mode: fake successful and failed `gh auth login` calls, verify the exact argv, owner-local interactive confirmation, mode-0700 one-time `GH_CONFIG_DIR`, authenticated owner identity, later API use of the same directory, and cleanup on normal return, exception, SIGINT, and handled SIGTERM. Verify PAT and every unsupported auth mode block before login or client creation.
+
+Vary all four standard/enterprise token variables and the parent `GH_CONFIG_DIR`; assert ambient tokens are removed from isolated children and parent/default `gh` state is byte-for-byte unchanged. Cover identity/admin mismatch, 401/403/429/5xx, incomplete reads, stale plan, remote marker, non-TTY, declined confirmation, and failed device login as zero Ruleset writes, plus ambiguous request recovery as read-only. Inspect `os.environ`, unrelated child environments, temporary files, logs, and object representation during and after the device session.
 
 <a id="ora-rt-018"></a>
+<a id="ora-rt-018-expected-result"></a>
 #### 2.18.1 ORA-RT-018 Expected result
 
-Only the `gh api` child process inside an active owner-verified device session receives Admin access through its private per-command `GH_CONFIG_DIR`, with ambient token variables removed. The normal parent `gh` environment, configuration, and unrelated children remain unchanged. PAT, App, Network-secret, ordinary credential, SDK, direct REST, and alternate writer routes are unavailable. The device OAuth token exists only in its private temporary GitHub CLI config while the session is active; cleanup removes that directory but does not revoke the GitHub-side grant. Cloud, hosted, CI, SSH/remote, noninteractive, declined-confirmation, or unknown-control contexts block before Admin reads/writes. Normal return, API error, exception, SIGINT, and handled SIGTERM clear client bindings and remove only the private device config. Same-OS-user subprocesses are not a strong sandbox. Identity/admin mismatch, 401/403/429/5xx, incomplete read, stale plan, and unavailable device login cause zero Ruleset writes; an interrupted or ambiguous write follows durable-intent recovery and never triggers a second POST/PUT.
+Only the `gh api` child process inside an active owner-verified device session receives Admin access through its private per-command `GH_CONFIG_DIR`, with ambient token variables removed. The normal parent `gh` environment, configuration, and unrelated children remain unchanged. PAT, App, Network-secret, ordinary credential, SDK, direct REST, and alternate writer routes are unavailable. The device OAuth token exists only in its private temporary GitHub CLI config while the session is active; cleanup removes that directory but does not revoke the GitHub-side grant.
+
+Cloud, hosted, CI, SSH/remote, noninteractive, declined-confirmation, or unknown-control contexts block before Admin reads/writes. Normal return, API error, exception, SIGINT, and handled SIGTERM clear client bindings and remove only the private device config. Same-OS-user subprocesses are not a strong sandbox. Identity/admin mismatch, 401/403/429/5xx, incomplete read, stale plan, and unavailable device login cause zero Ruleset writes; an interrupted or ambiguous write follows durable-intent recovery and never triggers a second POST/PUT.
 
 <a id="tst-rt-019"></a>
+<a id="tst-rt-019-exact-chat-approval-v3-history-and-transport-boundary"></a>
 ### 2.19 TST-RT-019 Exact chat approval, V3 history, and transport boundary
 
-Test V1 delegated, V2 owner-local TTY, and V3 `chat_confirmed_gh_v1` as immutable schemas in one predecessor chain. V3 ordinary and User Review bodies must bind exact repository/Issue/operation/subject, plan SHA, approval-scope SHA, optional PR/HEAD, owner actor, channel, and immediate predecessor. Verify canonical bytes, stable owner ID 3744776, repository ID 1401910271, actual `url`/`issue_url`/`html_url`, created=updated, complete pagination and direct/list/direct equality. Reject wrong actor/source, unknown channel/field, changed scope, duplicate/replay across versions, stale subject, missing page, edit/deletion and broken predecessor. Ignore incidental schema-name mentions in prose; still reject unknown or malformed records at the actual carrier position. Preserve V1/V2 bytes and PRBinding V1.
+Test V1 delegated, V2 owner-local TTY, and V3 `chat_confirmed_gh_v1` as immutable schemas in one predecessor chain. V3 ordinary and User Review bodies must bind exact repository/Issue/operation/subject, plan SHA, approval-scope SHA, optional PR/HEAD, owner actor, channel, and immediate predecessor. Verify canonical bytes, stable owner ID 3744776, repository ID 1401910271, actual `url`/`issue_url`/`html_url`, created=updated, complete pagination and direct/list/direct equality.
+
+Reject wrong actor/source, unknown channel/field, changed scope, duplicate/replay across versions, stale subject, missing page, edit/deletion and broken predecessor. Ignore incidental schema-name mentions in prose; still reject unknown or malformed records at the actual carrier position. Preserve V1/V2 bytes and PRBinding V1.
 
 Verify the transport boundary separately: GitHub API resources (Issues, PRs, comments, reviews, checks, Actions, Rulesets, policy, merge, labels and closure) must go through `gh` in `github.py`; request JSON uses `--input -` stdin and no SDK, connector or direct HTTP is called. Repository fetch/push and remote-ref/object readback use only the existing Git boundary and Git commands. Assert no Git command is used as a substitute for GitHub API state, and no API writer is added outside `github.py`.
 
-`capture_direct_chat_confirmation` accepts only a direct current user-role approval in the same conversation and only for the exact displayed scope. Test explicit approval success; vague “continue”, assistant-authored text, wrong role, different conversation, stale ADC/plan/PR HEAD, changed wording/scope, and non-owner GitHub actor must make zero GitHub writes. The scope digest is not a chat signature. If the host cannot provide the direct role event, assert `CHAT_PROVENANCE_UNAVAILABLE`. The CLI `owner-authorize-commit` must fail closed and must not read stdin, accept `--approved`, or accept a consent file. The in-process hook must re-read live subjects and authenticated owner before a single V3 append; lost POST is read-only recovery with no second POST.
+`capture_direct_chat_confirmation` accepts only a direct current user-role approval in the same conversation and only for the exact displayed scope. Test explicit approval success; vague “continue”, assistant-authored text, wrong role, different conversation, stale ADC/plan/PR HEAD, changed wording/scope, and non-owner GitHub actor must make zero GitHub writes. The scope digest is not a chat signature. If the host cannot provide the direct role event, assert `CHAT_PROVENANCE_UNAVAILABLE`.
+
+The CLI `owner-authorize-commit` must fail closed and must not read stdin, accept `--approved`, or accept a consent file. The in-process hook must re-read live subjects and authenticated owner before a single V3 append; lost POST is read-only recovery with no second POST.
 
 For `RULESET_PLAN_APPLY`, require a blocker-free canonical plan and exact V3 approval; then append/read back the existing exact two-line Issue #57 comment from owner ID 3744776. Assert wrong Issue/repository/actor/body, duplicate/missing approval, stale plan, and 403 cause zero Ruleset writes. Exact owned policy remains a zero-write NOOP and the existing canonical writer/durable intent remains unique.
 
-For V3 `USER_REVIEW`, bind session, Readiness, ADC, exact PR HEAD, prior full feedback digest, plan and scope digests. Verify null genesis, immediate predecessor, strict `created_at > started_at`, unchanged timestamps, direct/list/direct URLs and distinct read-only verifier identity. The evaluator accepts only a typed V3 carrier; current feedback excluding that carrier must equal the bound prior digest, all surfaces must be read, and no unresolved thread/later feedback may remain. Persist V3 selected evidence in `PASES_USER_REVIEW_RESULT_V2`; Final Delivery re-reads full history and snapshot and reproduces the exact result. Reject wrong actor/author/owner, stale or changed scope, self-approval, edits/deletions, incomplete pagination, replay, and unresolved threads.
+For V3 `USER_REVIEW`, bind session, Readiness, ADC, exact PR HEAD, prior full feedback digest, plan and scope digests. Verify null genesis, immediate predecessor, strict `created_at > started_at`, unchanged timestamps, direct/list/direct URLs and distinct read-only verifier identity. The evaluator accepts only a typed V3 carrier; current feedback excluding that carrier must equal the bound prior digest, all surfaces must be read, and no unresolved thread/later feedback may remain.
 
-For ordinary `solo_owner` User Review, exercise the shared complete-history validator with historical V4→V5 pairs and Recovery V1 controls, then start/sync/status a new exact session without a current decision. Require the full valid history to return no approval and the CLI to persist/read back `PENDING` while preserving the same immutable session. Add one exact current-session V4 and require `APPROVED`; keep current-session V5 unapprovable. Mutate an immutable V4/V5 subject field and require rejection. Missing/incomplete direct/list/direct history, duplicate/replayed decisions, edited/deleted feedback, stale HEAD/Readiness, wrong actor, or unresolved threads remain `BLOCKED`; no approval or change-request write may be created for PENDING.
+Persist V3 selected evidence in `PASES_USER_REVIEW_RESULT_V2`; Final Delivery re-reads full history and snapshot and reproduces the exact result. Reject wrong actor/author/owner, stale or changed scope, self-approval, edits/deletions, incomplete pagination, replay, and unresolved threads.
+
+For ordinary `solo_owner` User Review, exercise the shared complete-history validator with historical V4→V5 pairs and Recovery V1 controls, then start/sync/status a new exact session without a current decision. Require the full valid history to return no approval and the CLI to persist/read back `PENDING` while preserving the same immutable session. Add one exact current-session V4 and require `APPROVED`; keep current-session V5 unapprovable. Mutate an immutable V4/V5 subject field and require rejection.
+
+Missing/incomplete direct/list/direct history, duplicate/replayed decisions, edited/deleted feedback, stale HEAD/Readiness, wrong actor, or unresolved threads remain `BLOCKED`; no approval or change-request write may be created for PENDING.
 
 For PR merge, keep separate exact-HEAD grants for the Issue #57 Setup PR and PR #64. Test stale HEAD, failed current gates, wrong PR/repository/target and non-owner actor as zero merge requests. Simulate lost merge response; durable attempt and read-only resume must never issue a second request. The Phase bootstrap remains automatic after approved ADC and uses only technical Intent/Applied evidence with at most one label PUT.
 
 <a id="ora-rt-019"></a>
+<a id="ora-rt-019-expected-result"></a>
 #### 2.19.1 ORA-RT-019 Expected result
 
 Only a direct same-conversation explicit user-role event bound to the current exact scope can produce an operator-reported V3 grant. The runtime reports `chat_confirmed_gh_v1` without claiming a signed chat attestation. Owner and repository IDs, actual GitHub actor, comment URLs, operation and predecessor are independently checked; the read-only verifier principal may differ from the pinned owner. CLI/flags/files/vague continuation cannot authorize a write. If user-role provenance is unavailable, V3 is unavailable and no carrier is written. V1/V2 remain read-compatible and unmodified.
 
-V3 User Review enters the complete-session/snapshot evaluator and carries exact session, Readiness, ADC, HEAD, prior feedback, plan and scope. Final Delivery re-reads the complete chain and snapshot. Ruleset writes inside Consumer Activation require both the V3 exact-plan owner record and exact #57 two-line comment. Setup PR and PR #64 decisions remain separate exact-HEAD authorizations. PR #64 merge requires Required Checks, independent review, User Review, Final Delivery, and its separate merge authorization; Activation V2 is post-merge and does not gate PR #64. GitHub's native branch and merge constraints are enforced at merge time. Phase bootstrap remains automatic after approved ADC publication with Intent/Applied only.
+V3 User Review enters the complete-session/snapshot evaluator and carries exact session, Readiness, ADC, HEAD, prior feedback, plan and scope. Final Delivery re-reads the complete chain and snapshot. Ruleset writes inside Consumer Activation require both the V3 exact-plan owner record and exact #57 two-line comment. Setup PR and PR #64 decisions remain separate exact-HEAD authorizations. PR #64 merge requires Required Checks, independent review, User Review, Final Delivery, and its separate merge authorization; Activation V2 is post-merge and does not gate PR #64.
+
+GitHub's native branch and merge constraints are enforced at merge time. Phase bootstrap remains automatic after approved ADC publication with Intent/Applied only.
 
 <a id="tst-rt-020"></a>
-### 2.20 TST-RT-020 One-time Issue #63 / PR #64 execution adoption
+<a id="tst-rt-020-sealed-execution-adoption-records"></a>
+### 2.20 TST-RT-020 Sealed execution adoption records
 
-**Setup and action:** Start with Issue #63 open at `kind:single` / `phase:requirements`, the exact approved ADC and completed Phase V2 generation, PR #64 open with a standalone `Refs #63`, a clean checkout exactly at the PR branch/HEAD, no authenticated original ExecutionBinding/PRBinding/checkpoint, and no adoption records. Verify the implementation bootstrap may be committed/pushed without ordinary Phase PASS. Build a read-only plan only after five configured Required Checks plus the metadata check succeed on the exact candidate HEAD. Bind repository/owner/Issue/ADC/Phase record IDs/PR author/base/ref/head/branch/CI App IDs/run IDs/workspace attachment/provenance marker and canonical plan digest. Exercise an exact direct same-conversation user grant and the authenticated V3 `EXECUTION_ADOPTION` action; reject V1/V2/TTY-only decision, missing or wrong role, another conversation, non-owner GitHub actor, CLI flag/file, old pre-bootstrap HEAD, and stale plan with zero adoption writes. Exercise wrong Issue/repository/PR, PR author, `Refs #63`, base/head/branch, owner/ADC/Phase, App ID/check conclusion, dirty/detached workspace, foreign origin fetch/push URL, missing ancestry, symlink (including a symlinked absent state parent), prior binding, duplicate/edited journal, and existing conflicting adoption; each blocks before adoption write. Simulate response loss after Intent/Applied, interruption after Intent, stale drift during resume, duplicate IDs, wrong actor/Issue metadata URLs, and local failures between plan snapshot/epoch/attachment/PRBinding/checkpoint creation. Verify immutable GitHub `created_at == updated_at` separately from the canonical payload `created_at` captured before POST; allow their legitimate one-second difference while rejecting edited carriers. Verify the full canonical plan snapshot is persisted and revalidated against its epoch; exact post-apply retry is read-only, retries use exact journal readback, and at most one append occurs per record. After adoption, advance normal Phase and confirm fresh Verification/Acceptance/Self-Audit/host-native Independent Review/Readiness/User Review still bind the adopted epoch and current HEAD; old evidence cannot be replayed. A later forward-only HEAD change retains the original adoption snapshot and appends a new adopted PRBinding only after exact PR/base/ancestry verification. Confirm normal V1 bindings remain byte-identical and unapproved missing bindings still block.
+**Setup and action:** Start with Issue #63 open at `kind:single` / `phase:requirements`, the exact approved ADC and completed Phase V2 generation, PR #64 open with a standalone `Refs #63`, a clean checkout exactly at the PR branch/HEAD, no authenticated original ExecutionBinding/PRBinding/checkpoint, and no adoption records. Verify the implementation bootstrap may be committed/pushed without ordinary Phase PASS. Build a read-only plan only after five configured Required Checks plus the metadata check succeed on the exact candidate HEAD.
+
+Bind repository/owner/Issue/ADC/Phase record IDs/PR author/base/ref/head/branch/CI App IDs/run IDs/workspace attachment/provenance marker and canonical plan digest. Exercise an exact direct same-conversation user grant and the authenticated V3 `EXECUTION_ADOPTION` action; reject V1/V2/TTY-only decision, missing or wrong role, another conversation, non-owner GitHub actor, CLI flag/file, old pre-bootstrap HEAD, and stale plan with zero adoption writes.
+
+Exercise wrong Issue/repository/PR, PR author, `Refs #63`, base/head/branch, owner/ADC/Phase, App ID/check conclusion, dirty/detached workspace, foreign origin fetch/push URL, missing ancestry, symlink (including a symlinked absent state parent), prior binding, duplicate/edited journal, and existing conflicting adoption; each blocks before adoption write. Simulate response loss after Intent/Applied, interruption after Intent, stale drift during resume, duplicate IDs, wrong actor/Issue metadata URLs, and local failures between plan snapshot/epoch/attachment/PRBinding/checkpoint creation.
+
+Verify immutable GitHub `created_at == updated_at` separately from the canonical payload `created_at` captured before POST; allow their legitimate one-second difference while rejecting edited carriers. Verify the full canonical plan snapshot is persisted and revalidated against its epoch; exact post-apply retry is read-only, retries use exact journal readback, and at most one append occurs per record.
+
+After adoption, advance normal Phase and confirm fresh Verification/Acceptance/Self-Audit/host-native Independent Review/Readiness/User Review still bind the adopted epoch and current HEAD; old evidence cannot be replayed. A later forward-only HEAD change retains the original adoption snapshot and appends a new adopted PRBinding only after exact PR/base/ancestry verification. Confirm normal V1 bindings remain byte-identical and unapproved missing bindings still block.
 
 <a id="ora-rt-020"></a>
+<a id="ora-rt-020-expected-result"></a>
 #### 2.20.1 ORA-RT-020 Expected result
 
-No `PASES_EXECUTION_ADOPTION_V1`, complete canonical plan snapshot, local adopted attachment, PRBinding, checkpoint, or normal phase/QA/review/readiness PASS exists before final-HEAD CI and distinct exact-plan V3 Owner authorization. The prospective selected base and observed PR start remain separate; `historical_binding_provenance` is exactly `UNVERIFIED`. The journal contains one Intent followed by one Applied, tied to the exact approved plan, decision comment, authenticated executor, Issue/repository URLs, stable actor, immutable timestamps and operation ID. The payload's canonical UTC timestamp and GitHub's immutable carrier timestamps are separate clocks; carrier creation and update times must match, but neither is required to equal the timestamp embedded before POST. Lost responses and interrupted local writes recover by readback without duplicate POST or replacement; a completed exact retry is read-only. Generic `work bind`/`work recover` semantics and V1 histories remain unchanged. Every post-adoption ordinary gate evaluates the typed epoch through the normal validators; the adoption decision grants no User Review, Ruleset, Activation, or PR merge approval.
+No `PASES_EXECUTION_ADOPTION_V1`, complete canonical plan snapshot, local adopted attachment, PRBinding, checkpoint, or normal phase/QA/review/readiness PASS exists before final-HEAD CI and distinct exact-plan V3 Owner authorization. The prospective selected base and observed PR start remain separate; `historical_binding_provenance` is exactly `UNVERIFIED`. The journal contains one Intent followed by one Applied, tied to the exact approved plan, decision comment, authenticated executor, Issue/repository URLs, stable actor, immutable timestamps and operation ID.
+
+The payload's canonical UTC timestamp and GitHub's immutable carrier timestamps are separate clocks; carrier creation and update times must match, but neither is required to equal the timestamp embedded before POST. Lost responses and interrupted local writes recover by readback without duplicate POST or replacement; a completed exact retry is read-only. Generic `work bind`/`work recover` semantics and V1 histories remain unchanged.
+
+Every post-adoption ordinary gate evaluates the typed epoch through the normal validators; the adoption decision grants no User Review, Ruleset, Activation, or PR merge approval.
 
 <a id="tst-rt-021"></a>
+<a id="tst-rt-021-adopted-epoch-adc-successor-refresh"></a>
 ### 2.21 TST-RT-021 Adopted epoch ADC successor refresh
 
-**Setup and action:** Preserve an existing Issue #63 / PR #64 adopted epoch, its original ADC fields, owner decision, two-row adoption journal, attachment, first PRBinding, and V2 checkpoint. Provide a fake GitHub history with at least two approved forward ADC successors and an exact current PR HEAD. Exercise the following states: successor publication without V2 Applied; completed V2 with old-generation latest PRBinding; successful refresh; identical retry; PRBinding persisted with checkpoint write interrupted; and conflicting epoch/ADC chain/Phase/PRBinding/checkpoint/PR identity/branch/base/HEAD. Validate each historical PRBinding ADC edge as a subrange of the complete current approved chain, while requiring any newly appended PRBinding to end at the current pointer. Observe ADC/Phase reads, PRBinding versions and canonical bytes, checkpoint step/digest, Issue writes, adoption journal count, and statuses. Also verify ordinary read/recover never refreshes, normal `pr ensure` cannot bridge a generation, same-generation HEAD advance retains the current ADC, V1 binding behavior is unchanged, and readiness accepts an adopted epoch only when its current PRBinding binds the subject ADC and same adoption ID.
+**Setup and action:** Preserve an existing Issue #63 / PR #64 adopted epoch, its original ADC fields, owner decision, two-row adoption journal, attachment, first PRBinding, and V2 checkpoint. Provide a fake GitHub history with at least two approved forward ADC successors and an exact current PR HEAD.
+
+Exercise the following states: successor publication without V2 Applied; completed V2 with old-generation latest PRBinding; successful refresh; identical retry; PRBinding persisted with checkpoint write interrupted; and conflicting epoch/ADC chain/Phase/PRBinding/checkpoint/PR identity/branch/base/HEAD. Validate each historical PRBinding ADC edge as a subrange of the complete current approved chain, while requiring any newly appended PRBinding to end at the current pointer.
+
+Observe ADC/Phase reads, PRBinding versions and canonical bytes, checkpoint step/digest, Issue writes, adoption journal count, and statuses. Also verify ordinary read/recover never refreshes, normal `pr ensure` cannot bridge a generation, same-generation HEAD advance retains the current ADC, V1 binding behavior is unchanged, and readiness accepts an adopted epoch only when its current PRBinding binds the subject ADC and same adoption ID.
 
 <a id="ora-rt-021"></a>
+<a id="ora-rt-021-expected-result"></a>
 #### 2.21.1 ORA-RT-021 Expected result
 
-Before V2 Applied, refresh returns `ADC_REFRESH_PENDING_PHASE_REBASELINE` and appends nothing. After V2 Applied and before refresh, ordinary verification returns `ADC_REFRESH_REQUIRED`; only the exact #63 refresh route can append. Success adds one PRBinding V3 with the same adoption ID and frozen Issue/PR/base/branch, current approved ADC and exact HEAD, plus one V2 checkpoint referencing the unchanged adopted-epoch digest. A completed retry is `NOOP` with no writes. If the binding append exists but the checkpoint is missing, recovery verifies that exact row and writes only the checkpoint. Invalid, backward, missing, edited, noncontiguous, non-ancestor, wrong-actor, wrong-PR, or drifted state blocks without editing the adopted epoch or earlier history. Current gates use the newest valid PRBinding as current-ADC authority while retaining the epoch's original ADC fields; ordinary V1 and non-#63 workflows remain unchanged.
+Before V2 Applied, refresh returns `ADC_REFRESH_PENDING_PHASE_REBASELINE` and appends nothing. After V2 Applied and before refresh, ordinary verification returns `ADC_REFRESH_REQUIRED`; only the exact #63 refresh route can append. Success adds one PRBinding V3 with the same adoption ID and frozen Issue/PR/base/branch, current approved ADC and exact HEAD, plus one V2 checkpoint referencing the unchanged adopted-epoch digest. A completed retry is `NOOP` with no writes. If the binding append exists but the checkpoint is missing, recovery verifies that exact row and writes only the checkpoint.
+
+Invalid, backward, missing, edited, noncontiguous, non-ancestor, wrong-actor, wrong-PR, or drifted state blocks without editing the adopted epoch or earlier history. Current gates use the newest valid PRBinding as current-ADC authority while retaining the epoch's original ADC fields; ordinary V1 and non-#63 workflows remain unchanged.
 
 <a id="tst-rt-022"></a>
+<a id="tst-rt-022-versioned-independent-review-provenance-confidence"></a>
 ### 2.22 TST-RT-022 Versioned Independent Review provenance confidence
 
-**Setup and action:** Build V1, V2, and V3 Independent Review records for the same exact verification subject. Verify V1/V2 canonical bytes and digests remain unchanged. For V3, test all host IDs absent, each ID absent independently, all IDs present and matching, a mismatching available implementation binding, malformed IDs, and a spawn/reviewer identity equal to the implementation context. Exercise exact review-unit coverage, missing/duplicate/unknown/non-PASS units, V3 read/write, exact-subject Readiness with `LIMITED` confidence and all other gates passing, stale subject, implementation-context reviewer, unresolved A/B finding, reviewer-designated blocking C, nonblocking unresolved C with a reason, and non-PASS verdict. Verify legacy V1/V2 remain readable but cannot satisfy current Readiness without child-authored review-unit coverage. Test `audit independent` ingestion of an unchanged child-authored V2 context artifact with exact and incomplete unit sets, empty/partial/full canonical provenance, and typed C decisions.
+**Setup and action:** Build V1, V2, and V3 Independent Review records for the same exact verification subject. Verify V1/V2 canonical bytes and digests remain unchanged. For V3, test all host IDs absent, each ID absent independently, all IDs present and matching, a mismatching available implementation binding, malformed IDs, and a spawn/reviewer identity equal to the implementation context.
+
+Exercise exact review-unit coverage, missing/duplicate/unknown/non-PASS units, V3 read/write, exact-subject Readiness with `LIMITED` confidence and all other gates passing, stale subject, implementation-context reviewer, unresolved A/B finding, reviewer-designated blocking C, nonblocking unresolved C with a reason, and non-PASS verdict. Verify legacy V1/V2 remain readable but cannot satisfy current Readiness without child-authored review-unit coverage.
+
+Test `audit independent` ingestion of an unchanged child-authored V2 context artifact with exact and incomplete unit sets, empty/partial/full canonical provenance, and typed C decisions.
 
 <a id="ora-rt-022"></a>
+<a id="ora-rt-022-expected-result"></a>
 #### 2.22.1 ORA-RT-022 Expected result
 
-V1/V2 records round-trip with their original schema, digest, and bytes. A valid joined-child V2 context with exact current review-unit coverage is persisted as `PASES_INDEPENDENT_REVIEW_V3`; missing host IDs yield `LIMITED`, a complete matching set yields `HIGH`, and missing IDs alone do not prevent Readiness PASS. The V3 artifact includes every required item exactly once with evidence and a typed C blocking decision. Missing/duplicate/unknown/failed units, unresolved A/B findings, unresolved reviewer-designated blocking C findings, malformed IDs, an available binding mismatch, a known implementation-context identity, stale subject, failed/unknown child outcome, or non-PASS verdict remain non-passing. Legacy V1/V2 review records remain readable but do not establish complete child-authored coverage for current Readiness. V3 does not claim host authenticity or replace actual host spawn/join and child-result requirements.
+V1/V2 records round-trip with their original schema, digest, and bytes. A valid joined-child V2 context with exact current review-unit coverage is persisted as `PASES_INDEPENDENT_REVIEW_V3`; missing host IDs yield `LIMITED`, a complete matching set yields `HIGH`, and missing IDs alone do not prevent Readiness PASS. The V3 artifact includes every required item exactly once with evidence and a typed C blocking decision.
+
+Missing/duplicate/unknown/failed units, unresolved A/B findings, unresolved reviewer-designated blocking C findings, malformed IDs, an available binding mismatch, a known implementation-context identity, stale subject, failed/unknown child outcome, or non-PASS verdict remain non-passing. Legacy V1/V2 review records remain readable but do not establish complete child-authored coverage for current Readiness. V3 does not claim host authenticity or replace actual host spawn/join and child-result requirements.
 
 <a id="tst-rt-023"></a>
+<a id="tst-rt-023-independent-review-result-ingestion-with-optional-host-ids"></a>
 ### 2.23 TST-RT-023 Independent Review result ingestion with optional host IDs
 
-**Setup and action:** Provide the runtime with an unchanged, child-authored V2 context artifact bound to the current repository, Issue, PR, approved ADC, HEAD, full diff, checklist, and test evidence. Include one `review_units` row for every ADC requirement and Reviewer Checklist ID, each with status and evidence references. Model a host that has actually spawned and joined a native child, then ingest valid results with all host IDs absent, each optional ID absent in turn, and all IDs available and matching. Record the raw artifact bytes before and after ingestion, persisted V3 fields, confidence and missing-ID report, and Readiness result. Cross-check that the host lifecycle—not the runtime fixture—is exercised by [TST-UR-007](pases-lifecycle-tests.md#tst-ur-007) and [TST-UR-008](pases-lifecycle-tests.md#tst-ur-008). Also inject no child result, unknown spawn/join outcome, a known implementation-context identity, a mismatching available binding, malformed or stale evidence, missing/duplicate/extra/failed review units, reviewer-designated blocking C, and non-PASS verdict.
+**Setup and action:** Provide the runtime with an unchanged, child-authored V2 context artifact bound to the current repository, Issue, PR, approved ADC, HEAD, full diff, checklist, and test evidence. Include one `review_units` row for every ADC requirement and Reviewer Checklist ID, each with status and evidence references. Model a host that has actually spawned and joined a native child, then ingest valid results with all host IDs absent, each optional ID absent in turn, and all IDs available and matching.
+
+Record the raw artifact bytes before and after ingestion, persisted V3 fields, confidence and missing-ID report, and Readiness result. Cross-check that the host lifecycle—not the runtime fixture—is exercised by [TST-UR-007](pases-lifecycle-tests.md#tst-ur-007) and [TST-UR-008](pases-lifecycle-tests.md#tst-ur-008). Also inject no child result, unknown spawn/join outcome, a known implementation-context identity, a mismatching available binding, malformed or stale evidence, missing/duplicate/extra/failed review units, reviewer-designated blocking C, and non-PASS verdict.
 
 <a id="ora-rt-023"></a>
+<a id="ora-rt-023-expected-result"></a>
 #### 2.23.1 ORA-RT-023 Expected result
 
-For a valid joined-child result, runtime ingestion accepts missing optional host IDs, preserves the raw result unchanged, stores `PASES_INDEPENDENT_REVIEW_V3` with `LIMITED` confidence and the complete child-authored review-unit set, and reports each missing ID. A complete matching set yields `HIGH`. Missing IDs do not mean the review was skipped; the host must still perform and verify the actual spawn, join, and child-result handoff as required by TST-UR-007/008. With all other exact-subject gates passing, `LIMITED` alone does not block Readiness. No result, failed or unknown spawn/join, known implementation-context identity, mismatch, stale or malformed evidence, incomplete review-unit coverage, failed unit, unresolved blocking finding, or non-PASS verdict remains non-passing and cannot advance the lifecycle.
+For a valid joined-child result, runtime ingestion accepts missing optional host IDs, preserves the raw result unchanged, stores `PASES_INDEPENDENT_REVIEW_V3` with `LIMITED` confidence and the complete child-authored review-unit set, and reports each missing ID. A complete matching set yields `HIGH`. Missing IDs do not mean the review was skipped; the host must still perform and verify the actual spawn, join, and child-result handoff as required by TST-UR-007/008. With all other exact-subject gates passing, `LIMITED` alone does not block Readiness.
+
+No result, failed or unknown spawn/join, known implementation-context identity, mismatch, stale or malformed evidence, incomplete review-unit coverage, failed unit, unresolved blocking finding, or non-PASS verdict remains non-passing and cannot advance the lifecycle.
 
 <a id="tst-rt-024"></a>
+<a id="tst-rt-024-strict-phase-restart-authorization-parsing"></a>
 ### 2.24 TST-RT-024 Strict Phase restart authorization parsing
 
-**Setup and action:** Parse the exact marker block from approved ADC byte fixtures. Exercise one valid canonical block and fenced, missing, duplicated, extra-field, duplicate-key, reordered/noncanonical JSON, wrong schema, wrong target, wrong transition, wrong application count, empty/overlong/control-character reason, stale pointer, and invalid UTF-8 cases. Confirm the parser binds the payload digest to the complete ADC digest and never scans technical Issue comments or arbitrary English prose for permission. Verify the artifact-impact parser maps `Test Oracles and traceability:` to the same constrained test-oracle path validation as `Testing:`. Verify Phase Decision V1 bytes remain unchanged; history collection recognizes reserved V1/V2 decision markers and malformed restart marker candidates, including separated comment hyphens, blocks edited bodies, authenticates comment authors, and uses exact serializer bodies. With no restart marker, test that malformed reserved V1/V2 blocks fail, canonical orphan V2 fails, and valid V1-only history remains on the ordinary generation. Historical V2 replay verification must reject nonexistent declared blobs, incorrect committed SHA-256 values, unauthorized skip reasons, and invalid READY traceability; load authorized skipped spec/design targets from the receipt commit; ignore unrelated test source links outside current requirement rows; and accept a genuine current-generation receipt chain.
+**Setup and action:** Parse the exact marker block from approved ADC byte fixtures. Exercise one valid canonical block and fenced, missing, duplicated, extra-field, duplicate-key, reordered/noncanonical JSON, wrong schema, wrong target, wrong transition, wrong application count, empty/overlong/control-character reason, stale pointer, and invalid UTF-8 cases. Confirm the parser binds the payload digest to the complete ADC digest and never scans technical Issue comments or arbitrary English prose for permission.
+
+Verify the artifact-impact parser maps `Test Oracles and traceability:` to the same constrained test-oracle path validation as `Testing:`. Verify Phase Decision V1 bytes remain unchanged; history collection recognizes reserved V1/V2 decision markers and malformed restart marker candidates, including separated comment hyphens, blocks edited bodies, authenticates comment authors, and uses exact serializer bodies. With no restart marker, test that malformed reserved V1/V2 blocks fail, canonical orphan V2 fails, and valid V1-only history remains on the ordinary generation.
+
+Historical V2 replay verification must reject nonexistent declared blobs, incorrect committed SHA-256 values, unauthorized skip reasons, and invalid READY traceability; load authorized skipped spec/design targets from the receipt commit; ignore unrelated test source links outside current requirement rows; and accept a genuine current-generation receipt chain.
 
 <a id="ora-rt-024"></a>
+<a id="ora-rt-024-expected-result"></a>
 #### 2.24.1 ORA-RT-024 Expected result
 
 Only one unique canonical marker outside fenced code in the current approved ADC yields a typed authorization. All malformed, ambiguous, stale, out-of-scope, or prose-only inputs fail closed before any GitHub write.
 
-The existing phase artifact-impact parser also accepts `Test Oracles and traceability:` as the test-oracle role label. It maps to the same exact `docs/testing/` path validation as `Testing:` and does not alter document-role semantics. A restart Applied record activates `PASES_PHASE_DECISION_V2`; history collection recognizes reserved V1/V2 decision candidates and malformed restart marker candidates through direct/list/direct readback, including leading whitespace and separated comment hyphens, and rejects malformed, edited, or unauthored records. Current-generation lookup performs the verified read even when its initial candidate set is empty, compares the initially enumerated candidate IDs/bodies with its verified readback, and blocks if evidence appears or disappears between those reads. With no restart record, malformed decision candidates and canonical orphan V2 fail closed while valid V1-only history remains compatible. Before a later phase label can produce NOOP, every historical V2 receipt is rechecked against ADC-declared artifacts, the recorded commit's regular blobs and SHA-256 values, ADC skip reasons, and the READY traceability validator. Authorized skipped spec/design targets are read from that receipt commit; executable sources are fetched only for current ADC requirement rows. READY lookup binds V2 to the Applied ID and digest. The preceding V1 serializer remains byte-for-byte unchanged.
+The existing phase artifact-impact parser also accepts `Test Oracles and traceability:` as the test-oracle role label. It maps to the same exact `docs/testing/` path validation as `Testing:` and does not alter document-role semantics. A restart Applied record activates `PASES_PHASE_DECISION_V2`; history collection recognizes reserved V1/V2 decision candidates and malformed restart marker candidates through direct/list/direct readback, including leading whitespace and separated comment hyphens, and rejects malformed, edited, or unauthored records.
+
+Current-generation lookup performs the verified read even when its initial candidate set is empty, compares the initially enumerated candidate IDs/bodies with its verified readback, and blocks if evidence appears or disappears between those reads. With no restart record, malformed decision candidates and canonical orphan V2 fail closed while valid V1-only history remains compatible.
+
+Before a later phase label can produce NOOP, every historical V2 receipt is rechecked against ADC-declared artifacts, the recorded commit's regular blobs and SHA-256 values, ADC skip reasons, and the READY traceability validator. Authorized skipped spec/design targets are read from that receipt commit; executable sources are fetched only for current ADC requirement rows. READY lookup binds V2 to the Applied ID and digest. The preceding V1 serializer remains byte-for-byte unchanged.
 
 <a id="tst-rt-025"></a>
-### 2.25 TST-RT-025 Issue #71 epoch-2 predecessor fixture and local Admin guard
+<a id="tst-rt-025-local-admin-guard"></a>
+### 2.25 TST-RT-025 Local Admin guard
 
-**Setup and action:** Use fake GitHub/Git/Admin clients and a complete historical Issue #71 epoch-2 V2 predecessor fixture. Exercise all scoped CLI and direct-runtime live Activation/Ruleset entrypoints under local interactive Codex, local interactive Claude Code and an owner-controlled local VM with the same typed local-host confirmation, then under Cloud, hosted, CI, SSH/remote, noninteractive, declined confirmation and unknown contexts. Vary authenticated actor, repository Admin permission, current ADC, epoch attachment, branch HEAD, and complete policy reads. For Admin children inspect argv and environment for a fresh private GH_CONFIG_DIR and removal of all four ambient token names; inject 401, 403, 404 with incomplete and complete policy sources, 429, 5xx, malformed JSON and incomplete pagination. Attempt ordinary credential, PAT, App, network-secret, SDK, direct REST and second-writer fallbacks. Verify PRBinding V4/checkpoint V3 epoch linkage and separate Ruleset-plan and Setup-PR approvals. Current epoch-3 CLI and generation-reader behavior is specified separately in TST-RT-026. Record every GitHub method, Admin child, approval path and write.
+**Setup and action:** Use fake GitHub/Git/Admin clients and a complete historical Issue #71 epoch-2 V2 predecessor fixture. Exercise all scoped CLI and direct-runtime live Activation/Ruleset entrypoints under local interactive Codex, local interactive Claude Code and an owner-controlled local VM with the same typed local-host confirmation, then under Cloud, hosted, CI, SSH/remote, noninteractive, declined confirmation and unknown contexts. Vary authenticated actor, repository Admin permission, current ADC, epoch attachment, branch HEAD, and complete policy reads.
+
+For Admin children inspect argv and environment for a fresh private GH_CONFIG_DIR and removal of all four ambient token names; inject 401, 403, 404 with incomplete and complete policy sources, 429, 5xx, malformed JSON and incomplete pagination. Attempt ordinary credential, PAT, App, network-secret, SDK, direct REST and second-writer fallbacks. Verify PRBinding V4/checkpoint V3 epoch linkage and separate Ruleset-plan and Setup-PR approvals. Current epoch-3 CLI and generation-reader behavior is specified separately in TST-RT-026. Record every GitHub method, Admin child, approval path and write.
 
 <a id="tst-rt-033"></a>
 <a id="233-tst-rt-033-issue-79-exact-correction-and-merge-boundaries"></a>
-### 2.26 2.33 TST-RT-033 Issue #79 exact correction and merge boundaries
+<a id="tst-rt-033-exact-verification-rework-and-merge-boundaries"></a>
+### 2.26 TST-RT-033 Exact verification rework and merge boundaries
 
-**Setup and action:** Using `tests/test_verification_rework.py`, inject pending Intent after a successful label write, executor A/B handoff and successor recovery without a repeated PUT, repeated advance at the same HEAD, outsider comments (malformed rework and fake User Review markers), foreign Verification Plan digest/repository/ADC comment, missing normative Oracle/Test trace, synthetic FAIL without live check/evidence corroboration, wrong PR HEAD, three completed corrections, lost POST/PUT responses and changed Phase receipts. Use `tests/test_issue79_generic_merge.py` to mutate a frozen target base and recomputed Final Delivery after plan approval; exercise the generic merge adapter without issuing a real remote merge. Exercise `tests/test_review_triage.py` against V3/V2 finding schemas and the readiness blocking predicate.
+**Setup and action:** Using `tests/test_verification_rework.py`, inject pending Intent after a successful label write, executor A/B handoff and successor recovery without a repeated PUT, repeated advance at the same HEAD, outsider comments (malformed rework and fake User Review markers), foreign Verification Plan digest/repository/ADC comment, missing normative Oracle/Test trace, synthetic FAIL without live check/evidence corroboration, wrong PR HEAD, three completed corrections, lost POST/PUT responses and changed Phase receipts.
+
+Use `tests/test_issue79_generic_merge.py` to mutate a frozen target base and recomputed Final Delivery after plan approval; exercise the generic merge adapter without issuing a real remote merge. Exercise `tests/test_review_triage.py` against V3/V2 finding schemas and the readiness blocking predicate.
 
 <a id="ora-rt-033"></a>
 <a id="2331-ora-rt-033-expected-result"></a>
-#### 2.26.1 2.33.1 ORA-RT-033 Expected result
+<a id="ora-rt-033-expected-result"></a>
+#### 2.26.1 ORA-RT-033 Expected result
 
-Only a matching approved subject and trusted actor may add one rework Intent, one complete-label PUT and one Applied. A missing Applied forbids ordinary advance until exact recovery; no second PUT occurs after uncertainty. Existing sessions, expired HEAD, foreign evidence, and excess cycles block. Optional D never blocks by its severity; historical review bytes do not change. An authenticated owner PR_MERGE comment must not invalidate previously approved exact User Review feedback; an ordinary post-approval human question must. A changed base/Final Delivery blocks ordinary PR merge before any attempt record or API mutation; approved Issue #57/#63 special cases remain intact.
+Only a matching approved subject and trusted actor may add one rework Intent, one complete-label PUT and one Applied. A missing Applied forbids ordinary advance until exact recovery; no second PUT occurs after uncertainty. Existing sessions, expired HEAD, foreign evidence, and excess cycles block. Optional D never blocks by its severity; historical review bytes do not change. An authenticated owner PR_MERGE comment must not invalidate previously approved exact User Review feedback; an ordinary post-approval human question must.
+
+A changed base/Final Delivery blocks ordinary PR merge before any attempt record or API mutation; approved Issue #57/#63 special cases remain intact.
 
 <a id="ora-rt-025"></a>
 <a id="2251-ora-rt-025-expected-result"></a>
-#### 2.26.2 2.25.1 ORA-RT-025 Expected result
+<a id="ora-rt-025-expected-result"></a>
+#### 2.26.2 ORA-RT-025 Expected result
 
-Only the three owner-controlled local interactive contexts with explicit confirmation, the authenticated owner and a fully verified current Admin policy read proceed through the same guard. Cloud, hosted, CI, remote, noninteractive and unknown contexts stop before a write. Admin children use the isolated device config and receive none of the four ambient token variables; no fallback or alternate API writer is attempted. Incomplete reads and 401/403/429/5xx are unavailable. A legacy-protection 404 is NOT_CONFIGURED only with complete consistent repository, actor, branch, effective-rule and Ruleset readback. A current exact plan and separate RULESET_PLAN_APPLY decision are required before the sole Ruleset writer; Setup PR merge requires separate exact-HEAD PR_MERGE authority. Missing chat provenance, stale epoch, or any blocker yields zero Ruleset, PR, Activation, and Issue writes.
+Only the three owner-controlled local interactive contexts with explicit confirmation, the authenticated owner and a fully verified current Admin policy read proceed through the same guard. Cloud, hosted, CI, remote, noninteractive and unknown contexts stop before a write. Admin children use the isolated device config and receive none of the four ambient token variables; no fallback or alternate API writer is attempted. Incomplete reads and 401/403/429/5xx are unavailable.
+
+A legacy-protection 404 is NOT_CONFIGURED only with complete consistent repository, actor, branch, effective-rule and Ruleset readback. A current exact plan and separate RULESET_PLAN_APPLY decision are required before the sole Ruleset writer; Setup PR merge requires separate exact-HEAD PR_MERGE authority. Missing chat provenance, stale epoch, or any blocker yields zero Ruleset, PR, Activation, and Issue writes.
 
 <a id="tst-rt-026"></a>
 <a id="226-tst-rt-026-issue-71-epoch-3-cli-and-generation-reader"></a>
-### 2.27 2.26 TST-RT-026 Issue #71 epoch-3 CLI and generation reader
+<a id="tst-rt-026-execution-epoch-reset-command"></a>
+### 2.27 TST-RT-026 Execution epoch reset command
 
 **Setup and action:** Parse issue phase-epoch-rebaseline and exercise its fixed Issue/repository dispatch, required root, failure reporting, verified-epoch reader, active Phase generation, and Phase Evidence integration. Fake stale ADC, malformed local epoch/attachment, wrong branch/base, duplicate or edited journal comments, and non-#71 requests. Assert no generic V1 Binding or Issue #63 route is selected.
 
 <a id="ora-rt-026"></a>
 <a id="2261-ora-rt-026-expected-result"></a>
-#### 2.27.1 2.26.1 ORA-RT-026 Expected result
+<a id="ora-rt-026-expected-result"></a>
+#### 2.27.1 ORA-RT-026 Expected result
 
 Only Issue #71 with the exact approved ADC and validated epoch-3 journal/attachment reaches the dedicated route. Stale, malformed, duplicated, wrong-branch, or wrong-Issue evidence blocks closed; ordinary V1 and Issue #63 behavior remains unchanged.
 
-<a id="tst-rt-027"></a>
-<a id="227-tst-rt-027-issue-71-successor-adc-phase-rework-cli"></a>
-### 2.28 2.27 TST-RT-027 Issue #71 successor ADC Phase rework CLI
-
-**Setup and action:** Parse `issue phase-rework`, require the exact Issue #71 worktree root, and exercise dispatch with complete, missing, and partial current evidence inputs. Stub readiness recomputation to return fresh PASS, stale PASS, and blocked results. Verify the initial route recomputes readiness before Intent only, then reuses the Intent-bound PASS while rereading the live subject; the Recovery route uses the pinned stored PASS without invoking Readiness recomputation. Bind actual local/remote/PR HEAD and current ADC; never invoke Admin, Activation, Issue #63, or PR merge routes.
-
-<a id="ora-rt-027"></a>
-<a id="2271-ora-rt-027-expected-result"></a>
-#### 2.28.1 2.27.1 ORA-RT-027 Expected result
-
-The CLI accepts only the Issue #71 dedicated route and complete evidence input set for first application. Stale/blocked readiness and partial input sets block before writes. After Intent, it never recomputes Readiness; the exact stored PASS is revalidated. Recovery never retries a potentially sent label request. All outputs identify exact current evidence and report no merge or Admin authority.
-
-<a id="tst-rt-028"></a>
-<a id="228-tst-rt-028-issue-71-pending-rework-recovery-cli"></a>
-### 2.29 2.28 TST-RT-028 Issue #71 pending rework Recovery CLI
-
-**Historical recovery-reader specification superseded by the direct-current-ADC and timestamp checks in TST-RT-029/031.** **Setup and action:** Invoke the public `issue phase-rework` route with the exact Recovery ADC, pending Intent, original Readiness, local Intent marker, and recovery branch fixtures. Assert complete ADC-chain verification and exact-byte recovery-marker parsing, exact original Authorization/Intent binding, and no call to the Readiness factory after Intent. With no gate inputs, verify that the route appends only the current PRBinding/checkpoint pair locally and makes no GitHub write. Check exact ADC/epoch/PR/HEAD lineage, preserved PR title/body digest, and zero-write idempotent retry; stale binding, metadata, checkpoint, and ref drift must block. With gates supplied, require the current binding before labels-before/no-marker (one marker and one PUT), labels-before/marker (zero PUT), labels-after/marker (Applied-only recovery), labels-after/no-marker (block), ambiguous PUT before and after server application, and malformed/missing local attempt markers. Mutate each pinned Issue/owner/ADC/epoch/branch/base/PR/HEAD/Intent/Readiness identity and assert zero additional POST/PUT calls. Verify duplicate Intent creation is unreachable under the Recovery ADC.
-
-<a id="ora-rt-028"></a>
-<a id="2281-ora-rt-028-expected-result"></a>
-#### 2.29.1 2.28.1 ORA-RT-028 Expected result
-
-Recovery accepts only the exact current approved successor and its one pending Intent. Before code gates, the no-input route may append only one exact current V4 PRBinding and V3 checkpoint locally; it cannot change PR metadata or Issue state. A gated continuation requires that current binding. Before-state without a marker permits one marked complete-label PUT; a present marker prevents retries. After-state with the exact marker permits an Applied append only. Mismatches and ambiguous before-state outcomes make no further Issue writes, and no fresh Readiness is generated while Intent is incomplete.
-
-<a id="tst-rt-029"></a>
-<a id="229-tst-rt-029-issue-71-applied-timestamp-reconciliation-cli"></a>
-### 2.30 2.29 TST-RT-029 Issue #71 Applied timestamp reconciliation CLI
-
-**Historical pre-correction wording; TST-F01-092 and TST-RT-031 specify current-only validation.** **Setup and action:** Invoke the public `issue phase-rework` route with the approved timestamp-recovery ADC, exact existing Intent/Applied records, original Readiness, attempt markers, and current PRBinding. Verify that the route validates the complete ADC chain, the bounded timestamp pair, exact journal digests, and local markers. Assert that the current-binding path returns NOOP without invoking Readiness recomputation or any GitHub label/comment write. Exercise the no-gate local PRBinding/checkpoint repair separately and assert zero GitHub writes.
-
-<a id="ora-rt-029"></a>
-<a id="2291-ora-rt-029-expected-result"></a>
-#### 2.30.1 2.29.1 ORA-RT-029 Expected result
-
-The CLI accepts only the exact timestamp-recovery successor and its pinned Applied record. Applied reconciliation with the current binding is a read-only NOOP. Without the binding, it may append only local immutable binding/checkpoint evidence. Neither path writes Issue labels/comments or recomputes Readiness.
-
 <a id="tst-rt-030"></a>
 <a id="230-tst-rt-030-combined-adc-receipts-and-issue-71-user-review-identity"></a>
-### 2.31 2.30 TST-RT-030 Combined ADC receipts and Issue #71 User Review identity
+<a id="tst-rt-030-combined-adc-receipts-and-solo-owner-identity"></a>
+### 2.28 TST-RT-030 Combined ADC receipts and solo-owner identity
 
-**Setup and action:** Unit-test the combined marker's exact pointer/length/digest gate, canonical duplicate and malformed-marker rejection, complete ordered history links, current-document snapshot, generic Artifact impact parsing, and marker-derived one-child path boundary. Exercise historical Phase receipt overrides with exact current ADC/generation/HEAD subjects and wrong-ID, wrong-SHA, wrong-commit, stale-document, duplicate, and conflicting cases. Inject a preflight failure into design→ready and assert zero comment or label writes. For both CLI User Review start and V3 owner authorization, verify only the exact current ADC pointer and current marker before using its returned authorization; vary profile, verifier, PR number/title/body/author/base/HEAD, ADC, Issue phase/body, session, Readiness, and feedback. Validate the V3 phase-rework reader against the directly verified current ADC and current marker, require the prior V2 pair to remain byte-identical, and exercise one-shot V3 Intent/Applied, exact-retry NOOP, and fail-closed partial or stale states. Supply LF and CRLF variants of the pinned profile and require identical canonical SHA-256; reject bare CR and all non-newline content changes. Confirm Issue #71 routes do not pin the consumer to an older ADC, reject CLI/file consent, require the typed direct-chat grant, target only Issue #71, and never request Issue #63. Preserve Issue #63 plan and relay compatibility tests.
+**Setup and action:** Unit-test the combined marker's exact pointer/length/digest gate, canonical duplicate and malformed-marker rejection, complete ordered history links, current-document snapshot, generic Artifact impact parsing, and marker-derived one-child path boundary. Exercise historical Phase receipt overrides with exact current ADC/generation/HEAD subjects and wrong-ID, wrong-SHA, wrong-commit, stale-document, duplicate, and conflicting cases. Inject a preflight failure into design→ready and assert zero comment or label writes.
+
+For both CLI User Review start and V3 owner authorization, verify only the exact current ADC pointer and current marker before using its returned authorization; vary profile, verifier, PR number/title/body/author/base/HEAD, ADC, Issue phase/body, session, Readiness, and feedback. Validate the V3 phase-rework reader against the directly verified current ADC and current marker, require the prior V2 pair to remain byte-identical, and exercise one-shot V3 Intent/Applied, exact-retry NOOP, and fail-closed partial or stale states.
+
+Supply LF and CRLF variants of the pinned profile and require identical canonical SHA-256; reject bare CR and all non-newline content changes. Confirm Issue #71 routes do not pin the consumer to an older ADC, reject CLI/file consent, require the typed direct-chat grant, target only Issue #71, and never request Issue #63. Preserve Issue #63 plan and relay compatibility tests.
 
 <a id="ora-rt-030"></a>
 <a id="2301-ora-rt-030-expected-result"></a>
-#### 2.31.1 2.30.1 ORA-RT-030 Expected result
+<a id="ora-rt-030-expected-result"></a>
+#### 2.28.1 ORA-RT-030 Expected result
 
-Only a complete canonical marker for the directly verified current ADC passes; superseded ADC bodies and predecessor chains are not read. Historical receipt continuations bind current generation and HEAD; current documents match their separately authorized snapshot; every malformed, duplicated, or stale Artifact impact declaration stops before writes. Issue #71 V3 rework preserves the old V2 pair, binds the current ADC pointer and exact subject, and is one-shot with read-only handling of partial or ambiguous state. Issue #71 User Review start and V3 authorization both use the live current ADC pointer/current marker and accept no stale generation pin; they retain all exact subject checks, publish or read only through the bound Issue #71 route, and never touch Issue #63. Issue #63 regressions retain their prior results.
+Only a complete canonical marker for the directly verified current ADC passes; superseded ADC bodies and predecessor chains are not read. Historical receipt continuations bind current generation and HEAD; current documents match their separately authorized snapshot; every malformed, duplicated, or stale Artifact impact declaration stops before writes. Issue #71 V3 rework preserves the old V2 pair, binds the current ADC pointer and exact subject, and is one-shot with read-only handling of partial or ambiguous state.
+
+Issue #71 User Review start and V3 authorization both use the live current ADC pointer/current marker and accept no stale generation pin; they retain all exact subject checks, publish or read only through the bound Issue #71 route, and never touch Issue #63. Issue #63 regressions retain their prior results.
 
 <a id="tst-rt-031"></a>
 <a id="231-tst-rt-031-issue-71-timestamp-continuation-context-read"></a>
-### 2.32 2.31 TST-RT-031 Issue #71 timestamp continuation context read
+<a id="tst-rt-031-timestamp-pins-in-a-context-read"></a>
+### 2.29 TST-RT-031 Timestamp pins in a context read
 
-**Setup and action:** Run `context show` using the exact current approved timestamp-continuation ADC, its directly named current comment, immutable V3 origin, current-marker-pinned V2 records, post-origin V3 journal, current Issue labels, and PR subject. Do not fetch superseded ADC bodies or traverse the predecessor chain. Verify graph-derived acceptance of `phase:requirements` and each declared successor state through `phase:user-review`; vary current pointer, direct predecessor declaration and optional `(N bytes)` suffix, origin identity, marker start/parent, timestamp boundaries, labels, branch, PR title/body, and binding/checkpoint fingerprints. Assert context inspection is read-only and does not append comments or update labels.
+**Setup and action:** Run `context show` using the exact current approved timestamp-continuation ADC, its directly named current comment, immutable V3 origin, current-marker-pinned V2 records, post-origin V3 journal, current Issue labels, and PR subject. Do not fetch superseded ADC bodies or traverse the predecessor chain.
+
+Verify graph-derived acceptance of `phase:requirements` and each declared successor state through `phase:user-review`; vary current pointer, direct predecessor declaration and optional `(N bytes)` suffix, origin identity, marker start/parent, timestamp boundaries, labels, branch, PR title/body, and binding/checkpoint fingerprints. Assert context inspection is read-only and does not append comments or update labels.
 
 <a id="ora-rt-031"></a>
 <a id="2311-ora-rt-031-expected-result"></a>
-#### 2.32.1 2.31.1 ORA-RT-031 Expected result
+<a id="ora-rt-031-expected-result"></a>
+#### 2.29.1 ORA-RT-031 Expected result
 
 Only the exact direct current ADC comment, direct predecessor pointer, immutable origin, marker-derived continuation boundary, authorized event/publication windows, current graph phase, and bound PR metadata pass. No superseded ADC body or chain is read. A mismatch reports a bounded blocked/stale state without GitHub writes. A valid current binding is read back without exposing local workspace paths.
 
 <a id="tst-rt-032"></a>
 <a id="232-tst-rt-032-bounded-and-sanitized-github-api-child-timeout"></a>
-### 2.33 2.32 TST-RT-032 Bounded and sanitized GitHub API child timeout
+<a id="tst-rt-032-bounded-and-sanitized-github-api-child-timeout"></a>
+### 2.30 TST-RT-032 Bounded and sanitized GitHub API child timeout
 
-**Setup and action:** Mock both `GitHub.request()` and `GitHub._graphql()` `subprocess.run` calls to capture the timeout and raise `TimeoutExpired` containing synthetic token, query, variables, payload, stdout, and stderr text. Verify both children receive exactly the configured finite timeout; REST errors name only the HTTP method, validated endpoint, and timeout, while GraphQL errors name the operation and timeout. Ensure messages and chained exception output exclude all synthetic private text. Assert neither path retries. Exercise a real helper process in a bounded subprocess test to confirm standard-library timeout handling terminates and reaps the child and returns promptly. The test observes the process from the parent, so its result does not depend on how fast the child starts. A child that ends by itself makes the test fail.
+**Setup and action:** Mock both `GitHub.request()` and `GitHub._graphql()` `subprocess.run` calls to capture the timeout and raise `TimeoutExpired` containing synthetic token, query, variables, payload, stdout, and stderr text. Verify both children receive exactly the configured finite timeout; REST errors name only the HTTP method, validated endpoint, and timeout, while GraphQL errors name the operation and timeout. Ensure messages and chained exception output exclude all synthetic private text. Assert neither path retries.
+
+Exercise a real helper process in a bounded subprocess test to confirm standard-library timeout handling terminates and reaps the child and returns promptly. The test observes the process from the parent, so its result does not depend on how fast the child starts. A child that ends by itself makes the test fail.
 
 <a id="ora-rt-032"></a>
 <a id="2321-ora-rt-032-expected-result"></a>
-#### 2.33.1 2.32.1 ORA-RT-032 Expected result
+<a id="ora-rt-032-expected-result"></a>
+#### 2.30.1 ORA-RT-032 Expected result
 
 Every GitHub API child, including REST and GraphQL, has the fixed 30-second bound. Timeout becomes a sanitized `GitHubError`; no credential, payload, query, variables, stdout/stderr, timeout detail, or chained exception diagnostic escapes, and no request is blindly retried.
 
-Only a matching approved subject and trusted actor may add one rework Intent, one complete-label PUT and one Applied. A missing Applied forbids ordinary advance until exact recovery; no second PUT occurs after uncertainty. Existing sessions, expired HEAD, foreign evidence, and excess cycles block. Optional D never blocks by its severity; historical review bytes do not change. An authenticated owner PR_MERGE comment must not invalidate previously approved exact User Review feedback; an ordinary post-approval human question must. A changed base/Final Delivery blocks ordinary PR merge before any attempt record or API mutation; approved Issue #57/#63 special cases remain intact.
+Only a matching approved subject and trusted actor may add one rework Intent, one complete-label PUT and one Applied. A missing Applied forbids ordinary advance until exact recovery; no second PUT occurs after uncertainty. Existing sessions, expired HEAD, foreign evidence, and excess cycles block. Optional D never blocks by its severity; historical review bytes do not change. An authenticated owner PR_MERGE comment must not invalidate previously approved exact User Review feedback; an ordinary post-approval human question must.
+
+A changed base/Final Delivery blocks ordinary PR merge before any attempt record or API mutation; approved Issue #57/#63 special cases remain intact.
 
 <a id="issue-81-standard-host-owner-authorization-runtime-tests"></a>
-## 3 Issue #81 — standard-host Owner authorization runtime tests
+<a id="owner-authorization-runtime-tests"></a>
+## 3 Owner authorization runtime tests
 
 Owning Issue: [Issue #81](https://github.com/puchinya/ai-agent-workflow/issues/81)
 Specification: [REQ-OAC-002–008](../specs/workflow-spec.md#issue-81-standard-host-owner-authorization)
 Design: [DES-OAC-002–004 and DES-OAC-006](../design/runtime-design.md#issue-81-standard-host-owner-authorization-runtime)
 
 <a id="tst-oac-002"></a>
+<a id="tst-oac-002-operator-reported-trust-boundary"></a>
 ### 3.1 TST-OAC-002 Operator-reported trust boundary
 
 **Setup and action:** Exercise CLI parser and owner-decision/User Review relay paths using `tests/test_owner_authorization.py`, `tests/test_owner_consent.py`, `tests/test_user_review_relay.py`, and `tests/test_user_review_cli.py`. Submit canonical V4 records with `operator_reported_cli_v1`; try assistant text, vague continuation, file or stdin consent, consent flags, claimed host/role/conversation fields, Issue comments, external posts, and unsupported evidence channels. Inspect accepted payloads, CLI errors, and the complete fake GitHub request sequence.
 
 <a id="ora-oac-002"></a>
+<a id="ora-oac-002-expected-result"></a>
 #### 3.1.1 ORA-OAC-002 Expected result
 
 The only accepted V4 channel is `operator_reported_cli_v1`, and the runtime never claims it proves chat source, role, or conversation identity. No arbitrary consent input is accepted. Rejections occur before the dependent GitHub write, and the error/evidence wording does not describe V4 as host-attested or cryptographically signed.
 
 <a id="tst-oac-003"></a>
+<a id="tst-oac-003-exact-plan-and-live-subject-validation"></a>
 ### 3.2 TST-OAC-003 Exact plan and live-subject validation
 
 **Setup and action:** Use `tests/test_owner_authorization.py` and `tests/test_p_ases_cli.py` with canonical plans for ADC_APPROVE, ADC_SUPERSEDE, USER_REVIEW, and PR_MERGE. Mutate one bound input at a time: clean-worktree status, source HEAD, repository or configured owner, authenticated actor, plan bytes/digest, approval-scope digest, ADC pointer and ordinary-Issue repair observation, Phase, PR/base/HEAD, User Review session/feedback, or operation-specific gate. Inspect the fake transport and assert side-effect counts.
 
 <a id="ora-oac-003"></a>
+<a id="ora-oac-003-expected-result"></a>
 #### 3.2.1 ORA-OAC-003 Expected result
 
 Only a canonical plan whose local and live subjects still match can reach its operation handler. Each stale, mismatched, unauthorized, or incomplete input blocks before the dependent mutation; GitHub API requests remain routed through `github.py`, and Git operations remain routed through `git.py`.
 
 <a id="tst-oac-004"></a>
+<a id="tst-oac-004-v4-carriers-and-operation-separation"></a>
 ### 3.3 TST-OAC-004 V4 carriers and operation separation
 
-**Setup and action:** Use `tests/test_owner_authorization.py`, `tests/test_user_review_relay.py`, `tests/test_user_review.py`, `tests/test_final_delivery.py`, and `tests/test_p_ases_cli.py` to round-trip canonical owner and User Review V4/V5 carriers and their history readers. Cover ADC_APPROVE with no pointer, ADC_SUPERSEDE with an exact approved predecessor, USER_REVIEW with its exact session/readiness/ADC/HEAD/feedback subject, USER_REVIEW_REWORK with its exact current/historical subject and feedback, and PR_MERGE with exact Final Delivery inputs. Verify rework planning selects only owner feedback created or last edited after the immutable session start, excludes the exact approval carrier, and blocks when no target remains. Verify a V4 User Review carrier passes the solo-owner Final Delivery gates, V5 cannot satisfy approval, and stale feedback blocks a change request. Mutate schema version, operation, target Issue, predecessor, actor, channel, plan/scope digest, and subject. Load V1/V2/V3/V4 fixtures and compare their original serialized bytes and decisions.
+**Setup and action:** Use `tests/test_owner_authorization.py`, `tests/test_user_review_relay.py`, `tests/test_user_review.py`, `tests/test_final_delivery.py`, and `tests/test_p_ases_cli.py` to round-trip canonical owner and User Review V4/V5 carriers and their history readers. Cover ADC_APPROVE with no pointer, ADC_SUPERSEDE with an exact approved predecessor, USER_REVIEW with its exact session/readiness/ADC/HEAD/feedback subject, USER_REVIEW_REWORK with its exact current/historical subject and feedback, and PR_MERGE with exact Final Delivery inputs.
+
+Verify rework planning selects only owner feedback created or last edited after the immutable session start, excludes the exact approval carrier, and blocks when no target remains. Verify a V4 User Review carrier passes the solo-owner Final Delivery gates, V5 cannot satisfy approval, and stale feedback blocks a change request. Mutate schema version, operation, target Issue, predecessor, actor, channel, plan/scope digest, and subject. Load V1/V2/V3/V4 fixtures and compare their original serialized bytes and decisions.
 
 <a id="ora-oac-004"></a>
+<a id="ora-oac-004-expected-result"></a>
 #### 3.3.1 ORA-OAC-004 Expected result
 
-Ordinary Issue decisions round-trip only as their designated V4 or V5 carrier with the exact operation subject and predecessor. V4 User Review binds its prior-feedback digest through final evaluation and remains eligible for the existing solo-owner Final Delivery gates. V5 records only `CHANGES_REQUESTED`, cannot satisfy approval, and requires the exact feedback digest. User Review/rework and PR_MERGE keep distinct plans and records. Only a User Review whose request named the merge also permits this merge ([ORA-APR-003](#ora-apr-003)); no other operation authorizes another. V1/V2/V3/V4 fixtures preserve their bytes and historical meanings; #57/#63 history is not reinterpreted.
+Ordinary Issue decisions round-trip only as their designated V4 or V5 carrier with the exact operation subject and predecessor. V4 User Review binds its prior-feedback digest through final evaluation and remains eligible for the existing solo-owner Final Delivery gates. V5 records only `CHANGES_REQUESTED`, cannot satisfy approval, and requires the exact feedback digest. User Review/rework and PR_MERGE keep distinct plans and records. Only a User Review whose request named the merge also permits this merge ([ORA-APR-003](#ora-apr-003)); no other operation authorizes another.
+
+V1/V2/V3/V4 fixtures preserve their bytes and historical meanings; #57/#63 history is not reinterpreted.
 
 <a id="tst-oac-005"></a>
+<a id="tst-oac-005-at-most-once-writes-and-recovery"></a>
 ### 3.4 TST-OAC-005 At-most-once writes and recovery
 
-**Setup and action:** Use `tests/test_owner_consent.py`, `tests/test_owner_authorization.py`, `tests/test_user_review_relay.py`, and `tests/test_p_ases_cli.py`. Count POST/PUT/merge calls for success, exact retry, duplicate plan, stale subject, duplicate/edited/deleted/gapped/replayed history, wrong actor, externally authored reserved owner-decision markers, direct/list/direct mismatch, and process interruption after a possibly successful write. A foreign-authored reserved marker must fail during preflight with zero dependent writes. Simulate a lost response and test read-only reconciliation. For ordinary PR_MERGE, interrupt after the single merge attempt succeeds and closes its target Issue; resume with the exact canonical attempt intent and owner decision, then vary PR HEAD, merger identity, and presence of the attempt intent. Verify ADC and User Review writers retain their existing operation-specific readback.
+**Setup and action:** Use `tests/test_owner_consent.py`, `tests/test_owner_authorization.py`, `tests/test_user_review_relay.py`, and `tests/test_p_ases_cli.py`. Count POST/PUT/merge calls for success, exact retry, duplicate plan, stale subject, duplicate/edited/deleted/gapped/replayed history, wrong actor, externally authored reserved owner-decision markers, direct/list/direct mismatch, and process interruption after a possibly successful write. A foreign-authored reserved marker must fail during preflight with zero dependent writes. Simulate a lost response and test read-only reconciliation.
+
+For ordinary PR_MERGE, interrupt after the single merge attempt succeeds and closes its target Issue; resume with the exact canonical attempt intent and owner decision, then vary PR HEAD, merger identity, and presence of the attempt intent. Verify ADC and User Review writers retain their existing operation-specific readback.
 
 <a id="ora-oac-005"></a>
+<a id="ora-oac-005-expected-result"></a>
 #### 3.4.1 ORA-OAC-005 Expected result
 
 Each exact plan produces at most one operation attempt. Exact unique success is confirmed with direct/list/direct readback. Ambiguous results trigger reads only; no POST, PUT, or merge is repeated. A closed ordinary target Issue can be reconciled only from the exact canonical merge intent, matching V4 decision, and exact owner-merged PR HEAD; absent or inconsistent evidence blocks. Any other untrusted or inconsistent history, including an externally authored reserved owner-decision marker, blocks before the dependent write.
 
 <a id="tst-oac-008"></a>
+<a id="tst-oac-008-legacy-recovery-compatibility"></a>
 ### 3.5 TST-OAC-008 Legacy recovery compatibility
 
-**Setup and action:** Use `tests/test_owner_authorization.py`, `tests/test_owner_consent.py`, and `tests/test_p_ases_cli.py`. Read a #63 `ADC_SUPERSEDE` plan with `target_issue_number=null` and verify its prior V3 result/status path without an ADC pointer probe or write. For PR_MERGE, create exact merge-attempt intent for #57, #63, and open ordinary Issues with legacy V3 decisions; inspect the reader schema/channel and status. Close an ordinary Issue only with an exact V4 decision, owner-merged PR HEAD, and matching canonical intent. Mutate intent, target, actor, PR HEAD, issue state, decision version, scope, or direct/list/direct reads. Assert every recovery path performs zero GitHub writes and never repeats a merge.
+**Setup and action:** Use `tests/test_owner_authorization.py`, `tests/test_owner_consent.py`, and `tests/test_p_ases_cli.py`. Read a #63 `ADC_SUPERSEDE` plan with `target_issue_number=null` and verify its prior V3 result/status path without an ADC pointer probe or write. For PR_MERGE, create exact merge-attempt intent for #57, #63, and open ordinary Issues with legacy V3 decisions; inspect the reader schema/channel and status. Close an ordinary Issue only with an exact V4 decision, owner-merged PR HEAD, and matching canonical intent.
+
+Mutate intent, target, actor, PR HEAD, issue state, decision version, scope, or direct/list/direct reads. Assert every recovery path performs zero GitHub writes and never repeats a merge.
 
 <a id="ora-oac-008"></a>
+<a id="ora-oac-008-expected-result"></a>
 #### 3.5.1 ORA-OAC-008 Expected result
 
 The #63 null-target ADC plan remains V3 `AUTHORIZED` with its historical CLI result shape. #57/#63 and open ordinary PR_MERGE resumes keep the V3 reader/status behavior. Only a closed ordinary Issue uses V4 with the exact intent and owner-merged PR subject. Drift or incomplete history returns the existing blocked result. All tested resumes are read-only and issue zero POST, PUT, merge, or retry calls.
 
+<a id="v5-recovery-runtime-coverage"></a>
 ### 3.6 V5 recovery runtime coverage
 
 The runtime implementation coverage of REQ-OAC-010 is exercised through `tests/test_owner_authorization.py`, `tests/test_user_review_relay.py`, `tests/test_user_review_cli.py`, and `tests/test_p_ases_cli.py`. The stable lifecycle oracle and end-to-end recovery sequence are defined in [TST-OAC-010](pases-lifecycle-tests.md#tst-oac-010) and [ORA-OAC-010](pases-lifecycle-tests.md#ora-oac-010).
 
 The Issue #81 recovery regression also proves that the full snapshot retains the original named PR review remediations and the single ADC-bound post-V5 PR comment while the V5 evaluator keeps the original historical feedback digest. The post-V5 comment is accepted only after direct/list/direct identity equality and exact plan binding; altered fields, duplicates, or an unbound event block.
 
-## 4 Issue #71 main integration runtime coverage
+<a id="main-integration-owner-recovery-and-edit-scope-tests"></a>
+## 4 Main integration, Owner Recovery, and edit scope tests
 
-The lifecycle oracles TST-F01-112 through TST-F01-131 define the contract-level main-integration, ADC repair, and Recovery test cases. The component suite uses tests/test_main_integration.py for canonical proof parsing, historical 83-path/current 88-path scope separation, continuation marker binding, existing-evidence reuse, V6 successor/checkpoint writes, exact retries, and zero-write failures. tests/test_adc_intake.py, tests/test_owner_authorization.py, and tests/test_p_ases_cli.py cover ordinary-Issue predecessor repair, exact plan/observation binding, special/bootstrap exclusions, and Issue #71 compatibility. tests/test_checkpoint_schema.py checks Binding V4–V6 and checkpoint compatibility. tests/test_work_execution.py and tests/test_pr_ensure.py check the shared base resolver at work and PR establishment. tests/test_verification_cli.py, tests/test_work_readiness_schema.py, tests/test_final_delivery.py, and tests/test_user_review_cli.py check that current lifecycle gates bind the same proof. tests/test_owner_recovery.py and tests/test_current_epoch.py cover direct-predecessor timestamp-pin inheritance, Recovery plan/apply, its journal, active root, and quality-state separation. Existing tests/test_current_base_advance.py continue to cover Activation behavior and its separate evidence schema.
+The lifecycle oracles TST-F01-112 through TST-F01-131 define the contract-level main-integration, ADC repair, and Recovery test cases.
+
+The component suite uses tests/test_main_integration.py for canonical proof parsing, historical 83-path/current 88-path scope separation, continuation marker binding, existing-evidence reuse, V6 successor/checkpoint writes, exact retries, and zero-write failures. tests/test_adc_intake.py, tests/test_owner_authorization.py, and tests/test_p_ases_cli.py cover ordinary-Issue predecessor repair, exact plan/observation binding, special/bootstrap exclusions, and Issue #71 compatibility. tests/test_checkpoint_schema.py checks Binding V4–V6 and checkpoint compatibility. tests/test_work_execution.py and tests/test_pr_ensure.py check the shared base resolver at work and PR establishment. tests/test_verification_cli.py, tests/test_work_readiness_schema.py, tests/test_final_delivery.py, and tests/test_user_review_cli.py check that current lifecycle gates bind the same proof. tests/test_owner_recovery.py and tests/test_current_epoch.py cover direct-predecessor timestamp-pin inheritance, Recovery plan/apply, its journal, active root, and quality-state separation.
+
+Existing tests/test_current_base_advance.py continue to cover Activation behavior and its separate evidence schema.
 
 <a id="tst-rt-034"></a>
 <a id="234-tst-rt-034-generic-owner-recovery-cli-and-write-boundary"></a>
-### 4.1 2.34 TST-RT-034 Generic Owner Recovery CLI and write boundary
+<a id="tst-rt-034-generic-owner-recovery-cli-and-write-boundary"></a>
+### 4.1 TST-RT-034 Generic Owner Recovery CLI and write boundary
 
-**Setup and action:** Use `tests/test_p_ases_cli.py`, `tests/test_owner_recovery.py`, `tests/test_owner_authorization.py`, and `tests/test_current_epoch.py`. Exercise the `recovery plan` and `recovery apply` parser and handlers with a current-ADC exact plan, a direct OWNER_RECOVERY decision, and an active epoch. Verify plan is read-only, apply validates exact subject/scope/actor/expiry, the CLI preserves `RECOVERY_AUTHORIZED` and `NOT_RUN`, and a completed retry reads as NOOP. Vary wrong/missing approvals, current ADC/Phase/HEAD/label drift, malformed/duplicate journals, and attempted privilege escalation; count every GitHub write.
+**Setup and action:** Use `tests/test_p_ases_cli.py`, `tests/test_owner_recovery.py`, `tests/test_owner_authorization.py`, and `tests/test_current_epoch.py`. Exercise the `recovery plan` and `recovery apply` parser and handlers with a current-ADC exact plan, a direct OWNER_RECOVERY decision, and an active epoch. Verify plan is read-only, apply validates exact subject/scope/actor/expiry, the CLI preserves `RECOVERY_AUTHORIZED` and `NOT_RUN`, and a completed retry reads as NOOP.
+
+Vary wrong/missing approvals, current ADC/Phase/HEAD/label drift, malformed/duplicate journals, and attempted privilege escalation; count every GitHub write.
 
 <a id="ora-rt-034"></a>
 <a id="2341-ora-rt-034-expected-result"></a>
-#### 4.1.1 2.34.1 ORA-RT-034 Expected result
+<a id="ora-rt-034-expected-result"></a>
+#### 4.1.1 ORA-RT-034 Expected result
 
 The CLI exposes only the generic one-use recovery path. Invalid or stale inputs block before mutation. A valid operation emits its exact recovery carrier and label transition with direct/list/direct readback; NOOP is read-only. Recovery cannot report a quality PASS or authorize merge, Ruleset/Admin, Setup PR merge, Activation, Issue close, release, or tag push.
 
 <a id="tst-oac-011"></a>
 <a id="37-tst-oac-011-exact-owner-recovery-decision-scope"></a>
-### 4.2 3.7 TST-OAC-011 Exact Owner Recovery decision scope
+<a id="tst-oac-011-exact-owner-recovery-decision-scope"></a>
+### 4.2 TST-OAC-011 Exact Owner Recovery decision scope
 
 Requirement: [REQ-OAC-011](../specs/workflow-spec.md#req-oac-011) and [REQ-OAC-012](../specs/workflow-spec.md#req-oac-012). Design: [DES-OAC-009](../design/runtime-design.md#des-oac-009).
 
@@ -882,7 +972,8 @@ Requirement: [REQ-OAC-011](../specs/workflow-spec.md#req-oac-011) and [REQ-OAC-0
 
 <a id="ora-oac-011"></a>
 <a id="371-ora-oac-011-expected-result"></a>
-#### 4.2.1 3.7.1 ORA-OAC-011 Expected result
+<a id="ora-oac-011-expected-result"></a>
+#### 4.2.1 ORA-OAC-011 Expected result
 
 Only a direct same-conversation V4 decision matching the exact canonical OWNER_RECOVERY plan, subject, and scope is accepted. The decision authorizes only the operation/paths/Phase/use/expiry in that plan; every other operation remains separately authorized and cannot use this carrier.
 <a id="tst-f01-200"></a>
@@ -905,7 +996,9 @@ The report contains the exact candidate SHA and source HEAD and the union of eve
 
 Requirement: [REQ-F01-201](../specs/workflow-spec.md#req-f01-201). Design: [DES-F01-131](../design/runtime-design.md#des-f01-131).
 
-**Setup and action:** Use tests/test_adc_intake.py, tests/test_p_ases_cli.py, tests/test_verification_cli.py, and tests/test_final_delivery.py. Exercise exact candidate tables with a path omitted from Exact changes, a read-only path included in Exact changes, duplicates, conflicts, unsupported roots, and unclassified dependencies. For each scope-record role, test a matching path root and reject a generic role applied to runtime, tests, specification, design, or testing paths. Include a Design module declaration with an expected runtime path that is missing, malformed, or unparseable. Read a legacy approved ADC containing explicit Exact changes and read-only Artifact impact declarations and assert its bytes remain unchanged. Create a binding and committed changes that are within scope, read-only, unclassified, deleted, or renamed; invoke the audit and each Verification/phase/Readiness gate.
+**Setup and action:** Use tests/test_adc_intake.py, tests/test_p_ases_cli.py, tests/test_verification_cli.py, and tests/test_final_delivery.py. Exercise exact candidate tables with a path omitted from Exact changes, a read-only path included in Exact changes, duplicates, conflicts, unsupported roots, and unclassified dependencies. For each scope-record role, test a matching path root and reject a generic role applied to runtime, tests, specification, design, or testing paths. Include a Design module declaration with an expected runtime path that is missing, malformed, or unparseable.
+
+Read a legacy approved ADC containing explicit Exact changes and read-only Artifact impact declarations and assert its bytes remain unchanged. Create a binding and committed changes that are within scope, read-only, unclassified, deleted, or renamed; invoke the audit and each Verification/phase/Readiness gate.
 
 <a id="ora-f01-201"></a>
 <a id="ora-f01-201-expected-result"></a>
@@ -935,17 +1028,30 @@ Requirement: [REQ-F01-203](../specs/workflow-spec.md#req-f01-203). Design: [DES-
 
 Verify finalization binds the exact current HEAD: require the full basis-to-HEAD diff to equal planned edit paths, reject unplanned later changes, and reject an unsupported historical evidence-head CLI option. Also require plan trailers and exact read-only preservation.
 
-**Setup and action:** Use tests/test_adc_intake.py, tests/test_p_ases_cli.py, tests/test_distribution.py, tests/test_issue_phases.py, tests/test_phase_restart.py, tests/test_verification_cli.py, and tests/test_final_delivery.py. Validate canonical V1 historical and V2 new plan/applied schemas, exact ADC and Binding identity, clean basis and ancestry, REQ/role/path/class/reason fields, role-to-path constraints, and current publisher identity. Verify that outsider valid/malformed markers are ignored, trusted malformed or edited records and unavailable/mismatched permissions fail closed, all direct/list/direct observations match, and writes check permission first. Validate all prior completed mappings at each V2 basis and every full mapping at evidence, including traceability/source links changed in the planned commit; reject unlinked and ambiguous evidence before Applied write. Exercise the same read-only/edit mapping through approved current-worktree audit and Phase artifact collection, including V1 entries that become mapped at a later exact subject without rewriting their historical validation. Verify every completed evidence commit is an ancestor of the exact current audit HEAD, reject divergent evidence and discontinuous chains, enforce permitted boundary families and protected exclusions, immutable plan timestamp and exact plan-ID/nonce trailers, exact committed-path equality, unchanged read-only paths, generated-output provenance, and predecessor/digest integrity. Exercise prepare/finalize/verify end to end, exact retries, and V3 reissue plus nullable/preexisting and post-restart generation-bound Phase decisions. Include per-phase relevant-record digest changes, including auxiliary roles on the final ready edge.
+**Setup and action:** Use tests/test_adc_intake.py, tests/test_p_ases_cli.py, tests/test_distribution.py, tests/test_issue_phases.py, tests/test_phase_restart.py, tests/test_verification_cli.py, and tests/test_final_delivery.py. Validate canonical V1 historical and V2 new plan/applied schemas, exact ADC and Binding identity, clean basis and ancestry, REQ/role/path/class/reason fields, role-to-path constraints, and current publisher identity.
+
+Verify that outsider valid/malformed markers are ignored, trusted malformed or edited records and unavailable/mismatched permissions fail closed, all direct/list/direct observations match, and writes check permission first. Validate all prior completed mappings at each V2 basis and every full mapping at evidence, including traceability/source links changed in the planned commit; reject unlinked and ambiguous evidence before Applied write.
+
+Exercise the same read-only/edit mapping through approved current-worktree audit and Phase artifact collection, including V1 entries that become mapped at a later exact subject without rewriting their historical validation.
+
+Verify every completed evidence commit is an ancestor of the exact current audit HEAD, reject divergent evidence and discontinuous chains, enforce permitted boundary families and protected exclusions, immutable plan timestamp and exact plan-ID/nonce trailers, exact committed-path equality, unchanged read-only paths, generated-output provenance, and predecessor/digest integrity. Exercise prepare/finalize/verify end to end, exact retries, and V3 reissue plus nullable/preexisting and post-restart generation-bound Phase decisions.
+
+Include per-phase relevant-record digest changes, including auxiliary roles on the final ready edge.
 
 <a id="ora-f01-204"></a>
 <a id="ora-f01-204-expected-result"></a>
 #### 4.6.1 ORA-F01-204 Expected result
 
-Only complete verified applied records inside the immutable ADC boundary authorize added paths. A plan alone authorizes no changed path. Every trusted journal record has a verified owner/publisher identity and immutable, matching direct/list/direct observations; outsiders cannot poison history. Every artifact role matches its designated path type, and V2 core roles resolve to exact traceability targets at the evidence commit before Applied is written. Read-only and edit mappings are reflected in current-worktree audit and Phase artifact collection; V1 paths retain historical structural validation. Every completed evidence commit is on the current audit HEAD's ancestry. Finalize succeeds only when the exact Git diff matches planned edit entries and read-only entries are unchanged. Any malformed history or subject drift blocks before an Applied technical comment; no Owner Decision, ADC pointer, Phase, or label write occurs. Receipt digests change only for edges intersecting the modified REQ/artifact-role mapping, with auxiliary roles included on the final ready edge.
+Only complete verified applied records inside the immutable ADC boundary authorize added paths. A plan alone authorizes no changed path. Every trusted journal record has a verified owner/publisher identity and immutable, matching direct/list/direct observations; outsiders cannot poison history. Every artifact role matches its designated path type, and V2 core roles resolve to exact traceability targets at the evidence commit before Applied is written.
+
+Read-only and edit mappings are reflected in current-worktree audit and Phase artifact collection; V1 paths retain historical structural validation. Every completed evidence commit is on the current audit HEAD's ancestry. Finalize succeeds only when the exact Git diff matches planned edit entries and read-only entries are unchanged. Any malformed history or subject drift blocks before an Applied technical comment; no Owner Decision, ADC pointer, Phase, or label write occurs.
+
+Receipt digests change only for edges intersecting the modified REQ/artifact-role mapping, with auxiliary roles included on the final ready edge.
 
 <a id="issue-88-immutable-object-reads-and-performance-regression-controls"></a>
 <a id="issue-88-shared-immutable-git-object-reads-and-performance-regression-controls"></a>
-## 5 Issue #88 — Shared immutable Git object reads and performance regression controls
+<a id="shared-github-and-git-object-reads"></a>
+## 5 Shared GitHub and Git object reads
 
 Owning Issue: [Issue #88](https://github.com/puchinya/ai-agent-workflow/issues/88). The cases below use fake GitHub responses for object and history behavior; they do not write to live Issues #86 or #85.
 
@@ -971,7 +1077,9 @@ Within one context, each successful full repository/object-SHA key is fetched on
 
 Requirement: [REQ-PERF-002](../specs/runtime-spec.md#req-perf-002). Design: [DES-PERF-002](../design/runtime-design.md#des-perf-002).
 
-**Setup and action:** Use tests/test_phase_evidence.py, tests/test_adc_intake.py, tests/test_cli_work_readiness.py, and tests/test_verification_cli.py. Exercise Readiness, Verification, Acceptance, phase-reissue, and scope-record validation with the same immutable object through one command context. Repeat requirement and traceability parsing with an identical key, then vary one field at a time: ADC digest, commit, effective-scope digest, role, normalized path, and scope cutoff. Change the current Issue/PR/ADC/HEAD subject between separate live observations while keeping immutable inputs constant.
+**Setup and action:** Use tests/test_phase_evidence.py, tests/test_adc_intake.py, tests/test_cli_work_readiness.py, and tests/test_verification_cli.py. Exercise Readiness, Verification, Acceptance, phase-reissue, and scope-record validation with the same immutable object through one command context. Repeat requirement and traceability parsing with an identical key, then vary one field at a time: ADC digest, commit, effective-scope digest, role, normalized path, and scope cutoff.
+
+Change the current Issue/PR/ADC/HEAD subject between separate live observations while keeping immutable inputs constant.
 
 <a id="ora-perf-002"></a>
 <a id="ora-perf-002-shared-context-and-subject-isolation"></a>
@@ -1014,7 +1122,9 @@ Diagnostics contain wall-clock time, endpoint-class GET counts, cache hits/misse
 
 Requirement: [REQ-PERF-005](../specs/runtime-spec.md#req-perf-005). Design: [DES-PERF-005](../design/runtime-design.md#des-perf-005).
 
-**Setup and action:** Use tests/test_phase_evidence.py, tests/test_adc_intake.py, tests/test_cli_work_readiness.py, and tests/test_verification_cli.py. Build one deterministic #86-scale fake history containing multiple ADC generations, effective scope records, and Phase receipts. Run the legacy readers and optimized context against the same fixtures and environment, and capture immutable-object fetches, total REST GETs by endpoint class, Git subprocesses, histories traversed, wall time, verdicts, subjects, evidence digests, and write counts. Run normal and negative cases. Report the measured before/after values and the 80 percent object-fetch target without treating elapsed time as a guarantee.
+**Setup and action:** Use tests/test_phase_evidence.py, tests/test_adc_intake.py, tests/test_cli_work_readiness.py, and tests/test_verification_cli.py. Build one deterministic #86-scale fake history containing multiple ADC generations, effective scope records, and Phase receipts. Run the legacy readers and optimized context against the same fixtures and environment, and capture immutable-object fetches, total REST GETs by endpoint class, Git subprocesses, histories traversed, wall time, verdicts, subjects, evidence digests, and write counts. Run normal and negative cases.
+
+Report the measured before/after values and the 80 percent object-fetch target without treating elapsed time as a guarantee.
 
 <a id="ora-perf-005"></a>
 <a id="ora-perf-005-measured-reduction-and-unchanged-evidence"></a>
@@ -1028,13 +1138,17 @@ The fixture reports actual before/after counters and wall time. The optimized ob
 
 Requirement: [REQ-PERF-006](../specs/runtime-spec.md#req-perf-006). Design: [DES-PERF-006](../design/runtime-design.md#des-perf-006).
 
-**Setup and action:** Use tests/test_phase_evidence.py with an exact `GitHub` client over a recorded GET transport that counts calls and concurrency. Repeat reads inside one pass, then change the Issue body, label, comment count, branch HEAD, repository owner, or ADC pointer comment before the pass ends. Change repository counters separately. Fail a prefetch, a closing read, and an ordinary read. Attempt writes inside a pass. Change the Issue between the preflight and the check before publication. Separately, run clients against a fake `gh` that compares ETags itself. Repeat unchanged and changed reads, then return a rate limit, 404, missing headers, invalid JSON, a transport failure, and an unrequested or mismatched 304. For local Git objects, use a real temporary repository with plain, CRLF, binary, and non-ASCII files. Change the origin, remove the remote-tracking branch, alter each object type, and request a symlink, a directory, and a missing path. Existing Phase and CLI tests cover unchanged verdicts and receipts.
+**Setup and action:** Use tests/test_phase_evidence.py with an exact `GitHub` client over a recorded GET transport that counts calls and concurrency. Repeat reads inside one pass, then change the Issue body, label, comment count, branch HEAD, repository owner, or ADC pointer comment before the pass ends. Change repository counters separately. Fail a prefetch, a closing read, and an ordinary read. Attempt writes inside a pass. Change the Issue between the preflight and the check before publication. Separately, run clients against a fake `gh` that compares ETags itself.
+
+Repeat unchanged and changed reads, then return a rate limit, 404, missing headers, invalid JSON, a transport failure, and an unrequested or mismatched 304. For local Git objects, use a real temporary repository with plain, CRLF, binary, and non-ASCII files. Change the origin, remove the remote-tracking branch, alter each object type, and request a symlink, a directory, and a missing path. Existing Phase and CLI tests cover unchanged verdicts and receipts.
 
 <a id="ora-perf-006"></a>
 <a id="ora-perf-006-changes-block-and-writes-stay-separate"></a>
 #### 5.6.1 ORA-PERF-006 Changes block and writes stay separate
 
-Repeated reads cause one shared GET and one closing GET. Each listed identity or state change blocks, and a counter-only change does not. A failed read is never reused as a result. No more than eight reads run at once. A later pass returns the current values. No write reaches the transport inside a pass or after a change between passes. The client is restored after success and failure. An unchanged read sends its ETag and returns an equal, separate value. A changed read returns the new value. No failure returns a held body, and authentication configurations and clients share nothing. A published object with a matching hash needs no GitHub read. Every other local result falls back to GitHub, returns the exact GitHub bytes, and keeps the path rejections.
+Repeated reads cause one shared GET and one closing GET. Each listed identity or state change blocks, and a counter-only change does not. A failed read is never reused as a result. No more than eight reads run at once. A later pass returns the current values. No write reaches the transport inside a pass or after a change between passes. The client is restored after success and failure. An unchanged read sends its ETag and returns an equal, separate value. A changed read returns the new value. No failure returns a held body, and authentication configurations and clients share nothing.
+
+A published object with a matching hash needs no GitHub read. Every other local result falls back to GitHub, returns the exact GitHub bytes, and keeps the path rejections.
 
 <a id="tst-perf-007"></a>
 <a id="tst-perf-007-verification-passes-for-every-slow-operation"></a>
@@ -1042,13 +1156,17 @@ Repeated reads cause one shared GET and one closing GET. Each listed identity or
 
 Requirement: [REQ-PERF-007](../specs/runtime-spec.md#req-perf-007). Design: [DES-PERF-007](../design/runtime-design.md#des-perf-007).
 
-**Setup and action:** Use an exact `GitHub` client over a recorded transport and a counted remote branch reader. Run Owner Decision publication, ADC publication and supersession, exception continuation and completion, merge, and Issue closure on fixed fixtures. Repeat identical GETs and branch reads in one pass. Change the Issue, a label, a comment, the ADC pointer, the owner, the pull request HEAD, or a remote branch during a pass, before its closing read, and between the last check and the first write. Attempt a GitHub write inside a pass. Fail a shared read and a closing read. Run the existing tests of every listed module.
+**Setup and action:** Use an exact `GitHub` client over a recorded transport and a counted remote branch reader. Run Owner Decision publication, ADC publication and supersession, exception continuation and completion, merge, and Issue closure on fixed fixtures. Repeat identical GETs and branch reads in one pass. Change the Issue, a label, a comment, the ADC pointer, the owner, the pull request HEAD, or a remote branch during a pass, before its closing read, and between the last check and the first write. Attempt a GitHub write inside a pass. Fail a shared read and a closing read.
+
+Run the existing tests of every listed module.
 
 <a id="ora-perf-007"></a>
 <a id="ora-perf-007-sharing-keeps-changes-detectable"></a>
 #### 5.7.1 ORA-PERF-007 Sharing keeps changes detectable
 
-Each identical read inside a pass runs once, plus one closing read when a mutable result was used more than once. Every listed change blocks with zero later writes. A write inside a pass never reaches the transport. The check before the first write returns current values and never an earlier response. After a merge, only the recomputed mergeability fields and update time of the merged pull request may differ. A renewed pass serves fresh values and blocks a change on either side of the renewal. The GET-only client stays verified and unmodified during and after a pass, and its restrictions apply to the shared reads. A command prints one result, and prints it only after its reads were confirmed. Verdicts, subjects, record bytes, and the kind, number, and order of writes equal those of the unoptimized fixture.
+Each identical read inside a pass runs once, plus one closing read when a mutable result was used more than once. Every listed change blocks with zero later writes. A write inside a pass never reaches the transport. The check before the first write returns current values and never an earlier response. After a merge, only the recomputed mergeability fields and update time of the merged pull request may differ. A renewed pass serves fresh values and blocks a change on either side of the renewal.
+
+The GET-only client stays verified and unmodified during and after a pass, and its restrictions apply to the shared reads. A command prints one result, and prints it only after its reads were confirmed. Verdicts, subjects, record bytes, and the kind, number, and order of writes equal those of the unoptimized fixture.
 
 <a id="tst-perf-008"></a>
 <a id="tst-perf-008-read-name-hints"></a>
@@ -1084,7 +1202,9 @@ Counters equal the calls seen by the transport. Every such operation has a measu
 
 Requirement: [REQ-PERF-010](../specs/runtime-spec.md#req-perf-010). Design: [DES-PERF-010](../design/runtime-design.md#des-perf-010).
 
-**Setup and action:** Serve the same synthetic state through a fake REST and a fake GraphQL transport. Include labels whose creation order differs from their name order, bot authors whose REST login has a `[bot]` suffix or a different name, a deleted user, a renamed file, merged, conflicting, and draft pull requests, unfinished check runs, an empty body, and more than 100 comments. Read fields that are not converted. Compute a digest and a copy of a converted row, and compare it with other rows in both directions. Fill a field that REST omits, and compare the row again. Return a pull request of a fork with the same branch name. Return errors, null objects, wrong counts, too many check suites, reviews in another order, repeated or missing pages, unknown enum values, and a timeout.
+**Setup and action:** Serve the same synthetic state through a fake REST and a fake GraphQL transport. Include labels whose creation order differs from their name order, bot authors whose REST login has a `[bot]` suffix or a different name, a deleted user, a renamed file, merged, conflicting, and draft pull requests, unfinished check runs, an empty body, and more than 100 comments. Read fields that are not converted. Compute a digest and a copy of a converted row, and compare it with other rows in both directions. Fill a field that REST omits, and compare the row again.
+
+Return a pull request of a fork with the same branch name. Return errors, null objects, wrong counts, too many check suites, reviews in another order, repeated or missing pages, unknown enum values, and a timeout.
 
 <a id="ora-perf-010"></a>
 <a id="ora-perf-010-converted-values-equal-rest"></a>
@@ -1121,7 +1241,8 @@ Requirement: [REQ-PERF-012](../specs/runtime-spec.md#req-perf-012). Design: [DES
 Reported counters equal the requests seen by the transport. A check never reads names saved by another check or command. Every operation of Issue #98 has values or a reason, and a missed target has a breakdown. No recorded response of a private repository is committed.
 
 <a id="issue-85-owner-exception-runtime-tests"></a>
-## 6 Issue #85 Owner Exception and Recovery runtime tests
+<a id="owner-exception-and-recovery-runtime-tests"></a>
+## 6 Owner Exception and Recovery runtime tests
 
 The Oracles below are independent of runtime implementation. Exercise each mutating route with a fake GitHub transport that counts comments, label writes, merges, and closes; snapshot all local and remote state before each scenario.
 
@@ -1189,7 +1310,9 @@ Every probe reports verified, missing, invalid, conflicting, unavailable, or unt
 
 Requirement: [REQ-ADC-001](../specs/runtime-spec.md#req-adc-001). Design: [DES-ADC-001](../design/runtime-design.md#des-adc-001).
 
-**Setup and action:** Use tests/test_adc_intake.py, tests/test_owner_authorization.py, and tests/test_owner_consent.py. Retain the valid-pointer missing/body-mismatch repairs. For pointer-journal damage, build a multi-record Issue history with one independently valid approved anchor and a damaged later record. Plan and authorize exact successor bytes; then test successful append-only repair, retry, missing anchor, wrong Owner, wrong candidate, incomplete/direct-list disagreement, concurrent competing record, observation drift before each append, and ambiguous publication response. Snapshot all old comments and pointer bytes.
+**Setup and action:** Use tests/test_adc_intake.py, tests/test_owner_authorization.py, and tests/test_owner_consent.py. Retain the valid-pointer missing/body-mismatch repairs. For pointer-journal damage, build a multi-record Issue history with one independently valid approved anchor and a damaged later record. Plan and authorize exact successor bytes; then test successful append-only repair, retry, missing anchor, wrong Owner, wrong candidate, incomplete/direct-list disagreement, concurrent competing record, observation drift before each append, and ambiguous publication response.
+
+Snapshot all old comments and pointer bytes.
 
 <a id="ora-adc-001"></a>
 <a id="ora-adc-001-no-history-rewrite"></a>
@@ -1218,6 +1341,7 @@ The exact completed retry is read-only NOOP. A uniquely verified partial operati
 Restored epoch files equal the lost files byte for byte, and the retry is NOOP. Every incomplete or mismatched case leaves the local files unchanged. Restoration performs no remote write.
 
 <a id="tst-urr-001"></a>
+<a id="tst-urr-001-review-reconfirmation-and-plan-preflight"></a>
 ## 7 TST-URR-001 Review reconfirmation and plan preflight
 
 Requirement: [REQ-URR-001](../specs/runtime-spec.md#req-urr-001). Design: [DES-URR-001](../design/runtime-design.md#des-urr-001).
@@ -1225,6 +1349,7 @@ Requirement: [REQ-URR-001](../specs/runtime-spec.md#req-urr-001). Design: [DES-U
 Exercise plan generation and publication preflight, exact predecessor chains, feedback drift and Final Delivery with typed carriers and fake GitHub.
 
 <a id="ora-urr-001"></a>
+<a id="ora-urr-001-reconfirmation-outcomes"></a>
 ### 7.1 ORA-URR-001 Reconfirmation outcomes
 
 New feedback invalidates prior approval. Only a new explicit approval for the unchanged subject and current complete feedback permits delivery. Replay, invalid predecessor, unresolved threads, edits, deletions and identity drift remain blocked. Invalid plans fail before any write.
@@ -1247,7 +1372,8 @@ Exercise valid and malformed reserved carriers from nonparticipants through read
 Exercise V3 setup merge planning for a non-production consumer identity, exact HEAD and base drift, independent review and trusted checks, rejection of auto-close references, and owner-merged readback. Retain the existing V2 identity restrictions.
 
 <a id="issue-101-process-guards-tests"></a>
-## 8 Issue #101 Process guards tests
+<a id="process-guards-tests"></a>
+## 8 Process guards tests
 
 <a id="tst-grd-001"></a>
 <a id="tst-grd-001-approval-order"></a>
@@ -1255,7 +1381,9 @@ Exercise V3 setup merge planning for a non-production consumer identity, exact H
 
 Requirement: [REQ-GRD-001](../specs/runtime-spec.md#req-grd-001). Design: [DES-GRD-001](../design/runtime-design.md#des-grd-001).
 
-**Setup and action:** Send host events in the correct order and in each wrong order: an approval before the plan is presented, no presentation, a reply for another plan, two plans in one answer, two plans with an equal request text, another answer in between, a changed request text, a reply that only contains an approval phrase, a subagent report, pasted text, another session, a rejection followed by an approval, a damaged record, and a hook failure. Repeat the presentation after an interruption. Run the terminal command with and without an interactive terminal, and reject a plan there after an approval. Read the request from outputs with and without Japanese letters. Publish an approved ADC with and without its owner decision, with wrong `kind:*` labels, and without labels.
+**Setup and action:** Send host events in the correct order and in each wrong order: an approval before the plan is presented, no presentation, a reply for another plan, two plans in one answer, two plans with an equal request text, another answer in between, a changed request text, a reply that only contains an approval phrase, a subagent report, pasted text, another session, a rejection followed by an approval, a damaged record, and a hook failure. Repeat the presentation after an interruption.
+
+Run the terminal command with and without an interactive terminal, and reject a plan there after an approval. Read the request from outputs with and without Japanese letters. Publish an approved ADC with and without its owner decision, with wrong `kind:*` labels, and without labels.
 
 <a id="ora-grd-001"></a>
 <a id="ora-grd-001-only-a-recorded-order-permits-a-write"></a>
@@ -1269,7 +1397,11 @@ The correct order permits exactly one owner decision with unchanged bytes. Every
 
 Requirement: [REQ-GRD-002](../specs/runtime-spec.md#req-grd-002). Design: [DES-GRD-002](../design/runtime-design.md#des-grd-002).
 
-**Setup and action:** Create real temporary Git repositories. Commit added, changed, deleted, and renamed paths inside and outside the scope, generated files, and several commits. Skip the commit hook and push. Remove, damage, and outdate the snapshot, and rebind the work. Install over a foreign hook and with `core.hooksPath`, and remove the hooks. Remove the runtime. Work on an unbound branch. Use names with a space at the start or the end. Prepare scope plans whose trace link exists at the basis, is supplied by the plan, or can never be supplied. Include an unrelated document, and a plan that can repair only one of two missing links. Include a fixed design whose module lists are on the lines after their labels. Plan generated files with every copy, with a missing copy of an existing and of a new file, with a missing copy beside a moved and beside a required file, and without a generator. Also plan a copy of an unplanned file, a deleted file, a moved file with and without a list of places, a file that becomes a folder, an input that changes every copy, a joined file, a changed generator, and a generator that fails. Finalize the accepted plans.
+**Setup and action:** Create real temporary Git repositories. Commit added, changed, deleted, and renamed paths inside and outside the scope, generated files, and several commits. Skip the commit hook and push. Remove, damage, and outdate the snapshot, and rebind the work. Install over a foreign hook and with `core.hooksPath`, and remove the hooks. Remove the runtime. Work on an unbound branch. Use names with a space at the start or the end. Prepare scope plans whose trace link exists at the basis, is supplied by the plan, or can never be supplied.
+
+Include an unrelated document, and a plan that can repair only one of two missing links. Include a fixed design whose module lists are on the lines after their labels. Plan generated files with every copy, with a missing copy of an existing and of a new file, with a missing copy beside a moved and beside a required file, and without a generator. Also plan a copy of an unplanned file, a deleted file, a moved file with and without a list of places, a file that becomes a folder, an input that changes every copy, a joined file, a changed generator, and a generator that fails.
+
+Finalize the accepted plans.
 
 <a id="ora-grd-002"></a>
 <a id="ora-grd-002-paths-outside-the-scope-do-not-leave-the-machine"></a>
@@ -1297,13 +1429,17 @@ Readiness passes only when the merge plan function accepts the same pull request
 
 Requirement: [REQ-GRD-004](../specs/runtime-spec.md#req-grd-004). Design: [DES-GRD-004](../design/runtime-design.md#des-grd-004).
 
-**Setup and action:** Evaluate an Issue in each stage from missing labels to an open merge. Combine several missing conditions. Make each reader fail once. Record all requests and all files. Write real result records to files and read them with the real readers: all five kinds with `PASS`, V3 Independent Reviews with other verdicts and with a non-blocking finding, V1 and V2 Independent Reviews, an older and a newer Independent Review, a damaged one, and empty and cut ones that lost the HEAD. Cut a record of each kind. Cut the only review in a folder that the name or a review context assigns to the HEAD. Repeat this without the Plan file of the newest review. Give two records and two User Review results the same file time, and then record one of the two records again. Put unreadable files and many reviews into a folder of another HEAD. Let a review of another HEAD contain the current HEAD as text.
+**Setup and action:** Evaluate an Issue in each stage from missing labels to an open merge. Combine several missing conditions. Make each reader fail once. Record all requests and all files. Write real result records to files and read them with the real readers: all five kinds with `PASS`, V3 Independent Reviews with other verdicts and with a non-blocking finding, V1 and V2 Independent Reviews, an older and a newer Independent Review, a damaged one, and empty and cut ones that lost the HEAD. Cut a record of each kind.
+
+Cut the only review in a folder that the name or a review context assigns to the HEAD. Repeat this without the Plan file of the newest review. Give two records and two User Review results the same file time, and then record one of the two records again. Put unreadable files and many reviews into a folder of another HEAD. Let a review of another HEAD contain the current HEAD as text.
 
 <a id="ora-grd-004"></a>
 <a id="ora-grd-004-the-list-is-complete-and-read-only"></a>
 #### 8.4.1 ORA-GRD-004 The list is complete and read-only
 
-All missing conditions appear in the required order with the command or action that satisfies them. A failed reader gives `UNKNOWN` and never `SATISFIED`. Owner steps are marked. No request other than a read is sent, and no file changes. With real records, a V3 Independent Review with `PASS` satisfies its condition and the later conditions are evaluated. Another verdict and the V1 and V2 records are `MISSING` with a reason and a next step. The next step after another verdict asks for a fix first. The newest record decides, and a damaged record of the current HEAD is `UNKNOWN`, also when it lost the HEAD and an older record has `PASS`. A damaged or unreadable record of another HEAD changes nothing. Equal file times with different results or Plans are `UNKNOWN` for every name order, and with equal results they stay `SATISFIED`. The record that is recorded again decides, and the reason names this way. The number of reads grows linearly with the number of old reviews.
+All missing conditions appear in the required order with the command or action that satisfies them. A failed reader gives `UNKNOWN` and never `SATISFIED`. Owner steps are marked. No request other than a read is sent, and no file changes. With real records, a V3 Independent Review with `PASS` satisfies its condition and the later conditions are evaluated. Another verdict and the V1 and V2 records are `MISSING` with a reason and a next step. The next step after another verdict asks for a fix first.
+
+The newest record decides, and a damaged record of the current HEAD is `UNKNOWN`, also when it lost the HEAD and an older record has `PASS`. A damaged or unreadable record of another HEAD changes nothing. Equal file times with different results or Plans are `UNKNOWN` for every name order, and with equal results they stay `SATISFIED`. The record that is recorded again decides, and the reason names this way. The number of reads grows linearly with the number of old reviews.
 
 <a id="tst-grd-005"></a>
 <a id="tst-grd-005-notice-about-comment-edits"></a>
@@ -1311,13 +1447,17 @@ All missing conditions appear in the required order with the command or action t
 
 Requirement: [REQ-GRD-005](../specs/runtime-spec.md#req-grd-005). Design: [DES-GRD-005](../design/runtime-design.md#des-grd-005).
 
-**Setup and action:** Start a User Review, resume it, synchronize it, read its status, start one in a wrong phase, stop a start before and after it saves the session, stop a repeated start at each of its reads, and let the session write fail. Stop a start with expected and unexpected error types through the command entry point, and before the repository is known. Stop other commands with the error types of a damaged record. Damage the saved session, the saved feedback snapshot, the saved result, and the Plan. Name the repository in another letter case. Use a Readiness file of another HEAD, a damaged one, and one that cannot be read. Read the saved records and count the GitHub requests. Evaluate `delivery next` with a missing session, a pending User Review, and an open merge. Read the three Skills in the source and in each host package.
+**Setup and action:** Start a User Review, resume it, synchronize it, read its status, start one in a wrong phase, stop a start before and after it saves the session, stop a repeated start at each of its reads, and let the session write fail. Stop a start with expected and unexpected error types through the command entry point, and before the repository is known. Stop other commands with the error types of a damaged record. Damage the saved session, the saved feedback snapshot, the saved result, and the Plan. Name the repository in another letter case.
+
+Use a Readiness file of another HEAD, a damaged one, and one that cannot be read. Read the saved records and count the GitHub requests. Evaluate `delivery next` with a missing session, a pending User Review, and an open merge. Read the three Skills in the source and in each host package.
 
 <a id="ora-grd-005"></a>
 <a id="ora-grd-005-the-notice-appears-before-and-during-the-review"></a>
 #### 8.5.1 ORA-GRD-005 The notice appears before and during the review
 
-A successful start or resume shows that existing comments must not be edited or deleted before the merge. A start that stops shows this too when the session exists, wherever it stops. `sync`, `status`, and a start without a session keep their output fields. This includes a failed session write, a Readiness file of another HEAD, and an unreadable one. A command that cannot continue because of a damaged record stops with status 2 and a reason, which names an unexpected error type. The saved records have no new field, and the requests are the same as before. All three conditions of `delivery next` show the notice, and their names, order, and fields do not change. Each Skill tells the agent to finish the reports before the start and not to edit or delete comments after it. The three packages have the same text.
+A successful start or resume shows that existing comments must not be edited or deleted before the merge. A start that stops shows this too when the session exists, wherever it stops. `sync`, `status`, and a start without a session keep their output fields. This includes a failed session write, a Readiness file of another HEAD, and an unreadable one. A command that cannot continue because of a damaged record stops with status 2 and a reason, which names an unexpected error type. The saved records have no new field, and the requests are the same as before.
+
+All three conditions of `delivery next` show the notice, and their names, order, and fields do not change. Each Skill tells the agent to finish the reports before the start and not to edit or delete comments after it. The three packages have the same text.
 
 <a id="tst-grd-006"></a>
 <a id="tst-grd-006-traceability-in-the-contract-before-approval"></a>
@@ -1339,13 +1479,17 @@ The contract without the matrix is `BLOCKED`, and the message names `docs/testin
 
 Requirement: [REQ-GRD-007](../specs/runtime-spec.md#req-grd-007). Design: [DES-GRD-007](../design/runtime-design.md#des-grd-007).
 
-**Setup and action:** Give `audit independent` a `PASS` result with one unresolved finding of each severity. Use a description without a reason, with an empty reason before another line, with a description that only quotes the text inside a sentence, with placeholders, with a link in angle brackets, and with a reason after a list mark. Repeat it with a resolved finding, with several findings, and with a verdict other than `PASS`. Read a saved review that has an unresolved D finding without a reason. Check long descriptions. Read all Skills, the chat instruction template, and the host READMEs in the source and in each host package. Read the root READMEs, the workflow specification and design, and the lifecycle tests.
+**Setup and action:** Give `audit independent` a `PASS` result with one unresolved finding of each severity. Use a description without a reason, with an empty reason before another line, with a description that only quotes the text inside a sentence, with placeholders, with a link in angle brackets, and with a reason after a list mark. Repeat it with a resolved finding, with several findings, and with a verdict other than `PASS`. Read a saved review that has an unresolved D finding without a reason. Check long descriptions.
+
+Read all Skills, the chat instruction template, and the host READMEs in the source and in each host package. Read the root READMEs, the workflow specification and design, and the lifecycle tests.
 
 <a id="ora-grd-007"></a>
 <a id="ora-grd-007-a-finding-without-a-reason-is-not-recorded"></a>
 #### 8.7.1 ORA-GRD-007 A finding without a reason is not recorded
 
-A `PASS` result with an unresolved A or B finding is refused, also with a reason. A `PASS` result with another unresolved finding that has no reason, an empty one, a quotation, or the placeholder is refused. The message names every such finding and both ways to continue, and no file is written. A result with a reason, and a result with resolved findings only, is recorded in the same format as before. A verdict other than `PASS` keeps its earlier result. The saved review stays readable. A long description is checked in a short time. No text limits the fixes to blocking findings. The Skills of work execution, independent review, self-review, contract audit, and delivery control, the template, and the READMEs state the rule, and the three packages have the same text.
+A `PASS` result with an unresolved A or B finding is refused, also with a reason. A `PASS` result with another unresolved finding that has no reason, an empty one, a quotation, or the placeholder is refused. The message names every such finding and both ways to continue, and no file is written. A result with a reason, and a result with resolved findings only, is recorded in the same format as before. A verdict other than `PASS` keeps its earlier result. The saved review stays readable. A long description is checked in a short time. No text limits the fixes to blocking findings.
+
+The Skills of work execution, independent review, self-review, contract audit, and delivery control, the template, and the READMEs state the rule, and the three packages have the same text.
 
 <a id="tst-grd-008"></a>
 <a id="tst-grd-008-the-same-reviewer-reviews-every-head"></a>
@@ -1362,7 +1506,8 @@ Requirement: [REQ-GRD-008](../specs/runtime-spec.md#req-grd-008). Design: [DES-G
 Both reviews are recorded with the same `context_id`, each for its own HEAD. The next step for the Independent Review names the same reviewer, and the other fields do not change. No text asks for a new reviewer for each HEAD. The `independent-review` Skill names the complete diff, the earlier findings, and the only case for another reviewer. The three packages have the same text.
 
 <a id="issue-111-test-evidence-tests"></a>
-## 9 Issue #111 Test evidence tests
+<a id="test-evidence-tests"></a>
+## 9 Test evidence tests
 
 <a id="tst-tev-001"></a>
 <a id="tst-tev-001-test-map"></a>
@@ -1376,7 +1521,9 @@ Requirement: [REQ-TEV-001](../specs/runtime-spec.md#req-tev-001). Design: [DES-T
 <a id="ora-tev-001-each-test-item-has-one-state"></a>
 #### 9.1.1 ORA-TEV-001 Each test item has one state
 
-Only a map that gives each item one state is accepted. A Plan that does not fit the map, or that does not freeze it, is refused, and no Plan is stored. A changed map makes the Plan stale. The output lists mapped, manual, and migrating requirements separately, and a requirement with several items has its weakest state. Without the map, a Plan is created as before and its requirements are migrating. A Plan that names another item or leaves out a linked one is refused. The traceability check names each item and function that does not agree. The Skills and the standard state the rules for the map, and the three packages have the same text.
+Only a map that gives each item one state is accepted. A Plan that does not fit the map, or that does not freeze it, is refused, and no Plan is stored. A changed map makes the Plan stale. The output lists mapped, manual, and migrating requirements separately, and a requirement with several items has its weakest state. Without the map, a Plan is created as before and its requirements are migrating. A Plan that names another item or leaves out a linked one is refused. The traceability check names each item and function that does not agree.
+
+The Skills and the standard state the rules for the map, and the three packages have the same text.
 
 <a id="tst-tev-002"></a>
 <a id="tst-tev-002-results-of-one-test-run"></a>
@@ -1384,7 +1531,9 @@ Only a map that gives each item one state is accepted. A Plan that does not fit 
 
 Requirement: [REQ-TEV-002](../specs/runtime-spec.md#req-tev-002). Design: [DES-TEV-002](../design/runtime-design.md#des-tev-002).
 
-**Setup and action:** Run the tool on test files with passing, failing, and skipped tests, a skipped class, a class that skips itself in its setup, a test file in a subfolder, a group that does not end, failing and skipped subtests, an expected failure, an unexpected success, a failing class setup, an import error, and a process that stops early. Give different numbers of processors and processes. Read the workflows of CI and the release, and compare the tests of the earlier command with the tests of all groups. Start it in a changed checkout, and change the checkout during the run. Collect one results file for two requirements. Collect with a damaged file, another digest, commit, command, environment, time, or exit status, without the file, and with the file for another evidence type.
+**Setup and action:** Run the tool on test files with passing, failing, and skipped tests, a skipped class, a class that skips itself in its setup, a test file in a subfolder, a group that does not end, failing and skipped subtests, an expected failure, an unexpected success, a failing class setup, an import error, and a process that stops early. Give different numbers of processors and processes. Read the workflows of CI and the release, and compare the tests of the earlier command with the tests of all groups. Start it in a changed checkout, and change the checkout during the run.
+
+Collect one results file for two requirements. Collect with a damaged file, another digest, commit, command, environment, time, or exit status, without the file, and with the file for another evidence type.
 
 <a id="ora-tev-002"></a>
 <a id="ora-tev-002-the-file-names-what-one-run-executed"></a>
@@ -1407,21 +1556,29 @@ Requirement: [REQ-TEV-003](../specs/runtime-spec.md#req-tev-003). Design: [DES-T
 Only the passing mapped test gives `PASS`. A failed one gives `FAIL` with its name, also when the run has the outcome `FAIL`, and every other case gives `BLOCKED` with the names of the item and the test. Migrating and manual requirements keep the earlier rule. Saved records are read as before, and their digests do not change.
 
 <a id="tst-tev-004"></a>
+<a id="tst-tev-004-requirements-of-a-test-specification"></a>
 ### 9.4 TST-TEV-004 Requirements of a test specification
 
 Requirement: [REQ-TEV-004](../specs/runtime-spec.md#req-tev-004). Design: [DES-TEV-004](../design/runtime-design.md#des-tev-004).
 
-**Setup and action:** Create Plans with a test specification that only has headings for its test items. Use headings with no, one, and two section numbers. Freeze the matrix, leave it out, link the items only to a requirement that the Plan does not need, remove the matrix, make it unreadable, damage its text, and name the items only in a paragraph, a list, a link, a code block, a comment, or a longer name. Add a second test specification without a linked item, and one whose items belong to another requirement. Leave out a requirement of the contract and one of the specification. Use a test specification that declares its requirements, without a matrix and with a damaged one. Validate a stored Plan, also after the contract gets another requirement. Read the real documents of this repository with `distribution-tests.md` as the only test specification, and compare all items of the matrix with the headings.
+**Setup and action:** Create Plans with a test specification that only has headings for its test items. Use headings with no, one, and two section numbers. Freeze the matrix, leave it out, link the items only to a requirement that the Plan does not need, remove the matrix, make it unreadable, damage its text, and name the items only in a paragraph, a list, a link, a code block, a comment, or a longer name. Add a second test specification without a linked item, and one whose items belong to another requirement. Leave out a requirement of the contract and one of the specification.
+
+Use a test specification that declares its requirements, without a matrix and with a damaged one. Validate a stored Plan, also after the contract gets another requirement. Read the real documents of this repository with `distribution-tests.md` as the only test specification, and compare all items of the matrix with the headings.
 
 <a id="ora-tev-004"></a>
+<a id="ora-tev-004-the-frozen-links-decide-the-coverage"></a>
 #### 9.4.1 ORA-TEV-004 The frozen links decide the coverage
 
-A Plan is created when the matrix links an item with its own heading to a required requirement, and its required set is exactly the requirements of the contract and of the declaring sources. The stored Plan is read by the same rule: only the missing evidence stays open, and a requirement that the contract gets later is reported as missing. Each other case is refused, no Plan is stored, and the reason names the matrix, the test specification, and the next step. A second test specification without a linked item is refused by its own name, and one for another requirement is accepted. A Plan without a required requirement is refused as before. A test specification that declares its requirements works without the matrix. With the real documents, `distribution-tests.md` alone is enough, and no requirement of another area is needed. Each item of the matrix has a heading in a real test specification.
+A Plan is created when the matrix links an item with its own heading to a required requirement, and its required set is exactly the requirements of the contract and of the declaring sources. The stored Plan is read by the same rule: only the missing evidence stays open, and a requirement that the contract gets later is reported as missing. Each other case is refused, no Plan is stored, and the reason names the matrix, the test specification, and the next step. A second test specification without a linked item is refused by its own name, and one for another requirement is accepted.
+
+A Plan without a required requirement is refused as before. A test specification that declares its requirements works without the matrix. With the real documents, `distribution-tests.md` alone is enough, and no requirement of another area is needed. Each item of the matrix has a heading in a real test specification.
 
 <a id="issue-113-output-of-the-reviewer-tests"></a>
-## 10 Issue #113 Output of the reviewer tests
+<a id="output-of-the-reviewer-tests"></a>
+## 10 Output of the reviewer tests
 
 <a id="tst-rvo-001"></a>
+<a id="tst-rvo-001-the-reviewer-writes-the-output"></a>
 ### 10.1 TST-RVO-001 The reviewer writes the output
 
 Requirement: [REQ-RVO-001](../specs/runtime-spec.md#req-rvo-001). Design: [DES-RVO-001](../design/runtime-design.md#des-rvo-001).
@@ -1429,23 +1586,31 @@ Requirement: [REQ-RVO-001](../specs/runtime-spec.md#req-rvo-001). Design: [DES-R
 **Setup and action:** Write a form, record it and publish it without a result, complete it, and write the form again over the completed file. Call each command through the command line. Name test results of another commit, with a failed test, with another exit status, with a wrong format, and cut off as evidence of a passing and a failed item. Read the Skill in the source and in each host package.
 
 <a id="ora-rvo-001"></a>
+<a id="ora-rvo-001-only-a-completed-form-is-a-review"></a>
 #### 10.1.1 ORA-RVO-001 Only a completed form is a review
 
 The form contains the current subject, each required item once, and no result. An unfinished form is neither recorded nor published. A completed file keeps its bytes. Unfit test results never support a passing item, and nothing is then published or recorded. The Skill tells the reviewer to write, publish, and report the output, and tells the implementation agent not to change it.
 
 <a id="tst-rvo-002"></a>
+<a id="tst-rvo-002-the-record-belongs-to-the-unchanged-output"></a>
 ### 10.2 TST-RVO-002 The record belongs to the unchanged output
 
 Requirement: [REQ-RVO-002](../specs/runtime-spec.md#req-rvo-002). Design: [DES-RVO-002](../design/runtime-design.md#des-rvo-002).
 
-**Setup and action:** Record an unchanged output. Change the verdict, a finding, the list of findings, a checked item, the session text, and only the last byte, with and without a published result, and also with a newly calculated digest. Use each other field of the subject, an old HEAD, an edited comment, an amended result, an unreadable comment, a moved first line, a lost answer from GitHub, a deleted comment, comments and copies of outsiders, a failed review, text that looks like Markdown or a mention, a text that is too long, and control characters. Publish a `PASS` with an unresolved finding that the work can fix. Use a digest in upper case and an incomplete one. Use a draft pull request and one without the link to the Issue.
+**Setup and action:** Record an unchanged output. Change the verdict, a finding, the list of findings, a checked item, the session text, and only the last byte, with and without a published result, and also with a newly calculated digest. Use each other field of the subject, an old HEAD, an edited comment, an amended result, an unreadable comment, a moved first line, a lost answer from GitHub, a deleted comment, comments and copies of outsiders, a failed review, text that looks like Markdown or a mention, a text that is too long, and control characters.
+
+Publish a `PASS` with an unresolved finding that the work can fix. Use a digest in upper case and an incomplete one. Use a draft pull request and one without the link to the Issue.
 
 <a id="ora-rvo-002"></a>
+<a id="ora-rvo-002-a-difference-stops-the-record"></a>
 #### 10.2.1 ORA-RVO-002 A difference stops the record
 
-The unchanged output is stored with its exact bytes. Each change stops the record with the reason, and nothing is stored. With a published result, a new digest does not hide the change. A review for another pull request, HEAD, contract, or Plan is refused, and the field is named. Only the newest result of a repository member for the same subject is compared. The same output is published once. It is published again only when its comment was edited or deleted, or when an unreadable comment followed it. A replaced output is refused. A `PASS` with a fixable finding is published but not recorded. Reviewer text appears literally. A draft pull request and a missing link to the Issue stop every command.
+The unchanged output is stored with its exact bytes. Each change stops the record with the reason, and nothing is stored. With a published result, a new digest does not hide the change. A review for another pull request, HEAD, contract, or Plan is refused, and the field is named. Only the newest result of a repository member for the same subject is compared. The same output is published once. It is published again only when its comment was edited or deleted, or when an unreadable comment followed it. A replaced output is refused. A `PASS` with a fixable finding is published but not recorded.
+
+Reviewer text appears literally. A draft pull request and a missing link to the Issue stop every command.
 
 <a id="tst-rvo-003"></a>
+<a id="tst-rvo-003-the-result-names-the-limits-of-its-origin"></a>
 ### 10.3 TST-RVO-003 The result names the limits of its origin
 
 Requirement: [REQ-RVO-003](../specs/runtime-spec.md#req-rvo-003). Design: [DES-RVO-003](../design/runtime-design.md#des-rvo-003).
@@ -1453,37 +1618,48 @@ Requirement: [REQ-RVO-003](../specs/runtime-spec.md#req-rvo-003). Design: [DES-R
 **Setup and action:** Publish and record an output with each identifier missing, with all missing, and with all present. Write and read a saved review of each format.
 
 <a id="ora-rvo-003"></a>
+<a id="ora-rvo-003-an-equal-digest-does-not-raise-the-confidence"></a>
 #### 10.3.1 ORA-RVO-003 An equal digest does not raise the confidence
 
 A missing identifier gives `LIMITED`, also when the digest and the comment are equal, and the result and the comment name it. They say that the digest and the account do not show the author. With all identifiers, the result is `HIGH` as before and says that they were not verified. Saved reviews of all three formats are read as before.
 
-## 11 Issue #84 Identifiers from records tests
+<a id="identifiers-from-records-tests"></a>
+## 11 Identifiers from records tests
 
 <a id="tst-aid-001"></a>
+<a id="tst-aid-001-a-command-reads-the-identifiers-from-the-records"></a>
 ### 11.1 TST-AID-001 A command reads the identifiers from the records
 
 Requirement: [REQ-AID-001](../specs/runtime-spec.md#req-aid-001). Design: [DES-AID-001](../design/runtime-design.md#des-aid-001).
 
-**Setup and action:** Use complete records of one delivery. Run every command with `auto` and with the written values, and compare what the command receives. Do the same for the three approval operations and their commits. Add a failed newer result and a result of an older HEAD. Record failed, passed, and the same failed result in this order. Write the word too often, next to written values, as the value of an option, and as a file name. Find phase evidence among records of other contracts, Issues, repositories, and transitions. Bind a base with and without an earlier binding. Finalize a scope plan and a merged pull request, also after a main integration.
+**Setup and action:** Use complete records of one delivery. Run every command with `auto` and with the written values, and compare what the command receives. Do the same for the three approval operations and their commits. Add a failed newer result and a result of an older HEAD. Record failed, passed, and the same failed result in this order. Write the word too often, next to written values, as the value of an option, and as a file name. Find phase evidence among records of other contracts, Issues, repositories, and transitions. Bind a base with and without an earlier binding.
+
+Finalize a scope plan and a merged pull request, also after a main integration.
 
 <a id="ora-aid-001"></a>
+<a id="ora-aid-001-both-forms-give-the-same-values"></a>
 #### 11.1.1 ORA-AID-001 Both forms give the same values
 
 Each command receives the same arguments in both forms, and the error output names the found values. Only read requests are sent, and no file changes. The result that was recorded last is taken with its status, and an older HEAD never takes part. A wrong number of words is a usage error. An option value and `./auto` stay ordinary text. The newest phase evidence of the exact transition and contract is passed to the existing check. A bound base stays, and otherwise the remote base is used.
 
 <a id="tst-aid-002"></a>
+<a id="tst-aid-002-a-difference-stops-and-names-its-cause"></a>
 ### 11.2 TST-AID-002 A difference stops and names its cause
 
 Requirement: [REQ-AID-002](../specs/runtime-spec.md#req-aid-002). Design: [DES-AID-002](../design/runtime-design.md#des-aid-002).
 
-**Setup and action:** Change one source at a time: the contract comment, the contract digest, the PRBinding, its Issue and repository, the local HEAD, the HEAD on GitHub, the state and branch of the pull request, a source file, the Plans, and the results. Damage records and make them unreadable. Remove each User Review file. Give two User Review results the same file time. Use the real readers with missing and unreadable files. Commit an approved plan with another pull request or HEAD, and change the pull request, the contract, and the results after the approval. Stop a `user-review start` after the review began. Use an unsupported operation and mixed values.
+**Setup and action:** Change one source at a time: the contract comment, the contract digest, the PRBinding, its Issue and repository, the local HEAD, the HEAD on GitHub, the state and branch of the pull request, a source file, the Plans, and the results. Damage records and make them unreadable. Remove each User Review file. Give two User Review results the same file time. Use the real readers with missing and unreadable files. Commit an approved plan with another pull request or HEAD, and change the pull request, the contract, and the results after the approval.
+
+Stop a `user-review start` after the review began. Use an unsupported operation and mixed values.
 
 <a id="ora-aid-002"></a>
+<a id="ora-aid-002-a-difference-stops-before-the-command"></a>
 #### 11.2.1 ORA-AID-002 A difference stops before the command
 
 The command does not start, nothing is written, and the result is `BLOCKED`. `record_problem` names the identifier, the state, and the source, and for a HEAD also both values. Missing, stale, ambiguous, damaged, and unreadable records have different states. An older result never replaces a damaged one, and the file name never decides between two different results. Each state has a next step. A changed value after an approval requires a new approval, and a local difference does not. The stopped start still shows the comment notice.
 
 <a id="tst-aid-003"></a>
+<a id="tst-aid-003-the-runtime-calculates-digests-and-forms"></a>
 ### 11.3 TST-AID-003 The runtime calculates digests and forms
 
 Requirement: [REQ-AID-003](../specs/runtime-spec.md#req-aid-003). Design: [DES-AID-003](../design/runtime-design.md#des-aid-003).
@@ -1491,11 +1667,13 @@ Requirement: [REQ-AID-003](../specs/runtime-spec.md#req-aid-003). Design: [DES-A
 **Setup and action:** Create a Plan and evidence with and without the digests. Use a source that is not frozen, a wrong digest, no output file, and two output files. Write a self-audit form, record it without results, complete it, and record it. Complete references in an output with Japanese text, and use a missing file, an unsafe path, a symbolic link, a changed file, and the audit file itself. Stop the replacement of the file.
 
 <a id="ora-aid-003"></a>
+<a id="ora-aid-003-a-calculated-digest-equals-the-digest-of-the-bytes"></a>
 #### 11.3.1 ORA-AID-003 A calculated digest equals the digest of the bytes
 
 Both inputs give the same Plan digest and the same evidence digest. A wrong digest is refused and not replaced. The form contains the exact subject and each item once, and an unfinished form is refused. Only missing digests are added, other values stay, and after an error or without a missing digest the file keeps its bytes.
 
 <a id="tst-aid-004"></a>
+<a id="tst-aid-004-the-instructions-need-no-copied-identifier"></a>
 ### 11.4 TST-AID-004 The instructions need no copied identifier
 
 Requirement: [REQ-AID-004](../specs/runtime-spec.md#req-aid-004). Design: [DES-AID-004](../design/runtime-design.md#des-aid-004).
@@ -1503,25 +1681,32 @@ Requirement: [REQ-AID-004](../specs/runtime-spec.md#req-aid-004). Design: [DES-A
 **Setup and action:** Read the next step and the reason of each condition, and the command that a missing scope snapshot shows. Read the commands of the Skills in the source and in each host package, in the examples and inside the paragraphs, and the lifecycle standard.
 
 <a id="ora-aid-004"></a>
+<a id="ora-aid-004-no-instruction-asks-for-a-copied-identifier"></a>
 #### 11.4.1 ORA-AID-004 No instruction asks for a copied identifier
 
 Each example of a command that supports `auto` or `--from-records` uses it, and no example contains a place for a HEAD or a SHA of a base. No Skill tells an agent to pass the session or the feedback snapshot of a User Review, or the returned comment ID of a phase record. The list of `delivery next` and the local commit check have no SHA in their commands. The standard names the rule and the digest of the reviewer as the exception.
 
-## 12 Issue #112 One command from the Plan to Readiness tests
+<a id="one-command-from-the-plan-to-readiness-tests"></a>
+## 12 One command from the Plan to Readiness tests
 
 <a id="tst-run-001"></a>
+<a id="tst-run-001-the-plan-input-comes-from-the-traceability-matrix"></a>
 ### 12.1 TST-RUN-001 The Plan input comes from the traceability matrix
 
 Requirement: [REQ-RUN-001](../specs/runtime-spec.md#req-run-001). Design: [DES-RUN-001](../design/runtime-design.md#des-run-001).
 
-**Setup and action:** Make a form for a contract with one requirement, a mapped item, an item that is not mapped, and a manual item. Add a command and a manual check. Create the Plan from the unchanged form. Remove a row, an Oracle link, and the text of an Oracle, and give a command that cannot be split, an unknown program, and a kind twice. Use named tests of the run of all tests for another kind, and let one of them fail, skip, not run, or belong to another HEAD. Name a test without a link to the contract, and tests of two items of one requirement. Link two Oracles to one test item. Put a code block and a comment into a procedure.
+**Setup and action:** Make a form for a contract with one requirement, a mapped item, an item that is not mapped, and a manual item. Add a command and a manual check. Create the Plan from the unchanged form. Remove a row, an Oracle link, and the text of an Oracle, and give a command that cannot be split, an unknown program, and a kind twice. Use named tests of the run of all tests for another kind, and let one of them fail, skip, not run, or belong to another HEAD. Name a test without a link to the contract, and tests of two items of one requirement. Link two Oracles to one test item.
+
+Put a code block and a comment into a procedure.
 
 <a id="ora-run-001"></a>
+<a id="ora-run-001-the-form-gives-a-complete-plan"></a>
 #### 12.1.1 ORA-RUN-001 The form gives a complete Plan
 
 The form contains each requirement of the changed specification once for each linked test item, with the evidence type of its state, the text of its Oracle, and the sources of the matrix. A requirement of another specification is not in it. The Plan is created without a change. An incomplete matrix or option is refused, and no file is written. Named tests need no second run and give a passing result only when they passed at this HEAD.
 
 <a id="tst-run-002"></a>
+<a id="tst-run-002-one-command-runs-the-mechanical-steps"></a>
 ### 12.2 TST-RUN-002 One command runs the mechanical steps
 
 Requirement: [REQ-RUN-002](../specs/runtime-spec.md#req-run-002). Design: [DES-RUN-002](../design/runtime-design.md#des-run-002).
@@ -1529,23 +1714,31 @@ Requirement: [REQ-RUN-002](../specs/runtime-spec.md#req-run-002). Design: [DES-R
 **Setup and action:** Deliver one Issue only with the form and the run, with real planned commands. Record the files and comments. Do the same steps with the separate commands for the same evidence. Let a command fail, let a mapped test fail or skip, and let it write no result, an old result, an invalid result, or the result of another HEAD, command, environment, or exit status. Cut its output. Plan one command in two environments, and name only one. Count the readings of GitHub for both ways. Change the checkout while a command runs.
 
 <a id="ora-run-002"></a>
+<a id="ora-run-002-both-ways-give-the-same-results"></a>
 #### 12.2.1 ORA-RUN-002 Both ways give the same results
 
 The run reaches Readiness, and each step is done once. All saved results and comments have the same bytes in both ways. One command gives the records of all its entries. Each faulty command stops the run before the gates and with its reason, and a changed checkout or a missing result records nothing. A command runs only in the named environment. The saved output is named in the reason. The run reads GitHub less often when one command gives several records.
 
 <a id="tst-run-003"></a>
+<a id="tst-run-003-the-command-stops-for-another-role-and-continues-later"></a>
 ### 12.3 TST-RUN-003 The command stops for another role and continues later
 
 Requirement: [REQ-RUN-003](../specs/runtime-spec.md#req-run-003). Design: [DES-RUN-003](../design/runtime-design.md#des-run-003).
 
-**Setup and action:** Stop at each step that needs another role, complete it, and run again. Interrupt the publication of a comment and a running command, also with a signal that is already ignored. Let a required check wait or fail, and complete the self-audit and the review before it passes. Change the HEAD, a source of the Plan, and the contract. Refuse the phase change and Readiness. Use a failed self-audit and review, a failure that is newer than the form, a failed manual observation, a wrong digest of the reviewer, a damaged form, and a changed evidence file. Run after User Review started, and after the close and the merge.
+**Setup and action:** Stop at each step that needs another role, complete it, and run again. Interrupt the publication of a comment and a running command, also with a signal that is already ignored. Let a required check wait or fail, and complete the self-audit and the review before it passes. Change the HEAD, a source of the Plan, and the contract. Refuse the phase change and Readiness. Use a failed self-audit and review, a failure that is newer than the form, a failed manual observation, a wrong digest of the reviewer, a damaged form, and a changed evidence file.
+
+Run after User Review started, and after the close and the merge.
 
 <a id="ora-run-003"></a>
+<a id="ora-run-003-a-run-continues-and-repeats-nothing"></a>
 #### 12.3.1 ORA-RUN-003 A run continues and repeats nothing
 
-Each stop names the missing result and the next step. A second run repeats no passing command and adds no comment. Nothing of an older HEAD, Plan, or contract is used, and no older pass replaces a newer failure. Each open condition of the start stops the run. A review that passes first is saved and used later, but opens nothing before the checks pass. The phase does not move without all four results, and a refused phase change or Readiness is not `READY`. In the phase `verification`, each stop names the rework command first. An interrupted command does not continue alone, and an ignored signal stays ignored. After User Review started, nothing changes.
+Each stop names the missing result and the next step. A second run repeats no passing command and adds no comment. Nothing of an older HEAD, Plan, or contract is used, and no older pass replaces a newer failure. Each open condition of the start stops the run. A review that passes first is saved and used later, but opens nothing before the checks pass. The phase does not move without all four results, and a refused phase change or Readiness is not `READY`. In the phase `verification`, each stop names the rework command first.
+
+An interrupted command does not continue alone, and an ignored signal stays ignored. After User Review started, nothing changes.
 
 <a id="tst-run-004"></a>
+<a id="tst-run-004-the-actions-are-visible-before-and-after-the-run"></a>
 ### 12.4 TST-RUN-004 The actions are visible before and after the run
 
 Requirement: [REQ-RUN-004](../specs/runtime-spec.md#req-run-004). Design: [DES-RUN-004](../design/runtime-design.md#des-run-004).
@@ -1553,14 +1746,17 @@ Requirement: [REQ-RUN-004](../specs/runtime-spec.md#req-run-004). Design: [DES-R
 **Setup and action:** Preview the run without a Plan, with a Plan, and with completed forms, and compare all files before and after. Run it normally and read the error output and the result.
 
 <a id="ora-run-004"></a>
+<a id="ora-run-004-the-preview-writes-nothing"></a>
 #### 12.4.1 ORA-RUN-004 The preview writes nothing
 
 The preview names each command and each write, and no file, comment, or phase changes. A normal run names each command before it starts. The result contains the seconds and the requests of each step, and the references of its new comments only.
 
 <a id="issue-130-approval-request-tests"></a>
-## 13 Issue #130 Approval requests tests
+<a id="approval-requests-tests"></a>
+## 13 Approval requests tests
 
 <a id="tst-apr-001"></a>
+<a id="tst-apr-001-the-owner-can-read-the-request"></a>
 ### 13.1 TST-APR-001 The owner can read the request
 
 Requirement: [REQ-APR-001](../specs/runtime-spec.md#req-apr-001). Design: [DES-APR-001](../design/runtime-design.md#des-apr-001).
@@ -1568,11 +1764,13 @@ Requirement: [REQ-APR-001](../specs/runtime-spec.md#req-apr-001). Design: [DES-A
 **Setup and action:** Read complete summaries in both languages and with both line ends. Remove, repeat, and empty each part, and add other text, a complete and a short SHA, a comment ID, and an operation name. Keep normal words, numbers, and wrapped lines. Write the request of every operation. Use a review with a closed finding, an open finding, and a missing identifier. Start User Review with a pull request text without the summary, and with data that cannot be merged. Write the request of a review that began without the summary.
 
 <a id="ora-apr-001"></a>
+<a id="ora-apr-001-the-request-is-complete-and-shows-no-sha"></a>
 #### 13.1.1 ORA-APR-001 The request is complete and shows no SHA
 
 Every request names the work, the effect, and the replies, and has no SHA and no operation name. An incomplete summary stops with the expected form, and no session is saved. The results equal the saved records. The description of an open finding and a missing identifier are visible, and a closed finding is not. A review without the summary asks only for the result.
 
 <a id="tst-apr-002"></a>
+<a id="tst-apr-002-the-owner-can-open-the-complete-contract"></a>
 ### 13.2 TST-APR-002 The owner can open the complete contract
 
 Requirement: [REQ-APR-002](../specs/runtime-spec.md#req-apr-002). Design: [DES-APR-002](../design/runtime-design.md#des-apr-002).
@@ -1580,30 +1778,41 @@ Requirement: [REQ-APR-002](../specs/runtime-spec.md#req-apr-002). Design: [DES-A
 **Setup and action:** Propose the same contract twice, after an unconfirmed write, on a closed Issue, and without the summary. Change the comment, its author, and its number before the plan and after the approval. Propose it as a person who cannot publish. Make a request with and without a link, and change the working file after the request.
 
 <a id="ora-apr-002"></a>
+<a id="ora-apr-002-the-link-shows-exactly-the-approved-bytes"></a>
 #### 13.2.1 ORA-APR-002 The link shows exactly the approved bytes
 
 One comment exists, and its text after the notice equals the bytes of the contract. Nothing is written for a refused contract. No plan exists without an equal comment or the explicit choice to attach the file. The attached copy keeps the bytes of its plan, and its name has the number of the request. A comment that changed after the request stops the publication. An Issue without a `phase:*` label stays in `requirements` after its proposal.
 
 <a id="tst-apr-003"></a>
+<a id="tst-apr-003-the-approval-of-user-review-permits-its-merge"></a>
 ### 13.3 TST-APR-003 The approval of User Review permits its merge
 
 Requirement: [REQ-APR-003](../specs/runtime-spec.md#req-apr-003). Design: [DES-APR-003](../design/runtime-design.md#des-apr-003).
 
-**Setup and action:** Approve a User Review that names the merge, and use the later merge plan. Change the HEAD, the pull request, the Issue, the repository, the base, and the title. Use an exception merge, an approval that did not name the merge, a withdrawn approval, a damaged approval record, and a User Review of a special Issue. Reject the merge plan in another conversation and in the terminal. Reject after several approvals in one conversation, also with a damaged plan, a plan in the older form, and a damaged session record. Run the command from the approval to the merge, and change the pull request, a gate, and the approval before it.
+**Setup and action:** Approve a User Review that names the merge, and use the later merge plan. Change the HEAD, the pull request, the Issue, the repository, the base, and the title. Use an exception merge, an approval that did not name the merge, a withdrawn approval, a damaged approval record, and a User Review of a special Issue. Reject the merge plan in another conversation and in the terminal. Reject after several approvals in one conversation, also with a damaged plan, a plan in the older form, and a damaged session record.
+
+Run the command from the approval to the merge, and change the pull request, a gate, and the approval before it.
 
 <a id="ora-apr-003"></a>
+<a id="ora-apr-003-only-the-named-merge-needs-no-other-reply"></a>
 #### 13.3.1 ORA-APR-003 Only the named merge needs no other reply
 
 The exact merge needs no other reply, its command returns no request, and the merge is requested exactly once. A change or a rejection after the approval makes no merge request. After a damaged approval, the merge can still get its own approval. Each other merge stops until the owner approves it. The list of the next steps says which case applies. The gates directly before the merge still run.
 
 <a id="tst-apr-004"></a>
+<a id="tst-apr-004-the-owner-answers-with-a-button"></a>
 ### 13.4 TST-APR-004 The owner answers with a button
 
 Requirement: [REQ-APR-004](../specs/runtime-spec.md#req-apr-004). Design: [DES-APR-004](../design/runtime-design.md#des-apr-004).
 
-**Setup and action:** Send the events of a dialog with the exact input of a plan and select each button, type an approval phrase, type another text, and close the dialog. Change the text, a button, and the number of questions, write an answer in advance, and show an ended or unknown plan. Send an answer with another identifier, from another session, without a recorded dialog, for a changed question, and twice. Add another remark to the approval, in the input and in the result of the tool. Reject in the first of two dialogs. Send a message and a rejection while the dialog is open, also at another source HEAD and for a plan that is registered again. Reject in the dialog with a changed and a damaged plan. End an answer with the request as text, with two requests, and with a plan of another source HEAD, with and without the dialog of the host. Repeat this after it was held back, after an answered dialog, after a dialog that failed or returned nothing, and after a message. Use the program of the hook file and the output of the plan commands.
+**Setup and action:** Send the events of a dialog with the exact input of a plan and select each button, type an approval phrase, type another text, and close the dialog. Change the text, a button, and the number of questions, write an answer in advance, and show an ended or unknown plan. Send an answer with another identifier, from another session, without a recorded dialog, for a changed question, and twice. Add another remark to the approval, in the input and in the result of the tool. Reject in the first of two dialogs.
+
+Send a message and a rejection while the dialog is open, also at another source HEAD and for a plan that is registered again. Reject in the dialog with a changed and a damaged plan. End an answer with the request as text, with two requests, and with a plan of another source HEAD, with and without the dialog of the host. Repeat this after it was held back, after an answered dialog, after a dialog that failed or returned nothing, and after a message. Use the program of the hook file and the output of the plan commands.
 
 <a id="ora-apr-004"></a>
+<a id="ora-apr-004-only-the-answer-of-the-exact-dialog-approves-the-plan"></a>
 #### 13.4.1 ORA-APR-004 Only the answer of the exact dialog approves the plan
 
-The approval button and a typed approval phrase each give one approval of exactly this plan. Every other answer, and every changed, old, or foreign event, gives none. A dialog that differs from the exact input does not open, and the reason names `approval_question`. A dialog with an approval phrase as a button does not open while a plan waits, and opens when no plan waits. Dialogs for other questions are not stopped. A selected approval that is not recorded returns a reason, also when an earlier approval of the same plan exists and when a record is damaged. A hook that runs twice returns none. A rejection in the dialog withdraws the same approvals as a message. A host with the dialog never ends the first answer that asks with text only, and holds back again after each answered dialog and each message, but not after a dialog without an answer. Without the dialog, the results of a text request do not change. Each plan command that needs an approval returns the input of the dialog, and a permitted merge returns none. `delivery next` names the dialog. No text of an answer is stored.
+The approval button and a typed approval phrase each give one approval of exactly this plan. Every other answer, and every changed, old, or foreign event, gives none. A dialog that differs from the exact input does not open, and the reason names `approval_question`. A dialog with an approval phrase as a button does not open while a plan waits, and opens when no plan waits. Dialogs for other questions are not stopped. A selected approval that is not recorded returns a reason, also when an earlier approval of the same plan exists and when a record is damaged. A hook that runs twice returns none.
+
+A rejection in the dialog withdraws the same approvals as a message. A host with the dialog never ends the first answer that asks with text only, and holds back again after each answered dialog and each message, but not after a dialog without an answer. Without the dialog, the results of a text request do not change. Each plan command that needs an approval returns the input of the dialog, and a permitted merge returns none. `delivery next` names the dialog. No text of an answer is stored.
