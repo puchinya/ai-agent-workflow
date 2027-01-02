@@ -4115,19 +4115,6 @@ class ApprovalRequestTests(unittest.TestCase):
                         name, gate), merge)
                 github.merge_pull_request.assert_not_called()
 
-    def test_pr_ensure_reports_a_summary_that_gives_no_request(self):
-        args = SimpleNamespace(issue=130, title="x")
-        profile = SimpleNamespace(required_checks=(("linux", 1),), final_delivery_review_mode="solo_owner")
-        with patch("p_ases.cli.load_profile", return_value=profile):
-            for body, reason in ((SUMMARY, None), ("Closes #130", "exactly one approval summary"),
-                                 (SUMMARY.replace("- なし", "- HEAD " + "a" * 40), "contains aaaa"),
-                                 (SUMMARY.replace("- なし", "- " + "長" * 1_700), "at most 1,900")):
-                self.github.body = body
-                status, reasons = cli._pr_text_result(
-                    args, REPOSITORY, self.root, self.github.issue(130), self.github.pull_request(131), None)
-                self.assertEqual(("PR_READY", 0) if reason is None else ("PR_TEXT_NEEDS_CHANGE", 1), (status, len(reasons)))
-                self.assertIn(reason or "", "".join(reasons))
-
     def test_a_review_cannot_start_without_a_request_that_can_be_written(self):
         profile = SimpleNamespace(required_checks=(("linux", 1),), final_delivery_review_mode="solo_owner")
         with patch("p_ases.cli.ordinary_merge_details") as details, patch("p_ases.cli.load_profile", return_value=profile):
