@@ -925,7 +925,7 @@ The correct two IDs give one write request and an applied record with the ID of 
 <a id="tst-f01-206-list-of-administrator-logins"></a>
 ### 2.34 TST-F01-206 List of administrator logins
 
-**Setup and action:** Use `tests/test_p_ases_cli.py`. Find every use of the name `temporary_admin_client` in the syntax tree of the runtime, and the operation that contains each call. Compare the calls with the table of the specification. Add a direct call and an indirect use in a copy of the source and compare again. Run the conditional operations with each value of their condition.
+**Setup and action:** Use `tests/test_p_ases_cli.py`, and `tests/test_deferred_issue_close.py` for `delivery finalize`. Find every use of the name `temporary_admin_client` in the syntax tree of the runtime, and the operation that contains each call. Compare the calls with the table of the specification. Add a direct call and an indirect use in a copy of the source and compare again. Run the conditional operations with each value of their condition.
 
 <a id="ora-f01-206"></a>
 <a id="ora-f01-206-expected-result"></a>

@@ -6,8 +6,9 @@ import json
 import sys
 import tempfile
 import unittest
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,7 +38,11 @@ from p_ases.git import (  # noqa: E402
 from p_ases.work import execution_binding_path  # noqa: E402
 from p_ases.phase_evidence import _check_activation  # noqa: E402
 from p_ases.local_execution import LocalExecutionError  # noqa: E402
-from p_ases.ruleset_management import APPLIED_MARKER, _canonical as ruleset_canonical  # noqa: E402
+from p_ases.admin_auth import AdminAuthError  # noqa: E402
+from p_ases.cli import main  # noqa: E402
+from p_ases.ruleset_management import (  # noqa: E402
+    APPLIED_MARKER, RulesetManagementError, _canonical as ruleset_canonical,
+)
 
 
 @contextmanager
@@ -49,6 +54,7 @@ def allow_v2_admin_access():
 
 
 REPO = "owner/consumer"
+REPOSITORY_ID = 9001
 ISSUE = 71
 PR = 81
 MERGE_SHA = "a" * 40
@@ -119,8 +125,8 @@ class FakeGitHub:
         self.setup_root: Path | None = None
 
     def repository_metadata(self):
-        return {"default_branch": "main", "id": 9001, "full_name": REPO,
-                "owner": {"id": USER["id"], "login": "owner", "type": "User"}}
+        return {"default_branch": "main", "id": REPOSITORY_ID, "full_name": REPO,
+                "owner": {"id": USER["id"], "login": REPO.split("/")[0], "type": "User"}}
 
     def branch(self, branch):
         sha = self.main_sha if branch == "main" else self.head_sha
@@ -205,8 +211,8 @@ class FakeGitHub:
         self.pr = {
             "number": number, "id": 800 + number, "state": "open", "merged": False, "draft": False,
             "html_url": f"https://github.com/{REPO}/pull/{PR}", "body": body,
-            "base": {"ref": base_ref, "sha": MAIN_SHA, "repo": {"full_name": REPO, "id": 9001}},
-            "head": {"ref": head_ref, "sha": head_sha, "repo": {"full_name": REPO, "id": 9001}},
+            "base": {"ref": base_ref, "sha": MAIN_SHA, "repo": {"full_name": REPO, "id": REPOSITORY_ID}},
+            "head": {"ref": head_ref, "sha": head_sha, "repo": {"full_name": REPO, "id": REPOSITORY_ID}},
         }
         self.pr["html_url"] = f"https://github.com/{REPO}/pull/{number}"
         self.prs[number] = self.pr
@@ -313,6 +319,179 @@ def watch_activation_writes(github: FakeGitHub):
         name: unittest.mock.Mock(wraps=getattr(github, name))
         for name in ("create_issue", "create_issue_comment", "create_pull_request")
     }
+
+
+PRODUCTION = {"REPO": "puchinya/ai-agent-workflow", "REPOSITORY_ID": 1401910271,
+              "USER": {"id": 3744776, "login": "puchinya", "type": "User"}}
+
+
+@contextmanager
+def fixture_identity(**values):
+    """Use another repository, repository ID, or owner for every row of these fixtures."""
+    with patch.multiple(sys.modules[__name__], **values) if values else nullcontext(), \
+            patch.object(FakeGitHub, "repo", values.get("REPO", REPO)):
+        yield
+
+
+class SuccessorActivation:
+    """A V1 Activation and then a V2 or V3 one, made by the real setup and record functions.
+
+    Only the login, the local Git state, and the Ruleset reads are replaced.
+    """
+
+    def __init__(self, root: Path, version: int):
+        self.root, self.version, self.logins = root, version, 0
+        self.github = github = FakeGitHub()
+        setup_fake(github)
+        verify_and_record_activation(github, PR)
+        revised = github.proposed_adc.contract.content.replace(
+            b"Every Gate Selection stays bound", b"Each Gate Selection stays bound")
+        publish_adc(github, ISSUE, revised, state="draft", supersede=True, explicitly_approved=False)
+        github.comment_time = "2026-10-14T13:01:00Z"
+        github.head_sha = "d" * 40
+        github.checks.append({**github.checks[0], "id": 2, "head_sha": github.head_sha})
+        profile = _default_profile(REPO)
+        profile.update(branch={**profile["branch"], "required_checks": [{"name": "ci", "trusted_app_id": APP_ID}]},
+                       final_delivery={"review_mode": "solo_owner"}, activation={"issue_number": ISSUE})
+        self.profile_path = root / ".agent" / "project.json"
+        self.profile_path.parent.mkdir(parents=True)
+        self.move_main("1" * 40, (json.dumps(profile, sort_keys=True, indent=2) + "\n").encode())
+        list_rows = github.pull_requests_for_refs
+        # A list row of GitHub does not have the field `merged`.
+        github.pull_requests_for_refs = lambda **refs: [
+            {key: value for key, value in row.items() if key != "merged"} for row in list_rows(**refs)]
+        create = github.create_issue_comment
+        self.fail_marker = None
+
+        def create_comment(number, body):
+            if self.fail_marker and body.startswith(self.fail_marker):
+                self.fail_marker = None
+                raise GitHubError("simulated lost comment")
+            return create(number, body)
+
+        github.create_issue_comment = create_comment
+        github.pull_reviews = lambda _number: [{
+            "id": 5, "user": copy.deepcopy(USER), "state": "APPROVED", "commit_id": github.head_sha,
+            "submitted_at": "2026-10-14T12:59:30Z"}]
+        github.pull_review_threads = lambda _number: []
+
+        def denied():
+            raise GitHubError("policy unavailable", status_code=403)
+
+        github.repository_rulesets = denied
+        self.policy_errors: list[Exception] = []
+        self.plan = {"blockers": [], "diff": {"operation": "noop"}, "plan_sha256": "d" * 64,
+                     "policy_proof": {"status": "VERIFIED"}}
+        self.login_error: Exception | None = None
+        if version == 2:
+            self.apply_policy("c" * 64)
+
+    def apply_policy(self, digest: str) -> None:
+        """Append the owner approval and the applied record of one Ruleset policy."""
+        comments = self.github.comments
+        predecessor = getattr(self, "policy", {}).get("applied_record_id")
+        approval_id = max(row["id"] for row in comments) + 1
+        plan_sha = digest[::-1].replace("c", "d")
+        payload = {
+            "actor_id": USER["id"], "actor_login": USER["login"], "approval_comment_id": approval_id,
+            "effective_policy_sha256": digest, "plan_sha256": plan_sha,
+            "predecessor_comment_id": predecessor, "repository": REPO, "repository_id": REPOSITORY_ID,
+            "ruleset_body_sha256": "e" * 64, "ruleset_id": 123, "schema": "PASES_RULESET_APPLIED_V1",
+        }
+        comments.extend([
+            comment_row(approval_id, f"PASES-RULESET-APPROVE: {plan_sha}\nPASES-REPOSITORY: {REPO}",
+                        timestamp="2026-10-14T12:58:00Z"),
+            comment_row(approval_id + 1, APPLIED_MARKER + ruleset_canonical(payload).decode() + "\n-->",
+                        timestamp="2026-10-14T12:58:01Z")])
+        self.policy = {"ruleset_id": 123, "effective_policy_sha256": digest, "applied_record_id": approval_id + 1}
+
+    def move_main(self, sha: str, profile: bytes | None = None) -> None:
+        if profile is not None:
+            self.profile_path.write_bytes(profile)
+        self.github.main_sha = sha
+        self.github.profile_by_commit[sha] = self.profile_path.read_bytes()
+
+    def read_policy(self, *_args):
+        if self.policy_errors:
+            raise self.policy_errors.pop(0)
+        return dict(self.policy)
+
+    @contextmanager
+    def login(self, _repository):
+        self.logins += 1
+        if self.login_error is not None:
+            raise self.login_error
+        yield SimpleNamespace(repo=REPO, collaborator_permission=self.github.collaborator_permission)
+
+    @contextmanager
+    def boundaries(self):
+        target = "p_ases.consumer_activation."
+
+        def prepare(_root, _ref, _base, content):
+            self.prepared = content
+            return self.github.head_sha, False
+
+        with allow_v2_admin_access(), \
+                patch(target + "worktree_clean", return_value=True), \
+                patch(target + "discover_repository", return_value=REPO), \
+                patch(target + "current_branch", return_value="main"), \
+                patch(target + "head_sha40", side_effect=lambda _root: self.github.main_sha), \
+                patch(target + "_ensure_setup_branch", side_effect=prepare), \
+                patch(target + "switch_branch"), patch(target + "write_ruleset_plan"), \
+                patch(target + "build_ruleset_plan", side_effect=lambda *_args, **_values: dict(self.plan)), \
+                patch(target + "read_verified_managed_policy", side_effect=self.read_policy), \
+                patch("p_ases.cli.discover_repository", return_value=REPO), \
+                patch("p_ases.cli.GitHub", return_value=self.github), \
+                patch("p_ases.cli.temporary_admin_client", side_effect=self.login):
+            yield
+
+    def command(self, *words: str) -> dict:
+        """Run one delivery command from its entry and return its JSON result."""
+        with self.boundaries(), patch("p_ases.cli._json") as emit:
+            self.exit_code = main(["delivery", *words, "--repo", REPO, "--root", str(self.root)])
+        return emit.call_args.args[0]
+
+    def setup(self, *options: str) -> dict:
+        return self.command("consumer-activation-setup", *(["--skip-ruleset"] if self.version == 3 else []), *options)
+
+    def prepare_pr(self) -> int:
+        if self.version == 3:
+            self.login_error = AdminAuthError("ADMIN_DEVICE_LOGIN_UNAVAILABLE")
+            offer = self.command("consumer-activation-setup")
+            assert offer["status"] == "RULESET_SKIP_DECISION_REQUIRED", offer
+        result = self.setup()
+        assert result["status"] == "SETUP_PENDING", result
+        return result["pr"]
+
+    def merge(self, number: int, merge_sha: str = "e" * 40) -> None:
+        self.github.prs[number].update({
+            "state": "closed", "merged": True, "merged_at": "2026-10-14T13:00:00Z",
+            "merged_by": copy.deepcopy(USER), "merge_commit_sha": merge_sha,
+            "user": {"id": 43, "type": "User", "login": "author"}})
+        self.move_main(merge_sha, self.prepared)
+
+    def activate(self) -> int:
+        """Finish the second Activation with the verify command, and return its record comment ID."""
+        number = self.prepare_pr()
+        self.merge(number)
+        self.login_error = None
+        result = self.command("consumer-activation-verify", str(number))
+        assert result["status"] == "ACTIVATED", result
+        return result["activation_comment_id"]
+
+    @property
+    def checkpoint(self) -> Path:
+        return activation_checkpoint_path(self.root, ISSUE)
+
+    def checkpoint_pr(self) -> int | None:
+        return read_activation_checkpoint(self.checkpoint).setup_pr_number
+
+    def records(self) -> int:
+        markers = (RECORD_MARKER, consumer_activation.RECORD_MARKER_V2, consumer_activation.RECORD_MARKER_V3)
+        return sum(row["body"].startswith(markers) for row in self.github.comments)
+
+    def writes(self) -> tuple[int, int]:
+        return len(self.github.prs), self.records()
 
 
 class ConsumerActivationTests(unittest.TestCase):
@@ -459,6 +638,7 @@ class ConsumerActivationTests(unittest.TestCase):
             with patch("p_ases.consumer_activation.build_ruleset_plan", return_value=plan):
                 offer = consumer_activation.record_ruleset_write_denial(root, github, plan, denials)
             self.assertEqual(offer["status"], "RULESET_SKIP_DECISION_REQUIRED")
+            self.assertEqual(offer["required_setting_inventory"]["repository_ruleset"], "BLOCKED")
             self.assertEqual(read_activation_checkpoint(path).policy_status, "WRITE_DENIED")
             self.assertIsNone(consumer_activation.record_ruleset_write_denial(root, github, plan, []))
 
@@ -1483,84 +1663,6 @@ class ConsumerActivationTests(unittest.TestCase):
                       side_effect=AssertionError("historical Gate Selection read requested an Admin client")):
             _check_activation(github, 30)
 
-        # Exercise the deferred-close reader with the actual V2 comment history.
-        # The normal client must read the append-only ownership prefix without
-        # asking for collaborator/Admin permissions; the separate policy reader
-        # is carried only into the current-policy proof.
-        from types import SimpleNamespace
-        from p_ases.cli import _delivery_finalize
-
-        issue63 = {
-            "number": 63, "state": "open", "closed_at": None,
-            "repository_url": f"https://api.github.com/repos/{REPO}",
-        }
-        pr64 = {
-            "number": 64, "state": "closed", "merged": True,
-            "merged_at": "2026-10-14T13:00:00Z", "merge_commit_sha": "9" * 40,
-            "title": "Issue #63 implementation", "body": "Implementation delivered.\n\nRefs #63",
-            "head": {"sha": "8" * 40},
-        }
-        original_issue = github.issue
-        original_pr = github.pull_request
-
-        def issue_for_finalize(number):
-            return copy.deepcopy(issue63) if number == 63 else original_issue(number)
-
-        def pr_for_finalize(number):
-            return copy.deepcopy(pr64) if number == 64 else original_pr(number)
-
-        github.issue = issue_for_finalize
-        github.pull_request = pr_for_finalize
-        github.issues_all = lambda: [copy.deepcopy(issue63)]
-        github.commit_details = lambda sha: {"message": "Merge PR #64\n\nImplementation delivered."}
-        github.collaborator_permission = lambda _login: (_ for _ in ()).throw(
-            AssertionError("historical Activation validation used the ordinary client's Admin endpoint"))
-
-        def close_issue(number):
-            self.assertEqual(number, 63)
-            issue63.update({"state": "closed", "closed_at": "2026-10-14T13:05:00Z"})
-            return copy.deepcopy(issue63)
-
-        github.close_issue = close_issue
-        policy_reader = SimpleNamespace(repo=REPO)
-        activation_proof = {
-            "status": "ACTIVE",
-            "activation_record_id": successor_id,
-            "activation_record_sha256": hashlib.sha256(
-                json.dumps(successor.payload(), sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
-            "activated_at": successor.activated_at, "ruleset_id": successor.ruleset_id,
-            "effective_policy_sha256": successor.branch_policy_sha256,
-            "default_branch": "main", "default_branch_sha40": github.main_sha,
-            "required_check_policy_sha256": "b" * 64,
-        }
-
-        def history_for_issue63(normal_github, repository, activation_issue_number):
-            self.assertIs(normal_github, github)
-            self.assertEqual(activation_issue_number, 57)
-            return read_consumer_activation_history(normal_github, repository, ISSUE)
-
-        def activation_proof_for_issue63(_root, normal_github, repository, *, policy_github):
-            self.assertIs(normal_github, github)
-            self.assertEqual(repository, REPO)
-            self.assertIs(policy_github, policy_reader)
-            return activation_proof
-
-        with tempfile.TemporaryDirectory() as tmp, \
-                patch("p_ases.cli.deferred_merge_details", return_value={
-                    "association_mode": "deferred_close"}), \
-                patch("p_ases.cli.load_profile",
-                      return_value=SimpleNamespace(activation_issue_number=57)), \
-                patch("p_ases.cli.read_consumer_activation_history",
-                      side_effect=history_for_issue63), \
-                patch("p_ases.cli._activation_v2_proof",
-                      side_effect=activation_proof_for_issue63) as proof:
-            status = _delivery_finalize(
-                SimpleNamespace(issue=63, pr=64), REPO, Path(tmp), github,
-                policy_github=policy_reader,
-            )
-        self.assertEqual(status, 0)
-        self.assertIs(proof.call_args.kwargs["policy_github"], policy_reader)
-
         successor_comment = next(row for row in github.comments if row["id"] == successor_id)
         successor_comment["body"] += "\ncorrupt successor payload"
         successor_comment["id"] = "invalid successor comment ID"
@@ -1687,6 +1789,312 @@ class ConsumerActivationTests(unittest.TestCase):
         self.assertEqual(v2.activated_at, "2026-10-14T12:05:00Z")
         self.assertEqual(v2.payload()["schema"], "PASES_CONSUMER_ACTIVATION_V2")
         self.assertEqual(v2.payload()["ruleset_applied_record_id"], 456)
+
+SETTINGS = {"activation_profile", "review_mode", "repository_ruleset", "effective_default_branch_policy",
+            "required_checks"}
+STATES = {"VERIFIED", "NEEDS_APPLY", "UNSUPPORTED", "BLOCKED", "SKIPPED"}
+
+
+class ScenarioTestCase(unittest.TestCase):
+    @contextmanager
+    def scenario(self, version):
+        with self.subTest(version=version), tempfile.TemporaryDirectory() as tmp:
+            yield SuccessorActivation(Path(tmp).resolve(), version)
+
+
+class MergedSetupTests(ScenarioTestCase):
+    """Setup after the merge of its pull request (TST-F01-208)."""
+
+    @contextmanager
+    def merged(self, version):
+        with self.scenario(version) as scenario:
+            scenario.pr = scenario.prepare_pr()
+            scenario.merge(scenario.pr)
+            scenario.before = scenario.checkpoint.read_bytes()
+            self.assertEqual(scenario.writes(), (2, 1))
+            yield scenario
+
+    def assert_kept(self, scenario, result):
+        """No pull request and no record were added, and the pull request can still be found."""
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertEqual(scenario.exit_code, 2)
+        self.assertEqual(scenario.writes(), (2, 1))
+        if scenario.version == 2:
+            self.assertEqual(scenario.checkpoint_pr(), scenario.pr)
+        else:
+            self.assertEqual(scenario.checkpoint.read_bytes(), scenario.before)
+
+    def assert_recorded(self, scenario, result):
+        self.assertEqual((result["status"], scenario.exit_code), ("ACTIVE", 0), result)
+        self.assertEqual(scenario.writes(), (2, 2))
+
+    def test_setup_records_the_merged_pull_request_and_adds_nothing_later(self):
+        for version in (2, 3):
+            with self.merged(version) as scenario:
+                scenario.move_main("2" * 40)
+                result = scenario.setup()
+                self.assert_recorded(scenario, result)
+                self.assertEqual(result["pr"], scenario.pr)
+                self.assertEqual(read_activation_checkpoint(scenario.checkpoint).status, "ACTIVE")
+                scenario.move_main("3" * 40)
+                again = scenario.setup()
+                self.assert_recorded(scenario, again)
+                self.assertEqual(again["activation_comment_id"], result["activation_comment_id"])
+
+    def test_setup_continues_after_each_early_stop(self):
+        for version in (2, 3):
+            approval = (consumer_activation.APPROVAL_MARKER_V2, consumer_activation.APPROVAL_MARKER_V3)[version - 2]
+            record = (consumer_activation.RECORD_MARKER_V2, consumer_activation.RECORD_MARKER_V3)[version - 2]
+            for marker in (approval, record):
+                with self.subTest(marker=marker), self.merged(version) as scenario:
+                    scenario.fail_marker = marker
+                    self.assert_kept(scenario, scenario.setup())
+                    self.assertEqual(verify_adc(scenario.github, ISSUE).pointer.state, "approved")
+                    self.assertEqual(sum(row["body"].startswith(approval) for row in scenario.github.comments),
+                                     int(marker == record))
+                    self.assert_recorded(scenario, scenario.setup())
+            with self.subTest(stop="old checkpoint"), self.merged(version) as scenario:
+                self.assert_recorded(scenario, scenario.setup())
+                scenario.checkpoint.write_bytes(scenario.before)
+                self.assert_recorded(scenario, scenario.setup())
+                scenario.checkpoint.unlink()
+                self.assert_recorded(scenario, scenario.setup())
+
+    def test_a_failed_check_stops_without_a_write_and_keeps_the_pull_request(self):
+        def read_error(scenario):
+            original, scenario.github.pull_request_files = scenario.github.pull_request_files, None
+
+            def failed(number):
+                if number != scenario.pr:
+                    return original(number)
+                scenario.github.pull_request_files = original
+                raise GitHubError("temporary read error", status_code=502)
+
+            scenario.github.pull_request_files = failed
+
+        def failed_check(scenario):
+            scenario.github.checks[-1]["conclusion"] = "failure"
+
+        def changed_profile(scenario):
+            scenario.move_main("2" * 40, scenario.prepared + b"\n")
+
+        def changed_policy(scenario):
+            scenario.policy["effective_policy_sha256"] = "9" * 64
+
+        def unreadable_policy(scenario):
+            scenario.policy_errors = [RulesetManagementError("read failed")]
+
+        for version in (2, 3):
+            cases = [(read_error, True), (failed_check, False), (changed_profile, False)]
+            if version == 2:
+                cases += [(changed_policy, False), (unreadable_policy, True)]
+            for change, temporary in cases:
+                with self.subTest(change=change.__name__), self.merged(version) as scenario:
+                    change(scenario)
+                    result = scenario.setup()
+                    self.assert_kept(scenario, result)
+                    self.assertEqual(result["pr"], scenario.pr)
+                    self.assertIn("--new-setup-pr" if version == 2 else "revise", result["next_permitted_step"])
+                    if temporary:
+                        self.assert_recorded(scenario, scenario.setup())
+                    else:
+                        self.assert_kept(scenario, scenario.setup())
+
+    def test_another_unfinished_approval_stops_setup(self):
+        for version in (2, 3):
+            with self.merged(version) as scenario:
+                scenario.fail_marker = (consumer_activation.RECORD_MARKER_V2,
+                                        consumer_activation.RECORD_MARKER_V3)[version - 2]
+                self.assert_kept(scenario, scenario.setup())
+                row = next(row for row in reversed(scenario.github.comments) if "_APPROVAL_V" in row["body"])
+                row["body"] = row["body"].replace(f'"setup_pr_number":{scenario.pr}', '"setup_pr_number":999')
+                result = scenario.setup()
+                self.assert_kept(scenario, result)
+                self.assertIn("orphan approval", result["reasons"][0])
+
+    def test_new_setup_pr_starts_a_new_generation(self):
+        with self.merged(2) as scenario:
+            scenario.apply_policy("9" * 64)
+            self.assert_kept(scenario, scenario.setup())
+            scenario.plan = {**scenario.plan, "diff": {"operation": "update"}}
+            self.assertEqual(scenario.setup("--new-setup-pr")["status"], "PENDING_APPROVAL")
+            scenario.plan = {**scenario.plan, "diff": {"operation": "noop"}}
+            result = scenario.setup()
+            self.assertEqual(result["status"], "SETUP_PENDING")
+            self.assertNotEqual(result["pr"], scenario.pr)
+            self.assertEqual(scenario.writes(), (3, 1))
+            self.assertEqual(scenario.checkpoint_pr(), result["pr"])
+
+    def test_new_setup_pr_is_refused_without_a_pull_request_to_give_up(self):
+        with self.scenario(2) as scenario:
+            self.assertEqual(scenario.setup("--new-setup-pr")["status"], "BLOCKED")
+            self.assertFalse(scenario.checkpoint.exists())
+            scenario.prepare_pr()
+            before = scenario.checkpoint.read_bytes()
+            self.assertEqual(scenario.setup("--new-setup-pr")["status"], "BLOCKED")
+            self.assertEqual(scenario.checkpoint.read_bytes(), before)
+        for version in (2, 3):
+            with self.merged(version) as scenario:
+                result = scenario.command("consumer-activation-setup", "--skip-ruleset", "--new-setup-pr")
+                self.assertEqual((result["status"], scenario.writes()), ("BLOCKED", (2, 1)))
+                self.assertEqual(scenario.checkpoint.read_bytes(), scenario.before)
+        with self.merged(2) as scenario:
+            scenario.fail_marker = consumer_activation.RECORD_MARKER_V2
+            self.assertNotIn("--new-setup-pr", scenario.setup()["next_permitted_step"])
+            comments = len(scenario.github.comments)
+            result = scenario.setup("--new-setup-pr")
+            self.assert_kept(scenario, result)
+            self.assertIn("restore the state", result["reasons"][0])
+            self.assertEqual(len(scenario.github.comments), comments)
+            self.assert_recorded(scenario, scenario.setup())
+
+    def test_a_changed_contract_or_predecessor_does_not_continue_the_old_pull_request(self):
+        for version in (2, 3):
+            with self.merged(version) as scenario:
+                revised = verify_adc(scenario.github, ISSUE).contract.content.replace(
+                    b"Each Gate Selection stays bound", b"All Gate Selections stay bound")
+                publish_adc(scenario.github, ISSUE, revised, state="draft", supersede=True, explicitly_approved=False)
+                scenario.move_main("2" * 40)
+                number = scenario.prepare_pr()
+                self.assertNotEqual(number, scenario.pr)
+                self.assertEqual(scenario.writes(), (3, 1))
+        with self.merged(2) as scenario:
+            checkpoint = read_activation_checkpoint(scenario.checkpoint)
+            for change in ({"predecessor_record_id": 999}, {"owner_id": 1}, {"repository_id": 1},
+                           {"adc_sha256": "0" * 64}, {"repository": "owner/other"}):
+                with self.subTest(change=change):
+                    consumer_activation.write_activation_checkpoint(
+                        scenario.checkpoint, consumer_activation.replace(checkpoint, **change), root=scenario.root)
+                    with scenario.boundaries():
+                        found = consumer_activation._merged_v2_setup_pr(
+                            scenario.root, scenario.github, repository_id=REPOSITORY_ID, owner_id=USER["id"],
+                            issue_number=ISSUE, adc=verify_adc(scenario.github, ISSUE),
+                            history=read_consumer_activation_history(scenario.github, REPO, ISSUE))
+                    self.assertIsNone(found)
+
+    def test_an_open_or_closed_pull_request_keeps_its_present_result(self):
+        for version in (2, 3):
+            with self.scenario(version) as scenario:
+                number = scenario.prepare_pr()
+                again = scenario.setup()
+                self.assertEqual((again["status"], again["pr"]), ("SETUP_PENDING", number))
+                scenario.github.prs[number].update(state="closed", merged=False)
+                self.assertEqual(scenario.setup()["status"], "BLOCKED")
+                self.assertEqual(scenario.writes(), (2, 1))
+
+    def test_a_failed_login_keeps_the_checkpoint_and_offers_no_skip(self):
+        for recorded in (False, True):
+            for denied in (False, True):
+                for options in ((), ("--new-setup-pr",)):
+                    with self.subTest(recorded=recorded, denied=denied, options=options), \
+                            self.merged(2) as scenario:
+                        if recorded:
+                            scenario.setup()
+                            scenario.move_main("2" * 40)
+                        if not denied:
+                            scenario.github.repository_rulesets = lambda: []
+                            scenario.github.effective_branch_rules = lambda _branch: []
+                            scenario.github.branch_protection = lambda _branch: {}
+                        before, writes = scenario.checkpoint.read_bytes(), scenario.writes()
+                        scenario.login_error = AdminAuthError("ADMIN_DEVICE_LOGIN_UNAVAILABLE")
+                        result = scenario.setup(*options)
+                        self.assertEqual((result["status"], result["pr"]), ("ADMIN_AUTH_REQUIRED", scenario.pr))
+                        self.assertNotIn("question", result)
+                        self.assertNotIn("skip", json.dumps(result))
+                        self.assertEqual((scenario.checkpoint.read_bytes(), scenario.writes()), (before, writes))
+
+    def test_a_recorded_v2_needs_a_complete_policy_read_before_a_new_setup(self):
+        with self.merged(2) as scenario:
+            scenario.setup()
+            scenario.move_main("2" * 40)
+            for plan in ({}, {"blockers": ["MANAGED_RULESET_DETAIL_UNAVAILABLE"]}):
+                with self.subTest(plan=plan):
+                    readable, scenario.plan = scenario.plan, {**scenario.plan, **plan}
+                    scenario.policy_errors = [RulesetManagementError("read failed")]
+                    result = scenario.setup()
+                    self.assertEqual((result["status"], scenario.writes()), ("BLOCKED", (2, 2)))
+                    scenario.plan = readable
+                    self.assert_recorded(scenario, scenario.setup())
+            scenario.apply_policy("9" * 64)
+            result = scenario.setup()
+            self.assertEqual(result["status"], "SETUP_PENDING")
+            self.assertEqual(scenario.writes(), (3, 2))
+
+    def test_a_v3_record_is_effective_when_its_comment_was_created(self):
+        with self.merged(3) as scenario:
+            scenario.github.comment_time = "2026-10-14T13:10:00Z"
+            comment_id = scenario.setup()["activation_comment_id"]
+            github = scenario.github
+            (first, first_id), (record, record_id) = read_consumer_activation_history(github, REPO, ISSUE)
+            self.assertEqual((record_id, record.schema_version, record.activated_at),
+                             (comment_id, 3, "2026-10-14T13:10:00Z"))
+            self.assertEqual(record.merged_at, "2026-10-14T13:00:00Z")
+            github.issue_created_at_by_number.update({40: "2026-10-14T13:05:00Z", 41: "2026-10-14T13:11:00Z"})
+            for number, expected in ((40, first_id), (41, record_id)):
+                selection = choose_gate_for_new_issue(
+                    github, REPO, number, "2026-10-14T13:20:00Z", activation_issue_number=ISSUE)
+                self.assertEqual(selection.activation_comment_id, expected)
+
+
+class SettingInventoryTests(ScenarioTestCase):
+    """The setting inventory of every Activation result (TST-F01-209)."""
+
+    def check(self, result, status, policy=None):
+        self.assertEqual(result["status"], status, result)
+        inventory = result["required_setting_inventory"]
+        self.assertEqual(set(inventory), SETTINGS)
+        self.assertLessEqual(set(inventory.values()), STATES)
+        if policy is not None:
+            self.assertEqual({inventory["repository_ruleset"], inventory["effective_default_branch_policy"]}, {policy})
+        return inventory
+
+    def test_every_result_of_setup_has_the_inventory(self):
+        with self.scenario(2) as scenario:
+            scenario.plan = {**scenario.plan, "diff": {"operation": "update"}}
+            self.check(scenario.setup(), "PENDING_APPROVAL", "NEEDS_APPLY")
+            scenario.plan = {**scenario.plan, "blockers": ["IDENTITY_MISMATCH"]}
+            self.check(scenario.setup(), "BLOCKED", "BLOCKED")
+            scenario.plan = {**scenario.plan, "blockers": [], "diff": {"operation": "noop"}}
+            scenario.pr = scenario.prepare_pr()
+            self.check(scenario.setup(), "SETUP_PENDING", "VERIFIED")
+            scenario.merge(scenario.pr)
+            scenario.github.checks[-1]["conclusion"] = "failure"
+            inventory = self.check(scenario.setup(), "BLOCKED", "BLOCKED")
+            self.assertEqual(inventory["required_checks"], "BLOCKED")
+            scenario.github.checks[-1]["conclusion"] = "success"
+            error, scenario.login_error = scenario.login_error, AdminAuthError("no login")
+            self.check(scenario.setup(), "ADMIN_AUTH_REQUIRED", "BLOCKED")
+            scenario.login_error = error
+            self.check(scenario.setup(), "ACTIVE", "VERIFIED")
+            self.check(scenario.setup(), "ACTIVE", "VERIFIED")
+            self.check(scenario.command("consumer-activation-verify", str(scenario.pr)), "ACTIVATED", "VERIFIED")
+        with self.scenario(3) as scenario:
+            scenario.login_error = AdminAuthError("no login")
+            self.check(scenario.command("consumer-activation-setup"), "RULESET_SKIP_DECISION_REQUIRED", "BLOCKED")
+            scenario.pr = scenario.prepare_pr()
+            self.check(scenario.setup(), "SETUP_PENDING", "SKIPPED")
+            scenario.merge(scenario.pr)
+            self.check(scenario.setup(), "ACTIVE", "SKIPPED")
+            self.check(scenario.setup(), "ACTIVE", "SKIPPED")
+            self.check(scenario.command("consumer-activation-verify", str(scenario.pr)), "ACTIVATED", "SKIPPED")
+
+    def test_a_failed_login_and_an_invalid_profile_have_the_inventory(self):
+        with self.scenario(2) as scenario:
+            scenario.github.repository_rulesets = lambda: []
+            scenario.github.effective_branch_rules = lambda _branch: []
+            scenario.github.branch_protection = lambda _branch: {}
+            scenario.login_error = AdminAuthError("no login")
+            result = scenario.setup()
+            self.check(result, "ADMIN_AUTH_REQUIRED", "BLOCKED")
+            self.assertNotIn("pr", result)
+        with self.scenario(3) as scenario:
+            scenario.login_error = AdminAuthError("no login")
+            with patch("p_ases.cli.activation_skip_requires_admin", return_value=True):
+                self.check(scenario.setup(), "BLOCKED", "BLOCKED")
+            scenario.profile_path.write_text("{}", encoding="utf-8", newline="\n")
+            for options in (("--skip-ruleset",), ()):
+                inventory = self.check(scenario.command("consumer-activation-setup", *options), "BLOCKED", "BLOCKED")
+                self.assertNotIn("VERIFIED", inventory.values())
 
 
 def sample_check_evidence():

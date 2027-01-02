@@ -394,7 +394,7 @@
    "test_p_ases_cli.PasesCLITests.test_v1_activation_setup_uses_ordinary_client_without_opening_admin_session",
    "test_p_ases_cli.PasesCLITests.test_v2_activation_verify_keeps_journal_writes_on_ordinary_client",
    "test_p_ases_cli.PasesCLITests.test_v1_activation_verify_uses_ordinary_client_without_admin_session",
-   "test_p_ases_cli.PasesCLITests.test_finalize_opens_admin_only_for_verified_v2_activation_history",
+   "test_deferred_issue_close.DeferredIssueCloseTests.test_v2_closes_any_issue_once_with_one_login",
    "test_p_ases_cli.PasesCLITests.test_the_merge_logs_in_only_for_a_v2_setup_pull_request"
   ],
   "TST-OAC-013": [
@@ -428,6 +428,40 @@
    "test_adc_intake.RestoreTests.test_a_file_that_appears_or_changes_during_the_restore_is_kept",
    "test_adc_intake.RestoreTests.test_every_failed_write_keeps_the_local_file",
    "test_adc_intake.RestoreTests.test_an_unverified_contract_never_reads_the_destination"
+  ],
+  "TST-F01-207": [
+   "test_deferred_issue_close.DeferredIssueCloseTests.test_v2_closes_any_issue_once_with_one_login",
+   "test_deferred_issue_close.DeferredIssueCloseTests.test_v3_closes_without_a_login_and_names_the_skipped_ruleset",
+   "test_deferred_issue_close.DeferredIssueCloseTests.test_each_changed_condition_blocks_before_the_login",
+   "test_deferred_issue_close.DeferredIssueCloseTests.test_an_issue_without_a_gate_selection_stays_open_in_each_repository",
+   "test_deferred_issue_close.DeferredIssueCloseTests.test_v3_needs_the_owner_and_the_recorded_required_checks",
+   "test_deferred_issue_close.DeferredIssueCloseTests.test_v2_stops_when_the_policy_or_the_login_fails",
+   "test_deferred_issue_close.DeferredIssueCloseTests.test_an_activation_that_changes_directly_before_the_close_blocks",
+   "test_deferred_issue_close.DeferredIssueCloseTests.test_every_exception_record_of_this_pull_request_blocks",
+   "test_deferred_issue_close.DeferredIssueCloseTests.test_other_exception_records_do_not_block",
+   "test_deferred_issue_close.DeferredIssueCloseTests.test_the_next_step_of_an_exception_follows_the_state",
+   "test_deferred_issue_close.DeferredIssueCloseTests.test_parent_undecided_and_activation_issues_stay_open",
+   "test_deferred_issue_close.DeferredIssueCloseTests.test_v1_and_no_record_wait_only_for_an_open_issue_without_an_intent",
+   "test_deferred_issue_close.DeferredIssueCloseTests.test_only_main_may_differ_from_the_intent_after_the_close",
+   "test_deferred_issue_close.DeferredIssueCloseTests.test_a_lost_response_of_the_close_is_read_back_and_never_repeated"
+  ],
+  "TST-F01-208": [
+   "test_consumer_activation.MergedSetupTests.test_setup_records_the_merged_pull_request_and_adds_nothing_later",
+   "test_consumer_activation.MergedSetupTests.test_setup_continues_after_each_early_stop",
+   "test_consumer_activation.MergedSetupTests.test_a_failed_check_stops_without_a_write_and_keeps_the_pull_request",
+   "test_consumer_activation.MergedSetupTests.test_another_unfinished_approval_stops_setup",
+   "test_consumer_activation.MergedSetupTests.test_new_setup_pr_starts_a_new_generation",
+   "test_consumer_activation.MergedSetupTests.test_new_setup_pr_is_refused_without_a_pull_request_to_give_up",
+   "test_consumer_activation.MergedSetupTests.test_a_changed_contract_or_predecessor_does_not_continue_the_old_pull_request",
+   "test_consumer_activation.MergedSetupTests.test_an_open_or_closed_pull_request_keeps_its_present_result",
+   "test_consumer_activation.MergedSetupTests.test_a_failed_login_keeps_the_checkpoint_and_offers_no_skip",
+   "test_consumer_activation.MergedSetupTests.test_a_recorded_v2_needs_a_complete_policy_read_before_a_new_setup",
+   "test_consumer_activation.MergedSetupTests.test_a_v3_record_is_effective_when_its_comment_was_created"
+  ],
+  "TST-F01-209": [
+   "test_consumer_activation.SettingInventoryTests.test_every_result_of_setup_has_the_inventory",
+   "test_consumer_activation.SettingInventoryTests.test_a_failed_login_and_an_invalid_profile_have_the_inventory",
+   "test_consumer_activation.ConsumerActivationTests.test_ruleset_write_denial_requires_exact_unchanged_plan"
   ]
  },
  "manual": {},
