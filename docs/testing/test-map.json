@@ -356,6 +356,22 @@
    "test_distribution.DistributionMigrationTests.test_the_validator_rejects_every_other_hook_definition",
    "test_cli_work_readiness.NextConditionTests.test_the_merge_needs_no_approval_after_a_review_that_named_it",
    "test_cli_work_readiness.NextConditionTests.test_each_step_with_an_approval_names_the_dialog_and_the_command"
+  ],
+  "TST-DOC-008": [
+   "test_documents.RetiredRequirementTests.test_the_record_lists_each_retired_id_with_its_reason",
+   "test_documents.RetiredRequirementTests.test_no_normative_document_uses_a_retired_id_again"
+  ],
+  "TST-DOC-009": [
+   "test_documents.SourceDocumentTests.test_a_heading_with_an_issue_number_or_a_second_number_is_reported",
+   "test_documents.SourceDocumentTests.test_a_correct_heading_is_accepted",
+   "test_documents.SourceDocumentTests.test_other_documents_and_consumer_repositories_are_not_checked",
+   "test_documents.RetiredRequirementTests.test_this_repository_passes_its_own_document_checks"
+  ],
+  "TST-DOC-010": [
+   "test_documents.SourceDocumentTests.test_a_missing_python_file_is_reported",
+   "test_documents.SourceDocumentTests.test_a_correct_or_excluded_python_name_is_accepted",
+   "test_documents.SourceDocumentTests.test_other_documents_and_consumer_repositories_are_not_checked",
+   "test_documents.RetiredRequirementTests.test_this_repository_passes_its_own_document_checks"
   ]
  },
  "manual": {},

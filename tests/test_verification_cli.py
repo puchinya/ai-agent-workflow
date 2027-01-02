@@ -789,7 +789,10 @@ class TestEvidenceCommandTests(unittest.TestCase):
         text = "\n".join(path.read_text(encoding="utf-8") for path in folder.glob("*-tests.md"))
         rows = "".join(f"| [REQ-{number}](a#b) | [{item}](a#b) |\n" for number, item in enumerate(sorted(items)))
         self.assertEqual(len(test_evidence.linked_requirements(text, rows.encode("utf-8"))), len(items))
-        self.assertGreater(len(items), 200)
+        known = json.loads((folder / "test-map.json").read_text(encoding="utf-8"))
+        # Every test item of the matrix has exactly one state in the list of tests.
+        states = [*known["mapped"], *known["manual"], *known["migrating"]]
+        self.assertEqual(sorted(states), sorted(items))
 
     def test_a_plan_cannot_leave_out_a_linked_test_item(self):
         self.write_map(mapped={"TST-AA-001": [self.NAMES["TST-AA-001"]]}, migrating=["TST-AA-002"])
