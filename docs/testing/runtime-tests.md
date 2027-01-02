@@ -79,6 +79,12 @@ The CLI cases use the current P-ASES commands. A case for old records or for an 
     - [2.33.1 ORA-F01-205 Expected result](#2331-ora-f01-205-expected-result)
   - [2.34 TST-F01-206 List of administrator logins](#234-tst-f01-206-list-of-administrator-logins)
     - [2.34.1 ORA-F01-206 Expected result](#2341-ora-f01-206-expected-result)
+  - [2.35 TST-F01-207 Close of an Issue after its Activation](#235-tst-f01-207-close-of-an-issue-after-its-activation)
+    - [2.35.1 ORA-F01-207 Expected result](#2351-ora-f01-207-expected-result)
+  - [2.36 TST-F01-208 Setup after the merge of its pull request](#236-tst-f01-208-setup-after-the-merge-of-its-pull-request)
+    - [2.36.1 ORA-F01-208 Expected result](#2361-ora-f01-208-expected-result)
+  - [2.37 TST-F01-209 Setting inventory in every Activation result](#237-tst-f01-209-setting-inventory-in-every-activation-result)
+    - [2.37.1 ORA-F01-209 Expected result](#2371-ora-f01-209-expected-result)
 - [3 Owner authorization runtime tests](#3-owner-authorization-runtime-tests)
   - [3.1 TST-OAC-002 Operator-reported trust boundary](#31-tst-oac-002-operator-reported-trust-boundary)
     - [3.1.1 ORA-OAC-002 Expected result](#311-ora-oac-002-expected-result)
@@ -279,6 +285,12 @@ The CLI cases use the current P-ASES commands. A case for old records or for an 
 - [ORA-F01-205](#ora-f01-205) — 2.33.1 ORA-F01-205 Expected result
 - [TST-F01-206](#tst-f01-206) — 2.34 TST-F01-206 List of administrator logins
 - [ORA-F01-206](#ora-f01-206) — 2.34.1 ORA-F01-206 Expected result
+- [TST-F01-207](#tst-f01-207) — 2.35 TST-F01-207 Close of an Issue after its Activation
+- [ORA-F01-207](#ora-f01-207) — 2.35.1 ORA-F01-207 Expected result
+- [TST-F01-208](#tst-f01-208) — 2.36 TST-F01-208 Setup after the merge of its pull request
+- [ORA-F01-208](#ora-f01-208) — 2.36.1 ORA-F01-208 Expected result
+- [TST-F01-209](#tst-f01-209) — 2.37 TST-F01-209 Setting inventory in every Activation result
+- [ORA-F01-209](#ora-f01-209) — 2.37.1 ORA-F01-209 Expected result
 - [TST-OAC-002](#tst-oac-002) — 3.1 TST-OAC-002 Operator-reported trust boundary
 - [ORA-OAC-002](#ora-oac-002) — 3.1.1 ORA-OAC-002 Expected result
 - [TST-OAC-003](#tst-oac-003) — 3.2 TST-OAC-003 Exact plan and live-subject validation
@@ -920,6 +932,50 @@ The correct two IDs give one write request and an applied record with the ID of 
 #### 2.34.1 ORA-F01-206 Expected result
 
 The calls and the table are equal, no other use exists, and each added use is found. Each conditional operation opens a session only when its condition is true.
+
+<a id="tst-f01-207"></a>
+<a id="tst-f01-207-close-of-an-issue-after-its-activation"></a>
+### 2.35 TST-F01-207 Close of an Issue after its Activation
+
+**Setup and action:** Run `delivery finalize` from the command line entry with a fake GitHub and several Issue numbers. Do not replace the proof functions. Replace only the administrator login, the local Git state, and the Ruleset reads. Use V2 and V3, this repository, and another repository for V3.
+
+Then change one condition at a time: the user, the profile, the ADC, the Required Checks, main, the worktree, the review mode, the Ruleset, the Gate Selection, the creation time of the Issue, the time of the Activation, the state of the Issue, and the close intent. Use a parent Issue, an Issue whose kind cannot be decided, and the Activation Issue. Add each kind of exception record, an unreadable record, an incomplete comment list, and a merge commit with the sentence of an exception merge. Change the Activation directly before the close. Lose the response of the close. Move main after the close.
+
+<a id="ora-f01-207"></a>
+<a id="ora-f01-207-expected-result"></a>
+#### 2.35.1 ORA-F01-207 Expected result
+
+V2 and V3 close the Issue with one request. V2 opens one login, and V3 opens none. The result and the intent of V3 have the reason of the skipped Ruleset and no Ruleset ID or digest. The intent of V2 keeps its fields.
+
+Each changed condition gives `BLOCKED` with no close request. A condition that is known before the login gives no login. An exception of another pull request and a continuation do not block. The next step for an exception depends on the state. V1 and a missing record give `MERGED_AWAITING_ISSUE_COMPLETION` only for an open Issue without an intent. After the close, a moved main keeps `FINALIZED`. A lost response never causes a second request.
+
+<a id="tst-f01-208"></a>
+<a id="tst-f01-208-setup-after-the-merge-of-its-pull-request"></a>
+### 2.36 TST-F01-208 Setup after the merge of its pull request
+
+**Setup and action:** For V2 and V3, merge the setup pull request, move main, and run setup twice. Stop before the record in each place: only the ADC is approved, only the approval comment exists, and the record exists with an old checkpoint. Run setup again each time.
+
+Make the checks fail: a temporary read error, a changed policy, a failed Required Check, a changed profile on main, and another unfinished approval. Use `--new-setup-pr` with a merged V2 pull request, without one, with `--skip-ruleset`, and with an approval comment. Change the ADC or the predecessor. Make the login fail before and after the record. Make one policy read fail after the record, and change the policy after the record.
+
+<a id="ora-f01-208"></a>
+<a id="ora-f01-208-expected-result"></a>
+#### 2.36.1 ORA-F01-208 Expected result
+
+Setup records the Activation without a new pull request, also after each early stop. The next setup adds no pull request and no record. Each failure adds neither. The checkpoint keeps the number of the V2 pull request, and the checkpoint of V3 does not change. After a temporary error the next setup records the Activation.
+
+`--new-setup-pr` creates a pull request of a new generation, and it is refused in the other three cases. A changed ADC or predecessor does not continue the old pull request. A failed login keeps the checkpoint and does not offer to skip the Ruleset. A failed policy read after the record adds no pull request. A changed policy starts a new setup.
+
+<a id="tst-f01-209"></a>
+<a id="tst-f01-209-setting-inventory-in-every-activation-result"></a>
+### 2.37 TST-F01-209 Setting inventory in every Activation result
+
+**Setup and action:** Read the result of each end of setup for V1, V2, and V3, of a successful verify, and of each question about skipping the Ruleset. Include a failed login, an invalid profile, and a rejected Ruleset write.
+
+<a id="ora-f01-209"></a>
+<a id="ora-f01-209-expected-result"></a>
+#### 2.37.1 ORA-F01-209 Expected result
+
+Every result has the five settings with a state of [REQ-F01-209](../specs/workflow-spec.md#req-f01-209). A skipped Ruleset gives `SKIPPED` for the Ruleset and the effective policy. No unverified setting is `VERIFIED`.
 
 <a id="issue-81-standard-host-owner-authorization-runtime-tests"></a>
 <a id="owner-authorization-runtime-tests"></a>

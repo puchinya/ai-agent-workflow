@@ -539,7 +539,7 @@ Policy or locator changes require a new setup PR and explicit admin merge. The s
 
 **Setup and action:** Configure explicit `solo_owner`, the four trusted Required Checks with App ID 15368, and the Activation Issue/history. Start with an empty Ruleset and invoke `consumer-activation-setup`; verify the exact committed setup branch and canonical policy plan are persisted but no V2 setup PR or Ruleset write exists. Exercise exact owner decision plus trusted Admin apply, then resume Activation and verify it reads the already-owned policy as zero-write `NOOP` before creating the policy-bound setup PR.
 
-Also test a matching owned Ruleset, an owned drift requiring one authorized PUT, stale profile/branch/plan subjects and automatic plan regeneration, a changed effective-policy digest against an existing open setup PR (preserve the old immutable proposal and create a new branch/plan/PR generation), missing check/App ID inputs, wrong default branch, inactive enforcement, wrong check context/App ID, nonzero approvals, bypass actors, missing `non_fast_forward`, unresolved review threads, unowned collision, legacy conflict, and unavailable 403 reads.
+Also test a matching owned Ruleset, an owned drift requiring one authorized PUT, stale profile/branch/plan subjects and automatic plan regeneration, a changed effective-policy digest against an existing open setup PR (preserve the old immutable proposal and create a new branch/plan/PR generation), a merged setup PR ([TST-F01-208](runtime-tests.md#tst-f01-208)), missing check/App ID inputs, wrong default branch, inactive enforcement, wrong check context/App ID, nonzero approvals, bypass actors, missing `non_fast_forward`, unresolved review threads, unowned collision, legacy conflict, and unavailable 403 reads.
 
 In `external_reviewer`, verify a missing required-check identity is `INPUT_REQUIRED` with no setup PR and that the complete inventory reports the solo-owner managed Ruleset as `UNSUPPORTED` while preserving V1 behavior.
 
@@ -589,13 +589,13 @@ Successor-only corruption does not invalidate a valid old V1 Issue. Corruption w
 <a id="tst-f01-011-v2-record-creation-time"></a>
 ### 2.17 TST-F01-011 V2 record creation time
 
-**Setup and action:** Compare Issue `created_at` with the V2 setup PR `merged_at` and Activation record comment `created_at`. Create Issues before merge, between merge and record publication, exactly at record time, and after record time.
+**Setup and action:** For V2 and V3, compare Issue `created_at` with the setup PR `merged_at` and the Activation record comment `created_at`. Create Issues before merge, between merge and record publication, exactly at record time, and after record time.
 
 <a id="ora-f01-011"></a>
 <a id="ora-f01-011-expected-result"></a>
 #### 2.17.1 ORA-F01-011 Expected result
 
-V2 eligibility begins strictly after the Activation record comment's GitHub creation time. Issues in the merge-to-record interval continue using the latest eligible V1 Activation.
+V2 and V3 eligibility begins strictly after the Activation record comment's GitHub creation time. Issues in the merge-to-record interval continue using the latest eligible earlier Activation.
 
 <a id="tst-f01-012"></a>
 <a id="tst-f01-012-prefix-and-full-history-validation"></a>
@@ -615,7 +615,7 @@ Existing Issue reads validate exactly the Activation prefix through their select
 
 **Setup and action:** For an ordinary PR with `Closes #N`, let GitHub close the Issue after the merge. Verify that `delivery finalize` reports the result and sends no close write. Make the Ruleset and effective-policy APIs return 403 or become unavailable, and verify that Final Delivery never calls them. Give the merge gate valid and malformed Final Delivery records of V1, V2, and V3.
 
-For a PR with exactly one standalone `Refs #N`, use different Issue numbers. Merge the PR, and then vary the Activation history: no V2 record, only V1 records, a V3 record that skipped the Ruleset, a V2 record that is older than the merge, policy drift, and a 403 response. Also close the Issue without a matching intent, lose the close response, and keep an intent while the Issue stays OPEN. Count every Issue PATCH.
+For a PR with exactly one standalone `Refs #N`, use different Issue numbers. Merge the PR, and then vary the Activation history: no record, only V1 records, a V2 or V3 record that is older than the merge, policy drift, and a 403 response. Also close the Issue without a matching intent, lose the close response, and keep an intent while the Issue stays OPEN. Count every Issue PATCH.
 
 Test the closing-reference detector with `close`/`closes`/`closed`, `fix`/`fixes`/`fixed`, and `resolve`/`resolves`/`resolved` in any letter case, with an optional colon, and with `#N` and `OWNER/REPO#N`. Put them in the PR title and body, every commit message, and the planned merge message. Include the same number in another repository, duplicate or wrong `Refs`, a non-empty `closingIssuesReferences`, an auto-closing cross-reference, and incomplete GraphQL pages.
 
@@ -631,11 +631,9 @@ An ordinary PR keeps a standalone `Closes #N`, and GitHub closes the Issue. Fina
 
 Any Issue can use `Refs #N`; no rule depends on the Issue number. Before the merge, the PR body, all commit messages, the planned merge message, and the GitHub closing metadata must prove that the merge cannot close the Issue. A closing reference, a wrong association, or an incomplete read blocks with zero merge requests. The detector compares the repository name without letter case, so the same number in another repository is a different Issue.
 
-After the merge, the Issue stays OPEN with `MERGED_AWAITING_ISSUE_COMPLETION` until the latest Activation record has schema V2 and a verified policy. The Activation must become `ACTIVE` after the merge. Then P-ASES writes one durable close intent, sends one PATCH, and reads back the CLOSED state. An older Activation, or an Issue that closed without the matching intent, is `BLOCKED`. An ambiguous PATCH is never repeated.
+After the merge, the Issue stays OPEN with `MERGED_AWAITING_ISSUE_COMPLETION` until the latest Activation record has schema V2 or V3. The Activation must become `ACTIVE` after the merge, and its proof must pass ([ORA-F01-207](runtime-tests.md#ora-f01-207)). Then P-ASES writes one durable close intent, sends one PATCH, and reads back the CLOSED state. An older Activation, or an Issue that closed without the matching intent, is `BLOCKED`. An ambiguous PATCH is never repeated.
 
 For a valid Activation base transition, `pr ensure` appends a V2 PRBinding and keeps the original ExecutionBinding and V1 PRBinding bytes. Ordinary main drift, an extra commit, a wrong setup PR or merge SHA, a profile mismatch, a changed code patch, a wrong target, or changed evidence is rejected.
-
-**Note:** Two limits prevent this close from the command line today. An Activation that skipped the Ruleset has schema V3. Also, the command opens the administrator session of the policy check only for Issue #63, so another Issue stops with `BLOCKED` today; the tests replace this check. [Issue #144](https://github.com/puchinya/ai-agent-workflow/issues/144) decides the correction.
 
 <a id="tst-f01-014"></a>
 <a id="220-tst-f01-014-activation-admin-session-and-approval-separation"></a>

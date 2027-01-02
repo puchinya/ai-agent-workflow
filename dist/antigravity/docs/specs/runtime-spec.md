@@ -330,9 +330,7 @@ Ordinary Phase, Readiness, User Review, and owner merge checks do not query the 
 
 `delivery finalize ISSUE PR` needs a merged pull request whose merge commit is in the default branch. For `Closes #N`, it only reads, and GitHub must have closed the Issue.
 
-For `Refs #N`, `delivery finalize` closes the Issue only when the latest Activation record has schema V2 and became effective after the merge. It also reads the current Ruleset and effective policy from a clean local default worktree at current main.
-
-When no Activation record exists, or the latest one has another schema, the command returns `MERGED_AWAITING_ISSUE_COMPLETION`. It returns `BLOCKED` for a V2 Activation that became effective before the merge, an Issue that was closed in another way, a policy difference, or an unreadable state. Two limits prevent this close today. An Activation that skipped the Ruleset has schema V3. Also, the command opens the administrator session of the policy check only for Issue #63, so another Issue stops with `BLOCKED` today. [Issue #144](https://github.com/puchinya/ai-agent-workflow/issues/144) tracks both.
+For `Refs #N`, `delivery finalize` closes the Issue only when the latest Activation record has schema V2 or V3 and became effective after the merge. [REQ-F01-207](workflow-spec.md#req-f01-207) defines the order of the checks, the Issues that stay open, and the results. For V2 it opens the administrator login only after every other check passed, and then reads the Ruleset and the effective policy. For V3 it opens no login and reports the Ruleset as skipped. Both need a clean local default worktree at the current main.
 
 The command stores one exclusive close intent, sends at most one close request, and reads the Issue state directly, in the list, and directly again. After an unclear response, it only reads the state. It never repeats the request and never reopens an Issue.
 
@@ -858,6 +856,8 @@ External-reviewer mode retains formal evidence from the explicitly authenticated
 Exclude verified nonparticipants from reserved User Review carrier histories before parsing. Apply this boundary to approval, rework and recovery readers and publishers. Malformed eligible records and owner identity mismatches remain blocking.
 
 For V3 skipped Ruleset setup, bind the existing separate PR_MERGE decision to the exact repository owner, Activation Issue, setup PR HEAD, base and PR content. The setup PR must leave the Activation Issue open. Verify trusted checks before the merge, and an independent approval on the exact HEAD or the solo-owner review that the plan selects ([REQ-E2E-001](workflow-spec.md#req-e2e-001)). This path supports the verified consumer repository identity without changing the pinned V2 history.
+
+After the merge of a setup PR, `delivery consumer-activation-setup` continues with this PR and records the Activation ([REQ-F01-208](workflow-spec.md#req-f01-208)). For V3, use `--skip-ruleset` again. `--new-setup-pr` gives up a merged V2 setup PR that cannot be verified and starts a new setup.
 
 <a id="issue-101-process-guards"></a>
 <a id="process-guards"></a>

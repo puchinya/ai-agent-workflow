@@ -37,35 +37,38 @@
   - [9.11 REQ-F01-013 Bootstrap and review gates](#911-req-f01-013-bootstrap-and-review-gates)
   - [9.12 REQ-F01-014 Activation-scoped temporary admin authentication](#912-req-f01-014-activation-scoped-temporary-admin-authentication)
   - [9.13 REQ-F01-206 Operations that need the administrator login](#913-req-f01-206-operations-that-need-the-administrator-login)
-  - [9.14 REQ-F01-015 Owner-authorized decisions and separated operations](#914-req-f01-015-owner-authorized-decisions-and-separated-operations)
-  - [9.15 REQ-F01-016 Native Independent Review execution and confidence](#915-req-f01-016-native-independent-review-execution-and-confidence)
-  - [9.16 REQ-F01-031 Generic Phase restart authorization](#916-req-f01-031-generic-phase-restart-authorization)
-  - [9.17 REQ-F01-032 Eligible Issue and Binding](#917-req-f01-032-eligible-issue-and-binding)
-  - [9.18 REQ-F01-033 Append-only Phase restart records](#918-req-f01-033-append-only-phase-restart-records)
-  - [9.19 REQ-F01-034 One-shot label transition and recovery](#919-req-f01-034-one-shot-label-transition-and-recovery)
-  - [9.20 REQ-F01-035 Active Phase generation](#920-req-f01-035-active-phase-generation)
-  - [9.21 REQ-F01-037 ADC is the sole Phase restart approval](#921-req-f01-037-adc-is-the-sole-phase-restart-approval)
-  - [9.22 REQ-F01-038 Missing historical Binding provenance](#922-req-f01-038-missing-historical-binding-provenance)
-  - [9.23 REQ-F01-042 Active epoch in bindings and checkpoints](#923-req-f01-042-active-epoch-in-bindings-and-checkpoints)
-  - [9.24 REQ-F01-043 Agent-neutral local eligibility](#924-req-f01-043-agent-neutral-local-eligibility)
-  - [9.25 REQ-F01-044 Isolated device authentication and complete Admin readback](#925-req-f01-044-isolated-device-authentication-and-complete-admin-readback)
-  - [9.26 REQ-F01-045 Separated Ruleset and merge authority](#926-req-f01-045-separated-ruleset-and-merge-authority)
-  - [9.27 REQ-F01-071 Execution epoch reset](#927-req-f01-071-execution-epoch-reset)
-  - [9.28 REQ-F01-073 Active identity in Readiness evidence](#928-req-f01-073-active-identity-in-readiness-evidence)
-  - [9.29 REQ-F01-148 Verify the solo-owner identity](#929-req-f01-148-verify-the-solo-owner-identity)
-  - [9.30 REQ-F01-165 Verify the current ADC and direct predecessor declaration](#930-req-f01-165-verify-the-current-adc-and-direct-predecessor-declaration)
-  - [9.31 REQ-F01-166 Apply one strict history rule to every generation](#931-req-f01-166-apply-one-strict-history-rule-to-every-generation)
-  - [9.32 REQ-F01-167 Verify authorized historical commit segments generically](#932-req-f01-167-verify-authorized-historical-commit-segments-generically)
-  - [9.33 REQ-F01-170 Accept every valid post-rework phase label](#933-req-f01-170-accept-every-valid-post-rework-phase-label)
-  - [9.34 REQ-F01-171 Batch current ADC pointer snapshots without weakening validation](#934-req-f01-171-batch-current-adc-pointer-snapshots-without-weakening-validation)
-  - [9.35 REQ-F01-172 Preserve V2 and apply one exact V3 phase-rework generation](#935-req-f01-172-preserve-v2-and-apply-one-exact-v3-phase-rework-generation)
-  - [9.36 REQ-F01-173 Apply one event/publication window to V2 and V3](#936-req-f01-173-apply-one-eventpublication-window-to-v2-and-v3)
-  - [9.37 REQ-F01-174 Validate the immutable V3 origin and active pair](#937-req-f01-174-validate-the-immutable-v3-origin-and-active-pair)
-  - [9.38 REQ-F01-175 Bound the successor commit and Phase continuation](#938-req-f01-175-bound-the-successor-commit-and-phase-continuation)
-  - [9.39 REQ-F01-176 Reuse exact verified ADC ranges within one command](#939-req-f01-176-reuse-exact-verified-adc-ranges-within-one-command)
-  - [9.40 REQ-F01-177 Bound GitHub API child execution](#940-req-f01-177-bound-github-api-child-execution)
-  - [9.41 REQ-F01-178 Parse the current continuation marker by schema](#941-req-f01-178-parse-the-current-continuation-marker-by-schema)
-  - [9.42 REQ-F01-179 Share history validation across nested lifecycle readers](#942-req-f01-179-share-history-validation-across-nested-lifecycle-readers)
+  - [9.14 REQ-F01-207 Close of an Issue after its Activation](#914-req-f01-207-close-of-an-issue-after-its-activation)
+  - [9.15 REQ-F01-208 Setup after the merge of its pull request](#915-req-f01-208-setup-after-the-merge-of-its-pull-request)
+  - [9.16 REQ-F01-209 Setting inventory in every Activation result](#916-req-f01-209-setting-inventory-in-every-activation-result)
+  - [9.17 REQ-F01-015 Owner-authorized decisions and separated operations](#917-req-f01-015-owner-authorized-decisions-and-separated-operations)
+  - [9.18 REQ-F01-016 Native Independent Review execution and confidence](#918-req-f01-016-native-independent-review-execution-and-confidence)
+  - [9.19 REQ-F01-031 Generic Phase restart authorization](#919-req-f01-031-generic-phase-restart-authorization)
+  - [9.20 REQ-F01-032 Eligible Issue and Binding](#920-req-f01-032-eligible-issue-and-binding)
+  - [9.21 REQ-F01-033 Append-only Phase restart records](#921-req-f01-033-append-only-phase-restart-records)
+  - [9.22 REQ-F01-034 One-shot label transition and recovery](#922-req-f01-034-one-shot-label-transition-and-recovery)
+  - [9.23 REQ-F01-035 Active Phase generation](#923-req-f01-035-active-phase-generation)
+  - [9.24 REQ-F01-037 ADC is the sole Phase restart approval](#924-req-f01-037-adc-is-the-sole-phase-restart-approval)
+  - [9.25 REQ-F01-038 Missing historical Binding provenance](#925-req-f01-038-missing-historical-binding-provenance)
+  - [9.26 REQ-F01-042 Active epoch in bindings and checkpoints](#926-req-f01-042-active-epoch-in-bindings-and-checkpoints)
+  - [9.27 REQ-F01-043 Agent-neutral local eligibility](#927-req-f01-043-agent-neutral-local-eligibility)
+  - [9.28 REQ-F01-044 Isolated device authentication and complete Admin readback](#928-req-f01-044-isolated-device-authentication-and-complete-admin-readback)
+  - [9.29 REQ-F01-045 Separated Ruleset and merge authority](#929-req-f01-045-separated-ruleset-and-merge-authority)
+  - [9.30 REQ-F01-071 Execution epoch reset](#930-req-f01-071-execution-epoch-reset)
+  - [9.31 REQ-F01-073 Active identity in Readiness evidence](#931-req-f01-073-active-identity-in-readiness-evidence)
+  - [9.32 REQ-F01-148 Verify the solo-owner identity](#932-req-f01-148-verify-the-solo-owner-identity)
+  - [9.33 REQ-F01-165 Verify the current ADC and direct predecessor declaration](#933-req-f01-165-verify-the-current-adc-and-direct-predecessor-declaration)
+  - [9.34 REQ-F01-166 Apply one strict history rule to every generation](#934-req-f01-166-apply-one-strict-history-rule-to-every-generation)
+  - [9.35 REQ-F01-167 Verify authorized historical commit segments generically](#935-req-f01-167-verify-authorized-historical-commit-segments-generically)
+  - [9.36 REQ-F01-170 Accept every valid post-rework phase label](#936-req-f01-170-accept-every-valid-post-rework-phase-label)
+  - [9.37 REQ-F01-171 Batch current ADC pointer snapshots without weakening validation](#937-req-f01-171-batch-current-adc-pointer-snapshots-without-weakening-validation)
+  - [9.38 REQ-F01-172 Preserve V2 and apply one exact V3 phase-rework generation](#938-req-f01-172-preserve-v2-and-apply-one-exact-v3-phase-rework-generation)
+  - [9.39 REQ-F01-173 Apply one event/publication window to V2 and V3](#939-req-f01-173-apply-one-eventpublication-window-to-v2-and-v3)
+  - [9.40 REQ-F01-174 Validate the immutable V3 origin and active pair](#940-req-f01-174-validate-the-immutable-v3-origin-and-active-pair)
+  - [9.41 REQ-F01-175 Bound the successor commit and Phase continuation](#941-req-f01-175-bound-the-successor-commit-and-phase-continuation)
+  - [9.42 REQ-F01-176 Reuse exact verified ADC ranges within one command](#942-req-f01-176-reuse-exact-verified-adc-ranges-within-one-command)
+  - [9.43 REQ-F01-177 Bound GitHub API child execution](#943-req-f01-177-bound-github-api-child-execution)
+  - [9.44 REQ-F01-178 Parse the current continuation marker by schema](#944-req-f01-178-parse-the-current-continuation-marker-by-schema)
+  - [9.45 REQ-F01-179 Share history validation across nested lifecycle readers](#945-req-f01-179-share-history-validation-across-nested-lifecycle-readers)
 - [10 Integration, rework, recovery, and edit scope](#10-integration-rework-recovery-and-edit-scope)
   - [10.1 REQ-F01-180 Keep the frozen origin and effective base distinct](#101-req-f01-180-keep-the-frozen-origin-and-effective-base-distinct)
   - [10.2 REQ-F01-181 Bind one exact main integration authorization](#102-req-f01-181-bind-one-exact-main-integration-authorization)
@@ -146,35 +149,38 @@
 - [REQ-F01-013](#req-f01-013) — 9.11 REQ-F01-013 Bootstrap and review gates
 - [REQ-F01-014](#req-f01-014) — 9.12 REQ-F01-014 Activation-scoped temporary admin authentication
 - [REQ-F01-206](#req-f01-206) — 9.13 REQ-F01-206 Operations that need the administrator login
-- [REQ-F01-015](#req-f01-015) — 9.14 REQ-F01-015 Owner-authorized decisions and separated operations
-- [REQ-F01-016](#req-f01-016) — 9.15 REQ-F01-016 Native Independent Review execution and confidence
-- [REQ-F01-031](#req-f01-031) — 9.16 REQ-F01-031 Generic Phase restart authorization
-- [REQ-F01-032](#req-f01-032) — 9.17 REQ-F01-032 Eligible Issue and Binding
-- [REQ-F01-033](#req-f01-033) — 9.18 REQ-F01-033 Append-only Phase restart records
-- [REQ-F01-034](#req-f01-034) — 9.19 REQ-F01-034 One-shot label transition and recovery
-- [REQ-F01-035](#req-f01-035) — 9.20 REQ-F01-035 Active Phase generation
-- [REQ-F01-037](#req-f01-037) — 9.21 REQ-F01-037 ADC is the sole Phase restart approval
-- [REQ-F01-038](#req-f01-038) — 9.22 REQ-F01-038 Missing historical Binding provenance
-- [REQ-F01-042](#req-f01-042) — 9.23 REQ-F01-042 Active epoch in bindings and checkpoints
-- [REQ-F01-043](#req-f01-043) — 9.24 REQ-F01-043 Agent-neutral local eligibility
-- [REQ-F01-044](#req-f01-044) — 9.25 REQ-F01-044 Isolated device authentication and complete Admin readback
-- [REQ-F01-045](#req-f01-045) — 9.26 REQ-F01-045 Separated Ruleset and merge authority
-- [REQ-F01-071](#req-f01-071) — 9.27 REQ-F01-071 Execution epoch reset
-- [REQ-F01-073](#req-f01-073) — 9.28 REQ-F01-073 Active identity in Readiness evidence
-- [REQ-F01-148](#req-f01-148) — 9.29 REQ-F01-148 Verify the solo-owner identity
-- [REQ-F01-165](#req-f01-165) — 9.30 REQ-F01-165 Verify the current ADC and direct predecessor declaration
-- [REQ-F01-166](#req-f01-166) — 9.31 REQ-F01-166 Apply one strict history rule to every generation
-- [REQ-F01-167](#req-f01-167) — 9.32 REQ-F01-167 Verify authorized historical commit segments generically
-- [REQ-F01-170](#req-f01-170) — 9.33 REQ-F01-170 Accept every valid post-rework phase label
-- [REQ-F01-171](#req-f01-171) — 9.34 REQ-F01-171 Batch current ADC pointer snapshots without weakening validation
-- [REQ-F01-172](#req-f01-172) — 9.35 REQ-F01-172 Preserve V2 and apply one exact V3 phase-rework generation
-- [REQ-F01-173](#req-f01-173) — 9.36 REQ-F01-173 Apply one event/publication window to V2 and V3
-- [REQ-F01-174](#req-f01-174) — 9.37 REQ-F01-174 Validate the immutable V3 origin and active pair
-- [REQ-F01-175](#req-f01-175) — 9.38 REQ-F01-175 Bound the successor commit and Phase continuation
-- [REQ-F01-176](#req-f01-176) — 9.39 REQ-F01-176 Reuse exact verified ADC ranges within one command
-- [REQ-F01-177](#req-f01-177) — 9.40 REQ-F01-177 Bound GitHub API child execution
-- [REQ-F01-178](#req-f01-178) — 9.41 REQ-F01-178 Parse the current continuation marker by schema
-- [REQ-F01-179](#req-f01-179) — 9.42 REQ-F01-179 Share history validation across nested lifecycle readers
+- [REQ-F01-207](#req-f01-207) — 9.14 REQ-F01-207 Close of an Issue after its Activation
+- [REQ-F01-208](#req-f01-208) — 9.15 REQ-F01-208 Setup after the merge of its pull request
+- [REQ-F01-209](#req-f01-209) — 9.16 REQ-F01-209 Setting inventory in every Activation result
+- [REQ-F01-015](#req-f01-015) — 9.17 REQ-F01-015 Owner-authorized decisions and separated operations
+- [REQ-F01-016](#req-f01-016) — 9.18 REQ-F01-016 Native Independent Review execution and confidence
+- [REQ-F01-031](#req-f01-031) — 9.19 REQ-F01-031 Generic Phase restart authorization
+- [REQ-F01-032](#req-f01-032) — 9.20 REQ-F01-032 Eligible Issue and Binding
+- [REQ-F01-033](#req-f01-033) — 9.21 REQ-F01-033 Append-only Phase restart records
+- [REQ-F01-034](#req-f01-034) — 9.22 REQ-F01-034 One-shot label transition and recovery
+- [REQ-F01-035](#req-f01-035) — 9.23 REQ-F01-035 Active Phase generation
+- [REQ-F01-037](#req-f01-037) — 9.24 REQ-F01-037 ADC is the sole Phase restart approval
+- [REQ-F01-038](#req-f01-038) — 9.25 REQ-F01-038 Missing historical Binding provenance
+- [REQ-F01-042](#req-f01-042) — 9.26 REQ-F01-042 Active epoch in bindings and checkpoints
+- [REQ-F01-043](#req-f01-043) — 9.27 REQ-F01-043 Agent-neutral local eligibility
+- [REQ-F01-044](#req-f01-044) — 9.28 REQ-F01-044 Isolated device authentication and complete Admin readback
+- [REQ-F01-045](#req-f01-045) — 9.29 REQ-F01-045 Separated Ruleset and merge authority
+- [REQ-F01-071](#req-f01-071) — 9.30 REQ-F01-071 Execution epoch reset
+- [REQ-F01-073](#req-f01-073) — 9.31 REQ-F01-073 Active identity in Readiness evidence
+- [REQ-F01-148](#req-f01-148) — 9.32 REQ-F01-148 Verify the solo-owner identity
+- [REQ-F01-165](#req-f01-165) — 9.33 REQ-F01-165 Verify the current ADC and direct predecessor declaration
+- [REQ-F01-166](#req-f01-166) — 9.34 REQ-F01-166 Apply one strict history rule to every generation
+- [REQ-F01-167](#req-f01-167) — 9.35 REQ-F01-167 Verify authorized historical commit segments generically
+- [REQ-F01-170](#req-f01-170) — 9.36 REQ-F01-170 Accept every valid post-rework phase label
+- [REQ-F01-171](#req-f01-171) — 9.37 REQ-F01-171 Batch current ADC pointer snapshots without weakening validation
+- [REQ-F01-172](#req-f01-172) — 9.38 REQ-F01-172 Preserve V2 and apply one exact V3 phase-rework generation
+- [REQ-F01-173](#req-f01-173) — 9.39 REQ-F01-173 Apply one event/publication window to V2 and V3
+- [REQ-F01-174](#req-f01-174) — 9.40 REQ-F01-174 Validate the immutable V3 origin and active pair
+- [REQ-F01-175](#req-f01-175) — 9.41 REQ-F01-175 Bound the successor commit and Phase continuation
+- [REQ-F01-176](#req-f01-176) — 9.42 REQ-F01-176 Reuse exact verified ADC ranges within one command
+- [REQ-F01-177](#req-f01-177) — 9.43 REQ-F01-177 Bound GitHub API child execution
+- [REQ-F01-178](#req-f01-178) — 9.44 REQ-F01-178 Parse the current continuation marker by schema
+- [REQ-F01-179](#req-f01-179) — 9.45 REQ-F01-179 Share history validation across nested lifecycle readers
 - [REQ-F01-180](#req-f01-180) — 10.1 REQ-F01-180 Keep the frozen origin and effective base distinct
 - [REQ-F01-181](#req-f01-181) — 10.2 REQ-F01-181 Bind one exact main integration authorization
 - [REQ-F01-182](#req-f01-182) — 10.3 REQ-F01-182 Validate integration evidence read-only
@@ -539,9 +545,7 @@ Final Delivery keeps human User Review, mode-specific GitHub review evidence, ex
 
 `delivery finalize` never merges. For a pull request with `Closes #N`, it only reads what GitHub confirms after the authorized merge. For a merged pull request with one `Refs #N`, it can close that Issue one time. This rule applies to every ordinary Issue number.
 
-The deferred close needs the newest Activation record of the repository. That record must use schema version 2 and must have become effective after the merge. Without such a record or its current policy proof, the result is `MERGED_AWAITING_ISSUE_COMPLETION`. The result is `BLOCKED` when the Activation did not follow the merge, or when a closed Issue or an existing close intent cannot be reconciled. The command writes one durable close intent before one close request. After an ambiguous response it only reads, and it never repeats the request.
-
-Note: two limits prevent this completion today. An Activation that skipped the Ruleset uses schema version 3, which the command does not accept. Also, the command opens the administrator session of the policy check only for Issue #63, so another Issue stops with `BLOCKED` today. [#144](https://github.com/puchinya/ai-agent-workflow/issues/144) decides the correction.
+[REQ-F01-207](#req-f01-207) defines the conditions of this close, the Issues that it excludes, and its results. The command writes one durable close intent before one close request. After an ambiguous response it only reads, and it never repeats the request.
 
 Gate selection is recorded immutably when work starts and remains fixed if the PR HEAD changes or a check becomes blocked. An Issue outside the closed migration cohort #26 to #32 selects `p-ases-v1` from the verified consumer Activation history of its repository. An Issue with a valid `PASES_GATE_SELECTION_V1` record keeps the exact Activation that the record names. Another Issue uses the newest verified Activation that became effective before the creation of the Issue. Without one, no gate is selected.
 
@@ -566,7 +570,7 @@ Migration issue numbers, child sets, branch pairs, and parent evidence MUST NOT 
 
 Consumer approval and Activation history are append-only comments. A record identifies the exact approved ADC, canonical Activation profile digest, setup PR merge and verified `merged_at`, admin, predecessor, and the exact trusted Required Check Run IDs with their name, App ID, head SHA, status, conclusion, and timestamps. For each required check, issuance selects the latest matching run created no later than `merged_at`, ordered by `(created_at, Check Run ID)` to resolve timestamp ties deterministically. The selected run must be completed successfully with `completed_at <= merged_at`.
 
-A failed or pending latest run at merge blocks Activation even if a later rerun succeeds; only a qualifying pre-merge run ID may be pinned. For a V1 record, verified PR `merged_at`, rather than the later comment publication time, is the effective Activation time. [REQ-F01-011](#req-f01-011) defines the time for V2. Historical reads fetch each recorded Check Run by ID and compare its pinned evidence and merge-time bound; later reruns do not replace the issuance-time evidence.
+A failed or pending latest run at merge blocks Activation even if a later rerun succeeds; only a qualifying pre-merge run ID may be pinned. For a V1 record, verified PR `merged_at`, rather than the later comment publication time, is the effective Activation time. [REQ-F01-011](#req-f01-011) defines the time for V2 and V3. Historical reads fetch each recorded Check Run by ID and compare its pinned evidence and merge-time bound; later reruns do not replace the issuance-time evidence.
 
 <a id="req-f01-005"></a>
 <a id="req-f01-005-eligibility-by-activation-time"></a>
@@ -588,9 +592,9 @@ The public Consumer Activation setup action MUST orchestrate discovery, safe set
 
 Cloud, hosted, CI, remote, noninteractive, and unconfirmed contexts MUST block before live writes. The guard is an operational trust check, not cryptographic host attestation. The command MUST NOT require the user to run an unrelated manual Ruleset preparation flow before Activation. Before a V2 setup PR exists, the committed setup-branch profile bytes and exact HEAD MUST be bound to the canonical policy plan. The PR marker and V2 record MUST bind the verified setup branch, Ruleset ID, applied-record ID, and effective-policy digest.
 
-If current policy differs from an existing immutable setup PR proposal, the runtime MUST prepare a new exact setup generation and plan; it MUST NOT rewrite the old proposal or mark its old policy evidence as current. Before recording V2, the runtime MUST verify the default branch's active effective protection and complete trusted Required Check `(context, App ID)` set, and repeat the readback immediately before publication.
+If current policy differs from an existing immutable setup PR proposal, the runtime MUST prepare a new exact setup generation and plan; it MUST NOT rewrite the old proposal or mark its old policy evidence as current. This rule applies to an open setup PR. [REQ-F01-208](#req-f01-208) applies to a merged one. Before recording V2, the runtime MUST verify the default branch's active effective protection and complete trusted Required Check `(context, App ID)` set, and repeat the readback immediately before publication.
 
-It MUST read the branch, effective rules, Ruleset details, and legacy branch-protection endpoint; an HTTP 403 or partial response is `UNAVAILABLE`, never evidence that protection is absent. The Activation result MUST include a complete mode-specific required-setting inventory using `VERIFIED`, `NEEDS_APPLY`, `UNSUPPORTED`, or `BLOCKED`; in `external_reviewer`, V1 does not require the solo-owner managed Ruleset, so its inventory reports that setting as `UNSUPPORTED` without treating it as unmet. It MUST NOT claim `ACTIVE` while a mode-required setting is unmet.
+It MUST read the branch, effective rules, Ruleset details, and legacy branch-protection endpoint; an HTTP 403 or partial response is `UNAVAILABLE`, never evidence that protection is absent. The Activation result MUST include a complete mode-specific required-setting inventory ([REQ-F01-209](#req-f01-209)). In `external_reviewer`, V1 does not require the solo-owner managed Ruleset, so its inventory reports that setting as `UNSUPPORTED` without treating it as unmet. It MUST NOT claim `ACTIVE` while a mode-required setting is unmet.
 
 <a id="req-f01-009"></a>
 <a id="req-f01-009-approved-ruleset-management"></a>
@@ -639,7 +643,7 @@ V1 Activation comments, their original `merged_at`, and every existing Issue ADC
 <a id="req-f01-011-v2-effective-time"></a>
 ### 9.9 REQ-F01-011 V2 effective time
 
-V2 setup, approval, and Activation records are append-only and versioned. V2 becomes effective at the GitHub `created_at` timestamp of the Activation record comment. An Issue created after setup PR merge but before that comment is not authorized by V2; if eligible under V1, it continues to use V1.
+The setup, approval, and Activation records of V2 and V3 are append-only and versioned. V2 and V3 become effective at the GitHub `created_at` timestamp of the Activation record comment. An Issue created after the setup PR merge but before that comment is not authorized by the new record. If an earlier Activation covers the Issue, the Issue uses that Activation.
 
 <a id="req-f01-012"></a>
 <a id="req-f01-012-activation-history-prefix"></a>
@@ -697,13 +701,104 @@ Only these operations may request the temporary administrator login:
 | `delivery consumer-activation-setup` | Without `--skip-ruleset`: the profile has the mode `solo_owner`. With `--skip-ruleset`: the local checkpoint has the policy status `WRITE_DENIED` |
 | `delivery consumer-activation-verify` | The pull request is a V2 setup pull request, or it has no setup marker |
 | The in-process merge of the setup pull request of Issue #57 (`execute_chat_confirmed_authorization`; no CLI command starts it) | The pull request is a V2 setup pull request, or it has no setup marker. A merge with a skipped Ruleset and an exception merge do not use the login |
-| `delivery finalize` for Issue #63 and pull request #64 | The pull request is merged with a `Refs` association, and the latest Activation is V2 |
+| `delivery finalize` | The pull request is merged with a `Refs` association, the latest Activation is V2, and every check of [REQ-F01-207](#req-f01-207) that comes before the login passes |
 
 Only `delivery consumer-activation-admin-apply` writes a Ruleset. Every other operation uses the login only to read, because the ordinary login cannot read every part of the policy. No other command or function may request it.
 
+<a id="req-f01-207"></a>
+<a id="req-f01-207-close-of-an-issue-after-its-activation"></a>
+### 9.14 REQ-F01-207 Close of an Issue after its Activation
+
+`delivery finalize` closes the Issue of a merged pull request with `Refs #N` one time, when the latest Activation became effective after the merge. The rule does not depend on the number of the Issue or the pull request. The command makes the checks in this order and returns the first result that applies.
+
+**1. Issues that this command does not close.** The result is `BLOCKED` in these cases:
+
+- The kind of the Issue ([REQ-KIND-001](#req-kind-001)) is `parent`, or it cannot be decided.
+- The Issue is the Activation Issue of the profile.
+- The Issue has an Intent or Applied record of an exception completion (`OWNER_EXCEPTION_COMPLETE`) for this pull request. The author and the validity of the record do not matter.
+- The comments cannot be read completely, or a comment has the marker of an exception record but its operation or its pull request cannot be decided. `pr_number: null` in a continuation record is a correct value. A continuation does not block.
+- The message of the merge commit contains the sentence of an exception merge: `Implementation delivered. Issue #N remains open pending verified Consumer Activation V2.`, with any number.
+
+For an exception, the result says what the owner can do. When the Issue is already closed, it says only that. When the `ISSUE_CLOSE` procedure can be used, it names that procedure. Otherwise it gives the reason and says that the owner decides and closes the Issue on GitHub.
+
+**2. State.** The command compares the Issue, the local close intent, and the latest Activation:
+
+| State | Result |
+|---|---|
+| The Issue is closed without a close intent, or open with one | `BLOCKED` |
+| No Activation record, or a V1 record; the Issue is open and no close intent exists | `MERGED_AWAITING_ISSUE_COMPLETION` |
+| No Activation record, or a V1 record, in every other state | `BLOCKED` |
+| A V2 or V3 record that became effective at the time of the merge or before it | `BLOCKED` |
+
+**3. Common proof of V2 and V3.** The Issue has a valid Gate Selection record. Therefore an Issue from before the first Activation ([REQ-F01-005](#req-f01-005)) and an Issue that did not start with P-ASES stay open. The repository and the review mode match the Activation record. The SHA-256 of the profile on the current main and the approved Activation ADC match it too. The worktree is clean and at the latest main.
+
+**4. Proof of V2.** Only after all these checks, the command opens the administrator login. It verifies the owner, the administrator permission, the local interactive environment, and two equal reads of the Ruleset and the effective policy. Then it checks main and the worktree again.
+
+**5. Proof of V3.** The command does not need the administrator login, the administrator permission, or the local interactive environment. It verifies that the user of the ordinary client is the human owner of the repository, and that the recorded Required Checks are the checks of the current profile. The result and the close intent name the skipped Ruleset and its reason. No text says that the Ruleset was verified.
+
+**6. Close.** Directly before the close, the command reads the latest Activation again. A change gives `BLOCKED`. V2 keeps the close intent `PASES_DEFERRED_ISSUE_CLOSE_INTENT_V1` and its form. V3 uses `PASES_DEFERRED_ISSUE_CLOSE_INTENT_V2`. The comparison with an existing intent ignores only the SHA of main, which moves after the close. A later Activation therefore gives `BLOCKED` for a repeated command.
+
+The result has `activation_v2` only for a proof of V2, and `activation_v3` for a proof of V3.
+
+Outside this repository, a missing Gate Selection gives `BLOCKED` before step 1.
+
+The command does not verify that a pull request that a person merged on GitHub passed its checks and reviews. It also does not verify that the Issue has no other work. Run it only after all work of the Issue is complete.
+
+<a id="req-f01-208"></a>
+<a id="req-f01-208-setup-after-the-merge-of-its-pull-request"></a>
+### 9.15 REQ-F01-208 Setup after the merge of its pull request
+
+After the merge of a `solo_owner` setup pull request, `delivery consumer-activation-setup` continues with this pull request. It creates no other pull request. It verifies the merge, records the Activation, and returns `ACTIVE`.
+
+**Pull request to continue.** It is merged and has no Activation record.
+
+- For V2, the local checkpoint names it. The repository, the owner, the Activation Issue, the SHA-256 of the ADC, and the predecessor record of the checkpoint must be the current ones. The stage and the status of the checkpoint do not matter.
+- For V3, the command needs `--skip-ruleset`. The branch name that follows from the ADC and the predecessor record identifies the pull request. This search comes before the comparison of an old checkpoint.
+
+The command decides this before it changes the checkpoint. The rules for an open pull request and for a pull request that was closed without a merge do not change.
+
+**Checks.** The SHA-256 of the profile on the current main must equal the value of the setup pull request. All other checks are those of `consumer-activation-verify`, without a reduction.
+
+**Failure.** When a check fails, the result is `BLOCKED`, without a new pull request or record. The checkpoint keeps the number of the V2 pull request. For V3 the checkpoint does not change. The same command can run again.
+
+To give up a merged V2 pull request that cannot be verified, run the command one time with `--new-setup-pr`. It then starts a new setup. Later commands do not use this option. The option is refused without such a pull request and together with `--skip-ruleset`. For V3, revise the Activation ADC instead.
+
+**Approval without a record.** When only the approval comment of this pull request exists, setup continues with it. This state cannot start again, because the approval is append-only: `--new-setup-pr` stops without a change, and a new ADC does not help. Restore the state that passes the checks, and run setup again. Any other unfinished approval stops the command.
+
+**Recorded V2.** When the ADC, the bytes of the profile on the current main, and the policy equal the latest V2 record, the result is `ACTIVE` without a new pull request or record. An old or missing checkpoint does not matter. When the policy cannot be read, the result is `BLOCKED`. The command prepares a new setup pull request only after it read the policy and found a difference.
+
+**Login.** V2 needs the administrator login, as before. When the login fails, the command returns `ADMIN_AUTH_REQUIRED` with the number of the pull request in two cases: a merged V2 pull request has no record, or the latest V2 record has the current ADC and profile. `--new-setup-pr` does not change this. The command then keeps the checkpoint and does not offer to skip the Ruleset. To replace a recorded V2 by an Activation without a Ruleset, revise the ADC. The login condition of `--skip-ruleset` does not change.
+
+`consumer-activation-verify` and the setup of V1 do not change.
+
+<a id="req-f01-209"></a>
+<a id="req-f01-209-setting-inventory-in-every-activation-result"></a>
+### 9.16 REQ-F01-209 Setting inventory in every Activation result
+
+`required_setting_inventory` is part of these results:
+
+- every result of `delivery consumer-activation-setup`, also after a failure of the login or the profile
+- the success of `delivery consumer-activation-verify`
+- every result that asks whether to skip the Ruleset
+
+Each setting has one of these states:
+
+| State | Meaning |
+|---|---|
+| `VERIFIED` | The command verified the setting |
+| `NEEDS_APPLY` | A change is necessary |
+| `UNSUPPORTED` | The review mode does not use the setting |
+| `BLOCKED` | The setting is not verified |
+| `SKIPPED` | The owner skipped the Ruleset. Only the Ruleset and the effective policy can have this state |
+
+A setting that was not verified is never `VERIFIED`.
+
+Commands that handle only the Ruleset, such as `consumer-activation-admin-plan`, return a plan or a proof and have no inventory. An error in the command line, and an error before the repository is known, have no result object.
+
 <a id="req-f01-015"></a>
 <a id="req-f01-015-owner-authorized-decisions-and-separated-operations"></a>
-### 9.14 REQ-F01-015 Owner-authorized decisions and separated operations
+<a id="914-req-f01-015-owner-authorized-decisions-and-separated-operations"></a>
+### 9.17 REQ-F01-015 Owner-authorized decisions and separated operations
 
 For self-authored `solo_owner` User Review, `evaluate_user_review` receives the validated session, full feedback snapshot, trusted `repository_owner_user_id`, fresh `pr_author_user_id`, independent `authenticated_verifier_user_id`, policy-derived `allowed_human_user_ids`, and the typed User Review evidence. Fresh repository metadata and PR author data must match the trusted owner identity of [REQ-WF-009](#req-wf-009); the comment actor ID must match that owner.
 
@@ -735,7 +830,8 @@ Structural `parse_adc`, historical-generation verification, and draft publicatio
 
 <a id="req-f01-016"></a>
 <a id="req-f01-016-native-independent-review-execution-and-confidence"></a>
-### 9.15 REQ-F01-016 Native Independent Review execution and confidence
+<a id="915-req-f01-016-native-independent-review-execution-and-confidence"></a>
+### 9.18 REQ-F01-016 Native Independent Review execution and confidence
 
 A current exact-subject Independent Review requires one dedicated host-native child reviewer to be spawned and joined and to return its own valid result for the repository, Issue, PR, approved ADC, HEAD, complete diff, checklist, and test evidence. Its V2 context artifact must provide an evidence-backed result for every current ADC requirement and Reviewer Checklist ID, with exact set equality; an omitted, duplicated, unknown, or non-PASS unit blocks. The child authors the complete result.
 
@@ -747,7 +843,8 @@ A parent or implementation agent cannot author or complete a missing child resul
 
 <a id="req-f01-031"></a>
 <a id="req-f01-031-generic-phase-restart-authorization"></a>
-### 9.16 REQ-F01-031 Generic Phase restart authorization
+<a id="916-req-f01-031-generic-phase-restart-authorization"></a>
+### 9.19 REQ-F01-031 Generic Phase restart authorization
 
 The current approved ADC may contain one strict marker block `<!-- PASES_PHASE_RESTART_AUTHORIZATION_V1\n<canonical-json>\n-->` outside fenced code. Its JSON has exactly `schema`, `target_issue`, `from_phase`, `to_phase`, `max_applications`, and `reason`; it must be canonical, unique, and have schema `PASES_PHASE_RESTART_AUTHORIZATION_V1`, `target_issue=self`, `from_phase=execution`, `to_phase=requirements`, and integer `max_applications=1`. `reason` is trimmed non-empty text of at most 500 characters with no control characters.
 
@@ -755,7 +852,8 @@ The whole current ADC pointer/SHA and marker digest identify the authority. Pros
 
 <a id="req-f01-032"></a>
 <a id="req-f01-032-eligible-issue-and-binding"></a>
-### 9.17 REQ-F01-032 Eligible Issue and Binding
+<a id="917-req-f01-032-eligible-issue-and-binding"></a>
+### 9.20 REQ-F01-032 Eligible Issue and Binding
 
 The generic restart accepts only an open non-PR ordinary Issue of kind single or child by [REQ-KIND-001](#req-kind-001), exactly one `phase:execution`, and a fully verified current ExecutionBinding. Repository/Issue IDs, current approved ADC pointer/SHA, frozen base, dedicated branch, worktree, initial HEAD, and Binding generation must all match. Read every live label and directly referenced current operation record before a write; do not traverse historical ADC or full Binding/Phase generations as a fallback.
 
@@ -763,7 +861,8 @@ Missing, stale, edited, duplicate, mismatched, incomplete, 401/403/404, 429, or 
 
 <a id="req-f01-033"></a>
 <a id="req-f01-033-append-only-phase-restart-records"></a>
-### 9.18 REQ-F01-033 Append-only Phase restart records
+<a id="918-req-f01-033-append-only-phase-restart-records"></a>
+### 9.21 REQ-F01-033 Append-only Phase restart records
 
 Append canonical `PASES_PHASE_RESTART_INTENT_V1` and `PASES_PHASE_RESTART_APPLIED_V1` technical records. Bind repository name/ID, Issue number/stable ID, complete sorted labels before/after, approved ADC comment ID/SHA/length, Binding generation ID/digest, predecessor active Phase generation ID/digest (nullable only when none exists), authorization marker digest, transition, reason, authenticated human executor ID, and canonical UTC timestamps. The predecessor is the latest verified Applied or Phase Decision event before Intent.
 
@@ -773,7 +872,8 @@ Read each record direct/list/direct and validate Issue/repository/API/HTML URLs,
 
 <a id="req-f01-034"></a>
 <a id="req-f01-034-one-shot-label-transition-and-recovery"></a>
-### 9.19 REQ-F01-034 One-shot label transition and recovery
+<a id="919-req-f01-034-one-shot-label-transition-and-recovery"></a>
+### 9.22 REQ-F01-034 One-shot label transition and recovery
 
 After complete read-only preflight, append and verify the exact Intent; re-read the approved ADC, Binding, full labels, and predecessor Phase generation; then perform at most one full-label replacement from the exact `phase:execution` snapshot to the exact `phase:requirements` snapshot and read it back. Append Applied only after exact state readback. On timeout or ambiguous response, reconcile through read-only reads; never resend a possibly applied label write.
 
@@ -785,7 +885,8 @@ GitHub API label replacement does not provide a repository-wide lock; the runtim
 
 <a id="req-f01-035"></a>
 <a id="req-f01-035-active-phase-generation"></a>
-### 9.20 REQ-F01-035 Active Phase generation
+<a id="920-req-f01-035-active-phase-generation"></a>
+### 9.23 REQ-F01-035 Active Phase generation
 
 The exact Applied record starts the new active Phase generation, bound to the current approved ADC and Binding generation. Normal phase evidence must verify that generation before issuing new receipts. After a restart, new phase receipts bind the Applied comment ID and exact body SHA-256. They use `PASES_PHASE_DECISION_V3` when the ADC has an implementation boundary table, and `PASES_PHASE_DECISION_V2` in other cases; V1 serialization and prior V1 bytes remain unchanged. The decision reader recognizes the exact plain-text `PhaseDecision.body()` format of each version and verifies each history carrier direct/list/direct.
 
@@ -795,20 +896,23 @@ Existing specification/design/ready/execution receipts remain readable historica
 
 <a id="req-f01-037"></a>
 <a id="req-f01-037-adc-is-the-sole-phase-restart-approval"></a>
-### 9.21 REQ-F01-037 ADC is the sole Phase restart approval
+<a id="921-req-f01-037-adc-is-the-sole-phase-restart-approval"></a>
+### 9.24 REQ-F01-037 ADC is the sole Phase restart approval
 
 The exact approved ADC and its single valid typed authorization are the sole approval for this one phase reset. No separate Owner plan, terminal input, approval comment, or chat confirmation is required. Intent/Applied comments are technical records, not approval. This authority cannot be reused for Ruleset, Activation, review, merge, or Issue closure.
 
 <a id="req-f01-038"></a>
 <a id="req-f01-038-missing-historical-binding-provenance"></a>
-### 9.22 REQ-F01-038 Missing historical Binding provenance
+<a id="922-req-f01-038-missing-historical-binding-provenance"></a>
+### 9.25 REQ-F01-038 Missing historical Binding provenance
 
 When the original ExecutionBinding bytes are not available, work stops. Never reconstruct, relabel, or overwrite the Binding history. A new execution epoch is a separate generation, and it does not verify the earlier Binding. The provenance of that Binding stays `UNVERIFIED`.
 
 <a id="req-f01-042"></a>
 <a id="req-f01-042-epoch-2-predecessor-migration-evidence"></a>
 <a id="req-f01-042-active-epoch-in-bindings-and-checkpoints"></a>
-### 9.23 REQ-F01-042 Active epoch in bindings and checkpoints
+<a id="923-req-f01-042-active-epoch-in-bindings-and-checkpoints"></a>
+### 9.26 REQ-F01-042 Active epoch in bindings and checkpoints
 
 An Issue with an active epoch records `execution_epoch_sha256` in its PRBinding and in `PASES_WORK_CHECKPOINT_V3`. The first PRBinding uses `PASES_PR_BINDING_V4`; a main-integration successor uses a later schema. Neither record also carries a V1 Binding or an adoption identity. `work base`, `work branch`, `work bind`, and `work recover` cannot create or replace an epoch.
 
@@ -820,7 +924,8 @@ Missing, stale, duplicated, edited, or mismatched epoch state fails closed.
 
 <a id="req-f01-043"></a>
 <a id="req-f01-043-agent-neutral-local-eligibility"></a>
-### 9.24 REQ-F01-043 Agent-neutral local eligibility
+<a id="924-req-f01-043-agent-neutral-local-eligibility"></a>
+### 9.27 REQ-F01-043 Agent-neutral local eligibility
 
 One shared eligibility guard at CLI and direct-runtime live-operation entrypoints admits owner-controlled local interactive Codex, Claude Code, and owner-controlled local VMs with identical semantics. It requires an interactive owner-controlled host, operator confirmation, authenticated owner identity, and complete current Admin readback. Known hosted, Cloud, CI, remote, noninteractive, and unknown-control contexts are rejected before live writes.
 
@@ -828,7 +933,8 @@ Agent identity and absence of a Cloud marker are not proof of locality; owner co
 
 <a id="req-f01-044"></a>
 <a id="req-f01-044-isolated-device-authentication-and-complete-admin-readback"></a>
-### 9.25 REQ-F01-044 Isolated device authentication and complete Admin readback
+<a id="925-req-f01-044-isolated-device-authentication-and-complete-admin-readback"></a>
+### 9.28 REQ-F01-044 Isolated device authentication and complete Admin readback
 
 Live Admin access uses only isolated-gh-device and gh api with a fresh private mode-0700 GH_CONFIG_DIR. Remove GH_TOKEN, GITHUB_TOKEN, GH_ENTERPRISE_TOKEN, and GITHUB_ENTERPRISE_TOKEN from Admin children. Never fall back to ordinary credentials, PAT, App tokens, network secrets, SDKs, direct REST clients, or a second writer.
 
@@ -836,14 +942,16 @@ Repeat complete local policy readback before any proposed plan or apply. 401, 40
 
 <a id="req-f01-045"></a>
 <a id="req-f01-045-separated-ruleset-and-merge-authority"></a>
-### 9.26 REQ-F01-045 Separated Ruleset and merge authority
+<a id="926-req-f01-045-separated-ruleset-and-merge-authority"></a>
+### 9.29 REQ-F01-045 Separated Ruleset and merge authority
 
 ruleset_management.py::apply_ruleset_plan remains the sole Ruleset writer. Applying a Ruleset requires separate exact-plan RULESET_PLAN_APPLY authority for the recomputed current plan and complete before/after readback. Setup PR merge requires separate exact-HEAD PR_MERGE authority. ADC approval, authentication, Issue edits, epoch creation, CI, and code review authorize neither operation. Missing chat user-role provenance yields CHAT_PROVENANCE_UNAVAILABLE and zero approval-dependent writes.
 
 <a id="req-f01-071"></a>
 <a id="req-f01-071-one-shot-epoch-3-transition-and-recovery"></a>
 <a id="req-f01-071-execution-epoch-reset"></a>
-### 9.27 REQ-F01-071 Execution epoch reset
+<a id="927-req-f01-071-execution-epoch-reset"></a>
+### 9.30 REQ-F01-071 Execution epoch reset
 
 `issue phase-epoch-rebaseline` (alias `epoch-reset`) starts one new execution epoch for an open ordinary Issue that has no V1 Binding. The Issue number has no effect. The current approved ADC must hold exactly one canonical `PASES_EXECUTION_EPOCH_RESET_AUTH_V1` marker. The marker binds the repository, Issue, owner, base, branch, exact labels, and the move from `ready`, `execution`, or `verification` to `requirements`.
 
@@ -857,13 +965,15 @@ The Applied record is the Phase generation of the new epoch. A receipt of an ear
 
 <a id="req-f01-073"></a>
 <a id="req-f01-073-active-identity-in-readiness-evidence"></a>
-### 9.28 REQ-F01-073 Active identity in Readiness evidence
+<a id="928-req-f01-073-active-identity-in-readiness-evidence"></a>
+### 9.31 REQ-F01-073 Active identity in Readiness evidence
 
 Readiness cites only the files of the validated active identity: the epoch and its attachment, the V1 Binding, or the sealed adoption of Issue #63. The persisted files select the identity, not the Issue number. An active epoch must not coexist with a V1 Binding. Each cited file must exist.
 
 <a id="req-f01-148"></a>
 <a id="req-f01-148-verify-the-solo-owner-identity"></a>
-### 9.29 REQ-F01-148 Verify the solo-owner identity
+<a id="929-req-f01-148-verify-the-solo-owner-identity"></a>
+### 9.32 REQ-F01-148 Verify the solo-owner identity
 
 In `solo_owner` mode, the identity reader uses a GET-only GitHub client and the current approved ADC. It verifies the repository, owner, Issue, PR, exact HEAD, project profile, and verifier identity before User Review or a phase write. The route does not depend on the Issue number.
 
@@ -871,7 +981,8 @@ The profile digest is the SHA-256 of the UTF-8 file bytes after each CRLF pair i
 
 <a id="req-f01-165"></a>
 <a id="req-f01-165-verify-the-current-adc-and-direct-predecessor-declaration"></a>
-### 9.30 REQ-F01-165 Verify the current ADC and direct predecessor declaration
+<a id="930-req-f01-165-verify-the-current-adc-and-direct-predecessor-declaration"></a>
+### 9.33 REQ-F01-165 Verify the current ADC and direct predecessor declaration
 
 Live commands MUST validate the newest approved ADC pointer and its directly named current ADC comment (Issue identity, body, SHA-256, byte length and approval state). They do not validate superseded ADC pointers, bodies, or predecessor declarations to authorize an operation. [REQ-F01-166](#req-f01-166) names the operations that also verify earlier generations. Historical records remain unmodified.
 
@@ -885,7 +996,8 @@ At a new publication, the runtime compares each declared value with the current 
 
 <a id="req-f01-166"></a>
 <a id="req-f01-166-apply-one-strict-history-rule-to-every-generation"></a>
-### 9.31 REQ-F01-166 Apply one strict history rule to every generation
+<a id="931-req-f01-166-apply-one-strict-history-rule-to-every-generation"></a>
+### 9.34 REQ-F01-166 Apply one strict history rule to every generation
 
 Ordinary operations validate only the current approved ADC. This rule is the same for every repository and Issue. Changed, stale, missing, draft, competing or malformed current pointers and bodies block before mutation. Mutable Issue, labels, PR, branch, HEAD and operation journals are reread at the defined boundaries.
 
@@ -900,25 +1012,29 @@ A main-integration continuation also reads the direct predecessor ADC that its m
 
 <a id="req-f01-167"></a>
 <a id="req-f01-167-verify-authorized-historical-commit-segments-generically"></a>
-### 9.32 REQ-F01-167 Verify authorized historical commit segments generically
+<a id="932-req-f01-167-verify-authorized-historical-commit-segments-generically"></a>
+### 9.35 REQ-F01-167 Verify authorized historical commit segments generically
 
 Only the current operation's authorized base, branch, exact start/HEAD, sole-parent rule where applicable, and changed-path allowlist govern its Git boundary. Validate these live and fail closed on unexpected descendants, merge parents, path drift or remote HEAD drift. A historic commit-segment map or its relationship to old ADC pointers MUST NOT be recomputed to authorize a new write. This rule is generic for all Issues.
 
 <a id="req-f01-170"></a>
 <a id="req-f01-170-accept-every-valid-post-rework-phase-label"></a>
-### 9.33 REQ-F01-170 Accept every valid post-rework phase label
+<a id="933-req-f01-170-accept-every-valid-post-rework-phase-label"></a>
+### 9.36 REQ-F01-170 Accept every valid post-rework phase label
 
 A completed active phase-rework generation stays valid for readers across ordinary recognized lifecycle phase labels, including verification. Require exactly one `phase:*` label and at most one `kind:*` label, which must match the Issue kind; duplicate, unknown and conflicting labels fail closed. An `attention:*` label blocks new phase mutation. A successful read does not itself authorize changing labels.
 
 <a id="req-f01-171"></a>
 <a id="req-f01-171-batch-current-adc-pointer-snapshots-without-weakening-validation"></a>
-### 9.34 REQ-F01-171 Batch current ADC pointer snapshots without weakening validation
+<a id="934-req-f01-171-batch-current-adc-pointer-snapshots-without-weakening-validation"></a>
+### 9.37 REQ-F01-171 Batch current ADC pointer snapshots without weakening validation
 
 The current ADC verifier MUST select the newest pointer through bounded newest-first comment-page discovery and verify only its directly named current comment. It MUST NOT perform complete before/after Issue-comment history sweeps or double-read every historical ADC. Competing current pointer publication, wrong SHA/length or mutable current-identity drift blocks. Operation-specific append-only Intent/Applied duplicate checks remain separate; they are not permission to revalidate ADC history.
 
 <a id="req-f01-172"></a>
 <a id="req-f01-172-preserve-v2-and-apply-one-exact-v3-phase-rework-generation"></a>
-### 9.35 REQ-F01-172 Preserve V2 and apply one exact V3 phase-rework generation
+<a id="935-req-f01-172-preserve-v2-and-apply-one-exact-v3-phase-rework-generation"></a>
+### 9.38 REQ-F01-172 Preserve V2 and apply one exact V3 phase-rework generation
 
 Every ordinary Issue with a current approved `PASES_PHASE_REWORK_AUTH_V1` marker may append one exact V3 verification-to-requirements Intent/Applied pair for its active execution epoch. The Issue must already have that epoch, and no User Review session may exist. The pair is bound to the epoch, ADC, PR, branch, frozen base, HEAD, exact labels and fresh PASS Readiness. Old V1/V2 records remain immutable, not current authority.
 
@@ -926,13 +1042,15 @@ The order is preflight, Intent with one-shot attempt, at most one label PUT, App
 
 <a id="req-f01-173"></a>
 <a id="req-f01-173-apply-one-eventpublication-window-to-v2-and-v3"></a>
-### 9.36 REQ-F01-173 Apply one event/publication window to V2 and V3
+<a id="936-req-f01-173-apply-one-eventpublication-window-to-v2-and-v3"></a>
+### 9.39 REQ-F01-173 Apply one event/publication window to V2 and V3
 
 Each V2 or V3 rework Intent and Applied record must be published 0 to 300 seconds after its event time, for every Issue. Both times are canonical UTC values that end in `Z`. The publication time is the `created_at` of the GitHub comment. In addition, a V2 record is accepted only when the current ADC pins its exact ID and digest. Preserve all existing record bytes and treat a complete pair as read-only; do not rewrite records or issue another Intent, Applied, or label update.
 
 <a id="req-f01-174"></a>
 <a id="req-f01-174-validate-the-immutable-v3-origin-and-active-pair"></a>
-### 9.37 REQ-F01-174 Validate the immutable V3 origin and active pair
+<a id="937-req-f01-174-validate-the-immutable-v3-origin-and-active-pair"></a>
+### 9.40 REQ-F01-174 Validate the immutable V3 origin and active pair
 
 The immutable V3 origin is verified from canonical local epoch/attachment state and its directly addressed origin Applied carrier. Newest-first post-origin comment reads collect both V3 Intent and Applied records through that immutable origin. The reader returns a Phase generation only when there are no rework records or exactly one ordered, complete, matching Intent/Applied pair.
 
@@ -940,31 +1058,36 @@ An unmatched Intent (including one newer than a prior Applied), duplicate, wrong
 
 <a id="req-f01-175"></a>
 <a id="req-f01-175-bound-the-successor-commit-and-phase-continuation"></a>
-### 9.38 REQ-F01-175 Bound the successor commit and Phase continuation
+<a id="938-req-f01-175-bound-the-successor-commit-and-phase-continuation"></a>
+### 9.41 REQ-F01-175 Bound the successor commit and Phase continuation
 
 After a phase continuation, the gates stay sequential: Verification, Acceptance, Self-Audit, Independent Review, and Readiness. A User Review session starts only after a current PASS at `verification`, and it stays pending without explicit user approval. Only the current approved ADC and the live PR, branch, and HEAD give authority. A main-integration marker sets its own commit and path limits ([REQ-F01-181](#req-f01-181) and [REQ-F01-198](#req-f01-198)).
 
 <a id="req-f01-176"></a>
 <a id="req-f01-176-reuse-exact-verified-adc-ranges-within-one-command"></a>
-### 9.39 REQ-F01-176 Reuse exact verified ADC ranges within one command
+<a id="939-req-f01-176-reuse-exact-verified-adc-ranges-within-one-command"></a>
+### 9.42 REQ-F01-176 Reuse exact verified ADC ranges within one command
 
 Nested readers may reuse an exactly verified current ADC for the same GitHub client, normalized repository, Issue and pointer. A current pointer change or write invalidates that proof. Mutable Issue, PR, labels, HEAD and journal readback is not cached. An operation that verifies earlier generations ([REQ-F01-166](#req-f01-166)) may reuse them only within the same command. A cache never replaces a required validation.
 
 <a id="req-f01-177"></a>
 <a id="req-f01-177-bound-github-api-child-execution"></a>
-### 9.40 REQ-F01-177 Bound GitHub API child execution
+<a id="940-req-f01-177-bound-github-api-child-execution"></a>
+### 9.43 REQ-F01-177 Bound GitHub API child execution
 
 Every `gh api` child started by `runtime/p_ases/github.py` MUST have a finite 30-second timeout. Timeout handling MUST terminate and reap the child, raise a sanitized `GitHubError` that identifies the HTTP operation and timeout, and exclude credentials, authorization headers, request payloads, and raw stderr from errors or output. Existing status-code extraction, response validation, and no-blind-retry behavior remain in force.
 
 <a id="req-f01-178"></a>
 <a id="req-f01-178-parse-the-current-continuation-marker-by-schema"></a>
-### 9.41 REQ-F01-178 Parse the current continuation marker by schema
+<a id="941-req-f01-178-parse-the-current-continuation-marker-by-schema"></a>
+### 9.44 REQ-F01-178 Parse the current continuation marker by schema
 
 Each marker in the current approved ADC is parsed by its declared schema, not by a hard-coded Issue number, comment ID, digest, or commit list. Its fields and its current subject must be consistent. Historic marker versions remain immutable bytes and are never interpreted as current authority. Malformed, unknown or ambiguous current markers block before writes.
 
 <a id="req-f01-179"></a>
 <a id="req-f01-179-share-history-validation-across-nested-lifecycle-readers"></a>
-### 9.42 REQ-F01-179 Share history validation across nested lifecycle readers
+<a id="942-req-f01-179-share-history-validation-across-nested-lifecycle-readers"></a>
+### 9.45 REQ-F01-179 Share history validation across nested lifecycle readers
 
 Issue advancement, Phase evidence, the current epoch, phase rework, PRBinding, owner authorization, and delivery use the current approved ADC to authorize an operation. Only the operations of [REQ-F01-166](#req-f01-166) verify earlier generations, and never as a fallback. Directly referenced operation Intent, Applied, receipt, feedback and one-shot journal evidence retain exact readback and anti-replay semantics. No old ADC or prior owner decision is silently promoted to a current approval.
 
@@ -1349,11 +1472,11 @@ This section defines the portable host procedure and acceptance evidence for the
 <a id="req-e2e-001-isolated-two-issue-consumer-acceptance"></a>
 ### 12.1 REQ-E2E-001 Isolated two-Issue consumer acceptance
 
-Acceptance uses an isolated consumer or test repository and at least two distinct ordinary Issue/PR pairs. Each Activation V2 setup or update is separately Owner-authorized for its exact repository, plan, and subject. The scenarios cover ordinary Recovery; repair of a damaged ADC comment with a valid pointer; rejection and separately authorized append-only repair of a damaged pointer; exception continuation; exception completion with merge and without merge; and normal Delivery.
+Acceptance uses an isolated consumer or test repository and at least two distinct ordinary Issue/PR pairs. A consumer repository with `solo_owner` uses an Activation that skips the Ruleset (V3), because the administrator login works only for `puchinya/ai-agent-workflow` ([REQ-F01-014](#req-f01-014)). When GitHub permits the Ruleset reads, such a repository cannot start this Activation. Each Activation setup or update is separately Owner-authorized for its exact repository, plan, and subject. The scenarios cover ordinary Recovery; repair of a damaged ADC comment with a valid pointer; rejection and separately authorized append-only repair of a damaged pointer; exception continuation; exception completion with merge and without merge; and normal Delivery.
 
 The normal Codex and Claude Code paths each use an approved ADC and reach a newly verified current-head Verification, Acceptance, Independent Review, Readiness, and a read-back `PENDING` User Review without recording approval. All actions use canonical P-ASES plans and records. The test does not append evidence to a closed Issue, activate production policy, or use a synthetic quality PASS.
 
-The evidence records the consumer repository ID, Issue/PR numbers, exact ADC/plan/decision IDs and digests, branch/HEAD/base, Activation V2 evidence, readback results, host and runtime versions, and remaining gates. A host or separately authorized Activation scenario that cannot run is `UNVERIFIED`, never inferred as passed.
+The evidence records the consumer repository ID, Issue/PR numbers, exact ADC/plan/decision IDs and digests, branch/HEAD/base, Activation evidence, readback results, host and runtime versions, and remaining gates. A host or separately authorized Activation scenario that cannot run is `UNVERIFIED`, never inferred as passed.
 
 When Ruleset policy access is unavailable or a Ruleset write is rejected with HTTP 403, Consumer Activation asks whether to skip configuration. A rejected write requires a fresh readback showing the exact plan is unchanged. An explicit skip permits a separate setup and Activation record without claiming a verified Ruleset. Without that choice, or when the current subject or observed failure changes, setup stops. Trusted checks and human merge authorization remain required.
 

@@ -358,7 +358,7 @@ The post-merge verifier reconstructs the exact setup PR, its sole `.agent/projec
 
 A draft ADC is promoted through the append-only ADC publication API only after that merge is verified. Approval and Activation comments bind proposal and approved ADC IDs/digests, SHA-256 of canonical `{"issue_number": N}`, setup PR ID/number, merge SHA/time, merger ID/login/type, predecessor record ID, and each qualifying Check Run ID with its issuance-time identity, result, and timestamps. Later history reads fetch those exact runs by ID, verify the pinned result and that completion was no later than the recorded merge, and do not require a unique current run per name.
 
-For a V1 record, the verified PR `merged_at` is the effective Activation time. A V2 record becomes effective when it is created ([REQ-F01-011](../specs/workflow-spec.md#req-f01-011)). Comment timestamps remain part of immutable history validation.
+For a V1 record, the verified PR `merged_at` is the effective Activation time. A V2 or V3 record becomes effective when it is created ([REQ-F01-011](../specs/workflow-spec.md#req-f01-011)). Comment timestamps remain part of immutable history validation.
 
 <a id="des-f01-004"></a>
 <a id="des-f01-004-admin-merge-as-approval"></a>
