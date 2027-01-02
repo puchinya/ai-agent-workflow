@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I -c \"import sys; sys.path.insert(0, sys.argv.pop(1)); from p_ases.approval_order import hook_main; raise SystemExit(hook_main())\" \"${CLAUDE_PLUGIN_ROOT}/runtime\"",
+            "command": "python3 -I -c \"import sys; sys.path.insert(0, sys.argv.pop(1)); from p_ases.approval_order import hook_main; raise SystemExit(hook_main())\" \"${CLAUDE_PLUGIN_ROOT}/runtime\" dialog",
             "timeout": 10
           }
         ]
@@ -16,7 +16,31 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I -c \"import sys; sys.path.insert(0, sys.argv.pop(1)); from p_ases.approval_order import hook_main; raise SystemExit(hook_main())\" \"${CLAUDE_PLUGIN_ROOT}/runtime\"",
+            "command": "python3 -I -c \"import sys; sys.path.insert(0, sys.argv.pop(1)); from p_ases.approval_order import hook_main; raise SystemExit(hook_main())\" \"${CLAUDE_PLUGIN_ROOT}/runtime\" dialog",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I -c \"import sys; sys.path.insert(0, sys.argv.pop(1)); from p_ases.approval_order import hook_main; raise SystemExit(hook_main())\" \"${CLAUDE_PLUGIN_ROOT}/runtime\" dialog",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I -c \"import sys; sys.path.insert(0, sys.argv.pop(1)); from p_ases.approval_order import hook_main; raise SystemExit(hook_main())\" \"${CLAUDE_PLUGIN_ROOT}/runtime\" dialog",
             "timeout": 10
           }
         ]

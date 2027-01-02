@@ -31,7 +31,7 @@ from .adc_preflight import (
     ADCPreflightError, approved_path_scope, candidate_preflight,
 )
 from .approval_order import (
-    confirm_in_terminal, covering_review, hooks_observed, merge_scope_sha256, register_plan, request_number,
+    approval_question, confirm_in_terminal, covering_review, hooks_observed, merge_scope_sha256, register_plan, request_number,
     require_recorded_approval, save_attachment,
 )
 from .approval_request import (
@@ -4607,7 +4607,8 @@ def _approval_request(root: Path, plan: dict[str, Any], text: str,
     saved = None if attachment is None else save_attachment(root, *attachment)
     covered = covering_review(root, plan) is not None
     return {"approval_scope_sha256": plan["approval_scope_sha256"], "approval_required": not covered,
-            "presentation": None if covered else text, "attachment": saved,
+            "presentation": None if covered else text,
+            "approval_question": None if covered else approval_question(text), "attachment": saved,
             "approval_hooks_observed": hooks_observed(root)}
 
 

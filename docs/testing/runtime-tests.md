@@ -201,6 +201,8 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
     - [13.2.1 ORA-APR-002 The link shows exactly the approved bytes](#1321-ora-apr-002-the-link-shows-exactly-the-approved-bytes)
   - [13.3 TST-APR-003 The approval of User Review permits its merge](#133-tst-apr-003-the-approval-of-user-review-permits-its-merge)
     - [13.3.1 ORA-APR-003 Only the named merge needs no other reply](#1331-ora-apr-003-only-the-named-merge-needs-no-other-reply)
+  - [13.4 TST-APR-004 The owner answers with a button](#134-tst-apr-004-the-owner-answers-with-a-button)
+    - [13.4.1 ORA-APR-004 Only the answer of the exact dialog approves the plan](#1341-ora-apr-004-only-the-answer-of-the-exact-dialog-approves-the-plan)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -383,6 +385,8 @@ The stable RT test IDs preserve the earlier traceability graph. Current CLI case
 - [ORA-APR-002](#ora-apr-002) — 13.2.1 ORA-APR-002 The link shows exactly the approved bytes
 - [TST-APR-003](#tst-apr-003) — 13.3 TST-APR-003 The approval of User Review permits its merge
 - [ORA-APR-003](#ora-apr-003) — 13.3.1 ORA-APR-003 Only the named merge needs no other reply
+- [TST-APR-004](#tst-apr-004) — 13.4 TST-APR-004 The owner answers with a button
+- [ORA-APR-004](#ora-apr-004) — 13.4.1 ORA-APR-004 Only the answer of the exact dialog approves the plan
 <!-- heading-map:end -->
 
 
@@ -1591,3 +1595,15 @@ Requirement: [REQ-APR-003](../specs/runtime-spec.md#req-apr-003). Design: [DES-A
 #### 13.3.1 ORA-APR-003 Only the named merge needs no other reply
 
 The exact merge needs no other reply, its command returns no request, and the merge is requested exactly once. A change or a rejection after the approval makes no merge request. After a damaged approval, the merge can still get its own approval. Each other merge stops until the owner approves it. The list of the next steps says which case applies. The gates directly before the merge still run.
+
+<a id="tst-apr-004"></a>
+### 13.4 TST-APR-004 The owner answers with a button
+
+Requirement: [REQ-APR-004](../specs/runtime-spec.md#req-apr-004). Design: [DES-APR-004](../design/runtime-design.md#des-apr-004).
+
+**Setup and action:** Send the events of a dialog with the exact input of a plan and select each button, type an approval phrase, type another text, and close the dialog. Change the text, a button, and the number of questions, write an answer in advance, and show an ended or unknown plan. Send an answer with another identifier, from another session, without a recorded dialog, for a changed question, and twice. Add another remark to the approval, in the input and in the result of the tool. Reject in the first of two dialogs. Send a message and a rejection while the dialog is open, also at another source HEAD and for a plan that is registered again. Reject in the dialog with a changed and a damaged plan. End an answer with the request as text, with two requests, and with a plan of another source HEAD, with and without the dialog of the host. Repeat this after it was held back, after an answered dialog, after a dialog that failed or returned nothing, and after a message. Use the program of the hook file and the output of the plan commands.
+
+<a id="ora-apr-004"></a>
+#### 13.4.1 ORA-APR-004 Only the answer of the exact dialog approves the plan
+
+The approval button and a typed approval phrase each give one approval of exactly this plan. Every other answer, and every changed, old, or foreign event, gives none. A dialog that differs from the exact input does not open, and the reason names `approval_question`. A dialog with an approval phrase as a button does not open while a plan waits, and opens when no plan waits. Dialogs for other questions are not stopped. A selected approval that is not recorded returns a reason, also when an earlier approval of the same plan exists and when a record is damaged. A hook that runs twice returns none. A rejection in the dialog withdraws the same approvals as a message. A host with the dialog never ends the first answer that asks with text only, and holds back again after each answered dialog and each message, but not after a dialog without an answer. Without the dialog, the results of a text request do not change. Each plan command that needs an approval returns the input of the dialog, and a permitted merge returns none. `delivery next` names the dialog. No text of an answer is stored.

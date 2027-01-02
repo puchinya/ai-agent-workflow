@@ -296,8 +296,8 @@ class EntryDocumentTests(unittest.TestCase):
             "If no such target remains, block",
             "Only after direct approval of that exact plan in this conversation, run "
             "`delivery owner-authorize-commit` once, with `--from-records`; it records V5 `CHANGES_REQUESTED`, never an approval.",
-            "Show the `presentation` text unchanged, and name the feedback that the rework covers in the user's language "
-            "before it.",
+            "Name the feedback that the rework covers in the user's language, and then ask with the unchanged "
+            "`approval_question` or, without the dialog, with `presentation`.",
             "Then run `python -m p_ases user-review sync ISSUE auto --rework-plan REWORK_PLAN_PATH --repo OWNER/REPO "
             "--root .` with the same plan, or `status` in place of `sync`.",
             "Only exact evidence may return the Issue from `user-review` to `execution`.",
@@ -677,16 +677,20 @@ class DistributionMigrationTests(unittest.TestCase):
             path = ROOT / f"dist/{host}/hooks/hooks.json"
             self.assertEqual(files[f"dist/{host}/hooks/hooks.json"], path.read_bytes())
             hooks = json.loads(path.read_text(encoding="utf-8"))
-            self.assertEqual({"Stop", "UserPromptSubmit"}, set(hooks["hooks"]))
+            dialog = {"PreToolUse", "PostToolUse"} if host == "claude" else set()
+            self.assertEqual({"Stop", "UserPromptSubmit"} | dialog, set(hooks["hooks"]))
+            for name, (entry,) in hooks["hooks"].items():
+                self.assertEqual("AskUserQuestion" if name in dialog else None, entry.get("matcher"))
             command = hooks["hooks"]["Stop"][0]["hooks"][0]["command"]
-            self.assertTrue(command.endswith(f'"${{{variable}}}/runtime"'))
+            self.assertTrue(command.endswith(f'"${{{variable}}}/runtime"' + (" dialog" if dialog else "")))
             # The command starts the packaged module with no other import path.
             program, *arguments = shlex.split(command)
             self.assertEqual("python3", program)
             with tempfile.TemporaryDirectory() as temporary:
                 # A copy keeps the bytecode cache out of the generated tree.
-                arguments[-1] = str(Path(temporary) / "runtime")
-                shutil.copytree(ROOT / "dist" / host / "runtime", arguments[-1])
+                packaged = str(Path(temporary) / "runtime")
+                arguments[arguments.index(f"${{{variable}}}/runtime")] = packaged
+                shutil.copytree(ROOT / "dist" / host / "runtime", packaged)
                 result = subprocess.run([sys.executable, *arguments], cwd=temporary, input=b"[]",
                                         capture_output=True, check=False)
             self.assertEqual((1, b""), (result.returncode, result.stdout))
@@ -705,7 +709,10 @@ class DistributionMigrationTests(unittest.TestCase):
 
         variants = {
             "damaged": "{",
-            "additional event": changed(lambda hooks: hooks.update(PreToolUse=hooks["Stop"])),
+            "additional event": changed(lambda hooks: hooks.update(SessionStart=hooks["Stop"])),
+            "missing dialog": changed(lambda hooks: hooks.pop("PostToolUse")),
+            "every tool": changed(lambda hooks: hooks["PreToolUse"][0].pop("matcher")),
+            "no dialog argument": original.decode().replace(" dialog", ""),
             "missing event": changed(lambda hooks: hooks.pop("Stop")),
             "other command": changed(lambda hooks: command(hooks, command="python3 other.py")),
             "other type": changed(lambda hooks: command(hooks, type="prompt")),

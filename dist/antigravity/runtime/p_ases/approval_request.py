@@ -11,8 +11,10 @@ from dataclasses import dataclass
 from typing import Any, Iterable
 
 from .adc import _outside_h2
+from .approval_order import APPROVE_LABEL, REJECT_LABEL
 
-REPLY = "返答は「この計画を承認する」または「差し戻す」です。この文だけを送ってください。"
+REPLY = (f"「{APPROVE_LABEL}」または「{REJECT_LABEL}」のボタンを選んでください。"
+         "ボタンが出ないときは、どちらかの文だけを送ってください。")
 NONE = "なし"
 _TITLE = {"approval summary", "承認の要約"}
 _PARTS = {
