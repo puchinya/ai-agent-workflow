@@ -210,6 +210,7 @@ class Tools:
     subject: Callable[[Path, VerificationPlan], VerificationSubject]
     evidence: Callable[[VerificationPlan, VerificationSubject], tuple[tuple[EvidenceRecord, ...], TestEvidence]]
     unchanged: Callable[[str], bool]
+    request_problem: Callable[[], str | None]
     record: Callable[[Path, tuple[tuple[dict[str, Any], Path | None], ...]], list[str]]
     write_form: Callable[[Path, Any], None]
     verification: Callable[[Path], dict[str, Any]]
@@ -296,6 +297,12 @@ class DeliveryRun:
         if open_rows:
             return
         self._row("state", "DONE", "the contract, the binding, and the pull request agree")
+        self._begin("approval-request", "check the approval summary in the pull request text")
+        if problem := self.tools.request_problem():
+            # The correction changes no file, so BLOCKED with its rework command would be wrong here.
+            self._row("approval-request", "NEEDED", problem, "correct the text on GitHub with `gh pr edit NUMBER "
+                      "--body-file FILE`, then run the same command again")
+            return
 
         self._begin("plan", "find or freeze the Verification Plan")
         found = self._plan()

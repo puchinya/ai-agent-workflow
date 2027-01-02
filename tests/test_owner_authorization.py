@@ -36,7 +36,9 @@ from p_ases import approval_order, cli
 from p_ases.adc import PROPOSAL_HEADER, find_proposal, propose_adc
 from p_ases.approval_order import ApprovalOrderError
 from p_ases.approval_request import (
-    EFFECTS, REPLY, ApprovalRequestError, contract_request, other_request, read_summary, review_request,
+    EFFECTS, REPLY, ApprovalRequestError, REQUEST_LIMIT, check_length, contract_request,
+    longest_contract_request, longest_review_request, other_request, read_summary, request_length, review_request,
+    title_space,
 )
 from p_ases import owner_authorization as owner_module
 from p_ases.owner_consent import SCHEMA_V4, parse_owner_decision
@@ -3666,12 +3668,56 @@ class ApprovalTextTests(unittest.TestCase):
         values = {"issue": 130, "title": "依頼", "pr": 131, "pr_url": "https://x/131", "base": "main",
                   "summary": self.summary, "checks": 12, "ci": ["ubuntu", "windows"],
                   "number": 1}
-        text = review_request(**values, review_limited=False, explained=[])
+        text = review_request(**values, review_limited=False, explained=[])[0]
         self.check(text, "[PR #131](https://x/131)", "12件すべて合格", "ubuntu、windows", "直せる指摘は残っていません",
                    "main に取り込み", "Issue #130 を閉じます", "改めて求めません", "**知っておくこと**\n- なし")
-        text = review_request(**values, review_limited=True, explained=["R-01（重大度 D）"])
+        text = review_request(**values, review_limited=True, explained=["R-01（重大度 D）"])[0]
         self.check(text, "確認できていません", "直せない指摘が残っています：R-01（重大度 D）")
         self.assertNotIn("- なし", text)
+
+    REVIEW = {"issue": 130, "title": "依頼", "pr": 131, "pr_url": "https://x/131", "base": "main", "ci": ["ubuntu"]}
+
+    def sized(self, length):
+        """Return a summary whose longest request for a review has exactly this length."""
+        def build(count):
+            return read_summary(SUMMARY.replace("- なし", "- " + "長" * count), "the contract")
+        return build(1 + length - request_length(longest_review_request(**self.REVIEW, summary=build(1))))
+
+    def test_the_limit_counts_utf16_units_and_names_both_numbers(self):
+        self.assertEqual(4, request_length("長a😀"))
+        check_length("a" * (REQUEST_LIMIT - 2) + "😀", "the contract")
+        with self.assertRaisesRegex(ApprovalRequestError, "the contract has 1,901 characters.*at most 1,900.*shorten"):
+            check_length("a" * (REQUEST_LIMIT - 1) + "😀", "the contract")
+        text = longest_review_request(**self.REVIEW, summary=self.sized(REQUEST_LIMIT))
+        self.assertEqual(text, check_length(text, "the pull request"))
+        with self.assertRaises(ApprovalRequestError):
+            check_length(longest_review_request(**self.REVIEW, summary=self.sized(REQUEST_LIMIT + 1)), "the pull request")
+
+    def test_no_real_request_is_longer_than_the_early_one(self):
+        for title in (None, "[x] 読める依頼", "題" * 400):
+            early = request_length(longest_contract_request(
+                repository=REPOSITORY, issue=130, title=title, summary=self.summary))
+            for operation in ("ADC_APPROVE", "ADC_SUPERSEDE"):
+                for number in (1, 99_999):
+                    for link in (None, f"https://github.com/{REPOSITORY}/issues/130#issuecomment-999999999999"):
+                        with self.subTest(operation, number=number, link=link):
+                            self.assertLessEqual(request_length(contract_request(
+                                operation, issue=130, title=title, summary=self.summary, link=link,
+                                file_name=f"contract-130-request-{number}.md", number=number)), early)
+        values = {"repository": REPOSITORY, "issue": 130, "summary": read_summary(
+            SUMMARY.replace("- なし", "- " + "長" * 1_400), "the contract")}
+        space = title_space(**values)
+        self.assertLess(space, 256)
+        self.assertEqual(REQUEST_LIMIT, request_length(longest_contract_request(**values, title="題" * space)))
+        summary = self.sized(REQUEST_LIMIT)
+        for limited in (True, False):
+            for explained in ([], ["短い"], ["短い"] * 999, ["長" * 300] * 3):
+                with self.subTest(limited=limited, explained=len(explained)):
+                    text, complete = review_request(**self.REVIEW, summary=summary, checks=99_999, number=99_999,
+                                                    review_limited=limited, explained=explained)
+                    self.assertLessEqual(request_length(text), REQUEST_LIMIT)
+                    if not complete:
+                        self.assertIn(f"直せない指摘が{len(explained)}件残っています。説明の全文は、この依頼の前に会話で", text)
 
     def test_every_other_operation_has_a_readable_request(self):
         for operation in EFFECTS:
@@ -3785,7 +3831,7 @@ class ApprovalProposalTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch("p_ases.cli.GitHub", return_value=self.github), \
                 patch("p_ases.cli.validate_approval_ready_adc"):
             path = Path(folder) / "adc.md"
-            for text, status in (("# x\n", 2), (SUMMARY, 0)):
+            for text, status in (("# x\n", 2), (SUMMARY.replace("- なし", "- " + "長" * 1_600), 2), (SUMMARY, 0)):
                 path.write_bytes(text.encode("utf-8"))
                 with contextlib.redirect_stdout(io.StringIO()) as output, contextlib.redirect_stderr(io.StringIO()):
                     self.assertEqual(status, cli.main(["adc", "propose", "130", str(path), "--repo", REPOSITORY]))
@@ -3814,10 +3860,10 @@ class ApprovalRequestTests(unittest.TestCase):
         return cli._request_text(SimpleNamespace(subject_file=self.path), REPOSITORY, self.root, self.github, plan)
 
     def test_a_contract_request_has_a_link_or_names_the_file_to_attach(self):
-        text, attachment = self.text(self.plan("ADC_APPROVE", details={"proposal_comment_id": 901}))
+        text, attachment, _details = self.text(self.plan("ADC_APPROVE", details={"proposal_comment_id": 901}))
         self.assertIn(f"(https://github.com/{REPOSITORY}/issues/130#issuecomment-901)", text)
         self.assertIsNone(attachment)
-        text, attachment = self.text(self.plan("ADC_APPROVE"))
+        text, attachment, _details = self.text(self.plan("ADC_APPROVE"))
         self.assertIn("添付の `contract-130-request-1.md`", text)
         # The saved file has the bytes of this plan, also when the working file changes later.
         output = cli._approval_request(self.root, self.plan("ADC_APPROVE"), text, attachment)
@@ -3826,6 +3872,17 @@ class ApprovalRequestTests(unittest.TestCase):
         self.assertEqual("contract-130-request-1.md", Path(output["attachment"]).name)
         self.path.write_bytes(SUMMARY.encode("utf-8"))
         self.assertIn("contract-130-request-2.md", self.text(self.plan("ADC_APPROVE", plan_sha256="5" * 64))[0])
+
+    def test_a_contract_request_that_is_too_long_leaves_no_plan(self):
+        self.path.write_bytes(SUMMARY.replace("- なし", "- " + "長" * 1_700).encode("utf-8"))
+        args = SimpleNamespace(operation="ADC_APPROVE", target_issue=130, subject_file=self.path,
+                               output=self.root / "plan.json")
+        plan = self.plan("ADC_APPROVE", details={"proposal_comment_id": 901})
+        with patch("p_ases.cli.shared_read_pass"), patch(
+                "p_ases.cli._build_owner_authorization_plan", return_value=(plan, None, "1" * 64, 130, None, None)), \
+                self.assertRaisesRegex(ApprovalRequestError, "the contract has 1,9[0-9]{2}|the contract has 2,[0-9]{3}"):
+            cli._owner_authorization_plan_command(args, REPOSITORY, self.root, self.github)
+        self.assertEqual([self.path], list(self.root.iterdir()))
 
     def test_no_contract_plan_exists_without_the_link_or_the_choice_to_attach(self):
         raw = self.path.read_bytes()
@@ -3854,6 +3911,22 @@ class ApprovalRequestTests(unittest.TestCase):
         with self.assertRaises(ApprovalRequestError):
             build()
 
+    def test_the_plan_of_a_pointer_repair_accepts_an_older_contract_without_a_summary(self):
+        self.path.write_bytes(b"# x\n")
+        args = SimpleNamespace(operation="ADC_POINTER_REPAIR", target_issue=130, subject_file=self.path, ruleset_plan=None)
+        pointer = SimpleNamespace(comment_id=7, sha256="a" * 64, byte_length=4, state="approved")
+        with patch("p_ases.cli.parse_adc", return_value=SimpleNamespace(sha256=hashlib.sha256(b"# x\n").hexdigest())), \
+                patch("p_ases.cli.inspect_adc_pointer_repair", return_value=(pointer, {"schema": "seen"})), \
+                patch("p_ases.cli.validate_approval_ready_adc"), \
+                patch("p_ases.cli.candidate_preflight", return_value={"status": "PASS", "source_head_sha40": "3" * 40}), \
+                patch("p_ases.cli.bind_adc_candidate_preflight", side_effect=lambda details, _report: details), \
+                patch("p_ases.cli.create_authorization_plan", side_effect=lambda *_args, **values: {
+                    **values, "source_head_sha40": "3" * 40}):
+            details = cli._build_owner_authorization_plan(args, REPOSITORY, self.root, self.github)[0]["details"]
+        self.assertEqual((7, {"schema": "seen"}), (details["predecessor_comment_id"], details["pointer_repair"]))
+        text = self.text(self.plan("ADC_POINTER_REPAIR", details=details))[0]
+        self.assertIn(EFFECTS["ADC_POINTER_REPAIR"], text)
+
     def test_the_contract_is_not_recorded_after_its_comment_changed(self):
         raw = self.path.read_bytes()
         plan = self.plan("ADC_APPROVE", subject_sha256=hashlib.sha256(raw).hexdigest(),
@@ -3871,22 +3944,37 @@ class ApprovalRequestTests(unittest.TestCase):
                     cli._validate_owner_authorization_source(args, plan, REPOSITORY, self.github)
             last.assert_called_once()
 
-    def test_the_review_request_reads_the_checks_from_the_records(self):
-        finding = SimpleNamespace(finding_id="R-01", severity="D", resolved=False,
-                                  description="名前が長い\nCannot be fixed in this work: 外部の規則")
-        solved = SimpleNamespace(finding_id="R-02", severity="C", resolved=True, description="直した指摘")
-        review = SimpleNamespace(findings=(finding, solved), reviewer_id=None)
+    def review_text(self, review):
         records = SimpleNamespace(value=lambda name: self.path)
         with patch("p_ases.cli._record_search", return_value=records), \
                 patch("p_ases.cli.read_independent_review", return_value=review), \
                 patch("p_ases.cli.read_plan", return_value=SimpleNamespace(entries=(1, 2, 3))), \
                 patch("p_ases.cli.load_profile", return_value=SimpleNamespace(required_checks=(("linux", 1),))):
-            text, attachment = self.text(self.plan(
-                "USER_REVIEW", pr_number=131, details={"merge_scope_sha256": "4" * 64}))
+            return self.text(self.plan("USER_REVIEW", pr_number=131, details={"merge_scope_sha256": "4" * 64}))
+
+    def test_the_review_request_reads_the_checks_from_the_records(self):
+        finding = SimpleNamespace(finding_id="R-01", severity="D", resolved=False,
+                                  description="名前が長い\nCannot be fixed in this work: 外部の規則")
+        solved = SimpleNamespace(finding_id="R-02", severity="C", resolved=True, description="直した指摘")
+        review = SimpleNamespace(findings=(finding, solved), reviewer_id=None)
+        text, attachment, details = self.review_text(review)
         for part in ("3件すべて合格", "linux", "名前が長い Cannot be fixed in this work: 外部の規則（重大度 D）", "main に取り込み"):
             self.assertIn(part, text)
         self.assertNotIn("直した指摘", text)
         self.assertIsNone(attachment)
+        self.assertEqual([], details)
+        self.assertNotIn("request_details", cli._approval_request(self.root, self.plan("USER_REVIEW"), text, None, details))
+
+    def test_long_descriptions_are_given_complete_beside_the_request(self):
+        long = "識別 " + "a" * 64 + "\n" + "長" * 900 + "\nCannot be fixed in this work: 外部の規則"
+        rows = [SimpleNamespace(finding_id=f"R-0{n}", severity="D", resolved=n == 9, description=f"{n}{long}")
+                for n in (1, 2, 3, 4, 5, 6, 9)]
+        text, _attachment, details = self.review_text(SimpleNamespace(findings=rows, reviewer_id=None))
+        self.assertLessEqual(request_length(text), REQUEST_LIMIT)
+        self.assertIn("直せない指摘が6件残っています", text)
+        output = cli._approval_request(self.root, self.plan("USER_REVIEW"), text, None, details)
+        self.assertEqual([{"finding_id": row.finding_id, "severity": "D", "description": row.description}
+                          for row in rows[:6]], output["request_details"])
 
     def test_the_other_requests_show_the_facts_of_their_plan(self):
         cases = {
@@ -4027,17 +4115,47 @@ class ApprovalRequestTests(unittest.TestCase):
                         name, gate), merge)
                 github.merge_pull_request.assert_not_called()
 
+    def test_pr_ensure_names_each_difference_and_a_wrong_summary_apart(self):
+        profile = SimpleNamespace(required_checks=(("linux", 1),), final_delivery_review_mode="solo_owner")
+        issue = {**self.github.issue(130), "labels": [{"name": "phase:execution"}]}
+        pull = {**self.github.pull_request(131), "title": "Work", "head": {"sha": "6" * 40}}
+
+        def result(title, wanted, **live):
+            with patch("p_ases.cli.load_profile", return_value=profile):
+                return cli._pr_text_result(SimpleNamespace(issue=130, title=title), REPOSITORY, self.root, issue,
+                                           {**pull, **live}, wanted)
+
+        for title, body in (("Work", SUMMARY), (" Work ", "\r\n" + SUMMARY.replace("\n", "\r\n") + "\r\n")):
+            self.assertEqual(("PR_READY", []), result(title, body))
+        for title, body, names in (("Other", SUMMARY, "the title of pull request 131 differs"),
+                                   ("Work", SUMMARY + "x", "the body of pull request 131 differs"),
+                                   ("Other", SUMMARY + "x", "the title and the body of pull request 131 differ ")):
+            with self.subTest(names):
+                status, (reason,) = result(title, body)
+                self.assertEqual("PR_TEXT_NEEDS_CHANGE", status)
+                self.assertIn(names, reason)
+        status, (difference, summary) = result("Other", "Closes #130", body="Closes #130")
+        self.assertEqual("PR_TEXT_NEEDS_CHANGE", status)
+        self.assertIn("the title of pull request 131 differs", difference)
+        self.assertIn("exactly one approval summary", summary)
+        self.assertEqual(0, self.github.writes)
+
     def test_a_review_cannot_start_without_a_request_that_can_be_written(self):
-        with patch("p_ases.cli.ordinary_merge_details") as details:
-            cli._require_review_request(self.github, REPOSITORY, 130, 131, "6" * 40)
+        profile = SimpleNamespace(required_checks=(("linux", 1),), final_delivery_review_mode="solo_owner")
+        with patch("p_ases.cli.ordinary_merge_details") as details, patch("p_ases.cli.load_profile", return_value=profile):
+            cli._require_review_request(self.github, REPOSITORY, 130, 131, "6" * 40, root=self.root)
             details.assert_called_once()
             self.github.body = "Closes #130"
             with self.assertRaisesRegex(ApprovalRequestError, "the pull request needs exactly one"):
-                cli._require_review_request(self.github, REPOSITORY, 130, 131, "6" * 40)
+                cli._require_review_request(self.github, REPOSITORY, 130, 131, "6" * 40, root=self.root)
+            self.github.body = SUMMARY.replace("- なし", "- " + "長" * 1_700)
+            with self.assertRaisesRegex(ApprovalRequestError, "at most 1,900"):
+                cli._require_review_request(self.github, REPOSITORY, 130, 131, "6" * 40, root=self.root)
+            details.assert_called_once()
             details.side_effect = OwnerAuthorizationError("moved")
             self.github.body = SUMMARY
             with self.assertRaisesRegex(OwnerAuthorizationError, "moved"):
-                cli._require_review_request(self.github, REPOSITORY, 130, 131, "6" * 40)
+                cli._require_review_request(self.github, REPOSITORY, 130, 131, "6" * 40, root=self.root)
 
 
 class GitBoundaryTests(unittest.TestCase):

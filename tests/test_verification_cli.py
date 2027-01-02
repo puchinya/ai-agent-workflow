@@ -872,6 +872,22 @@ class TestEvidenceCommandTests(unittest.TestCase):
         self.assertEqual(output["test_evidence"], {"mapped": ["REQ-AA-001", "REQ-AA-002"], "manual": [], "migrating": []})
 
 
+APPROVAL_SUMMARY = """## Approval summary
+
+### What changes
+
+- One result.
+
+### What stays the same
+
+- One limit.
+
+### What to know
+
+- なし
+"""
+
+
 class RunGitHub:
     """GitHub of one pull request and one Issue that keeps the comments it receives."""
 
@@ -879,6 +895,7 @@ class RunGitHub:
 
     def __init__(self):
         self.comments, self.head, self.checks, self.lose_answer = [], "b" * 40, True, False
+        self.summary = APPROVAL_SUMMARY
         self.reads = 0
 
     def __getattribute__(self, name):
@@ -889,8 +906,9 @@ class RunGitHub:
         return value
 
     def pull_request(self, number):
-        return {**FakePullRequestGitHub.pull_request(
-            SimpleNamespace(head_sequence=[], head_reads=[], current_head=self.head), number)}
+        row = FakePullRequestGitHub.pull_request(
+            SimpleNamespace(head_sequence=[], head_reads=[], current_head=self.head), number)
+        return {**row, "body": row["body"] + "\n" + self.summary}
 
     def check_runs_for_ref(self, _head):
         return []
@@ -983,6 +1001,7 @@ The second result.
                                         str(self.root), "c" * 40)
         self.pr_binding = PRBinding("owner/repo", 29, 501, "a" * 64, "c" * 40, "pases/verification", 83, self.HEAD)
         self.open, self.refuse = {}, None
+        self.profile = SimpleNamespace(required_checks=(("test", 1),), final_delivery_review_mode="solo_owner")
         self.open_check = ("BLOCKED", "a check is queued")
         self.local_head, self.clean = self.HEAD, True
         check = verification.GateResult
@@ -1004,6 +1023,7 @@ The second result.
                 ("evaluate_required_checks", lambda *_args, subject, **_options: check(
                     "PASS" if self.github.checks else self.open_check[0], () if self.github.checks else (self.open_check[1],),
                     subject, "9" * 64).validate()),
+                ("load_profile", self.load_profile),
                 ("next_conditions", self.conditions), ("head_sha40", lambda _root: self.local_head),
                 ("worktree_clean", lambda _root: self.clean),
                 ("_advance_issue_with_adc_session", self.advance), ("_delivery_readiness", self.readiness)):
@@ -1019,6 +1039,11 @@ The second result.
             return {"branch": {"required_checks": [{"name": "test", "trusted_app_id": 1}]}}
         return REAL_READ_JSON(path, label, **options)
 
+    def load_profile(self, _root):
+        if isinstance(self.profile, Exception):
+            raise self.profile
+        return self.profile
+
     def suite(self, **state):
         (self.root / "state.json").write_text(json.dumps(state), encoding="utf-8")
 
@@ -1029,7 +1054,8 @@ The second result.
     def conditions(self, state, *, until):
         self.assertEqual("closes", until)
         state.values.update(phase=cli.Phase(self.phase), adc=self.verified, pr={
-            "number": 83, "head": {"sha": self.HEAD}})
+            **FakePullRequestGitHub().pull_request(83), "number": 83, "head": {"sha": self.HEAD},
+            "body": self.github.summary})
         rows = [{"condition": name, "status": "SATISFIED", "reason": "", "next_step": ""} for name in delivery_run.REQUIRED]
         rows.append({"condition": "git-hooks", "status": "MISSING", "reason": "no hooks", "next_step": ""})
         for row in rows:
@@ -1559,6 +1585,35 @@ The second result.
         (self.root / "docs/testing/test-map.json").unlink()
         self.assertIn("names no mapped test of REQ-AA-001", self.check_tests()[1]["reasons"][0])
         self.assertFalse((self.root / "plan-input.json").exists())
+
+    def test_a_wrong_or_long_approval_summary_stops_before_the_first_command(self):
+        plan = self.prepare()
+        cases = {"exactly one approval summary": "Closes #29\n",
+                 "may contain only lists": APPROVAL_SUMMARY + "text\n",
+                 "contains " + "a1" * 20: APPROVAL_SUMMARY.replace("One limit", "HEAD " + "a1" * 20),
+                 "at most 1,900": APPROVAL_SUMMARY.replace("One limit", "長" * 1_800)}
+        for phase in ("execution", "verification"):
+            for reason, summary in cases.items():
+                with self.subTest(reason, phase=phase):
+                    self.phase, self.github.summary, before = phase, summary, self.files_below()
+                    for options, expected in ((plan, (2, "STOPPED")), ((*plan, "--dry-run"), (0, "PREVIEW"))):
+                        code, status, steps = self.go(*options)
+                        self.assertEqual(expected, (code, status))
+                        self.assertEqual(["state", "approval-request"], list(steps))
+                        row = steps["approval-request"]
+                        self.assertEqual("NEEDED", row["status"])
+                        self.assertIn(reason, row["reason"])
+                        self.assertIn("gh pr edit", row["next_step"])
+                        self.assertNotIn("verification-rework", row["next_step"])
+                    self.assertEqual((0, [], [], before), (
+                        self.suite_runs(), self.github.comments, self.calls, self.files_below()))
+        self.phase = "execution"
+        self.profile.final_delivery_review_mode = "external_reviewer"
+        self.assertNotIn("approval-request", self.go(*plan)[2])
+        self.assertEqual(1, self.suite_runs())
+        self.profile = cli.ProfileError("no profile")
+        row = self.go(*plan)[2]["approval-request"]
+        self.assertEqual(("BLOCKED", "no profile"), (row["status"], row["reason"]))
 
     def test_another_plan_input_is_refused(self):
         self.go(*self.prepare())
