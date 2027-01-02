@@ -719,7 +719,7 @@ Only `delivery consumer-activation-admin-apply` writes a Ruleset. Every other op
 - The comments cannot be read completely, or a comment has the marker of an exception record but its operation or its pull request cannot be decided. `pr_number: null` in a continuation record is a correct value. A continuation does not block.
 - The message of the merge commit contains the sentence of an exception merge: `Implementation delivered. Issue #N remains open pending verified Consumer Activation V2.`, with any number.
 
-For an exception, the result says what the owner can do. When the Issue is already closed, it says only that. When the `ISSUE_CLOSE` procedure can be used, it names that procedure. Otherwise it gives the reason and says that the owner decides and closes the Issue on GitHub.
+For an exception, the result says what the owner can do. When the Issue is already closed, it says only that. When the `ISSUE_CLOSE` procedure can be used, it names the commands of its plan, its approval, and its close. Otherwise it gives the reason and says that the owner decides and closes the Issue on GitHub.
 
 **2. State.** The command compares the Issue, the local close intent, and the latest Activation:
 
@@ -752,7 +752,7 @@ After the merge of a `solo_owner` setup pull request, `delivery consumer-activat
 
 **Pull request to continue.** It is merged and has no Activation record.
 
-- For V2, the local checkpoint names it. The repository, the owner, the Activation Issue, the SHA-256 of the ADC, and the predecessor record of the checkpoint must be the current ones. The stage and the status of the checkpoint do not matter.
+- For V2, the local checkpoint names it. The repository, the owner, the Activation Issue, the SHA-256 of the ADC, and the predecessor record of the checkpoint must be the current ones. The stage and the status of the checkpoint do not matter. Every step of setup keeps the number of the pull request in the checkpoint of the same subject, also when the step fails. Only `--new-setup-pr` and a newer setup pull request replace it.
 - For V3, the command needs `--skip-ruleset`. The branch name that follows from the ADC and the predecessor record identifies the pull request. This search comes before the comparison of an old checkpoint.
 
 The command decides this before it changes the checkpoint. The rules for an open pull request and for a pull request that was closed without a merge do not change.
@@ -765,7 +765,9 @@ To give up a merged V2 pull request that cannot be verified, run the command one
 
 **Approval without a record.** When only the approval comment of this pull request exists, setup continues with it. This state cannot start again, because the approval is append-only: `--new-setup-pr` stops without a change, and a new ADC does not help. Restore the state that passes the checks, and run setup again. Any other unfinished approval stops the command.
 
-**Recorded V2.** When the ADC, the bytes of the profile on the current main, and the policy equal the latest V2 record, the result is `ACTIVE` without a new pull request or record. An old or missing checkpoint does not matter. When the policy cannot be read, the result is `BLOCKED`. The command prepares a new setup pull request only after it read the policy and found a difference.
+**Damaged checkpoint.** When setup needs the checkpoint and cannot read it, the result is `BLOCKED`, because the file can name a merged pull request. The reason gives the path and the next step: move the file, and run `consumer-activation-verify` for a merged pull request, or setup again without one.
+
+**Recorded V2.** When the ADC, the bytes of the profile on the current main, and the policy equal the latest V2 record, the result is `ACTIVE` without a new pull request or record. An old, missing, or damaged checkpoint does not matter. When the policy cannot be read, the result is `BLOCKED`. The command prepares a new setup pull request only after it read the policy and found a difference.
 
 **Login.** V2 needs the administrator login, as before. When the login fails, the command returns `ADMIN_AUTH_REQUIRED` with the number of the pull request in two cases: a merged V2 pull request has no record, or the latest V2 record has the current ADC and profile. `--new-setup-pr` does not change this. The command then keeps the checkpoint and does not offer to skip the Ruleset. To replace a recorded V2 by an Activation without a Ruleset, revise the ADC. The login condition of `--skip-ruleset` does not change.
 

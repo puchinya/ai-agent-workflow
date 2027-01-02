@@ -7253,7 +7253,9 @@ def _deferred_close_exclusion(github: GitHub, issue: dict[str, Any], pr: dict[st
         return (reason, f"the ISSUE_CLOSE procedure is not available: {exc}",
                 f"the owner decides whether to close Issue #{number} and closes it on GitHub")
     return (reason, f"use the separate ISSUE_CLOSE procedure to close Issue #{number}: "
-                    "owner-authorize-plan ISSUE_CLOSE, then exception-close-apply")
+                    "make the plan with delivery owner-authorize-plan ISSUE_CLOSE, record the approval of the "
+                    "owner with delivery owner-authorize-commit, and give the comment ID of that decision to "
+                    "recovery exception-close-apply --approval-comment-id")
 
 
 _EXCEPTION_MERGE_SENTENCE = re.compile(
@@ -7400,6 +7402,8 @@ def _close_deferred_issue(args: argparse.Namespace, repository: str, root: Path,
     intent_path = _issue_close_intent_path(root, args.issue, merge_sha)
     has_intent = intent_path.exists() or intent_path.is_symlink()
     closed = issue.get("state") == "closed"
+    if closed and not isinstance(issue.get("closed_at"), str):
+        return "BLOCKED", ["closed deferred-close Issue has no close time"], None, None
     if closed and not has_intent:
         return "BLOCKED", ["deferred-close Issue closed before this verified completion path"], None, None
     if has_intent and not closed:
@@ -7433,7 +7437,8 @@ def _close_deferred_issue(args: argparse.Namespace, repository: str, root: Path,
     if closed:
         existing = _read_json(intent_path, "Issue close intent", root=root)
         # main moves after the close; every other field still has to match.
-        if ({**existing, "default_branch_sha40": None} != {**intent, "default_branch_sha40": None}
+        if (not isinstance(existing, dict)
+                or {**existing, "default_branch_sha40": None} != {**intent, "default_branch_sha40": None}
                 or not re.fullmatch(r"[0-9a-f]{40}", str(existing.get("default_branch_sha40")))):
             raise CLIError("existing Issue close intent does not match current Activation proof")
         return "FINALIZED", [], version, proof
@@ -8942,6 +8947,8 @@ def _run(args: argparse.Namespace) -> int:
             if args.verb == "consumer-activation-setup":
                 options = {"new_setup_pr": True} if args.new_setup_pr else {}
                 try:
+                    if args.skip_ruleset and args.new_setup_pr:
+                        raise ConsumerActivationError("--new-setup-pr cannot be used with --skip-ruleset")
                     if args.skip_ruleset:
                         if activation_skip_requires_admin(root, github):
                             with temporary_admin_client(repository) as admin:

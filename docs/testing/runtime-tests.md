@@ -941,11 +941,13 @@ The calls and the table are equal, no other use exists, and each added use is fo
 
 Then change one condition at a time: the user, the profile, the ADC, the Required Checks, main, the worktree, the review mode, the Ruleset, the Gate Selection, the creation time of the Issue, the time of the Activation, the state of the Issue, and the close intent. Use a parent Issue, an Issue whose kind cannot be decided, and the Activation Issue. Add each kind of exception record, an unreadable record, an incomplete comment list, and a merge commit with the sentence of an exception merge. Change the Activation directly before the close. Lose the response of the close. Move main after the close.
 
+For V2, let the two policy reads differ, change only the applied record, use a login for another repository, and let each check of the local environment and of the login fail. Close the Issue during the proof. Use a closed Issue without a close time, and an intent that is not a JSON object.
+
 <a id="ora-f01-207"></a>
 <a id="ora-f01-207-expected-result"></a>
 #### 2.35.1 ORA-F01-207 Expected result
 
-V2 and V3 close the Issue with one request. V2 opens one login, and V3 opens none. The result and the intent of V3 have the reason of the skipped Ruleset and no Ruleset ID or digest. The intent of V2 keeps its fields.
+V2 and V3 close the Issue with one request. V2 opens one login and reads the policy two times with it, and V3 opens none. The result and the intent of V3 have the reason of the skipped Ruleset and no Ruleset ID or digest. The intent of V2 keeps its fields.
 
 Each changed condition gives `BLOCKED` with no close request. A condition that is known before the login gives no login. An exception of another pull request and a continuation do not block. The next step for an exception depends on the state. V1 and a missing record give `MERGED_AWAITING_ISSUE_COMPLETION` only for an open Issue without an intent. After the close, a moved main keeps `FINALIZED`. A lost response never causes a second request.
 
@@ -957,6 +959,8 @@ Each changed condition gives `BLOCKED` with no close request. A condition that i
 
 Make the checks fail: a temporary read error, a changed policy, a failed Required Check, a changed profile on main, and another unfinished approval. Use `--new-setup-pr` with a merged V2 pull request, without one, with `--skip-ruleset`, and with an approval comment. Change the ADC or the predecessor. Make the login fail before and after the record. Make one policy read fail after the record, and change the policy after the record.
 
+Run setup again while the pull request is open, and let it stop at the plan, at the policy read, and at the login. Then merge the pull request. Damage the checkpoint before and after the record. Use a checkpoint of another ADC for V3. Use `--skip-ruleset` and `--new-setup-pr` when the skip needs a login.
+
 <a id="ora-f01-208"></a>
 <a id="ora-f01-208-expected-result"></a>
 #### 2.36.1 ORA-F01-208 Expected result
@@ -964,6 +968,8 @@ Make the checks fail: a temporary read error, a changed policy, a failed Require
 Setup records the Activation without a new pull request, also after each early stop. The next setup adds no pull request and no record. Each failure adds neither. The checkpoint keeps the number of the V2 pull request, and the checkpoint of V3 does not change. After a temporary error the next setup records the Activation.
 
 `--new-setup-pr` creates a pull request of a new generation, and it is refused in the other three cases. A changed ADC or predecessor does not continue the old pull request. A failed login keeps the checkpoint and does not offer to skip the Ruleset. A failed policy read after the record adds no pull request. A changed policy starts a new setup.
+
+A stop while the pull request is open keeps its number, and setup records the pull request after the merge. A damaged checkpoint before the record gives `BLOCKED` with the path and the next step. After the record it does not matter when the policy is unchanged. A checkpoint of another ADC stays unchanged. The refused pair of options opens no login.
 
 <a id="tst-f01-209"></a>
 <a id="tst-f01-209-setting-inventory-in-every-activation-result"></a>

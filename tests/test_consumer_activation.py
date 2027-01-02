@@ -383,6 +383,7 @@ class SuccessorActivation:
         self.plan = {"blockers": [], "diff": {"operation": "noop"}, "plan_sha256": "d" * 64,
                      "policy_proof": {"status": "VERIFIED"}}
         self.login_error: Exception | None = None
+        self.login_repository: str | None = None
         if version == 2:
             self.apply_policy("c" * 64)
 
@@ -421,7 +422,9 @@ class SuccessorActivation:
         self.logins += 1
         if self.login_error is not None:
             raise self.login_error
-        yield SimpleNamespace(repo=REPO, collaborator_permission=self.github.collaborator_permission)
+        self.admin = SimpleNamespace(repo=self.login_repository or REPO,
+                                     collaborator_permission=self.github.collaborator_permission)
+        yield self.admin
 
     @contextmanager
     def boundaries(self):
@@ -1900,6 +1903,98 @@ class MergedSetupTests(ScenarioTestCase):
                     else:
                         self.assert_kept(scenario, scenario.setup())
 
+    def test_a_stop_while_the_pull_request_is_open_keeps_its_number(self):
+        def blocked_plan(scenario):
+            scenario.plan = {**scenario.plan, "blockers": ["IDENTITY_MISMATCH"]}
+
+        def unreadable_policy(scenario):
+            scenario.policy_errors = [RulesetManagementError("read failed")]
+
+        def no_login(scenario):
+            scenario.login_error = AdminAuthError("no login")
+
+        for change in (blocked_plan, unreadable_policy, no_login):
+            for command in ("consumer-activation-setup", "consumer-activation-verify"):
+                with self.subTest(change=change.__name__, command=command), self.scenario(2) as scenario:
+                    number, plan = scenario.prepare_pr(), scenario.plan
+                    change(scenario)
+                    self.assertNotEqual(scenario.setup()["status"], "SETUP_PENDING")
+                    self.assertEqual(scenario.checkpoint_pr(), number)
+                    scenario.plan, scenario.policy_errors, scenario.login_error = plan, [], None
+                    scenario.merge(number)
+                    scenario.move_main("2" * 40)
+                    words = [str(number)] if command == "consumer-activation-verify" else []
+                    result = scenario.command(command, *words)
+                    self.assertEqual(scenario.exit_code, 0, result)
+                    self.assertEqual(scenario.writes(), (2, 2))
+                    self.assertEqual(read_activation_checkpoint(scenario.checkpoint).status, "ACTIVE")
+
+    def test_a_skip_after_an_open_v2_pull_request_records_the_v3_one(self):
+        with self.scenario(2) as scenario:
+            old = scenario.prepare_pr()
+            scenario.version = 3
+            number = scenario.prepare_pr()
+            self.assertNotEqual(number, old)
+            self.assertEqual(scenario.checkpoint_pr(), old)
+            scenario.merge(number)
+            scenario.login_error = None
+            result = scenario.command("consumer-activation-verify", str(number))
+            self.assertEqual((result["status"], scenario.exit_code), ("ACTIVATED", 0), result)
+            self.assertEqual(scenario.checkpoint_pr(), number)
+
+    def test_a_damaged_checkpoint_stops_only_when_it_is_needed(self):
+        for text in ("{bad", "[]", "{}"):
+            for options in ((), ("--new-setup-pr",)):
+                with self.subTest(text=text, options=options), self.merged(2) as scenario:
+                    scenario.checkpoint.write_text(text, encoding="utf-8", newline="\n")
+                    result = scenario.setup(*options)
+                    self.assertEqual((result["status"], scenario.writes()), ("BLOCKED", (2, 1)))
+                    self.assertIn(str(scenario.checkpoint), result["reasons"][0])
+                    self.assertIn("consumer-activation-verify", result["reasons"][0])
+                    self.assertEqual(scenario.checkpoint.read_text(encoding="utf-8"), text)
+            with self.subTest(text=text, recorded=True), self.merged(2) as scenario:
+                scenario.setup()
+                scenario.checkpoint.write_text(text, encoding="utf-8", newline="\n")
+                scenario.login_error = AdminAuthError("no login")
+                self.assertEqual(scenario.setup()["status"], "ADMIN_AUTH_REQUIRED")
+                scenario.login_error = None
+                self.assert_recorded(scenario, scenario.setup())
+                self.assertEqual(scenario.checkpoint_pr(), scenario.pr)
+                scenario.checkpoint.write_text(text, encoding="utf-8", newline="\n")
+                scenario.apply_policy("9" * 64)
+                result = scenario.setup()
+                self.assertEqual((result["status"], scenario.writes()), ("BLOCKED", (2, 2)))
+                self.assertIn(str(scenario.checkpoint), result["reasons"][0])
+
+    def test_a_checkpoint_of_another_contract_stays_unchanged(self):
+        with self.merged(3) as scenario:
+            other = consumer_activation.replace(read_activation_checkpoint(scenario.checkpoint), adc_sha256="0" * 64)
+            consumer_activation.write_activation_checkpoint(scenario.checkpoint, other, root=scenario.root)
+            before = scenario.checkpoint.read_bytes()
+            self.assert_recorded(scenario, scenario.setup())
+            self.assertEqual(scenario.checkpoint.read_bytes(), before)
+
+    def test_two_different_policy_reads_of_a_recorded_v2_stop_setup(self):
+        with self.merged(2) as scenario:
+            scenario.setup()
+            read, reads = scenario.read_policy, []
+
+            def changing(*args):
+                reads.append(1)
+                return {**read(*args), "extra": len(reads)}
+
+            scenario.read_policy = changing
+            result = scenario.setup()
+            self.assertEqual((result["status"], scenario.writes()), ("BLOCKED", (2, 2)))
+            self.assertIn("changed during Activation readback", result["reasons"][0])
+
+    def test_the_refused_options_open_no_login(self):
+        with self.scenario(3) as scenario:
+            scenario.login_error = None
+            with patch("p_ases.cli.activation_skip_requires_admin", return_value=True):
+                result = scenario.setup("--new-setup-pr")
+            self.assertEqual((result["status"], scenario.logins), ("BLOCKED", 0))
+
     def test_another_unfinished_approval_stops_setup(self):
         for version in (2, 3):
             with self.merged(version) as scenario:
@@ -1918,6 +2013,7 @@ class MergedSetupTests(ScenarioTestCase):
             self.assert_kept(scenario, scenario.setup())
             scenario.plan = {**scenario.plan, "diff": {"operation": "update"}}
             self.assertEqual(scenario.setup("--new-setup-pr")["status"], "PENDING_APPROVAL")
+            self.assertIsNone(scenario.checkpoint_pr())
             scenario.plan = {**scenario.plan, "diff": {"operation": "noop"}}
             result = scenario.setup()
             self.assertEqual(result["status"], "SETUP_PENDING")

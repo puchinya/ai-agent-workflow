@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "runtime"))
 import test_consumer_activation as fixtures
 from p_ases.adc import publish_adc, verify_adc
 from p_ases.admin_auth import AdminAuthError
+from p_ases.local_execution import LocalExecutionError
 from p_ases.cli import _delivery_finalize
 from p_ases.gate_policy import choose_gate_for_new_issue, pin_gate_selection
 from p_ases.github import GitHubError
@@ -42,6 +43,7 @@ class DeferredDelivery(fixtures.SuccessorActivation):
         self.close_calls, self.close_error, self.close_applies = 0, None, True
         self.before_close = self.branch = None
         self.clean, self.local_sha = True, None
+        self.policy_readers, self.environment_checks, self.environment_error = [], [], None
         self.row = {
             "number": issue, "state": "open", "closed_at": None, "pull_request": None, "body": "", "labels": [],
             "created_at": "2026-10-14T12:02:00Z", "sub_issues_summary": {"total": 0},
@@ -72,6 +74,8 @@ class DeferredDelivery(fixtures.SuccessorActivation):
         if activate:
             self.activate()
         self.logins = 0
+        self.policy_readers.clear()
+        self.environment_checks.clear()
 
     def close(self, number):
         assert number == self.issue
@@ -85,6 +89,15 @@ class DeferredDelivery(fixtures.SuccessorActivation):
     def add_comment(self, body):
         return self.github.create_issue_comment(self.issue, body)["id"]
 
+    def read_policy(self, *args):
+        self.policy_readers.append(args[0])
+        return super().read_policy(*args)
+
+    def check_environment(self, name, *args):
+        self.environment_checks.append((name, *args))
+        if self.environment_error == name:
+            raise LocalExecutionError(f"{name} failed")
+
     @contextlib.contextmanager
     def boundaries(self):
         with super().boundaries(), \
@@ -92,8 +105,9 @@ class DeferredDelivery(fixtures.SuccessorActivation):
                 patch("p_ases.cli.current_branch", side_effect=lambda _root: self.branch or "main"), \
                 patch("p_ases.cli.head_sha40", side_effect=lambda _root: self.local_sha or self.github.main_sha), \
                 patch("p_ases.cli.require_local_activation_execution",
-                      side_effect=None if self.version == 2 else AssertionError("V3 asked for a local terminal")), \
-                patch("p_ases.cli.require_isolated_device_admin_client"), \
+                      side_effect=lambda: self.check_environment("terminal")), \
+                patch("p_ases.cli.require_isolated_device_admin_client",
+                      side_effect=lambda client: self.check_environment("client", client)), \
                 patch("p_ases.cli.read_verified_managed_policy", side_effect=self.read_policy):
             yield
 
@@ -180,6 +194,9 @@ class DeferredIssueCloseTests(unittest.TestCase):
                 result = delivery.finalize()
                 self.assertEqual((result["status"], delivery.exit_code), ("FINALIZED", 0), result)
                 self.assertEqual((delivery.close_calls, delivery.logins), (1, 1))
+                self.assertEqual(delivery.policy_readers, [delivery.admin] * 2)
+                self.assertIsNot(delivery.admin, delivery.github)
+                self.assertEqual(delivery.environment_checks, [("terminal",), ("client", delivery.admin)])
                 self.assertEqual(result["activation_v2"]["ruleset_id"], 123)
                 self.assertIsNone(result["activation_v3"])
                 intent = json.loads(delivery.intent.read_bytes())
@@ -197,6 +214,7 @@ class DeferredIssueCloseTests(unittest.TestCase):
                     result = delivery.finalize()
                     self.assertEqual((result["status"], delivery.exit_code), ("FINALIZED", 0), result)
                     self.assertEqual((delivery.close_calls, delivery.logins), (1, 0))
+                    self.assertEqual((delivery.policy_readers, delivery.environment_checks), ([], []))
                     self.assertIsNone(result["activation_v2"])
                     self.assertIn("was not verified", result["note"])
                     intent = json.loads(delivery.intent.read_bytes())
@@ -305,11 +323,48 @@ class DeferredIssueCloseTests(unittest.TestCase):
 
             delivery.read_policy = move
 
-        for change, reason in ((changed, "does not match"), (unreadable, "HTTP 403"), (no_login, "LOGIN_UNAVAILABLE"),
-                               (moved_main, "main changed")):
+        def changed_record(delivery):
+            delivery.policy["applied_record_id"] += 1
+
+        def changed_between_reads(delivery):
+            read = delivery.read_policy
+
+            def second(*args):
+                value = read(*args)
+                return {**value, "extra": 1} if len(delivery.policy_readers) == 2 else value
+
+            delivery.read_policy = second
+
+        def other_repository(delivery):
+            delivery.login_repository = "owner/other"
+
+        def wrong_client(delivery):
+            delivery.environment_error = "client"
+
+        for change, reason in ((changed, "does not match"), (changed_record, "does not match"),
+                               (changed_between_reads, "does not match"), (unreadable, "HTTP 403"),
+                               (no_login, "LOGIN_UNAVAILABLE"), (other_repository, "different repository"),
+                               (wrong_client, "client failed"), (moved_main, "main changed")):
             with self.subTest(change=change.__name__), self.delivery(2) as delivery:
                 change(delivery)
                 self.assert_blocked(delivery, reason, logins=1)
+                self.assertFalse(delivery.intent.exists())
+
+    def test_v2_needs_the_local_terminal_before_the_login(self):
+        with self.delivery(2) as delivery:
+            delivery.environment_error = "terminal"
+            self.assert_blocked(delivery, "terminal failed")
+
+    def test_an_issue_that_closes_during_the_proof_gets_no_request(self):
+        for version in (2, 3):
+            with self.delivery(version) as delivery:
+                def closes(*args, **options):
+                    delivery.row.update(state="closed", closed_at="2026-10-14T13:30:00Z")
+                    return verify_adc(*args, **options)
+
+                # The proof reads the ADC after the first read of the Issue state.
+                with patch("p_ases.cli.verify_adc", side_effect=closes):
+                    self.assert_blocked(delivery, "not open immediately before", logins=int(version == 2))
                 self.assertFalse(delivery.intent.exists())
 
     def test_an_activation_that_changes_directly_before_the_close_blocks(self):
@@ -374,7 +429,8 @@ class DeferredIssueCloseTests(unittest.TestCase):
                 delivery.add_comment(exception_record())
                 with patch("p_ases.owner_recovery.exception_close_details", return_value=({}, "a" * 64)) as usable:
                     result = self.assert_blocked(delivery)
-                self.assertIn("ISSUE_CLOSE procedure to close", result["reasons"][-1])
+                self.assertRegex(result["reasons"][-1], "ISSUE_CLOSE procedure to close .*owner-authorize-plan "
+                                 "ISSUE_CLOSE.*owner-authorize-commit.*exception-close-apply --approval-comment-id")
                 self.assertEqual(usable.call_args.kwargs, {
                     "issue_number": delivery.issue, "pr_number": delivery.pr, "pr_head_sha40": PR_HEAD})
                 result = self.assert_blocked(delivery, "ISSUE_CLOSE procedure is not available: .+")
@@ -430,6 +486,14 @@ class DeferredIssueCloseTests(unittest.TestCase):
                 for changed in ({**saved, "extra": 1}, {**saved, "default_branch_sha40": None}):
                     delivery.intent.write_text(json.dumps(changed), encoding="utf-8", newline="\n")
                     self.assertEqual(delivery.finalize()["status"], "BLOCKED")
+                for text in ("[]", "null", "1", '"x"'):
+                    delivery.intent.write_text(text, encoding="utf-8", newline="\n")
+                    result = delivery.finalize()
+                    self.assertEqual(result["status"], "BLOCKED")
+                    self.assertNotIn("TypeError", " ".join(result["reasons"]))
+                delivery.intent.write_text(json.dumps(saved), encoding="utf-8", newline="\n")
+                delivery.row["closed_at"] = None
+                self.assertIn("no close time", delivery.finalize()["reasons"][0])
                 self.assertEqual(delivery.close_calls, 1)
 
     def test_a_lost_response_of_the_close_is_read_back_and_never_repeated(self):

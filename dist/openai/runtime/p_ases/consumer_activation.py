@@ -1555,6 +1555,17 @@ def _checkpoint_v2(root: Path, *, repository: str, repository_id: int, owner_id:
                    ruleset_id: int | None = None, applied_record_id: int | None = None,
                    effective_policy_sha256: str | None = None, setup_pr_number: int | None = None
                    ) -> tuple[ActivationCheckpoint, Path, str]:
+    path = activation_checkpoint_path(root, issue_number)
+    if setup_pr_number is None and not path_has_symlink(path, root=root):
+        # A step that fails must not lose the setup PR of this generation; setup finds it here after the merge.
+        try:
+            previous = read_activation_checkpoint(path)
+        except ConsumerActivationError:
+            previous = None
+        if previous is not None and _same_activation_generation(
+                previous, repository=repository, repository_id=repository_id, owner_id=owner_id,
+                issue_number=issue_number, adc=adc, predecessor=predecessor_record_id):
+            setup_pr_number = previous.setup_pr_number
     checkpoint = ActivationCheckpoint(
         repository=repository, repository_id=repository_id, owner_id=owner_id,
         activation_issue_number=issue_number, adc_comment_id=adc.pointer.comment_id,
@@ -1566,9 +1577,28 @@ def _checkpoint_v2(root: Path, *, repository: str, repository_id: int, owner_id:
         policy_status=policy_status, ruleset_id=ruleset_id, applied_record_id=applied_record_id,
         effective_policy_sha256=effective_policy_sha256, setup_pr_number=setup_pr_number,
     ).validate()
-    path = activation_checkpoint_path(root, issue_number)
     digest = write_activation_checkpoint(path, checkpoint, root=root)
     return checkpoint, path, digest
+
+
+def _same_activation_generation(checkpoint: ActivationCheckpoint, *, repository: str, repository_id: int,
+                                owner_id: int | None, issue_number: int, adc: VerifiedADC,
+                                predecessor: int | None) -> bool:
+    return (checkpoint.repository.casefold() == repository.casefold()
+            and checkpoint.repository_id == repository_id and checkpoint.owner_id == owner_id
+            and checkpoint.activation_issue_number == issue_number
+            and checkpoint.adc_sha256 == adc.pointer.sha256
+            and checkpoint.predecessor_record_id == predecessor)
+
+
+def _readable_checkpoint(path: Path) -> ActivationCheckpoint:
+    """Read the checkpoint, or say how to continue without it."""
+    try:
+        return read_activation_checkpoint(path)
+    except ConsumerActivationError as exc:
+        raise ConsumerActivationError(
+            f"{exc}: {path}. Move this file to another place. If a setup pull request is merged, run "
+            "consumer-activation-verify with its number. Otherwise run consumer-activation-setup again") from exc
 
 
 def _policy_inventory(operation: str, *, verified: bool, blockers: tuple[str, ...] = ()) -> dict[str, str]:
@@ -1687,21 +1717,26 @@ def _unrecorded_merged_pr(github: GitHub, pr_number: int,
 
 def _merged_v2_setup_pr(root: Path, github: GitHub, *, repository_id: int, owner_id: int | None,
                         issue_number: int, adc: VerifiedADC,
-                        history: list[tuple[ConsumerActivationRecord, int]]) -> dict[str, Any] | None:
-    """Return the merged V2 setup PR without a record that the checkpoint of this generation names."""
+                        history: list[tuple[ConsumerActivationRecord, int]],
+                        recorded: bool = False) -> dict[str, Any] | None:
+    """Return the merged V2 setup PR without a record that the checkpoint of this generation names.
+
+    A recorded V2 does not need the checkpoint, so a damaged one counts as missing.
+    """
     path = activation_checkpoint_path(root, issue_number)
     if path_has_symlink(path, root=root):
         raise ConsumerActivationError("Activation checkpoint path traverses a symbolic link")
     if not path.exists():
         return None
-    checkpoint = read_activation_checkpoint(path)
-    if (checkpoint.setup_pr_number is None or checkpoint.repository.casefold() != github.repo.casefold()
-            or checkpoint.repository_id != repository_id or checkpoint.owner_id != owner_id
-            or checkpoint.activation_issue_number != issue_number
-            or checkpoint.adc_sha256 != adc.pointer.sha256
-            or checkpoint.predecessor_record_id != (history[-1][1] if history else None)
-            # The checkpoint of a recorded V3 also names its PR; only a V2 checkpoint keeps the plan.
-            or checkpoint.plan_sha256 is None):
+    try:
+        checkpoint = _readable_checkpoint(path)
+    except ConsumerActivationError:
+        if recorded:
+            return None
+        raise
+    if checkpoint.setup_pr_number is None or not _same_activation_generation(
+            checkpoint, repository=github.repo, repository_id=repository_id, owner_id=owner_id,
+            issue_number=issue_number, adc=adc, predecessor=history[-1][1] if history else None):
         return None
     return _unrecorded_merged_pr(github, checkpoint.setup_pr_number, history)
 
@@ -1738,16 +1773,14 @@ def _pending_approval_pr(github: GitHub, issue_number: int,
     raise ConsumerActivationError("Activation history contains an orphan approval of another setup")
 
 
-def _checkpoint_accepts_record(root: Path, github: GitHub, issue_number: int, adc_sha256: str,
-                               pr_number: int) -> bool:
+def _checkpoint_accepts_record(root: Path, github: GitHub, issue_number: int, adc_sha256: str) -> bool:
     """Decide before the append-only writes whether the checkpoint can take the new record."""
     try:
         checkpoint = read_activation_checkpoint(activation_checkpoint_path(root, issue_number))
     except ConsumerActivationError:
         return False
     return (checkpoint.repository.casefold() == github.repo.casefold()
-            and checkpoint.activation_issue_number == issue_number
-            and checkpoint.setup_pr_number in {None, pr_number} and checkpoint.adc_sha256 == adc_sha256)
+            and checkpoint.activation_issue_number == issue_number and checkpoint.adc_sha256 == adc_sha256)
 
 
 def _continue_merged_setup(root: Path, github: GitHub, pr: dict[str, Any], *, version: int, main_sha40: str,
@@ -1759,13 +1792,11 @@ def _continue_merged_setup(root: Path, github: GitHub, pr: dict[str, Any], *, ve
     result = {"stage": "ACTIVATION_RECORD", "repository": github.repo, "issue": issue_number, "pr": number,
               **({"ruleset_status": "SKIPPED"} if skipped else {})}
     try:
-        marker = _setup_marker_from_body(pr.get("body"))
-        if marker != (SETUP_MARKER_V3 if skipped else SETUP_MARKER_V2):
-            raise ConsumerActivationError("merged setup PR has another Activation version")
-        setup = _decode(pr.get("body"), marker, "setup PR", allow_trailer=True)
+        setup = _decode(pr.get("body"), SETUP_MARKER_V3 if skipped else SETUP_MARKER_V2, "setup PR",
+                        allow_trailer=True)
         if _main_profile_sha256(github, main_sha40) != setup.get("activation_profile_sha256"):
             raise ConsumerActivationError("the profile on main differs from the merged setup PR")
-        accepted = _checkpoint_accepts_record(root, github, issue_number, adc.pointer.sha256, number)
+        accepted = _checkpoint_accepts_record(root, github, issue_number, adc.pointer.sha256)
         record, record_id = verify_and_record_activation(
             github, number, root=root if accepted else None, policy_github=policy_github)
     except (ConsumerActivationError, GitHubError, GitError, OSError, ADCError, RulesetManagementError) as exc:
@@ -1837,15 +1868,14 @@ def _setup_pr_waiting_for_login(root: Path, github: GitHub, issue: dict[str, Any
             return None
         raise
     history = read_consumer_activation_history(github, github.repo, issue_number, allow_pending_approval=True)
+    latest = history[-1][0] if history else None
+    recorded = configured == issue_number and _is_recorded_v2(latest, adc, github, main_sha40)
     merged = _merged_v2_setup_pr(root, github, repository_id=repository_id, owner_id=owner_id,
-                                 issue_number=issue_number, adc=adc, history=history)
+                                 issue_number=issue_number, adc=adc, history=history, recorded=recorded)
     _pending_approval_pr(github, issue_number, history, merged)
     if merged is not None:
         return merged["number"]
-    latest = history[-1][0] if history else None
-    if configured == issue_number and _is_recorded_v2(latest, adc, github, main_sha40):
-        return latest.setup_pr_number
-    return None
+    return latest.setup_pr_number if recorded else None
 
 
 def _setup_consumer_activation_v2_impl(
@@ -1884,6 +1914,7 @@ def _setup_consumer_activation_v2_impl(
                 profile_sha256=latest.activation_profile_sha256, policy_status="VERIFIED",
                 ruleset_id=recorded["ruleset_id"], applied_record_id=recorded["applied_record_id"],
                 effective_policy_sha256=recorded["effective_policy_sha256"],
+                setup_pr_number=latest.setup_pr_number,
             )
             return {"status": "ACTIVE", "stage": "ACTIVATION_RECORD", "repository": github.repo,
                     "issue": issue_number, "activation_comment_id": history[-1][1],
@@ -1891,6 +1922,8 @@ def _setup_consumer_activation_v2_impl(
                     "adc_sha256": adc.pointer.sha256, "checkpoint_path": str(saved_path),
                     "checkpoint_sha256": checkpoint_sha, "required_setting_inventory":
                     _policy_inventory("noop", verified=True), "reused": True}
+        if checkpoint_path.exists():
+            _readable_checkpoint(checkpoint_path)  # a damaged checkpoint can name a newer merged setup PR
 
     branch_ref = _setup_branch(issue_number, adc.pointer.sha256, predecessor, version=2,
                                base_sha40=base_sha40)
@@ -2486,7 +2519,7 @@ def activation_skip_requires_admin(root: Path, github: GitHub) -> bool:
     path = activation_checkpoint_path(root, _positive(issue.get("number"), "Activation Issue number"))
     if path_has_symlink(path, root=Path(root).resolve()):
         raise ConsumerActivationError("Activation checkpoint traverses a symbolic link")
-    return path.is_file() and read_activation_checkpoint(path).policy_status == "WRITE_DENIED"
+    return path.is_file() and _readable_checkpoint(path).policy_status == "WRITE_DENIED"
 
 
 def activation_pr_requires_admin(github: GitHub, pr_number: int) -> bool:
@@ -2612,8 +2645,11 @@ def setup_consumer_activation(root: Path, github: GitHub, *, policy_github: GitH
             merged_setup = (
                 _merged_v3_setup_pr(github, default_branch=default_branch, issue_number=issue_number,
                                     adc=adc, history=history) if skip_ruleset else
-                _merged_v2_setup_pr(root, github, repository_id=repository_id, owner_id=owner_id,
-                                    issue_number=issue_number, adc=adc, history=history))
+                _merged_v2_setup_pr(
+                    root, github, repository_id=repository_id, owner_id=owner_id,
+                    issue_number=issue_number, adc=adc, history=history,
+                    recorded=configured == issue_number and _is_recorded_v2(
+                        history[-1][0] if history else None, adc, github, head)))
             pending = _pending_approval_pr(github, issue_number, history, merged_setup)
             if new_setup_pr and merged_setup is None:
                 raise ConsumerActivationError("--new-setup-pr needs a merged V2 setup PR without a record")
@@ -2657,6 +2693,11 @@ def setup_consumer_activation(root: Path, github: GitHub, *, policy_github: GitH
                     owner_id=owner_id, issue_number=issue_number, adc=adc, history=history,
                     profile_content=content, checks=checks, policy_github=policy_github,
                 )
+            if new_setup_pr:
+                # The owner gave this pull request up; no later step may find it again.
+                path = activation_checkpoint_path(root, issue_number)
+                write_activation_checkpoint(
+                    path, replace(read_activation_checkpoint(path), setup_pr_number=None), root=root)
             return _offer_ruleset_skip(_setup_consumer_activation_v2(
                 root, github, default_branch=default_branch, repository_id=repository_id,
                 owner_id=owner_id, issue_number=issue_number, adc=adc, history=history,
@@ -2779,17 +2820,14 @@ def _record_checkpoint_active(root: Path | None, github: GitHub, record: Consume
     checkpoint = read_activation_checkpoint(path)
     if (checkpoint.repository.casefold() != github.repo.casefold()
             or checkpoint.activation_issue_number != record.activation_issue_number
-            or checkpoint.setup_pr_number not in {None, pr_number}
-            or checkpoint.adc_sha256 != record.proposed_adc_sha256
-            # Setup writes an ACTIVE checkpoint of a recorded V2 without a plan.
-            or (record.schema_version == 2 and checkpoint.plan_sha256 is None and checkpoint.status != "ACTIVE")):
+            or checkpoint.adc_sha256 != record.proposed_adc_sha256):
         raise ConsumerActivationError("Activation checkpoint does not match the verified setup PR record")
     if record.schema_version == 3:
         active = replace(checkpoint, stage="ACTIVATION_RECORD", status="ACTIVE", policy_status="SKIPPED",
                          setup_branch=record.setup_branch, setup_pr_number=pr_number, plan_sha256=None,
                          ruleset_id=None, applied_record_id=None, effective_policy_sha256=None)
     else:
-        active = replace(checkpoint, stage="ACTIVATION_RECORD", status="ACTIVE")
+        active = replace(checkpoint, stage="ACTIVATION_RECORD", status="ACTIVE", setup_pr_number=pr_number)
     write_activation_checkpoint(path, active, root=root)
 
 
