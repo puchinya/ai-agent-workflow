@@ -109,9 +109,11 @@ The CLI is a one-shot, Python-standard-library runtime; it does not provide a ba
 
 ## Validate and develop
 
+The unit tests need a checkout without uncommitted changes, because their result names one commit.
+
 ```sh
 python -m compileall runtime tools tests
-python -m unittest discover -s tests -p 'test_*.py'
+python tools/run_tests.py --output .p_ases/test-results.json
 python -m p_ases docs validate --root .
 python -m p_ases docs format --check --root .
 python tools/validate_pases_traceability.py specification

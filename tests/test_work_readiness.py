@@ -335,6 +335,48 @@ class ReviewOutputTests(unittest.TestCase):
         self.assertIn("did not report: spawn_session_id, reviewer_id.", result["provenance_limits"][0])
         self.assertEqual(3, len(result["provenance_limits"]))
 
+    def test_only_passing_results_of_the_same_commit_support_a_passing_item(self):
+        good = {"command": ["python", "run.py"], "environment": "local", "exit_status": 0,
+                "head_sha40": REVIEWED.pr_head_sha40, "observed_at": "2026-01-01T00:00:00+00:00",
+                "results": {"t.one": "PASS", "t.two": "SKIPPED"}, "schema": "PASES_TEST_RESULTS_V1"}
+        other = "d" * 40
+
+        def complete(value, status="PASS"):
+            raw = value if isinstance(value, bytes) else json.dumps(value).encode()
+            (self.root / "results.json").write_bytes(raw)
+            self.file.unlink(missing_ok=True)
+            self.run_command("review-form")
+            units = json.loads(self.file.read_bytes())["review_units"]
+            for unit in units:
+                unit.update(status="PASS", evidence_refs=[self.evidence])
+            units[1].update(status=status, evidence_refs=[self.evidence, f"results.json#sha256={digest(raw)}"])
+            return self.complete_units(units, status)
+
+        for change, reason in (({"head_sha40": other}, f"belong to the commit {other}"),
+                               ({"results": {"t.one": "FAIL", "t.two": "PASS"}, "exit_status": 1}, "did not pass.*: t.one"),
+                               ({"results": {"t.one": "FAIL", "t.two": "PASS"}}, "did not pass.*: t.one"),
+                               ({"exit_status": 1}, "exit status 1"), ({"results": {}}, "list no test"), (json.dumps(good).encode()[:-3], "cut off or damaged"),
+                               (json.dumps(good).encode()[:150], "cut off or damaged")):
+            with self.subTest(change=change):
+                reported = complete(change if isinstance(change, bytes) else {**good, **change})
+                for command in (lambda: self.record(reported), lambda: self.run_command("review-publish")):
+                    with self.assertRaisesRegex(cli.CLIError, f"{REQUIRED[1]} is PASS, but the test results.*{reason}"):
+                        command()
+                self.assertEqual([], self.github.comments)
+                self.assert_nothing_recorded()
+        # A failed item can name the failed run, and a file of another kind has no such rule.
+        reported = complete({**good, "exit_status": 1, "results": {"t.one": "FAIL"}}, "FAIL")
+        self.assertEqual("FAIL", self.record(reported)[1]["status"])
+        for value in ({"schema": "other", "exit_status": 1}, [1], b"a log, head_sha40", b"{ cut", good):
+            self.assertEqual("PASS", self.record(complete(value))[1]["status"])
+
+    def complete_units(self, units, verdict):
+        value = json.loads(self.file.read_bytes())
+        value.update(context_id="reviewer", session_description="Read the diff.", verdict=verdict, review_units=units)
+        raw = json.dumps(value).encode()
+        self.file.write_bytes(raw)
+        return digest(raw)
+
     def test_a_change_of_any_part_stops_the_record(self):
         first = self.finding()
         reported = self.complete(findings=[first])

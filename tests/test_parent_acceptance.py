@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -277,6 +278,40 @@ class Broken(unittest.TestCase):
             for number in range(count))
         status, results = self.run_files(many=source)
         self.assertEqual((status, len(results), set(results.values())), (0, count, {"PASS"}))
+
+    def test_ci_runs_each_test_of_the_earlier_command_once(self):
+        for name in ("ci.yml", "release.yml"):
+            text = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
+            self.assertEqual(1, text.count("run: python tools/run_tests.py --output .p_ases/test-results.json\n"), name)
+            self.assertNotIn("unittest discover", text)
+        # The package install of CI leaves a folder, and the tool needs a clean checkout.
+        self.assertIn("*.egg-info/", (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines())
+        code = ("import json, sys\nfrom pathlib import Path\nsys.path.insert(0, 'tools')\nimport run_tests\n"
+                "tests = Path('tests').resolve()\n"
+                "groups = [[case.id() for case in run_tests.load(tests, path.name)] for path in sorted(tests.glob('test_*.py'))]\n"
+                "print(json.dumps([[case.id() for case in run_tests.load(tests, 'test_*.py')], sum(groups, [])]))")
+        done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, check=True)
+        together, in_groups = json.loads(done.stdout)
+        self.assertEqual(sorted(together), sorted(in_groups))
+        self.assertEqual(len(set(together)), len(together))
+        self.assertGreater(len(together), 1000)
+
+    def test_the_number_of_processes_has_a_limit(self):
+        for processors, asked, expected in ((8, [], 6), (4, [], 4), (None, [], 1), (8, ["--jobs", "2"], 2),
+                                            (64, ["--jobs", "50"], 6), (2, ["--jobs", "6"], 2), (8, ["--jobs", "0"], 1)):
+            with self.subTest(processors=processors, asked=asked), tempfile.TemporaryDirectory() as directory, \
+                    patch.object(run_tests, "head_sha40", return_value="a" * 40), \
+                    patch.object(run_tests, "worktree_clean", return_value=True), \
+                    patch.object(run_tests.os, "cpu_count", return_value=processors), \
+                    patch.object(run_tests, "run_all", return_value=(1, {
+                        "a.A.one": "PASS", "a.A.two": "SKIPPED", "a.A.\u4e09": "FAIL"})) as run, \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(1, run_tests.main(["--output", str(Path(directory) / "results.json"), *asked]))
+                self.assertEqual(expected, run.call_args.args[1])
+                # A reader of the log sees each test that did not pass, and the numbers.
+                self.assertEqual(["SKIPPED: a.A.two", "FAIL: a.A.\\u4e09"], sorted(
+                    output.getvalue().splitlines()[:-1], key=len))
+                self.assertIn("'PASS': 1, 'SKIPPED': 1, 'FAIL': 1", output.getvalue())
 
     def test_a_changed_checkout_gives_no_results(self):
         head, other = "a" * 40, "b" * 40

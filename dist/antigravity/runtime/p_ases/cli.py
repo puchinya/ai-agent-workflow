@@ -833,7 +833,7 @@ def _verification_plan_form(args: argparse.Namespace, repository: str, root: Pat
     value = build_plan_input(
         verified_adc.contract.requirement_ids, read, _DECLARED_REQ.findall, test_map, environment=args.environment,
         target=args.target or args.environment, test_command=command_words(args.test_command),
-        checks=args.check, manual_checks=args.manual_check)
+        checks=args.check, manual_checks=args.manual_check, check_tests=args.check_tests)
     _write_immutable(args.output, json.dumps(value, ensure_ascii=False, indent=1).encode("utf-8") + b"\n", root=root)
     _json({"status": "FORM", "issue": args.issue, "path": str(args.output), "sources": value["sources"],
            "entries": len(value["entries"]), "contract_requirements": sorted(verified_adc.contract.requirement_ids),
@@ -2183,6 +2183,28 @@ def _has_unsupported_character(value: Any) -> bool:
     return isinstance(value, str) and UNSUPPORTED_CHARACTER.search(value) is not None
 
 
+def _unfit_results(data: bytes, head_sha40: str) -> str | None:
+    """Say why saved test results cannot support a passing item of a review. A file of another kind gives None."""
+    try:
+        value = json.loads(data)
+    except (ValueError, RecursionError):
+        # The name of the schema is the last field of the file, so a file that was cut off can miss it.
+        fields = data.lstrip().startswith(b"{") and b'"head_sha40"' in data and b'"exit_status"' in data
+        return "the file is cut off or damaged" if fields else None
+    if not isinstance(value, dict) or value.get("schema") != "PASES_TEST_RESULTS_V1":
+        return None
+    try:
+        run = parse_test_results(data)
+    except TestEvidenceError as exc:
+        return str(exc)
+    if run.head_sha40 != head_sha40:
+        return f"they belong to the commit {run.head_sha40}"
+    failed = sorted(name for name, outcome in run.results.items() if outcome == "FAIL")
+    if failed or run.exit_status:
+        return f"the run did not pass (exit status {run.exit_status}): {', '.join(failed) or 'it names no failed test'}"
+    return None
+
+
 def _read_child_review(args: argparse.Namespace, repository: str, root: Path, github: GitHub,
                        expected_sha256: str | None = None) -> tuple[bytes, str, IndependentReviewV3, Path]:
     """Read the unchanged output of the reviewer and check it against the current subject. Nothing is written."""
@@ -2269,6 +2291,11 @@ def _read_child_review(args: argparse.Namespace, repository: str, root: Path, gi
             raise CLIError("independent-review unit evidence_refs must be an array")
         refs = tuple(_verified_file_evidence(root, ref)[0] for ref in row["evidence_refs"])
         review_units.append(ReviewUnitResult(row["item_id"], row["status"], refs).validate())
+        for name in (ref.partition("#sha256=")[0] for ref in refs if row["status"] == "PASS"):
+            problem = _unfit_results((root / name).read_bytes(), subject.pr_head_sha40)
+            if problem is not None:
+                raise CLIError(f"independent-review unit {row['item_id']} is PASS, but the test results in {name} "
+                               f"do not support it: {problem}")
     if tuple(item.item_id for item in review_units) != tuple(sorted(item.item_id for item in review_units)):
         raise CLIError("independent-review units must be in canonical ID order")
     context_dir = root / ".p_ases" / "audits" / str(args.issue) / subject.sha256
@@ -8126,6 +8153,8 @@ def _parser() -> argparse.ArgumentParser:
                            help="one command for all tests; a mapped test needs --output PATH in it")
     plan_form.add_argument("--check", type=check_option, action="append", default=[], metavar="KIND=COMMAND",
                            help="a command that gives evidence of this kind for each requirement of the contract")
+    plan_form.add_argument("--check-tests", type=check_option, action="append", default=[], metavar="KIND=TEST[,TEST]",
+                           help="mapped tests in the run of --test-command that give evidence of this kind")
     plan_form.add_argument("--manual-check", type=check_option, action="append", default=[], metavar="KIND=PROCEDURE",
                            help="a procedure that a person follows for each requirement of the contract")
     plan_form.add_argument("--repo", help="repository owner/name; defaults to origin")

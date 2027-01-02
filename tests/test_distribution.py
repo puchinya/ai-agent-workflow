@@ -544,6 +544,34 @@ class DistributionMigrationTests(unittest.TestCase):
                         line = words.replace("TYPE", "feature_e2e").replace("DIGEST", "0" * 64)
                         cli._parser().parse_args(shlex.split(line))
 
+    def test_the_skills_start_the_checks_of_one_head_together(self):
+        for folder in ("workflow", *(f"dist/{host}" for host in build_dist.HOSTS)):
+            texts = {path.parent.name: path.read_text(encoding="utf-8") for path in (ROOT / folder).rglob("skills/*/SKILL.md")}
+            standard, = (ROOT / folder).rglob("standards/lifecycle.md")
+            for name, text, expected in (
+                    ("lifecycle", standard.read_text(encoding="utf-8"), (
+                        "## Checks of one HEAD", "do not wait for each other", "A check without a result is `not finished`.",
+                        "A review that is `PASS` first opens nothing.", "correct everything in one new HEAD",
+                        "No earlier result counts for it.", "Run each test once for each HEAD and environment.",
+                        "Start the complete test suite once and not twice at the same time")),
+                    ("independent-review", texts["independent-review"], (
+                        "It does not wait for CI or the local verification", "Do not run them again. Read the record",
+                        "A missing record, a record of another HEAD, or a record with a failure is no reason for a `PASS`.",
+                        "Run a check only to reproduce a finding, to try a variant or an input of your own",
+                        "Write the reason for a repeated test.", "Do not run the check in its place",
+                        "check the HEAD of the check run", "Name a log or a note as the evidence of a variant",
+                        "which checks you ran and which records you only read")),
+                    ("work-execution", texts["work-execution"], (
+                        "Start the local verification and `independent-review` while CI runs",
+                        "Collect the results of CI and the local verification too before you correct anything, unless",
+                        "Before the push, compare the final diff with the contract", "Run only the tests of the change.")),
+                    ("contract-audit", texts["contract-audit"], (
+                        "Do not let the Independent Review wait for this record",)),
+                    ("self-review", texts["self-review"], ("The Independent Review does not wait for them",)),
+                    ("verification-evidence", texts["verification-evidence"], ("name them in `--check-tests`",))):
+                for part in expected:
+                    self.assertIn(part, text, f"{folder}: {name}")
+
     def test_the_reviewer_writes_and_publishes_its_own_output(self):
         for folder in ("workflow", *(f"dist/{host}" for host in build_dist.HOSTS)):
             path, = (ROOT / folder).rglob("skills/independent-review/SKILL.md")
