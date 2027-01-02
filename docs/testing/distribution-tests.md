@@ -90,7 +90,7 @@ The OpenAI manifest and sole marketplace entry are named `p-ases`; all 17 Skills
 <a id="ora-dist-002-expected-result"></a>
 #### 2.2.1 ORA-DIST-002 Expected result
 
-The `p-ases` Claude manifest and one repository-contained `./dist/claude` source are present and names match. `hooks/hooks.json` holds exactly the two approval-order hooks.
+The `p-ases` Claude manifest and one repository-contained `./dist/claude` source are present and names match. `hooks/hooks.json` holds exactly the two approval-order hooks and the two hooks for the question dialog.
 
 <a id="tst-dist-003"></a>
 <a id="tst-dist-003-antigravity-package-boundary"></a>

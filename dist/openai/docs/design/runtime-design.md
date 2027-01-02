@@ -115,6 +115,7 @@
   - [20.1 DES-APR-001 The owner can read the request](#201-des-apr-001-the-owner-can-read-the-request)
   - [20.2 DES-APR-002 The owner can open the complete contract](#202-des-apr-002-the-owner-can-open-the-complete-contract)
   - [20.3 DES-APR-003 The approval of User Review permits its merge](#203-des-apr-003-the-approval-of-user-review-permits-its-merge)
+  - [20.4 DES-APR-004 The owner answers with a button](#204-des-apr-004-the-owner-answers-with-a-button)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -206,6 +207,7 @@
 - [DES-APR-001](#des-apr-001) — 20.1 DES-APR-001 The owner can read the request
 - [DES-APR-002](#des-apr-002) — 20.2 DES-APR-002 The owner can open the complete contract
 - [DES-APR-003](#des-apr-003) — 20.3 DES-APR-003 The approval of User Review permits its merge
+- [DES-APR-004](#des-apr-004) — 20.4 DES-APR-004 The owner answers with a button
 <!-- heading-map:end -->
 
 
@@ -908,7 +910,7 @@ The V3 setup merge scope is derived from the live marked Activation Issue and sa
 
 `approval_order.py` owns the local records below `.p_ases/state/approval-order/`: one registration and one approval per plan, and one state file per session. Files are replaced atomically and carry their own digest. A file that does not verify is treated as missing for an approval and as an error for the operator.
 
-The hook entry point reads one JSON object from standard input. It finds the checkout from the working directory of the event and returns without a write when no plan is registered there. `Stop` searches the answer for the stored request text and sets the presented plan of the session or clears it. `UserPromptSubmit` always clears it, and first writes the approval when the message matches. This order makes an approval possible only directly after a presentation. A hook failure ends with a non-blocking error, so a message is never lost and no approval appears.
+The hook entry point reads one JSON object from standard input. It finds the checkout from the working directory of the event and returns without a write when no plan is registered there. `Stop` searches the answer for the stored request text and sets the presented plan of the session or clears it. `UserPromptSubmit` always clears it, and first writes the approval when the message matches. This order makes an approval possible only directly after a presentation. An open question dialog is stored separately and is not cleared by a message ([DES-APR-004](#des-apr-004)). A hook failure ends with a non-blocking error, so a message is never lost and no approval appears.
 
 `write_authorization_plan` in `owner_authorization.py` remains a plain writer. The CLI registers the plan after it. `authorize_operator_reported_plan` requires an approval check from its caller and calls it before the first GitHub access, so no caller can reach the write without a decision about the order. `capture_direct_chat_confirmation` and the hook share one phrase set. `cli.py` adds the request to the plan output, adds the terminal command, and requires the owner decision before an approved ADC is published.
 
@@ -1183,6 +1185,7 @@ The preview follows the same path as the run, and each step stops before its act
 | [REQ-APR-001](../specs/runtime-spec.md#req-apr-001) | [DES-APR-001](#des-apr-001) | `ORA-APR-001`; `TST-APR-001` |
 | [REQ-APR-002](../specs/runtime-spec.md#req-apr-002) | [DES-APR-002](#des-apr-002) | `ORA-APR-002`; `TST-APR-002` |
 | [REQ-APR-003](../specs/runtime-spec.md#req-apr-003) | [DES-APR-003](#des-apr-003) | `ORA-APR-003`; `TST-APR-003` |
+| [REQ-APR-004](../specs/runtime-spec.md#req-apr-004) | [DES-APR-004](#des-apr-004) | `ORA-APR-004`; `TST-APR-004` |
 
 <a id="des-apr-001"></a>
 ### 20.1 DES-APR-001 The owner can read the request
@@ -1206,3 +1209,16 @@ A draft publication was rejected, because it sets a pointer and the first approv
 `merge_scope_sha256` is the digest of `ordinary_merge_details` without the values of Final Delivery, which do not exist before the approval. The User Review plan carries it, so the plan SHA and the approval scope cover it. An older plan has no such value and permits no merge. `require_recorded_approval` first checks the merge plan itself, so a rejected or replaced plan stops. When the plan has no approval of its own, the function looks for an approved User Review plan with the same value. Both paths use one function that verifies an approval, so a damaged record counts as none and the merge can still get its own approval. A rejection reads the approvals of the session, because one session can hold more than one unused approval. The writer and the merge function do not change, so every gate, the decision record, and the single merge attempt stay. `delivery next` reads the same local record to say whether an approval is needed.
 
 - Implementation modules for REQ-APR-003: `runtime/p_ases/approval_order.py`; `runtime/p_ases/owner_authorization.py`; `runtime/p_ases/next_action.py`; `runtime/p_ases/cli.py`.
+
+<a id="des-apr-004"></a>
+### 20.4 DES-APR-004 The owner answers with a button
+
+Two other ways were examined. The reply button of the desktop app sends its text as a message, so the earlier rule accepts it. But it belongs to one app and is not always visible on a phone. A request in the chat with a short dialog below it was rejected, because the hook cannot prove that the owner saw the chat text before the answer. The dialog therefore holds the complete text. A measurement on Claude Code showed this order: `PreToolUse` with the input of the agent, then the dialog, then `PostToolUse` with the same `tool_use_id` and the selected answer. An answer that the agent wrote in advance is visible in `PreToolUse`, so the dialog is refused there.
+
+`approval_question` builds the input, and `_same_question` compares a dialog with it. `record_question` stores the plan, a digest of the `tool_use_id`, and the time in the session record under `asked`. `record_selection` takes this entry only for the same identifier. It looks for a rejection first and without reading the plan, so a damaged or changed plan cannot hide it. For an approval it checks the text again and accepts no other field with a value, because the host can return a free answer of the owner next to the selected button. It reads both the input and the result of the tool, because the host returns the answer in both. A rejection in a dialog that is not the recorded one is found through its complete text. A selected approval without a record returns a reason as additional context, so the agent does not run the command. The reply and the dialog share `_decide`, so a rejection withdraws the same approvals on both ways and also ends an open dialog. The approval record names its channel `host_question`. The session record has a new schema, and a session record of the older schema counts as empty, so an open request is shown again. Approval records keep their schema.
+
+The Claude hook file passes `dialog` to the hook program. Only then `Stop` asks for the dialog, because another host could not open it. `Stop` holds an answer back and sets `held` in the session record. The flag of the host for a continued answer is not used here, because it can stay set after the owner answered a dialog. A dialog with an answer and a message clear `held`. `PreToolUse` does not clear it, because a dialog can fail without the owner, and then the agent and the hook could repeat without end. The answer after the hold may be text, so a session without the tool can still get an approval.
+
+`delivery next` names `approval_question` in each step that needs an approval: the contract, User Review, and the merge.
+
+- Implementation modules for REQ-APR-004: `runtime/p_ases/approval_order.py`; `runtime/p_ases/approval_request.py`; `runtime/p_ases/next_action.py`; `runtime/p_ases/cli.py`.

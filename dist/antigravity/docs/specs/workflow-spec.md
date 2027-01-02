@@ -1466,7 +1466,7 @@ Test specification: [P-ASES lifecycle tests](https://github.com/puchinya/ai-agen
 <a id="req-oac-001-direct-same-conversation-approval"></a>
 ### 11.1 REQ-OAC-001 Direct same-conversation approval
 
-Standard Codex and Claude Code agents may invoke the one-shot `delivery owner-authorize-commit` path only after presenting the unchanged request of the exact plan ([REQ-APR-001](runtime-spec.md#req-apr-001)), then receiving the owner's direct, explicit approval for that exact subject in the same conversation. The approval is the owner's next message after the presentation. The runtime checks this order as defined by [REQ-GRD-001](runtime-spec.md#req-grd-001) and stops the command when it is not recorded. No dedicated server, custom host, resident process, manual GitHub comment, or SHA re-entry is required. An owner terminal is needed only when the host hooks are not available.
+Standard Codex and Claude Code agents may invoke the one-shot `delivery owner-authorize-commit` path only after presenting the unchanged request of the exact plan ([REQ-APR-001](runtime-spec.md#req-apr-001)), then receiving the owner's direct, explicit approval for that exact subject in the same conversation. The approval is the owner's next message after the presentation, or the button of the dialog that shows the request ([REQ-APR-004](runtime-spec.md#req-apr-004)). The runtime checks this order as defined by [REQ-GRD-001](runtime-spec.md#req-grd-001) and stops the command when it is not recorded. No dedicated server, custom host, resident process, manual GitHub comment, or SHA re-entry is required. An owner terminal is needed only when the host hooks are not available.
 
 <a id="req-oac-002"></a>
 <a id="req-oac-002-operator-reported-evidence-boundary"></a>
