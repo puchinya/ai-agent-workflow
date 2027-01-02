@@ -1773,14 +1773,16 @@ def _pending_approval_pr(github: GitHub, issue_number: int,
     raise ConsumerActivationError("Activation history contains an orphan approval of another setup")
 
 
-def _checkpoint_accepts_record(root: Path, github: GitHub, issue_number: int, adc_sha256: str) -> bool:
+def _checkpoint_accepts_record(root: Path, github: GitHub, issue_number: int, adc_sha256: str,
+                               predecessor: int | None) -> bool:
     """Decide before the append-only writes whether the checkpoint can take the new record."""
     try:
         checkpoint = read_activation_checkpoint(activation_checkpoint_path(root, issue_number))
     except ConsumerActivationError:
         return False
     return (checkpoint.repository.casefold() == github.repo.casefold()
-            and checkpoint.activation_issue_number == issue_number and checkpoint.adc_sha256 == adc_sha256)
+            and checkpoint.activation_issue_number == issue_number
+            and checkpoint.predecessor_record_id == predecessor and checkpoint.adc_sha256 == adc_sha256)
 
 
 def _continue_merged_setup(root: Path, github: GitHub, pr: dict[str, Any], *, version: int, main_sha40: str,
@@ -1796,7 +1798,8 @@ def _continue_merged_setup(root: Path, github: GitHub, pr: dict[str, Any], *, ve
                         allow_trailer=True)
         if _main_profile_sha256(github, main_sha40) != setup.get("activation_profile_sha256"):
             raise ConsumerActivationError("the profile on main differs from the merged setup PR")
-        accepted = _checkpoint_accepts_record(root, github, issue_number, adc.pointer.sha256)
+        accepted = _checkpoint_accepts_record(root, github, issue_number, adc.pointer.sha256,
+                                              history[-1][1] if history else None)
         record, record_id = verify_and_record_activation(
             github, number, root=root if accepted else None, policy_github=policy_github)
     except (ConsumerActivationError, GitHubError, GitError, OSError, ADCError, RulesetManagementError) as exc:
@@ -2819,8 +2822,11 @@ def _record_checkpoint_active(root: Path | None, github: GitHub, record: Consume
         return
     checkpoint = read_activation_checkpoint(path)
     if (checkpoint.repository.casefold() != github.repo.casefold()
-            or checkpoint.activation_issue_number != record.activation_issue_number
-            or checkpoint.adc_sha256 != record.proposed_adc_sha256):
+            or checkpoint.activation_issue_number != record.activation_issue_number):
+        raise ConsumerActivationError("Activation checkpoint does not match the verified setup PR record")
+    if checkpoint.predecessor_record_id != record.predecessor_record_id:
+        return  # the checkpoint belongs to another generation, which can have its own open setup PR
+    if checkpoint.adc_sha256 != record.proposed_adc_sha256:
         raise ConsumerActivationError("Activation checkpoint does not match the verified setup PR record")
     if record.schema_version == 3:
         active = replace(checkpoint, stage="ACTIVATION_RECORD", status="ACTIVE", policy_status="SKIPPED",

@@ -364,7 +364,7 @@ V1 stays outside this close. Its effective time is the merge of the setup pull r
 
 The checkpoint is only a pointer to the pull request and not a proof. `verify_and_record_activation` gives the proof, so setup and verify have the same checks. `_merged_v2_setup_pr` reads the checkpoint and the pull request before the first write of the checkpoint. Without a checkpoint and a record, setup cannot find the merged V2 pull request; use `consumer-activation-verify`.
 
-`_checkpoint_v2` keeps the number of the pull request when a step has no own number and the checkpoint has the same subject. Without this, a setup that stops while its pull request is open would lose the number. The record does not depend on the number in the checkpoint: a verified record replaces it.
+`_checkpoint_v2` keeps the number of the pull request when a step has no own number and the checkpoint has the same subject. Without this, a setup that stops while its pull request is open would lose the number. The record does not depend on the number in the checkpoint: a verified record with the same predecessor record replaces it. A checkpoint with another predecessor record belongs to another setup and stays unchanged. The SHA-256 of the ADC cannot show this, because two setups can use the same ADC.
 
 Setup reads the history with `allow_pending_approval`. It continues only when the unfinished approval belongs to the merged pull request. Each other path stops as before.
 

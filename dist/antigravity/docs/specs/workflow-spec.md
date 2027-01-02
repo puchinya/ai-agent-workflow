@@ -752,7 +752,7 @@ After the merge of a `solo_owner` setup pull request, `delivery consumer-activat
 
 **Pull request to continue.** It is merged and has no Activation record.
 
-- For V2, the local checkpoint names it. The repository, the owner, the Activation Issue, the SHA-256 of the ADC, and the predecessor record of the checkpoint must be the current ones. The stage and the status of the checkpoint do not matter. Every step of setup keeps the number of the pull request in the checkpoint of the same subject, also when the step fails. Only `--new-setup-pr` and a newer setup pull request replace it.
+- For V2, the local checkpoint names it. The repository, the owner, the Activation Issue, the SHA-256 of the ADC, and the predecessor record of the checkpoint must be the current ones. The stage and the status of the checkpoint do not matter. Every step of setup keeps the number of the pull request in the checkpoint of the same subject, also when the step fails. Only `--new-setup-pr`, a newer setup pull request, and the record of another pull request with the same predecessor record replace it. A repeated `consumer-activation-verify` of an older record does not change the checkpoint of a newer setup.
 - For V3, the command needs `--skip-ruleset`. The branch name that follows from the ADC and the predecessor record identifies the pull request. This search comes before the comparison of an old checkpoint.
 
 The command decides this before it changes the checkpoint. The rules for an open pull request and for a pull request that was closed without a merge do not change.

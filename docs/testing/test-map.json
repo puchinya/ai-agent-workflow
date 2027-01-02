@@ -453,6 +453,8 @@
    "test_consumer_activation.MergedSetupTests.test_a_failed_check_stops_without_a_write_and_keeps_the_pull_request",
    "test_consumer_activation.MergedSetupTests.test_a_stop_while_the_pull_request_is_open_keeps_its_number",
    "test_consumer_activation.MergedSetupTests.test_a_skip_after_an_open_v2_pull_request_records_the_v3_one",
+   "test_consumer_activation.MergedSetupTests.test_a_repeated_verify_keeps_the_checkpoint_of_a_newer_setup",
+   "test_consumer_activation.MergedSetupTests.test_the_older_of_two_open_pull_requests_can_be_recorded",
    "test_consumer_activation.MergedSetupTests.test_a_damaged_checkpoint_stops_only_when_it_is_needed",
    "test_consumer_activation.MergedSetupTests.test_a_checkpoint_of_another_contract_stays_unchanged",
    "test_consumer_activation.MergedSetupTests.test_two_different_policy_reads_of_a_recorded_v2_stop_setup",

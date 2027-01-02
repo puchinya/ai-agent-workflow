@@ -1942,6 +1942,42 @@ class MergedSetupTests(ScenarioTestCase):
             self.assertEqual((result["status"], scenario.exit_code), ("ACTIVATED", 0), result)
             self.assertEqual(scenario.checkpoint_pr(), number)
 
+    def test_a_repeated_verify_keeps_the_checkpoint_of_a_newer_setup(self):
+        with self.merged(2) as scenario:
+            scenario.setup()
+            scenario.move_main("2" * 40)
+            scenario.apply_policy("9" * 64)
+            newer = scenario.setup()["pr"]
+            before = scenario.checkpoint.read_bytes()
+            again = scenario.command("consumer-activation-verify", str(scenario.pr))
+            self.assertEqual(again["status"], "ACTIVATED")
+            self.assertEqual(scenario.checkpoint.read_bytes(), before)
+            scenario.merge(newer, "3" * 40)
+            result = scenario.setup()
+            self.assertEqual((result["status"], result["pr"], scenario.writes()), ("ACTIVE", newer, (3, 3)))
+        with self.merged(3) as scenario:
+            scenario.setup()
+            other = consumer_activation.replace(
+                read_activation_checkpoint(scenario.checkpoint), predecessor_record_id=999, setup_pr_number=None)
+            consumer_activation.write_activation_checkpoint(scenario.checkpoint, other, root=scenario.root)
+            before = scenario.checkpoint.read_bytes()
+            again = scenario.command("consumer-activation-verify", str(scenario.pr))
+            self.assertEqual(again["status"], "ACTIVATED")
+            self.assertEqual(scenario.checkpoint.read_bytes(), before)
+
+    def test_the_older_of_two_open_pull_requests_can_be_recorded(self):
+        with self.scenario(2) as scenario:
+            older = scenario.prepare_pr()
+            scenario.move_main("2" * 40)
+            newer = scenario.prepare_pr()
+            self.assertNotEqual(newer, older)
+            scenario.merge(older)
+            result = scenario.command("consumer-activation-verify", str(older))
+            self.assertEqual(result["status"], "ACTIVATED", result)
+            self.assertEqual(scenario.checkpoint_pr(), older)
+            self.assertEqual(scenario.setup()["status"], "ACTIVE")
+            self.assertEqual(scenario.writes(), (3, 2))
+
     def test_a_damaged_checkpoint_stops_only_when_it_is_needed(self):
         for text in ("{bad", "[]", "{}"):
             for options in ((), ("--new-setup-pr",)):

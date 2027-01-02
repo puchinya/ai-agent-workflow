@@ -959,7 +959,7 @@ Each changed condition gives `BLOCKED` with no close request. A condition that i
 
 Make the checks fail: a temporary read error, a changed policy, a failed Required Check, a changed profile on main, and another unfinished approval. Use `--new-setup-pr` with a merged V2 pull request, without one, with `--skip-ruleset`, and with an approval comment. Change the ADC or the predecessor. Make the login fail before and after the record. Make one policy read fail after the record, and change the policy after the record.
 
-Run setup again while the pull request is open, and let it stop at the plan, at the policy read, and at the login. Then merge the pull request. Damage the checkpoint before and after the record. Use a checkpoint of another ADC for V3. Use `--skip-ruleset` and `--new-setup-pr` when the skip needs a login.
+Run setup again while the pull request is open, and let it stop at the plan, at the policy read, and at the login. Then merge the pull request. Damage the checkpoint before and after the record. Use a checkpoint of another ADC for V3. Verify a recorded pull request again while a newer setup has its own pull request. Merge the older one of two open pull requests. Use `--skip-ruleset` and `--new-setup-pr` when the skip needs a login.
 
 <a id="ora-f01-208"></a>
 <a id="ora-f01-208-expected-result"></a>
@@ -969,7 +969,7 @@ Setup records the Activation without a new pull request, also after each early s
 
 `--new-setup-pr` creates a pull request of a new generation, and it is refused in the other three cases. A changed ADC or predecessor does not continue the old pull request. A failed login keeps the checkpoint and does not offer to skip the Ruleset. A failed policy read after the record adds no pull request. A changed policy starts a new setup.
 
-A stop while the pull request is open keeps its number, and setup records the pull request after the merge. A damaged checkpoint before the record gives `BLOCKED` with the path and the next step. After the record it does not matter when the policy is unchanged. A checkpoint of another ADC stays unchanged. The refused pair of options opens no login.
+A stop while the pull request is open keeps its number, and setup records the pull request after the merge. A damaged checkpoint before the record gives `BLOCKED` with the path and the next step. After the record it does not matter when the policy is unchanged. A checkpoint of another ADC or of a newer setup stays unchanged, and setup then records the newer pull request. The older one of two open pull requests can be recorded, and setup adds nothing after it. The refused pair of options opens no login.
 
 <a id="tst-f01-209"></a>
 <a id="tst-f01-209-setting-inventory-in-every-activation-result"></a>
