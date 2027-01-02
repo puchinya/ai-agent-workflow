@@ -228,6 +228,56 @@ class OwnerDecisionRecordTests(unittest.TestCase):
         with self.assertRaises(OwnerDecisionError):
             parse_owner_decision(operator_reported_decision_body(evidence_channel="chat_confirmed_gh_v1"))
 
+    def test_a_chat_only_exception_is_readable_but_gives_no_authority(self):
+        class Comments:
+            repo = REPOSITORY
+
+            def __init__(self, body):
+                self.row = {
+                    "id": 700, "body": body, "created_at": "2026-12-04T00:00:00Z",
+                    "updated_at": "2026-12-04T00:00:00Z",
+                    "url": f"https://api.github.com/repos/{REPOSITORY}/issues/comments/700",
+                    "issue_url": f"https://api.github.com/repos/{REPOSITORY}/issues/82",
+                    "html_url": f"https://github.com/{REPOSITORY}/issues/82#issuecomment-700",
+                    "user": {"id": OWNER_ID, "login": "puchinya", "type": "User"},
+                }
+
+            def repository_metadata(self):
+                return {"id": 1, "full_name": REPOSITORY, "owner": {"id": OWNER_ID, "type": "User"}}
+
+            def issue(self, number):
+                return {"number": number, "state": "open", "pull_request": None, "labels": [],
+                        "sub_issues_summary": {"total": 0},
+                        "repository_url": f"https://api.github.com/repos/{REPOSITORY}"}
+
+            def issue_comments(self, _number):
+                return [dict(self.row)]
+
+            def issue_comment(self, _number, _comment_id):
+                return dict(self.row)
+
+        for operation in ("OWNER_RECOVERY", "OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE"):
+            for channel in ("operator_reported_cli_v1", "operator_reported_chat_v1"):
+                with self.subTest(operation=operation, channel=channel):
+                    body = operator_reported_decision_body(
+                        operation=operation, evidence_channel=channel, operation_plan_sha256=None,
+                        pr_number=83, pr_head_sha40="b" * 40)
+                    github = Comments(body)
+                    self.assertEqual(parse_owner_decision(body).evidence_channel, channel)
+                    history = verify_owner_decision_history_tail([github.row], REPOSITORY, 82, OWNER_ID)
+                    self.assertEqual([record.operation for _id, record in history], [operation])
+
+                    def read():
+                        return read_verified_owner_decision(
+                            github, issue_number=82, owner_id=OWNER_ID, operation=operation,
+                            subject_sha256=SUBJECT_SHA, expected_pr_number=83, expected_pr_head_sha40="b" * 40)
+
+                    if channel == "operator_reported_chat_v1" and operation != "OWNER_RECOVERY":
+                        with self.assertRaisesRegex(OwnerDecisionError, "chat-only approval"):
+                            read()
+                    else:
+                        self.assertEqual(read().comment_id, 700)
+
     def test_rejects_noncanonical_json_unknown_fields_and_wrong_channel(self):
         with self.assertRaises(OwnerDecisionError):
             parse_owner_decision(decision_body(extra="not allowed"))

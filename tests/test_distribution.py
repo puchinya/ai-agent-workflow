@@ -361,7 +361,7 @@ class DistributionMigrationTests(unittest.TestCase):
     def test_delivery_skill_validator_accepts_admin_activation_continuations(self):
         accepted = validate_dist.validate_skill_commands(
             "`python -m p_ases delivery consumer-activation-admin-apply --plan plan.json "
-            "--approval-comment-id 123`",
+            "--owner-decision-comment-id 122 --approval-comment-id 123`",
             "fixture/SKILL.md",
         )
         accepted_restart = validate_dist.validate_skill_commands(

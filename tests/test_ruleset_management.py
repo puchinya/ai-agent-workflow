@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import copy
 import hashlib
 import json
@@ -8,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,9 +20,9 @@ from p_ases.github import GitHubError  # noqa: E402
 from p_ases.ruleset_management import (  # noqa: E402
     ACTIVATION_BINDING_SCHEMA, APPLIED_MARKER, RULESET_NAME, RulesetManagementError,
     _canonical, _desired_payload, _managed_body,
-    _body_digest, _publish_applied_record, _verify_exact_approval, apply_ruleset_plan,
+    _body_digest, _publish_applied_record, apply_ruleset_plan,
     build_ruleset_plan,
-    effective_policy_sha256, validate_plan, verify_historical_applied_policy_record, write_plan,
+    effective_policy_sha256, validate_plan, verify_exact_approval, verify_historical_applied_policy_record, write_plan,
 )
 
 
@@ -38,6 +40,7 @@ def approval_row(comment_id: int, body: str, *, actor_id: int = OWNER_ID,
         "updated_at": updated_at,
         "issue_url": f"https://api.github.com/repos/{REPOSITORY}/issues/{issue_number}",
         "html_url": f"https://github.com/{REPOSITORY}/issues/{issue_number}#issuecomment-{comment_id}",
+        "url": f"https://api.github.com/repos/{REPOSITORY}/issues/comments/{comment_id}",
         "user": {"id": actor_id, "login": "puchinya", "type": "User"},
     }
 
@@ -315,7 +318,7 @@ class RulesetManagementTests(unittest.TestCase):
             path = temp_root / "ruleset-plan.json"
             write_plan(path, plan)
             github.legacy_status = 403
-            with patch("p_ases.ruleset_management._verify_exact_approval",
+            with patch("p_ases.ruleset_management.verify_exact_approval",
                        return_value={"id": 900}), \
                     patch("p_ases.ruleset_management._require_current_admin",
                           return_value={"id": OWNER_ID, "login": "puchinya"}), \
@@ -398,24 +401,24 @@ class RulesetManagementTests(unittest.TestCase):
         expected = (f"PASES-RULESET-APPROVE: {plan['plan_sha256']}\n"
                     f"PASES-REPOSITORY: {REPOSITORY}")
         github = FakeApprovalGitHub(approval_row(900, expected))
-        self.assertEqual(_verify_exact_approval(github, plan, 900)["id"], 900)
+        self.assertEqual(verify_exact_approval(github, plan, 900)["id"], 900)
         wrong_actor = FakeApprovalGitHub(approval_row(900, expected, actor_id=1))
         with self.assertRaisesRegex(RulesetManagementError, "approval comment"):
-            _verify_exact_approval(wrong_actor, plan, 900)
+            verify_exact_approval(wrong_actor, plan, 900)
         edited = FakeApprovalGitHub(approval_row(900, expected, updated_at="2026-10-17T00:05:00Z"))
         with self.assertRaisesRegex(RulesetManagementError, "approval comment"):
-            _verify_exact_approval(edited, plan, 900)
+            verify_exact_approval(edited, plan, 900)
         wrong_plan = FakeApprovalGitHub(approval_row(900, "PASES-RULESET-APPROVE: " + "d" * 64
                                                      + f"\nPASES-REPOSITORY: {REPOSITORY}"))
         with self.assertRaisesRegex(RulesetManagementError, "approval comment"):
-            _verify_exact_approval(wrong_plan, plan, 900)
+            verify_exact_approval(wrong_plan, plan, 900)
 
     def test_exact_owner_approval_uses_the_plan_activation_issue_number(self):
         plan = make_plan(activation_issue_number=92)
         expected = (f"PASES-RULESET-APPROVE: {plan['plan_sha256']}\n"
                     f"PASES-REPOSITORY: {REPOSITORY}")
         github = FakeApprovalGitHub(approval_row(900, expected, issue_number=92))
-        self.assertEqual(_verify_exact_approval(github, plan, 900)["id"], 900)
+        self.assertEqual(verify_exact_approval(github, plan, 900)["id"], 900)
         self.assertEqual(github.issue_number, 92)
 
     def test_apply_rejects_non_owner_approval_before_any_ruleset_write(self):
@@ -432,6 +435,120 @@ class RulesetManagementTests(unittest.TestCase):
             with self.assertRaisesRegex(RulesetManagementError, "approval comment"):
                 apply_ruleset_plan(Path(tmp), github, path, 900)
         self.assertEqual(github.write_calls, 0)
+
+    def run_apply_command(self, verb, ids, *, decision_schema="PASES_OWNER_DECISION_V3"):
+        """Run a command from its arguments to the write request, with a fake GitHub only."""
+        from p_ases.cli import main
+
+        plan = make_plan()
+        payload = {
+            "approval_scope_sha256": "e" * 64, "evidence_channel": "chat_confirmed_gh_v1", "issue_number": 57,
+            "operation": "RULESET_PLAN_APPLY", "operation_plan_sha256": plan["plan_sha256"],
+            "owner_id": OWNER_ID, "plan_sha256": "f" * 64, "pr_head_sha40": None, "pr_number": None,
+            "predecessor_comment_id": None, "repository": REPOSITORY, "schema": decision_schema,
+            "subject_sha256": plan["plan_sha256"],
+        }
+        if decision_schema == "PASES_OWNER_DECISION_V2":
+            del payload["approval_scope_sha256"]
+            payload["evidence_channel"] = "owner_local_tty_v1"
+
+        class ActivationGitHub(FakeApprovalGitHub):
+            def __init__(self):
+                self.rows = [
+                    approval_row(800, f"<!-- {decision_schema}\n{_canonical(payload).decode()}\n-->"),
+                    approval_row(900, f"PASES-RULESET-APPROVE: {plan['plan_sha256']}\n"
+                                      f"PASES-REPOSITORY: {REPOSITORY}"),
+                ]
+                self.rulesets = []
+                self.issue_number = 57
+
+            def issue(self, number):
+                return {**super().issue(number), "labels": []}
+
+            def issue_comment(self, issue_number, comment_id):
+                for row in self.rows:
+                    if row["id"] == comment_id:
+                        return copy.deepcopy(row)
+                raise GitHubError("not found", status_code=404)
+
+            def issue_comments(self, issue_number):
+                return copy.deepcopy(self.rows)
+
+            def create_issue_comment(self, issue_number, body):
+                self.rows.append(approval_row(901, body))
+                return copy.deepcopy(self.rows[-1])
+
+            def repository_metadata(self):
+                return {"id": 1401910271, "full_name": REPOSITORY, "default_branch": "main",
+                        "owner": {"id": OWNER_ID, "type": "User", "login": "puchinya"},
+                        "permissions": {"admin": True}}
+
+            def authenticated_user(self):
+                return {"id": OWNER_ID, "login": "puchinya", "type": "User"}
+
+            def collaborator_permission(self, login):
+                return {"permission": "admin", "user": {"id": OWNER_ID, "login": login}}
+
+            def create_repository_ruleset(self, body):
+                self.rulesets.append(copy.deepcopy(body))
+                return {"id": 400}
+
+            def ruleset_details(self, ruleset_id, *, source_type):
+                return {**copy.deepcopy(self.rulesets[0]), "id": ruleset_id, "source": REPOSITORY,
+                        "source_type": source_type}
+
+        github = ActivationGitHub()
+        policy = EffectiveBranchPolicy(
+            REPOSITORY, "main", ("branch", "effective-rules", "ruleset-details"), "solo_owner",
+            "VERIFIED", (("ci", 15368),), True, 0, True, 0, (), (), (), "d" * 64,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "ruleset-plan.json"
+            write_plan(path, plan)
+            with patch("p_ases.cli._runtime_root", return_value=Path(tmp)), \
+                    patch("p_ases.cli.discover_repository", return_value=REPOSITORY), \
+                    patch("p_ases.cli.GitHub", return_value=github), \
+                    patch("p_ases.cli.load_profile", return_value=SimpleNamespace(activation_issue_number=57)), \
+                    patch("p_ases.cli.temporary_admin_client",
+                          return_value=contextlib.nullcontext(github)) as login, \
+                    patch("p_ases.ruleset_management.build_ruleset_plan", return_value=plan), \
+                    patch("p_ases.ruleset_management._read_policy",
+                          return_value=(policy, {"branch": {"protected": True}})), \
+                    patch("p_ases.cli._json") as emit:
+                status = main(["delivery", verb, "--plan", str(path), "--repo", REPOSITORY, "--root", tmp, *ids])
+        records = [json.loads(row["body"].removeprefix(APPLIED_MARKER).removesuffix("\n-->"))
+                   for row in github.rows if row["body"].startswith(APPLIED_MARKER)]
+        return status, emit.call_args.args[0], login.call_count, len(github.rulesets), records
+
+    BOTH = ("--owner-decision-comment-id", "800", "--approval-comment-id", "900")
+
+    def test_admin_apply_reaches_one_write_with_the_two_comment_ids(self):
+        status, result, logins, writes, records = self.run_apply_command("consumer-activation-admin-apply", self.BOTH)
+        self.assertEqual((status, result["status"], logins, writes), (0, "VERIFIED", 1, 1), result)
+        self.assertEqual([record["approval_comment_id"] for record in records], [900])
+        self.assertEqual(records[0]["actor_id"], OWNER_ID)
+
+    def test_wrong_approvals_never_log_in_or_write(self):
+        cases = (
+            ("no ID", (), {}, "PENDING_APPROVAL"),
+            ("decision only", self.BOTH[:2], {}, "PENDING_APPROVAL"),
+            ("approval only", self.BOTH[2:], {}, "PENDING_APPROVAL"),
+            ("exchanged", ("--owner-decision-comment-id", "900", "--approval-comment-id", "800"), {}, "BLOCKED"),
+            ("unknown decision", ("--owner-decision-comment-id", "7", "--approval-comment-id", "900"), {}, "BLOCKED"),
+            ("V2", self.BOTH, {"decision_schema": "PASES_OWNER_DECISION_V2"}, "BLOCKED"),
+        )
+        for verb in ("consumer-activation-admin-apply", "consumer-activation-ruleset-apply"):
+            for name, ids, options, expected in cases:
+                with self.subTest(verb=verb, case=name):
+                    status, result, logins, writes, records = self.run_apply_command(verb, ids, **options)
+                    self.assertEqual((status, result["status"], logins, writes, records),
+                                     (2, expected, 0, 0, []), result)
+
+    def test_ruleset_apply_with_correct_approvals_only_names_the_admin_command(self):
+        status, result, logins, writes, records = self.run_apply_command(
+            "consumer-activation-ruleset-apply", self.BOTH)
+        self.assertEqual((status, result["status"], logins, writes, records), (2, "ADMIN_AUTH_REQUIRED", 0, 0, []))
+        self.assertIn("consumer-activation-admin-apply", result["next_permitted_step"])
 
     def test_apply_rejects_plan_sha_changed_after_read_only_authorization(self):
         plan = make_plan()
@@ -585,7 +702,7 @@ class RulesetManagementTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             plan_path = Path(tmp) / "ruleset-plan.json"
             write_plan(plan_path, plan)
-            with patch("p_ases.ruleset_management._verify_exact_approval", return_value={"id": 900}), \
+            with patch("p_ases.ruleset_management.verify_exact_approval", return_value={"id": 900}), \
                     patch("p_ases.ruleset_management._require_current_admin",
                           return_value={"id": OWNER_ID, "login": "puchinya"}), \
                     patch("p_ases.ruleset_management.build_ruleset_plan", return_value=plan), \
@@ -652,7 +769,7 @@ class RulesetManagementTests(unittest.TestCase):
             path = root / "ruleset-plan.json"
             write_plan(path, plan)
             shared_patches = (
-                patch("p_ases.ruleset_management._verify_exact_approval", return_value={"id": 900}),
+                patch("p_ases.ruleset_management.verify_exact_approval", return_value={"id": 900}),
                 patch("p_ases.ruleset_management._require_current_admin",
                       return_value={"id": OWNER_ID, "login": "puchinya"}),
                 patch("p_ases.ruleset_management._read_policy", return_value=(policy, evidence)),
@@ -753,7 +870,7 @@ class RulesetManagementTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             plan_path = Path(tmp) / "ruleset-plan.json"
             write_plan(plan_path, plan)
-            with patch("p_ases.ruleset_management._verify_exact_approval", return_value={"id": 900}), \
+            with patch("p_ases.ruleset_management.verify_exact_approval", return_value={"id": 900}), \
                     patch("p_ases.ruleset_management._require_current_admin",
                           return_value={"id": OWNER_ID, "login": "puchinya"}), \
                     patch("p_ases.ruleset_management.build_ruleset_plan", return_value=plan), \

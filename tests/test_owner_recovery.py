@@ -11,7 +11,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
@@ -798,36 +798,80 @@ class OwnerRecoveryTests(unittest.TestCase):
         no_merge_body = _record_body(EXCEPTION_INTENT_SCHEMA, intent)
         self.assertNotEqual(no_merge_body, intent_body)
 
-    def test_exception_uses_existing_direct_chat_v4_authorization_route(self):
+    def test_both_chat_entries_refuse_an_exception_without_a_github_request(self):
+        from p_ases.cli import execute_chat_confirmed_authorization
         from p_ases.owner_authorization import (
-            authorize_chat_confirmed_plan, capture_direct_chat_confirmation,
+            OwnerAuthorizationError, authorize_chat_confirmed_plan, capture_direct_chat_confirmation,
+            write_authorization_plan,
         )
+
+        for operation, target in (("OWNER_EXCEPTION_CONTINUE", "verification"), ("OWNER_EXCEPTION_COMPLETE", None)):
+            with self.subTest(operation=operation), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                plan = make_exception_plan(root, operation=operation, target_phase=target)
+                grant = capture_direct_chat_confirmation(
+                    plan, response="承認する", user_role="user", same_conversation=True)
+                path = root / "plan.json"
+                write_authorization_plan(path, plan)
+                for repository in (REPOSITORY, "owner/consumer"):
+                    github = Mock(spec=["repo"], repo=repository)  # Any request raises AttributeError.
+                    with self.assertRaisesRegex(OwnerAuthorizationError, "chat-only approval"):
+                        authorize_chat_confirmed_plan(
+                            github, root, plan, grant, source_validator=lambda: plan["details"])
+                    with self.assertRaisesRegex(OwnerAuthorizationError, "chat-only approval"):
+                        execute_chat_confirmed_authorization(
+                            SimpleNamespace(plan=path, subject_file=None), repository, root, github, grant)
+
+    def chat_exception(self, github, plan):
+        """Add the chat-only decision that an earlier runtime wrote."""
+        from p_ases.owner_authorization import _decision_body_v4
+
+        body = _decision_body_v4(plan, None)
+        self.assertIn("operator_reported_cli_v1", body)
+        return github.create_issue_comment(ISSUE, body.replace("operator_reported_cli_v1", "operator_reported_chat_v1"))
+
+    def test_a_chat_only_exception_decision_is_history_and_not_an_authority(self):
+        from p_ases.owner_authorization import _decision_body_v4
+        from p_ases.owner_consent import (
+            OwnerDecisionError, read_verified_owner_decision, verify_owner_decision_history_tail,
+        )
+
+        def read(plan):
+            return read_verified_owner_decision(
+                github, issue_number=ISSUE, owner_id=OWNER_ID, operation=plan["operation"],
+                subject_sha256=plan["subject_sha256"], expected_pr_number=PR, expected_pr_head_sha40=HEAD,
+                expected_plan_sha256=plan["plan_sha256"], repository_id=REPOSITORY_ID,
+                expected_approval_scope_sha256=plan["approval_scope_sha256"],
+                expected_schema="PASES_OWNER_DECISION_V4")
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            plan = make_exception_plan(root)
             github = LiveEpochGitHub()
-            grant = capture_direct_chat_confirmation(
-                plan, response="承認する", user_role="user", same_conversation=True,
-            )
-            with patch("p_ases.owner_authorization.worktree_clean", return_value=True), \
-                    patch("p_ases.owner_authorization.head_sha40", return_value=plan["source_head_sha40"]), \
-                    patch("p_ases.owner_authorization.create_authorization_plan", return_value=plan), \
-                    patch("p_ases.owner_authorization.read_verified_owner_decision",
-                          return_value=SimpleNamespace(
-                              comment_id=700,
-                              decision=SimpleNamespace(evidence_channel="operator_reported_chat_v1"),
-                          )):
-                result = authorize_chat_confirmed_plan(
-                    github, root, plan, grant, source_validator=lambda: plan["details"],
-                )
-
-        decision = __import__("p_ases.owner_consent", fromlist=["parse_owner_decision"]).parse_owner_decision(
-            github.comments[0]["body"],
-        )
-        self.assertEqual(result["operation"], "OWNER_EXCEPTION_CONTINUE")
-        self.assertEqual(result["evidence_channel"], "operator_reported_chat_v1")
-        self.assertEqual(decision.operation, "OWNER_EXCEPTION_CONTINUE")
+            plan = make_exception_plan(root)
+            row = self.chat_exception(github, plan)
+            with self.assertRaisesRegex(OwnerDecisionError, "chat-only approval"):
+                read(plan)
+            # An application stops before a comment or a label changes, also when it continues an Intent.
+            for intent in (False, True):
+                with self.subTest(intent=intent):
+                    if intent:
+                        github.create_issue_comment(ISSUE, f"<!-- {EXCEPTION_INTENT_SCHEMA}\n{{}}\n-->")
+                    before = [dict(item) for item in github.comments]
+                    with patch("p_ases.owner_recovery._snapshot", return_value=dict(plan["details"]["facts"])), \
+                            patch("p_ases.owner_recovery._exception_gate_observations",
+                                  return_value=plan["details"]["gates"]), \
+                            patch("p_ases.owner_recovery.worktree_clean", return_value=True), \
+                            self.assertRaises(OwnerRecoveryError):
+                        apply_exception(github, root, plan, approval_comment_id=row["id"])
+                    self.assertEqual((github.comments, github.label_writes), (before, []))
+            github.comments = github.comments[:1]
+            # The history stays readable, and a new plan with an ordinary approval is accepted.
+            renewed = make_exception_plan(root, operation="OWNER_EXCEPTION_COMPLETE", target_phase=None)
+            new_row = github.create_issue_comment(ISSUE, _decision_body_v4(renewed, row["id"]))
+            history = verify_owner_decision_history_tail(github.comments, REPOSITORY, ISSUE, OWNER_ID)
+            self.assertEqual([item.evidence_channel for _id, item in history],
+                             ["operator_reported_chat_v1", "operator_reported_cli_v1"])
+            self.assertEqual(read(renewed).comment_id, new_row["id"])
 
     def test_exception_apply_is_write_once_and_exact_retry_is_noop(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -872,7 +916,14 @@ class OwnerRecoveryTests(unittest.TestCase):
                              for row in github.comments), 2)
 
     def test_exception_applied_is_the_new_active_epoch_without_quality_pass(self):
+        self.check_applied_exception("operator_reported_cli_v1")
+
+    def test_an_applied_chat_only_exception_stays_valid_history(self):
+        self.check_applied_exception("operator_reported_chat_v1")
+
+    def check_applied_exception(self, channel):
         from p_ases.owner_authorization import _decision_body_v4
+        from p_ases.owner_consent import read_verified_owner_decision
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -895,7 +946,8 @@ class OwnerRecoveryTests(unittest.TestCase):
                 facts = _snapshot(github, root, ISSUE, PR)
                 plan = make_exception_plan(root, facts=facts)
                 owner_body = _decision_body_v4(plan, None)
-                decision_row = github.create_issue_comment(ISSUE, owner_body)
+                decision_row = github.create_issue_comment(
+                    ISSUE, owner_body.replace("operator_reported_cli_v1", channel))
                 stack.enter_context(patch("p_ases.owner_recovery.worktree_clean", return_value=True))
                 stack.enter_context(patch(
                     "p_ases.owner_recovery._exception_gate_observations",
@@ -919,6 +971,17 @@ class OwnerRecoveryTests(unittest.TestCase):
                 retry = apply_exception(github, root, plan, approval_comment_id=decision_row["id"])
                 active = read_current_epoch(github, root, ISSUE)
                 self.assertEqual(retry["status"], "NOOP")
+                # The real reader decides whether the same decision authorizes the command again.
+                written = len(github.comments)
+                with patch("p_ases.owner_recovery.read_verified_owner_decision", read_verified_owner_decision):
+                    if channel == "operator_reported_chat_v1":
+                        with self.assertRaisesRegex(OwnerRecoveryError, "chat-only approval"):
+                            apply_exception(github, root, plan, approval_comment_id=decision_row["id"])
+                    else:
+                        self.assertEqual(
+                            apply_exception(github, root, plan, approval_comment_id=decision_row["id"])["status"],
+                            "NOOP")
+                self.assertEqual((len(github.comments), len(github.label_writes)), (written, 1))
                 self.assertEqual(len(github.label_writes), 1)
                 # The Owner may approve long after planning. The records carry their own
                 # publication time, and a resumed operation keeps its first Intent.
@@ -1544,6 +1607,7 @@ class CommandReadOwnerRecoveryTests(SharedReadOwnerRecoveryTests):
     # It changes the pull request between two commands. Inside one command this is
     # a change by another writer, which blocks; CombinedPassTests covers that case.
     test_exception_applied_is_the_new_active_epoch_without_quality_pass = None
+    test_an_applied_chat_only_exception_stays_valid_history = None
 
     def setUp(self):
         super().setUp()

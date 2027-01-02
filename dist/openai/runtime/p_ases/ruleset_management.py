@@ -778,7 +778,7 @@ def _read_apply_intent(path: Path, plan: dict[str, Any], approval_comment_id: in
     return _validate_apply_intent(value, plan, approval_comment_id)
 
 
-def _verify_exact_approval(github: GitHub, plan: dict[str, Any], comment_id: int) -> dict[str, Any]:
+def verify_exact_approval(github: GitHub, plan: dict[str, Any], comment_id: int) -> dict[str, Any]:
     comment_id = _positive(comment_id, "Ruleset approval comment ID")
     issue_number = _positive(plan.get("activation_issue_number"), "Activation Issue number")
     expected = (f"PASES-RULESET-APPROVE: {plan['plan_sha256']}\n"
@@ -1070,12 +1070,12 @@ def apply_ruleset_plan(root: Path, github: GitHub, plan_path: Path,
     approval_comment_id = _positive(approval_comment_id, "Ruleset approval comment ID")
     intent_path = _apply_intent_path(root, plan)
     intent = _read_apply_intent(intent_path, plan, approval_comment_id)
-    approval = _verify_exact_approval(github, plan, approval_comment_id)
+    approval = verify_exact_approval(github, plan, approval_comment_id)
     actor = _require_current_admin(github, plan["owner_id"])
     if intent is not None and intent["state"] in {"WRITE_STARTED", "APPLIED"}:
         # A durable intent before the one mutation is the only authority to
         # adopt a post-write same-name Ruleset. Recovery never sends POST/PUT.
-        approval = _verify_exact_approval(github, plan, approval_comment_id)
+        approval = verify_exact_approval(github, plan, approval_comment_id)
         actor = _require_current_admin(github, plan["owner_id"])
         if approval.get("id") != approval_comment_id:
             raise RulesetManagementError("Ruleset approval identity changed during recovery")
@@ -1087,7 +1087,7 @@ def apply_ruleset_plan(root: Path, github: GitHub, plan_path: Path,
     if current["plan_sha256"] != plan["plan_sha256"]:
         raise RulesetManagementError("Ruleset plan preconditions changed before apply")
     # The entire read-only plan and approval are fetched again immediately before any write.
-    approval = _verify_exact_approval(github, plan, approval_comment_id)
+    approval = verify_exact_approval(github, plan, approval_comment_id)
     actor = _require_current_admin(github, plan["owner_id"])
     current = build_ruleset_plan(root, github, profile_ref=plan.get("profile_ref"),
                                  activation_binding=plan.get("activation_binding"))

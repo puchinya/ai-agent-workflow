@@ -1582,7 +1582,8 @@ class PhaseEvidenceCollectionTests(unittest.TestCase):
                 stale_context = context_output["frozen_context"]
                 self.assertEqual(stale_context["base_sha"], old_binding.base_sha)
                 self.assertEqual(stale_context["branch_ref"], old_binding.branch_ref)
-                self.assertEqual(stale_context["work_directory"], old_binding.work_directory)
+                self.assertIs(stale_context["workspace_matches"], True)
+                self.assertNotIn("work_directory", stale_context)
 
                 bind_output: dict[str, object] = {}
                 with patch("p_ases.cli.GitHub", return_value=github), \

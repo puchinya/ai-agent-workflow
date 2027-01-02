@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import contextlib
 import json
 import hashlib
@@ -327,7 +328,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
             72, head, commit_title="Exact title", commit_message="Exact message",
         )
 
-    def test_exception_decision_uses_exact_v4_chat_scope(self):
+    def test_exception_decision_uses_the_recorded_approval_channel_only(self):
         plan = {
             "operation": "OWNER_EXCEPTION_CONTINUE", "repository": REPOSITORY,
             "issue_number": 71, "target_issue_number": 71,
@@ -335,15 +336,18 @@ class OwnerAuthorizationTests(unittest.TestCase):
             "approval_scope_sha256": "c" * 64,
             "pr_number": 75, "pr_head_sha40": PLAN_HEAD,
         }
-        body = _decision_body_v4(
-            plan, 700, evidence_channel="operator_reported_chat_v1",
-        )
-        decision = parse_owner_decision(body)
-        self.assertEqual(decision.operation, "OWNER_EXCEPTION_CONTINUE")
-        self.assertEqual(decision.schema, SCHEMA_V4)
-        self.assertEqual(decision.evidence_channel, "operator_reported_chat_v1")
-        self.assertEqual(decision.pr_number, 75)
-        self.assertEqual(decision.predecessor_comment_id, 700)
+        decision = parse_owner_decision(_decision_body_v4(plan, 700))
+        self.assertEqual(
+            (decision.operation, decision.schema, decision.evidence_channel, decision.pr_number,
+             decision.predecessor_comment_id),
+            ("OWNER_EXCEPTION_CONTINUE", SCHEMA_V4, "operator_reported_cli_v1", 75, 700))
+        for operation in ("OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE"):
+            with self.subTest(operation=operation), self.assertRaisesRegex(OwnerAuthorizationError, "channel"):
+                _decision_body_v4(plan | {"operation": operation}, 700,
+                                  evidence_channel="operator_reported_chat_v1")
+        recovery = _decision_body_v4(plan | {"operation": "OWNER_RECOVERY"}, 700,
+                                     evidence_channel="operator_reported_chat_v1")
+        self.assertEqual(parse_owner_decision(recovery).evidence_channel, "operator_reported_chat_v1")
 
     def test_bootstrap_path_allowlist_contains_only_canonical_and_generated_mirrors(self):
         self.assertIn("runtime/p_ases/cli.py", BOOTSTRAP_REWORK_PATHS)
@@ -4033,6 +4037,78 @@ class ApprovalRequestTests(unittest.TestCase):
             self.github.body = SUMMARY
             with self.assertRaisesRegex(OwnerAuthorizationError, "moved"):
                 cli._require_review_request(self.github, REPOSITORY, 130, 131, "6" * 40)
+
+
+class GitBoundaryTests(unittest.TestCase):
+    """Only git.py starts a Git command."""
+
+    @staticmethod
+    def git_calls(source):
+        """Find each call that starts a program and contains a Git command, also through a variable."""
+        tree = ast.parse(source)
+
+        def is_git(node):
+            if isinstance(node, (ast.List, ast.Tuple)) and node.elts:
+                return is_git(node.elts[0])
+            if isinstance(node, ast.BinOp):
+                return is_git(node.left)
+            return (isinstance(node, ast.Constant) and isinstance(node.value, str)
+                    and node.value.split(" ", 1)[0].rsplit("/", 1)[-1] in {"git", "git.exe"})
+
+        variables = {target.id for node in ast.walk(tree) if isinstance(node, (ast.Assign, ast.AnnAssign))
+                     and node.value is not None and is_git(node.value)
+                     for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
+                     if isinstance(target, ast.Name)}
+        starters = {"run", "Popen", "call", "check_call", "check_output", "getoutput", "getstatusoutput",
+                    "system", "popen", "run_process", "run_command"}
+        found = []
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            name = getattr(node.func, "attr", getattr(node.func, "id", ""))
+            values = [*node.args, *(item.value for item in node.keywords)]
+            if (name in starters or name.startswith(("exec", "spawn"))) and any(
+                    is_git(value) or isinstance(value, ast.Name) and value.id in variables for value in values):
+                found.append(node.lineno)
+        return found
+
+    def test_only_the_git_module_starts_a_git_command(self):
+        runtime = ROOT / "runtime/p_ases"
+        sources = {path.relative_to(runtime).as_posix(): path.read_text(encoding="utf-8")
+                   for path in sorted(runtime.rglob("*.py"))}
+        self.assertEqual([name for name, source in sources.items() if self.git_calls(source)], ["git.py"])
+        for added in ('subprocess.run(["git", "show", ref], cwd=root)', 'subprocess.Popen(("git", "status"))',
+                      'subprocess.run(["git"] + words)', 'os.system("git status")', 'run(["/usr/bin/git", "log"])',
+                      'command = ["git", "show"]\nsubprocess.run(command)'):
+            with self.subTest(added=added):
+                self.assertNotEqual(self.git_calls(sources["current_base.py"] + "\n" + added + "\n"), [])
+
+    def test_the_target_profile_comes_from_the_exact_commit(self):
+        from p_ases import current_base
+
+        self.assertFalse(hasattr(current_base, "github_profile_bytes"))
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+
+            def git(*words):
+                return subprocess.run(
+                    ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                     "-c", "core.autocrlf=false", *words],
+                    cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+
+            git("init", "-b", "main")
+            git("commit", "--allow-empty", "-m", "no profile")
+            empty = git("rev-parse", "HEAD")
+            (root / ".agent").mkdir()
+            (root / ".agent/project.json").write_bytes(b'{"name":"\xe3\x81\x82"}\r\n')
+            git("add", ".agent/project.json")
+            git("commit", "-m", "profile")
+            commit = git("rev-parse", "HEAD")
+            (root / ".agent/project.json").write_bytes(b"changed later")
+            self.assertEqual(current_base.activation_profile_bytes_at_commit(root, commit),
+                             b'{"name":"\xe3\x81\x82"}\r\n')
+            with self.assertRaises(current_base.GitError):
+                current_base.activation_profile_bytes_at_commit(root, empty)
 
 
 if __name__ == "__main__":

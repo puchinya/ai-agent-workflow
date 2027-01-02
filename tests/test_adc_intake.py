@@ -5,6 +5,7 @@ import copy
 import hashlib
 import io
 import json
+import os
 import shutil
 import sys
 import subprocess
@@ -1721,7 +1722,148 @@ class ADCPublicationTests(unittest.TestCase):
             destination = Path(temporary) / "contract.md"
             restored = restore_adc(self.github, 1, destination)
             self.assertEqual(destination.read_bytes(), self.payload)
-            self.assertEqual(restored.contract.sha256, hashlib.sha256(self.payload).hexdigest())
+            self.assertEqual(restored.verified.contract.sha256, hashlib.sha256(self.payload).hexdigest())
+
+
+class RestoreTests(unittest.TestCase):
+    """A restore keeps every local change that the contract does not contain."""
+
+    LOCAL = b"my local notes\r\n"
+
+    def setUp(self):
+        self.github = FakeGitHub()
+        self.payload = adc_bytes()
+        publish_adc(self.github, 1, self.payload, state="approved", explicitly_approved=True)
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.folder = Path(temporary.name).resolve()
+        self.path = self.folder / "contract.md"
+
+    def files(self):
+        return {path.name: path.read_bytes() for path in self.folder.iterdir() if path.is_file()}
+
+    def backup_name(self, data=None):
+        return f"contract.md.{hashlib.sha256(self.LOCAL if data is None else data).hexdigest()[:12]}.bak"
+
+    def command(self, *options):
+        from p_ases.cli import main
+
+        output, errors = io.StringIO(), io.StringIO()
+        with patch("p_ases.cli.GitHub", return_value=self.github), \
+                contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            status = main(["adc", "restore", "1", str(self.path), "--repo", self.github.repo, *options])
+        return status, (json.loads(output.getvalue()) if output.getvalue() else None), errors.getvalue()
+
+    def test_a_missing_file_is_created_with_its_folders(self):
+        self.path = self.folder / "new" / "folder" / "contract.md"
+        status, result, _errors = self.command()
+        self.assertEqual((status, result["status"], result["changed"], result["backup"]),
+                         (0, "RESTORED", True, None))
+        self.assertEqual(self.path.read_bytes(), self.payload)
+        self.assertEqual([item.name for item in self.path.parent.iterdir()], ["contract.md"])
+
+    def test_the_same_bytes_need_no_write(self):
+        self.path.write_bytes(self.payload)
+        for options in ((), ("--replace",)):
+            with self.subTest(options=options), \
+                    patch("p_ases.adc.tempfile.mkstemp", side_effect=AssertionError("no write is allowed")):
+                status, result, _errors = self.command(*options)
+                self.assertEqual((status, result["status"], result["changed"], result["backup"]),
+                                 (0, "RESTORED", False, None))
+        self.assertEqual(self.files(), {"contract.md": self.payload})
+
+    def test_other_bytes_stop_the_command_and_name_the_option(self):
+        self.path.write_bytes(self.LOCAL)
+        status, result, errors = self.command()
+        self.assertEqual((status, result), (2, None))
+        self.assertIn("--replace", errors)
+        self.assertEqual(self.files(), {"contract.md": self.LOCAL})
+
+    def test_a_replacement_keeps_a_private_backup(self):
+        self.path.write_bytes(self.LOCAL)
+        status, result, _errors = self.command("--replace")
+        backup = self.folder / self.backup_name()
+        self.assertEqual((status, result["changed"], result["backup"]), (0, True, str(backup)))
+        self.assertEqual(self.files(), {"contract.md": self.payload, backup.name: self.LOCAL})
+        if os.name == "posix":
+            self.assertEqual(backup.stat().st_mode & 0o777, 0o600)
+        # The same local bytes again use the same backup.
+        self.path.write_bytes(self.LOCAL)
+        status, result, _errors = self.command("--replace")
+        self.assertEqual((status, result["changed"], result["backup"]), (0, True, str(backup)))
+        self.assertEqual(self.files(), {"contract.md": self.payload, backup.name: self.LOCAL})
+
+    def test_a_backup_with_other_bytes_stops_the_replacement(self):
+        self.path.write_bytes(self.LOCAL)
+        (self.folder / self.backup_name()).write_bytes(b"something else")
+        before = self.files()
+        status, result, errors = self.command("--replace")
+        self.assertEqual((status, result), (2, None))
+        self.assertIn(".bak", errors)
+        self.assertEqual(self.files(), before)
+
+    def test_a_link_or_a_folder_stops_the_command(self):
+        target = self.folder / "target.md"
+        target.write_bytes(self.LOCAL)
+        kinds = [("folder", lambda: self.path.mkdir(), lambda: self.path.rmdir())]
+        if os.name == "posix":
+            kinds += [("link", lambda: self.path.symlink_to(target), lambda: self.path.unlink()),
+                      ("broken link", lambda: self.path.symlink_to(self.folder / "none"),
+                       lambda: self.path.unlink())]
+        for name, make, remove in kinds:
+            for options in ((), ("--replace",)):
+                with self.subTest(kind=name, options=options):
+                    make()
+                    status, result, errors = self.command(*options)
+                    self.assertEqual((status, result), (2, None))
+                    self.assertIn("not a regular file", errors)
+                    self.assertEqual(target.read_bytes(), self.LOCAL)
+                    remove()
+
+    def test_a_file_that_appears_or_changes_during_the_restore_is_kept(self):
+        from p_ases import adc
+
+        write = adc._verified_temporary
+
+        def changed_by_another_program(path, data):
+            temporary = write(path, data)
+            if path == self.path:
+                self.path.write_bytes(b"newer text")
+            return temporary
+
+        for local, options in ((None, ()), (self.LOCAL, ("--replace",))):
+            with self.subTest(local=local):
+                self.path.unlink(missing_ok=True)
+                if local is not None:
+                    self.path.write_bytes(local)
+                with patch("p_ases.adc._verified_temporary", side_effect=changed_by_another_program):
+                    status, result, errors = self.command(*options)
+                self.assertEqual((status, result), (2, None))
+                self.assertIn("during the restore", errors)
+                self.assertEqual(self.path.read_bytes(), b"newer text")
+                self.assertEqual([name for name in self.files() if name.endswith(".tmp")], [])
+
+    def test_every_failed_write_keeps_the_local_file(self):
+        self.path.write_bytes(self.LOCAL)
+        steps = (("p_ases.adc.tempfile.mkstemp", {}), ("p_ases.adc.os.fsync", {}),
+                 ("p_ases.adc.os.link", {}),
+                 ("p_ases.adc.os.replace", {self.backup_name(): self.LOCAL}))
+        for target, kept in steps:
+            with self.subTest(step=target):
+                with patch(target, side_effect=OSError(28, "No space left on device")):
+                    status, result, errors = self.command("--replace")
+                self.assertEqual((status, result), (2, None))
+                self.assertIn("No space left", errors)
+                self.assertEqual(self.files(), {"contract.md": self.LOCAL, **kept})
+
+    def test_an_unverified_contract_never_reads_the_destination(self):
+        self.path.write_bytes(self.LOCAL)
+        with patch("p_ases.adc.verify_adc", side_effect=ADCError("pointer mismatch")), \
+                patch("p_ases.adc._local_bytes", side_effect=AssertionError("read before the check")):
+            status, result, errors = self.command("--replace")
+        self.assertEqual((status, result), (2, None))
+        self.assertIn("pointer mismatch", errors)
+        self.assertEqual(self.files(), {"contract.md": self.LOCAL})
 
 
 def _shared_publication_client(*args, **kwargs):

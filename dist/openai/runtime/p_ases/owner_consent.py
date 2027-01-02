@@ -557,6 +557,9 @@ def read_verified_owner_decision(
                     if parse_owner_decision(row["body"]) == decision]
         if len(selected) != 1:
             raise OwnerDecisionError("exact owner decision carrier is missing or ambiguous")
+        if operation in EXCEPTION_OPERATIONS and decision.evidence_channel == "operator_reported_chat_v1":
+            # The parser still reads this record, so the history of the Issue stays readable.
+            raise OwnerDecisionError("a chat-only approval does not authorize an owner exception")
         comment_id, row = selected[0]
         return VerifiedOwnerDecision(comment_id, decision,
                                      hashlib.sha256(row["body"].encode("utf-8")).hexdigest(),

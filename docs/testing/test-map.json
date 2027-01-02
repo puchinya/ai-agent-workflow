@@ -372,6 +372,58 @@
    "test_documents.SourceDocumentTests.test_a_correct_or_excluded_python_name_is_accepted",
    "test_documents.SourceDocumentTests.test_other_documents_and_consumer_repositories_are_not_checked",
    "test_documents.RetiredRequirementTests.test_this_repository_passes_its_own_document_checks"
+  ],
+  "TST-F01-205": [
+   "test_issue_neutral_authority.RulesetAuthorityTests.test_the_two_exact_comments_authorize_the_plan",
+   "test_issue_neutral_authority.RulesetAuthorityTests.test_a_missing_comment_id_stays_pending_without_a_comment_read",
+   "test_issue_neutral_authority.RulesetAuthorityTests.test_an_issue_without_a_decision_for_the_plan_stays_pending",
+   "test_issue_neutral_authority.RulesetAuthorityTests.test_every_other_difference_is_blocked",
+   "test_issue_neutral_authority.RulesetAuthorityTests.test_a_plan_of_another_owner_is_refused",
+   "test_issue_neutral_authority.RulesetAuthorityTests.test_noop_uses_exact_plan_and_live_owner_without_decision",
+   "test_ruleset_management.RulesetManagementTests.test_admin_apply_reaches_one_write_with_the_two_comment_ids",
+   "test_ruleset_management.RulesetManagementTests.test_wrong_approvals_never_log_in_or_write",
+   "test_ruleset_management.RulesetManagementTests.test_ruleset_apply_with_correct_approvals_only_names_the_admin_command"
+  ],
+  "TST-F01-206": [
+   "test_p_ases_cli.PasesCLITests.test_every_admin_login_is_in_the_list_of_the_specification",
+   "test_p_ases_cli.PasesCLITests.test_setup_without_ruleset_logs_in_only_after_a_denied_write",
+   "test_p_ases_cli.PasesCLITests.test_ruleset_apply_logs_in_only_to_verify_an_unchanged_ruleset",
+   "test_p_ases_cli.PasesCLITests.test_activation_setup_pending_stage_is_not_a_success_exit_code",
+   "test_p_ases_cli.PasesCLITests.test_v1_activation_setup_uses_ordinary_client_without_opening_admin_session",
+   "test_p_ases_cli.PasesCLITests.test_v2_activation_verify_keeps_journal_writes_on_ordinary_client",
+   "test_p_ases_cli.PasesCLITests.test_v1_activation_verify_uses_ordinary_client_without_admin_session",
+   "test_p_ases_cli.PasesCLITests.test_finalize_opens_admin_only_for_verified_v2_activation_history",
+   "test_p_ases_cli.PasesCLITests.test_the_merge_logs_in_only_for_a_v2_setup_pull_request"
+  ],
+  "TST-OAC-013": [
+   "test_owner_recovery.OwnerRecoveryTests.test_both_chat_entries_refuse_an_exception_without_a_github_request",
+   "test_owner_recovery.OwnerRecoveryTests.test_a_chat_only_exception_decision_is_history_and_not_an_authority",
+   "test_owner_recovery.OwnerRecoveryTests.test_an_applied_chat_only_exception_stays_valid_history",
+   "test_owner_recovery.OwnerRecoveryTests.test_exception_applied_is_the_new_active_epoch_without_quality_pass",
+   "test_owner_authorization.OwnerAuthorizationTests.test_exception_decision_uses_the_recorded_approval_channel_only",
+   "test_owner_authorization.OwnerAuthorizationTests.test_owner_recovery_chat_approval_publishes_exact_v4_and_never_reposts",
+   "test_owner_consent.OwnerDecisionRecordTests.test_a_chat_only_exception_is_readable_but_gives_no_authority"
+  ],
+  "TST-OAC-014": [
+   "test_owner_authorization.GitBoundaryTests.test_only_the_git_module_starts_a_git_command",
+   "test_owner_authorization.GitBoundaryTests.test_the_target_profile_comes_from_the_exact_commit"
+  ],
+  "TST-RT-035": [
+   "test_cli_project_context.ProjectContextCLITests.test_no_state_of_the_context_shows_a_workspace_path",
+   "test_cli_project_context.ProjectContextCLITests.test_an_epoch_shows_no_path_of_its_local_attachment",
+   "test_cli_project_context.ProjectContextCLITests.test_the_reason_of_a_failure_hides_the_root",
+   "test_cli_project_context.ProjectContextCLITests.test_the_hidden_root_includes_the_windows_forms"
+  ],
+  "TST-RT-036": [
+   "test_adc_intake.RestoreTests.test_a_missing_file_is_created_with_its_folders",
+   "test_adc_intake.RestoreTests.test_the_same_bytes_need_no_write",
+   "test_adc_intake.RestoreTests.test_other_bytes_stop_the_command_and_name_the_option",
+   "test_adc_intake.RestoreTests.test_a_replacement_keeps_a_private_backup",
+   "test_adc_intake.RestoreTests.test_a_backup_with_other_bytes_stops_the_replacement",
+   "test_adc_intake.RestoreTests.test_a_link_or_a_folder_stops_the_command",
+   "test_adc_intake.RestoreTests.test_a_file_that_appears_or_changes_during_the_restore_is_kept",
+   "test_adc_intake.RestoreTests.test_every_failed_write_keeps_the_local_file",
+   "test_adc_intake.RestoreTests.test_an_unverified_contract_never_reads_the_destination"
   ]
  },
  "manual": {},

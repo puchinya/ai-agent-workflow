@@ -7,7 +7,6 @@ import json
 import os
 import re
 import tempfile
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -16,7 +15,7 @@ from .checkpoint import CheckpointError, PRBinding, _canonical, read_pr_binding,
 from .consumer_activation import ConsumerActivationError, read_consumer_activation_record
 from .execution import AdoptedExecutionEpoch, ExecutionBinding, ExecutionIdentity, execution_identity_base
 from .git import (
-    GitError, changed_paths_between, commit_parents_sha40, fetch_remote_branch_exact,
+    GitError, activation_profile_bytes_at_commit, changed_paths_between, commit_parents_sha40, fetch_remote_branch_exact,
     is_ancestor, patch_sha256_excluding_activation_profile,
 )
 from .github import GitHub, GitHubError
@@ -479,23 +478,10 @@ def _verify_git_transition(root: Path, frozen_base: str, current_base: str, orig
             raise CurrentBaseError("frozen base to current base has unknown changes")
         if changed_paths_between(root, frozen_base, setup_head) != (PROFILE_PATH,):
             raise CurrentBaseError("Activation setup commit changed an unexpected path")
-        if hashlib.sha256(github_profile_bytes(root, current_head)).hexdigest() != hashlib.sha256(profile_bytes).hexdigest():
+        if hashlib.sha256(activation_profile_bytes_at_commit(root, current_head)).hexdigest() != hashlib.sha256(profile_bytes).hexdigest():
             raise CurrentBaseError("target PR HEAD profile differs from the Activation profile")
     except GitError as exc:
         raise CurrentBaseError(f"could not verify target PR Git ancestry: {exc}") from exc
-
-
-def github_profile_bytes(root: Path, commit_sha40: str) -> bytes:
-    try:
-        result = subprocess.run(
-            ["git", "show", f"{commit_sha40}:{PROFILE_PATH}"], cwd=root, check=False,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        )
-    except OSError as exc:
-        raise CurrentBaseError("could not read target PR profile from its exact HEAD") from exc
-    if result.returncode:
-        raise CurrentBaseError("target PR HEAD does not contain .agent/project.json")
-    return result.stdout
 
 
 def _verify_live_refs(root: Path, github: GitHub, base_ref: str, expected_sha: str) -> None:
