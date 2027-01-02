@@ -1952,9 +1952,8 @@ def _pr_text_result(args: argparse.Namespace, repository: str, root: Path, issue
         raise CLIError(str(exc)) from exc
     number, reasons = pull.get("number"), []
     if different:
-        text = f"the {' and the '.join(different)} of pull request {number} differ{'' if len(different) > 1 else 's'} from "\
-                "the requested text; "
-        reasons.append(text + (
+        verb = "differs" if len(different) == 1 else "differ"
+        reasons.append(f"the {' and the '.join(different)} of pull request {number} {verb} from the requested text; " + (
             "User Review started, so do not change the pull request: give the title and the body that it has now. A "
             "necessary change needs an approved rework (USER_REVIEW_REWORK)" if started else
             f"nothing was written. Change the pull request with `gh pr edit {number}` and "
