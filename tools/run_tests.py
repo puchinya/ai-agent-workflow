@@ -22,8 +22,9 @@ from p_ases.git import head_sha40, worktree_clean  # noqa: E402
 
 # This module builds the distributions in the checkout, so it runs alone.
 ALONE = ("test_distribution.py",)
-# Few slow files hold most of the time, so a process gets a small group of tests, not a file.
-GROUP = 8
+# Few slow files hold most of the time, so a process gets a group of tests, not a file. Each process imports the
+# runtime again, so small groups cost time too.
+GROUP = 24
 # The tests share the computer with other work, for example with a review of the same commit.
 MOST_JOBS = 6
 # A group that hangs ends the run as a failure.
