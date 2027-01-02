@@ -58,7 +58,9 @@ OpenAI Agent Plugins and Antigravity both use root `plugin.json` but validate di
 <a id="des-dist-001-architecture"></a>
 ## 3 DES-DIST-001 Architecture
 
-Each adapter owns only its host manifest and marketplace metadata, excluding version. Product identity is `p-ases` / `P-ASES`; the repository keeps the canonical GitHub slug `puchinya/ai-agent-workflow`. The GitHub repository itself is the marketplace host for OpenAI/Codex and Claude Code: marketplace registration checks out the repository, then the host resolves a relative source under `dist/`. The package builder combines the host-specific descriptors with one canonical copy of 17 Skills, standards, templates, documentation, and runtime modules. `runtime/p_ases/__version__` supplies setuptools dynamic metadata and generated OpenAI/Claude versions. Antigravity's restricted schema remains versionless and its installation remains local/manual.
+Each adapter owns only its host manifest and marketplace metadata, excluding version. Product identity is `p-ases` / `P-ASES`; the repository keeps the canonical GitHub slug `puchinya/ai-agent-workflow`. The GitHub repository itself is the marketplace host for OpenAI/Codex and Claude Code: marketplace registration checks out the repository, then the host resolves a relative source under `dist/`. The package builder combines the host-specific descriptors with one canonical copy of 17 Skills, standards, templates, documentation, and runtime modules.
+
+`runtime/p_ases/__version__` supplies setuptools dynamic metadata and generated OpenAI/Claude versions. Antigravity's restricted schema remains versionless and its installation remains local/manual.
 
 <a id="data-flow-and-ownership"></a>
 ## 4 Data flow and ownership
@@ -83,7 +85,9 @@ Canonical files are read as bytes and mapped to package-relative paths. The comp
 <a id="des-dist-003-package-boundaries"></a>
 ## 5 DES-DIST-003 Package boundaries
 
-The OpenAI package uses the portable root manifest and optionally references only resources supported by the current Agent Plugins format. The repository-root `.agents/plugins/marketplace.json` has one `p-ases` entry for `./dist/openai`. The Claude package has its nested manifest and Claude-specific marketplace metadata; its root marketplace manifest has one matching `p-ases` entry for `./dist/claude`. Each path stays inside the GitHub marketplace checkout and targets the corresponding manifest. Neither marketplace source refers to GitHub Release assets or API lookups. Antigravity uses its own root manifest, includes no empty components, and stays local/manual while GitHub marketplace support is unconfirmed. Shared Skills keep host-neutral Markdown; adapters contain host installation and discovery instructions.
+The OpenAI package uses the portable root manifest and optionally references only resources supported by the current Agent Plugins format. The repository-root `.agents/plugins/marketplace.json` has one `p-ases` entry for `./dist/openai`. The Claude package has its nested manifest and Claude-specific marketplace metadata; its root marketplace manifest has one matching `p-ases` entry for `./dist/claude`. Each path stays inside the GitHub marketplace checkout and targets the corresponding manifest. Neither marketplace source refers to GitHub Release assets or API lookups.
+
+Antigravity uses its own root manifest, includes no empty components, and stays local/manual while GitHub marketplace support is unconfirmed. Shared Skills keep host-neutral Markdown; adapters contain host installation and discovery instructions.
 
 The OpenAI and Claude packages contain `hooks/hooks.json`, generated from the adapter file of the same host. Both start `approval_order.py` from the packaged runtime with an isolated interpreter, so files in the user's project are not imported. Only the Claude file also names the question dialog, because only Claude Code reports its answer to a hook ([DES-APR-004](runtime-design.md#des-apr-004)). The validator compares the events, the matcher, and the command with the expected form of each host. Antigravity receives no hook file.
 
@@ -93,9 +97,13 @@ Generated packages include the exact 17 Skills, `standards/`, `templates/`, and 
 <a id="des-dist-004-release-flow"></a>
 ### 5.1 DES-DIST-004 Release flow
 
-The tag workflow checks out the tag with full history. `prepare` passes the tag through the packager's pure `validate_tag` function, fetches `origin/main`, and uses `git merge-base --is-ancestor HEAD origin/main`. Annotated tags work because checkout resolves to the tagged commit. `verify` depends on `prepare` and duplicates the current CI matrix and command sequence. `publish` depends on the entire matrix and runs on Ubuntu/Python 3.14. Global permissions are read-only; only the publication job overrides contents permission to write. Tag-keyed concurrency queues reruns without cancelling an active publication.
+The tag workflow checks out the tag with full history. `prepare` passes the tag through the packager's pure `validate_tag` function, fetches `origin/main`, and uses `git merge-base --is-ancestor HEAD origin/main`. Annotated tags work because checkout resolves to the tagged commit. `verify` depends on `prepare` and duplicates the current CI matrix and command sequence. `publish` depends on the entire matrix and runs on Ubuntu/Python 3.14. Global permissions are read-only; only the publication job overrides contents permission to write.
 
-The packager builds the complete expected map in memory, compares existing distributions/marketplaces without writes, and then runs host validation. Only after both succeed does it create the output directory. It archives the verified map's host bytes, stripping `dist/<host>/` and sorting relative POSIX paths. Standard-library `ZipFile` uses stored entries, avoiding zlib-version variability; each entry has the DOS epoch timestamp (1980-01-01 00:00:00), Unix creator system, and regular-file mode 0644. No directory entries are needed. Sorted ZIP filenames determine the SHA-256 manifest order; UTF-8 bytes with LF preserve checksum output across platforms.
+Tag-keyed concurrency queues reruns without cancelling an active publication.
+
+The packager builds the complete expected map in memory, compares existing distributions/marketplaces without writes, and then runs host validation. Only after both succeed does it create the output directory. It archives the verified map's host bytes, stripping `dist/<host>/` and sorting relative POSIX paths. Standard-library `ZipFile` uses stored entries, avoiding zlib-version variability; each entry has the DOS epoch timestamp (1980-01-01 00:00:00), Unix creator system, and regular-file mode 0644. No directory entries are needed.
+
+Sorted ZIP filenames determine the SHA-256 manifest order; UTF-8 bytes with LF preserve checksum output across platforms.
 
 The workflow packages into runner temporary storage, then probes the Release with `gh release view`. Only the explicit `release not found` response triggers `gh release create --verify-tag`; other lookup errors fail immediately. `--verify-tag` prevents accidental tag creation. `gh release upload` names all four files explicitly and uses `--clobber` to replace those expected assets on reruns. The Release/tag is reused; no external publication credentials or provider APIs are involved.
 
@@ -110,6 +118,7 @@ Marketplace validation rejects absolute paths, traversal, paths that resolve out
 The packager checks tag syntax and version before reading distributions and checks drift before host validation; each failure has a distinct diagnostic and creates no artifacts. Failed main ancestry or any matrix job blocks publication. Shell failure propagation reports failed creation/upload operations; lookup errors also name the failed operation. Publication cannot modify source or tags. A failed upload can leave a partial Release asset set; a same-tag rerun replaces expected assets to converge on the four intended outputs.
 
 <a id="des-dist-006"></a>
+<a id="des-dist-006-entry-documents-and-shared-rules"></a>
 ## 7 DES-DIST-006 Entry documents and shared rules
 
 The builder already copies every file of `workflow/standards/` to `standards/` of each package. A Skill is two levels below the parent of `standards/` in the repository and in a package, so `../../standards/lifecycle.md` resolves in both without a rewrite. An adapter README moves from `adapters/<host>/` to the package root. It therefore names `standards/lifecycle.md` as a packaged path and not as a link.

@@ -8,6 +8,10 @@ Keep durable requirements, design decisions, code, tests, and evidence aligned w
 
 Requirements, specifications, design, code/tests, and status/evidence have distinct owners and must agree in the final result. Product behavior is decided before dependent design is approved; artifact editing itself has no fixed chronology. When a decision changes, ensure its owner and every affected dependent document or implementation reflect the approved final decision. Link to owners instead of copying rules. This repository does not synchronize another repository, migrate existing consumer documents, or rewrite prose automatically.
 
+Specification, design, and test documents contain only the current rules and the compatibility that reads past records. A compatibility rule names its Issue and says that new operations cannot use it. Write a new rule into the section of its feature, and name the heading after the feature. Do not add a section or a heading for an Issue, a pull request, or an ADC, and do not write a diary of the work. The Issue, the ADC, and the Git history keep that record.
+
+When an Issue removes a normative section, list it in a document that says that it is not normative, for example below `docs/status/`. Give the ID, the reason, the place of the current rule, and the commit that holds the full text. First move each rule that is still current. Do not use a retired ID again.
+
 New durable P-ASES Issue work records its decisions in the approved ADC's structured `## Artifact impact` section:
 
 ```markdown
@@ -30,7 +34,7 @@ P-ASES provides `python -m p_ases docs validate` and `python -m p_ases docs form
 
 ## Validation
 
-Run `python -m p_ases docs validate --root PATH` for the complete repository scan. It validates local Markdown structure, links, and traceability without fetching external URLs or executing shell hooks. Use `python -m p_ases docs format --check --root PATH` to read deterministic formatting state; the check mode does not write. Git ref and diff operations remain owned by `runtime/p_ases/git.py`.
+Run `python -m p_ases docs validate --root PATH` for the complete repository scan. It validates local Markdown structure, links, and traceability without fetching external URLs or executing shell hooks. In the P-ASES source repository, it also rejects an Issue number or a second number in a heading, and a reference to a `.py` file that does not exist. Use `python -m p_ases docs format --check --root PATH` to read deterministic formatting state; the check mode does not write. Git ref and diff operations remain owned by `runtime/p_ases/git.py`.
 
 ## Related resources
 

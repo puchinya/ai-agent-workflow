@@ -18,6 +18,9 @@
   - [3.5 REQ-DOC-005 Local Markdown links](#35-req-doc-005-local-markdown-links)
   - [3.6 REQ-DOC-006 Read-only check and idempotent write](#36-req-doc-006-read-only-check-and-idempotent-write)
   - [3.7 REQ-DOC-007 Fail-closed boundaries](#37-req-doc-007-fail-closed-boundaries)
+  - [3.8 REQ-DOC-008 Current rules and retired records](#38-req-doc-008-current-rules-and-retired-records)
+  - [3.9 REQ-DOC-009 Feature headings](#39-req-doc-009-feature-headings)
+  - [3.10 REQ-DOC-010 References to Python files](#310-req-doc-010-references-to-python-files)
 - [4 Observable behavior](#4-observable-behavior)
 - [5 Error and boundary behavior](#5-error-and-boundary-behavior)
 - [6 Security and privacy](#6-security-and-privacy)
@@ -32,6 +35,9 @@
 - [REQ-DOC-005](#req-doc-005) — 3.5 REQ-DOC-005 Local Markdown links
 - [REQ-DOC-006](#req-doc-006) — 3.6 REQ-DOC-006 Read-only check and idempotent write
 - [REQ-DOC-007](#req-doc-007) — 3.7 REQ-DOC-007 Fail-closed boundaries
+- [REQ-DOC-008](#req-doc-008) — 3.8 REQ-DOC-008 Current rules and retired records
+- [REQ-DOC-009](#req-doc-009) — 3.9 REQ-DOC-009 Feature headings
+- [REQ-DOC-010](#req-doc-010) — 3.10 REQ-DOC-010 References to Python files
 <!-- heading-map:end -->
 
 
@@ -64,7 +70,9 @@ Requirements, design decisions, test conditions, and independent Oracles use uni
 <a id="req-doc-003-deterministic-heading-numbers"></a>
 ### 3.3 REQ-DOC-003 Deterministic heading numbers
 
-The formatter leaves H1 titles unnumbered and assigns hierarchical numbering to H2 through H6 in document order. It ignores headings inside fenced code, four-column indented code blocks, HTML comments, raw pre blocks, and YAML front matter. A fenced block closes only on a matching fence character with a delimiter at least as long as the opener and whitespace only after the delimiter. An ATX closing-hash sequence is removed only when whitespace separates it from the heading text; otherwise trailing hash characters remain part of the title. For H2-H6, it treats a leading numeric prefix as a previously generated number only when it matches that heading's next hierarchical counter; other numeric prefixes remain part of the heading title. It converts Setext headings to the corresponding ATX form.
+The formatter leaves H1 titles unnumbered and assigns hierarchical numbering to H2 through H6 in document order. It ignores headings inside fenced code, four-column indented code blocks, HTML comments, raw pre blocks, and YAML front matter. A fenced block closes only on a matching fence character with a delimiter at least as long as the opener and whitespace only after the delimiter. An ATX closing-hash sequence is removed only when whitespace separates it from the heading text; otherwise trailing hash characters remain part of the title.
+
+For H2-H6, it treats a leading numeric prefix as a previously generated number only when it matches that heading's next hierarchical counter; other numeric prefixes remain part of the heading title. It converts Setext headings to the corresponding ATX form.
 
 <a id="req-doc-004"></a>
 <a id="req-doc-004-contents-maps-and-anchors"></a>
@@ -90,6 +98,41 @@ docs format --check reports drift and performs no writes. docs format --write pr
 
 Formatting refuses symlinks, non-UTF-8 source, or paths outside docs. Validation reports malformed document markers, required sections, duplicate/misplaced IDs, incomplete traceability, broken local links, and formatting drift as nonzero results. Neither command invokes shell hooks, GitHub, or subprocesses.
 
+<a id="req-doc-008"></a>
+<a id="req-doc-008-current-rules-and-retired-records"></a>
+### 3.8 REQ-DOC-008 Current rules and retired records
+
+The normative documents are the documents in `docs/specs/`, `docs/design/`, and `docs/testing/`. They contain only the current rules, and the compatibility that reads past records. A text about compatibility names its Issue and says that new operations cannot use it.
+
+Completed history stays out of the normative documents. `docs/status/retired-requirements.md` lists it and says that it is not normative. The list contains each retired ID, each removed section without an ID, and each section that lost a part. Each row gives the original place and title, the reason, and the place of the current rule, or the reason why no current rule exists. The list names the main commit that holds the full text with its 40 characters.
+
+A normative document does not use a retired ID again. `tests/test_documents.py` reads the list and checks this rule.
+
+<a id="req-doc-009"></a>
+<a id="req-doc-009-feature-headings"></a>
+### 3.9 REQ-DOC-009 Feature headings
+
+A heading of a normative document names a feature. It contains no Issue, pull request, or ADC number, and its only number is the one that the formatter assigns. A new rule goes into the section of its feature, not into a section for its Issue.
+
+In the source repository, `docs validate` rejects these headings of a normative document:
+
+- A heading with `#` and a digit, or with a number directly after `Issue`, `PR`, or `ADC`.
+- A heading whose title, without the number of the formatter, starts with a number and a space. The number can contain points. Write a number at the start of a title as a word, for example `Seventeen Skills`.
+
+A title such as `Existing Issue preservation` is correct. [REQ-DOC-003](#req-doc-003) still defines how the formatter assigns numbers.
+
+<a id="req-doc-010"></a>
+<a id="req-doc-010-references-to-python-files"></a>
+### 3.10 REQ-DOC-010 References to Python files
+
+In the source repository, `docs validate` fails when a normative document names a `.py` file that does not exist. The error gives the document, the line, and the name.
+
+A name with a directory must exist at that path from the repository root. A name without a directory must exist below `runtime/`, `tools/`, `tests/`, `workflow/`, or `adapters/`. The check does not search `dist/`.
+
+The check ignores fenced code, names with `*`, and placeholders in `<` and `>`. The link check covers link targets. Documents outside the three normative directories can name removed files.
+
+The source repository is a repository with `runtime/p_ases/documents.py`, `workflow/skills/`, and `tools/build_dist.py`. This check and the heading check do not apply to a consumer repository that contains only a distribution.
+
 <a id="observable-behavior"></a>
 ## 4 Observable behavior
 
@@ -104,6 +147,7 @@ docs validate returns a machine-readable result with status and bounded errors. 
 | Broken local link, duplicate stable ID, or incomplete graph | Report the source path and defect; return nonzero. |
 | Formatting check detects changes | Report drift without modifying any byte. |
 | Formatting write encounters a symlink or write error | Refuse the target or report the failed path; do not follow the link outside docs. |
+| A normative document of the source repository has an Issue number or a second number in a heading, or names a `.py` file that does not exist | Report the document, the line, and the heading or the name; return nonzero. |
 | External link is unreachable | Do not fetch it; external link status is not evaluated. |
 
 <a id="security-and-privacy"></a>

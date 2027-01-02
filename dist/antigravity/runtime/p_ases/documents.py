@@ -27,6 +27,12 @@ _DOC_MARKERS = {
 _ID = re.compile(r"^(REQ|DES|TST|ORA)-[A-Z0-9]+-\d{3}$")
 _LINK_ID = re.compile(r"\[((?:REQ|DES|TST|ORA)-[A-Z0-9]+-\d{3})\]\(([^)]+)\)")
 _FENCE = re.compile(r"^ {0,3}(" + re.escape(chr(96)) + r"{3,}|~{3,})")
+_SOURCE_MARKS = ("runtime/p_ases/documents.py", "tools/build_dist.py")
+_SOURCE_FOLDERS = ("runtime", "tools", "tests", "workflow", "adapters")
+_ISSUE_NUMBER = re.compile(r"#\d|\b(?:Issue|PR|ADC)s?\s*\d", re.I)
+_SECOND_NUMBER = re.compile(r"\d+(?:\.\d+)*\s")
+_WEB_ADDRESS = re.compile(r"https?://[^\s)>]+")
+_PYTHON_FILE = re.compile(r"(?<![\w*<>./-])[\w*<>./-]+\.py(?![\w*])")
 _IMPACT_MATRIX_HEADER = ("REQ", "DES", "Oracle", "Test", "Evidence")
 
 
@@ -206,6 +212,77 @@ def _definitions(path: Path, repo: Path, docs: Path,
     return definitions
 
 
+def _is_source_repository(repo: Path) -> bool:
+    """Tell the P-ASES source from a consumer repository that contains only a distribution."""
+    return (repo / "workflow/skills").is_dir() and all((repo / name).is_file() for name in _SOURCE_MARKS)
+
+
+def _heading_errors(rel: str, text: str) -> list[str]:
+    """Find Issue numbers and second numbers in the headings of one normative document."""
+    errors = []
+    # Generated blocks have no headings, but their lines count for the position in the file.
+    lines = text.splitlines()
+    for heading in extract_headings(text):
+        title = heading.title if heading.level == 1 else re.sub(r"^\d+(?:\.\d+)*\s+", "", heading.title)
+        if _ISSUE_NUMBER.search(title):
+            reason = "names an Issue, pull request, or ADC number"
+        elif _SECOND_NUMBER.match(title):
+            reason = "has a number that the formatter did not assign"
+        else:
+            continue
+        source = f"{'#' * heading.level} {heading.title}"
+        line = next((number for number, value in enumerate(lines, 1) if value.strip() == source), heading.line + 1)
+        errors.append(f"{rel}:{line}: heading {reason}: {heading.title}")
+    return errors
+
+
+def _python_reference_errors(rel: str, text: str, repo: Path, names: set[str]) -> list[str]:
+    """Find names of Python files that do not exist, outside fenced code and link targets."""
+    errors = []
+    fence = ""
+    for number, line in enumerate(text.splitlines(), 1):
+        mark = _FENCE.match(line)
+        if fence:
+            if mark and mark[1].startswith(fence) and not line[mark.end():].strip():
+                fence = ""
+            continue
+        if mark:
+            fence = mark[1]
+            continue
+        if _REFERENCE.match(line):
+            continue
+        line = _LINK.sub(lambda match: match["text"] or match["image"], line)
+        for name in _PYTHON_FILE.findall(_WEB_ADDRESS.sub("", line)):
+            if set(name) & set("*<>"):
+                continue
+            path = PurePosixPath(name)
+            if len(path.parts) == 1:
+                found = name in names
+            else:
+                found = not path.is_absolute() and ".." not in path.parts and (repo / path).is_file()
+            if not found:
+                errors.append(f"{rel}:{number}: Python file does not exist: {name}")
+    return errors
+
+
+def _source_errors(markdown: list[Path], repo: Path, docs: Path) -> list[str]:
+    """Check the normative documents of the P-ASES source repository against its files."""
+    if not _is_source_repository(repo):
+        return []
+    names = {path.name for folder in _SOURCE_FOLDERS for path in (repo / folder).rglob("*.py")}
+    errors = []
+    for path in markdown:
+        if _tree(path, docs) is None or path.is_symlink():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            continue  # The link check already reports this file.
+        rel = path.relative_to(repo).as_posix()
+        errors += _heading_errors(rel, text) + _python_reference_errors(rel, text, repo, names)
+    return errors
+
+
 def _matrix_rows(path: Path, repo: Path, errors: list[str]) -> list[dict[str, str]]:
     rel = path.relative_to(repo).as_posix()
     try:
@@ -276,6 +353,8 @@ def validate_documents(repo: Path) -> list[str]:
                 errors.append(f"{path.relative_to(repo).as_posix()}: duplicate stable ID definition {stable_id}")
             else:
                 definitions[stable_id] = owner
+
+    errors.extend(_source_errors(markdown, repo, docs))
 
     matrix_path = docs / "testing" / "traceability.md"
     if not matrix_path.is_file():

@@ -114,7 +114,7 @@ Only allowed schema properties and resources are present; no marketplace capabil
 <a id="ora-dist-004-expected-result"></a>
 #### 2.4.1 ORA-DIST-004 Expected result
 
-Independent builds are byte-identical and contain `runtime/p_ases/` plus exactly 17 Skills per host; check reports missing, extra, and edited files without writing or repairing them.
+Independent builds are byte-identical and contain `runtime/p_ases/` plus exactly 17 Skills per host; the validator refuses each changed hook definition. The check reports missing, extra, and edited files without writing or repairing them.
 
 <a id="tst-dist-005"></a>
 <a id="tst-dist-005-release-asset-contract"></a>
@@ -126,7 +126,9 @@ Independent builds are byte-identical and contain `runtime/p_ases/` plus exactly
 <a id="ora-dist-005-expected-result"></a>
 #### 2.5.1 ORA-DIST-005 Expected result
 
-Release `verify` matches CI across Ubuntu 3.10/3.14, Windows 3.14, and macOS 3.14, including install, docs validation/format, all three traceability scopes, and the existing `16-skills-package` gate identifier validating the current 17-Skill inventory. Documentation or traceability corruption returns nonzero before packaging can reach publication. Valid stable-tag output contains `p-ases-openai`, `p-ases-claude`, and `p-ases-antigravity` ZIPs plus `SHA256SUMS`; invalid input creates no assets.
+Release `verify` matches CI across Ubuntu 3.10/3.14, Windows 3.14, and macOS 3.14, including install, docs validation/format, all three traceability scopes, and the existing `16-skills-package` gate identifier validating the current 17-Skill inventory.
+
+Documentation or traceability corruption returns nonzero before packaging can reach publication. Valid stable-tag output contains `p-ases-openai`, `p-ases-claude`, and `p-ases-antigravity` ZIPs plus `SHA256SUMS`; invalid input creates no assets.
 
 <a id="tst-dist-006"></a>
 <a id="tst-dist-006-observable-package-behavior"></a>
@@ -144,52 +146,68 @@ Each host package is independently inspectable and includes only its required sh
 <a id="tst-dist-007-credential-and-network-boundary"></a>
 ### 2.7 TST-DIST-007 Credential and network boundary
 
-**Setup and action:** Run build and validation with fake/no network access and inspect generated outputs.
+**Setup and action:** Run the build and the validation without network access, and inspect the generated outputs. Build twice and compare the packages with the canonical files.
 
 <a id="ora-dist-007"></a>
 <a id="ora-dist-007-expected-result"></a>
 #### 2.7.1 ORA-DIST-007 Expected result
 
-No credentials or consumer state appear and no external schema fetch is needed.
+The packages contain no credentials, no service endpoints, and no copied consumer state. The build and the validation need no network access and fetch no external schema.
+
+**Note:** No automated test blocks the network or searches the packages for credentials ([#140](https://github.com/puchinya/ai-agent-workflow/issues/140)).
 
 <a id="tst-dist-008"></a>
 <a id="tst-dist-008-failure-and-publication-boundary"></a>
 ### 2.8 TST-DIST-008 Failure and publication boundary
 
-**Setup and action:** Simulate schema error, drift, failed matrix, and GitHub release lookup/upload errors.
+**Setup and action:** Package with an invalid tag, a schema error, and a changed generated file. Use a failed `verify` matrix and GitHub release lookup and upload errors. Inspect the order and the permissions of the jobs in the Release workflow.
 
 <a id="ora-dist-008"></a>
 <a id="ora-dist-008-expected-result"></a>
 #### 2.8.1 ORA-DIST-008 Expected result
 
-Failures stop publication without source/tag mutation; retry can converge on expected assets.
+Each failure stops the publication, and the source and the tag do not change. An invalid tag or a changed generated file creates no asset and repairs nothing. The publish job needs the complete `verify` matrix, and it is the only job with write permission. A lookup error other than `release not found` or an upload error fails the job. A retry replaces the expected assets of the existing release.
+
+**Note:** No automated test simulates a schema error during packaging, a failed matrix, or a GitHub lookup or upload error ([#140](https://github.com/puchinya/ai-agent-workflow/issues/140)).
 
 <a id="tst-dist-009"></a>
+<a id="tst-dist-009-entry-documents-describe-current-work-only"></a>
 ### 2.9 TST-DIST-009 Entry documents describe current work only
 
 **Setup and action:** Search each entry document, the lifecycle standard, and their packaged copies for Issue, pull request, and comment numbers, and each example command for the number of a finished Issue. Read the record of the retired procedures.
 
 <a id="ora-dist-009"></a>
+<a id="ora-dist-009-expected-result"></a>
 #### 2.9.1 ORA-DIST-009 Expected result
 
-Only #26 to #32 in `integration-validation` and #57 in `delivery-control` occur, and each of these Skills states that the runtime fixes the number. No other number of an Issue, pull request, or comment occurs. The Skill for the parent also says that its steps cannot pass now. No README has the migration notice. The record says that it is not normative and names the exact commit `36c544628e5e79fe7a32a4f09c68240c835ffdae` that holds the full text.
+Only #26 to #32 in `integration-validation` and #57 in `delivery-control` occur, and each of these Skills states that the runtime fixes the number. No other number of an Issue, pull request, or comment occurs. The Skill for the parent also says that its steps cannot pass now. No README has the migration notice.
+
+The record says that it is not normative and names the exact commit `36c544628e5e79fe7a32a4f09c68240c835ffdae` that holds the full text.
 
 <a id="tst-dist-010"></a>
+<a id="tst-dist-010-shared-rules-have-one-source"></a>
 ### 2.10 TST-DIST-010 Shared rules have one source
 
 **Setup and action:** Compare the paragraphs of all Skills, adapters, and standards. Follow the links to the lifecycle standard in the repository and in each package. Read the standard for the rules that the Skills no longer repeat.
 
 <a id="ora-dist-010"></a>
+<a id="ora-dist-010-expected-result"></a>
 #### 2.10.1 ORA-DIST-010 Expected result
 
-No paragraph of 200 characters or more occurs in two documents. No paragraph of 400 characters or more occurs again with small changes, except the paragraph on the packaged approval hooks in the OpenAI and Claude guides. Every Skill that hands over a lifecycle step links to the standard, every adapter names its packaged path, and the target exists in each package. The standard holds each of its rules on the order, corrections, Readiness, the session, the execution identity, live Admin commands, and the guard. The `user-review` Skill holds each step of the rework. The Antigravity guide sends the decisions of the owner to the standard hosts.
+No paragraph of 200 characters or more occurs in two documents. No paragraph of 400 characters or more occurs again with small changes, except the paragraph on the packaged approval hooks in the OpenAI and Claude guides.
+
+Every Skill that hands over a lifecycle step links to the standard, every adapter names its packaged path, and the target exists in each package. The standard holds each of its rules on the order, corrections, Readiness, the session, the execution identity, live Admin commands, and the guard. The `user-review` Skill holds each step of the rework.
+
+The Antigravity guide sends the decisions of the owner to the standard hosts.
 
 <a id="tst-dist-011"></a>
+<a id="tst-dist-011-limits-without-a-ruleset"></a>
 ### 2.11 TST-DIST-011 Limits without a Ruleset
 
 **Setup and action:** Read the Ruleset section of `README.md` and `README.ja.md`.
 
 <a id="ora-dist-011"></a>
+<a id="ora-dist-011-expected-result"></a>
 #### 2.11.1 ORA-DIST-011 Expected result
 
 Each file states that `solo_owner` mode needs no Ruleset because of administrator permission, lists the checks before an ordinary merge, names the need for branch protection in `external_reviewer` mode and the limits of an exception merge, and states that a push or merge outside P-ASES cannot be stopped.
