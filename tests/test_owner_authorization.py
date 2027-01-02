@@ -3116,6 +3116,31 @@ class ApprovalOrderTests(unittest.TestCase):
             self.assertIsNone(self.select(plan, self.APPROVE))
             self.assertTrue(self.approved(plan))
 
+    def test_a_dialog_that_is_not_recorded_returns_a_reason_after_an_earlier_approval(self):
+        # Another session gave the approval.
+        plan = self.plan()
+        self.ask(plan, session="two")
+        self.select(plan, self.APPROVE, session="two")
+        self.assertUnrecorded(self.select(plan, self.APPROVE))
+        # The owner added a remark.
+        self.ask(plan)
+        self.select(plan, self.APPROVE)
+        answers = {"answers": {self.text(plan): self.APPROVE}}
+        self.assertUnrecorded(self.event(
+            "PostToolUse", tool_name="AskUserQuestion", tool_use_id="call-2",
+            tool_input=approval_order.approval_question(self.text(plan)), tool_response={**answers, "response": "待って"}))
+        # The owner rejected the approved plan while its dialog was open again.
+        self.ask(plan, tool="call-3")
+        self.reply("差し戻す")
+        self.assertUnrecorded(self.select(plan, self.APPROVE, tool="call-3"))
+        self.assertFalse(self.approved(plan))
+        # A damaged approval is no approval.
+        other = self.plan("b", issue=102)
+        self.ask(other)
+        self.select(other, self.APPROVE)
+        approval_order._path(self.root, "approval", other["plan_sha256"]).write_text("{", encoding="utf-8")
+        self.assertUnrecorded(self.select(other, self.APPROVE))
+
     def test_an_approval_phrase_as_a_button_opens_when_no_plan_waits(self):
         value = {"questions": [{"question": "色は？", "options": [{"label": "承認する"}]}]}
         plan = self.plan()

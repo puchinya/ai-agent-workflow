@@ -325,6 +325,7 @@
    "test_owner_authorization.ApprovalOrderTests.test_a_selected_approval_without_a_record_returns_a_reason",
    "test_owner_authorization.ApprovalOrderTests.test_a_rejection_in_the_first_of_two_dialogs_counts",
    "test_owner_authorization.ApprovalOrderTests.test_a_hook_that_runs_twice_reports_no_missing_record",
+   "test_owner_authorization.ApprovalOrderTests.test_a_dialog_that_is_not_recorded_returns_a_reason_after_an_earlier_approval",
    "test_owner_authorization.ApprovalOrderTests.test_an_approval_phrase_as_a_button_opens_when_no_plan_waits",
    "test_owner_authorization.ApprovalOrderTests.test_a_dialog_without_an_answer_cannot_repeat_the_hold",
    "test_owner_authorization.ApprovalOrderTests.test_a_message_ends_the_hold_when_nothing_else_is_recorded",

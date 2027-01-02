@@ -414,7 +414,8 @@ def record_selection(root: Path, session_id: str, tool_use_id: Any, value: Any, 
             _decide(root, state, None if shown is None else {"plan_sha256": shown["plan_sha256"]}, rejected,
                     channel="host_question")
         # A host can run the same hook twice. The second run finds the approval of the first one.
-        if shown is not None and shown["plan_sha256"] in _approved_in(root, state["session_sha256"]):
+        if (shown is not None and shown["ended"] is None and not remarks
+                and _approved_by(root, shown, state["session_sha256"])):
             return None
         return _UNRECORDED if (rejected is None and any(text in APPROVAL_PHRASES for text in texts)
                                and _asks_for_approval(root, value, plans)) else None
@@ -564,6 +565,15 @@ def _read_approval(root: Path, registered: dict[str, Any]) -> dict[str, Any] | N
     if not _time(registered["registered_at"]) <= _time(approval["presented_at"]) <= _time(approval["approved_at"]):
         raise ApprovalOrderError("APPROVAL_ORDER_INVALID: the recorded steps are not in order")
     return approval
+
+
+def _approved_by(root: Path, plan: dict[str, Any], session_sha256: str) -> bool:
+    """Return whether this session gave the valid approval of a plan."""
+    try:
+        approval = _read_approval(root, plan)
+    except ApprovalOrderError:
+        return False
+    return approval is not None and approval["session_sha256"] == session_sha256
 
 
 def merge_reviews(root: Path, issue_number: int, pr_number: int, pr_head_sha40: str) -> list[dict[str, Any]]:
