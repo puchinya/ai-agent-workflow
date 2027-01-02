@@ -13,14 +13,16 @@
 - [2 Scope](#2-scope)
 - [3 Normative requirements](#3-normative-requirements)
   - [3.1 REQ-RT-001 Project profile and context](#31-req-rt-001-project-profile-and-context)
-  - [3.2 REQ-RT-002 Document validation](#32-req-rt-002-document-validation)
-  - [3.3 REQ-RT-003 Feature branch bases](#33-req-rt-003-feature-branch-bases)
-  - [3.4 REQ-RT-004 Implementation base resolution](#34-req-rt-004-implementation-base-resolution)
-  - [3.5 REQ-RT-005 Implementation execution workspaces](#35-req-rt-005-implementation-execution-workspaces)
-  - [3.6 REQ-RT-006 Review PR establishment](#36-req-rt-006-review-pr-establishment)
-  - [3.7 REQ-RT-007 Implementation Contract bytes and storage](#37-req-rt-007-implementation-contract-bytes-and-storage)
-  - [3.8 REQ-RT-008 Self-review and delivery](#38-req-rt-008-self-review-and-delivery)
-  - [3.9 REQ-RT-009 Failure, logging, and cleanup](#39-req-rt-009-failure-logging-and-cleanup)
+  - [3.2 REQ-RT-035 No workspace path in the context result](#32-req-rt-035-no-workspace-path-in-the-context-result)
+  - [3.3 REQ-RT-002 Document validation](#33-req-rt-002-document-validation)
+  - [3.4 REQ-RT-003 Feature branch bases](#34-req-rt-003-feature-branch-bases)
+  - [3.5 REQ-RT-004 Implementation base resolution](#35-req-rt-004-implementation-base-resolution)
+  - [3.6 REQ-RT-005 Implementation execution workspaces](#36-req-rt-005-implementation-execution-workspaces)
+  - [3.7 REQ-RT-006 Review PR establishment](#37-req-rt-006-review-pr-establishment)
+  - [3.8 REQ-RT-007 Implementation Contract bytes and storage](#38-req-rt-007-implementation-contract-bytes-and-storage)
+  - [3.9 REQ-RT-036 Restore of a contract without loss](#39-req-rt-036-restore-of-a-contract-without-loss)
+  - [3.10 REQ-RT-008 Self-review and delivery](#310-req-rt-008-self-review-and-delivery)
+  - [3.11 REQ-RT-009 Failure, logging, and cleanup](#311-req-rt-009-failure-logging-and-cleanup)
 - [4 REQ-RT-010 Observable behavior](#4-req-rt-010-observable-behavior)
 - [5 REQ-RT-011 Data and API formats](#5-req-rt-011-data-and-api-formats)
 - [6 REQ-RT-012 Security and privacy](#6-req-rt-012-security-and-privacy)
@@ -99,14 +101,16 @@
 <!-- heading-map:start -->
 **Stable heading map**
 - [REQ-RT-001](#req-rt-001) — 3.1 REQ-RT-001 Project profile and context
-- [REQ-RT-002](#req-rt-002) — 3.2 REQ-RT-002 Document validation
-- [REQ-RT-003](#req-rt-003) — 3.3 REQ-RT-003 Feature branch bases
-- [REQ-RT-004](#req-rt-004) — 3.4 REQ-RT-004 Implementation base resolution
-- [REQ-RT-005](#req-rt-005) — 3.5 REQ-RT-005 Implementation execution workspaces
-- [REQ-RT-006](#req-rt-006) — 3.6 REQ-RT-006 Review PR establishment
-- [REQ-RT-007](#req-rt-007) — 3.7 REQ-RT-007 Implementation Contract bytes and storage
-- [REQ-RT-008](#req-rt-008) — 3.8 REQ-RT-008 Self-review and delivery
-- [REQ-RT-009](#req-rt-009) — 3.9 REQ-RT-009 Failure, logging, and cleanup
+- [REQ-RT-035](#req-rt-035) — 3.2 REQ-RT-035 No workspace path in the context result
+- [REQ-RT-002](#req-rt-002) — 3.3 REQ-RT-002 Document validation
+- [REQ-RT-003](#req-rt-003) — 3.4 REQ-RT-003 Feature branch bases
+- [REQ-RT-004](#req-rt-004) — 3.5 REQ-RT-004 Implementation base resolution
+- [REQ-RT-005](#req-rt-005) — 3.6 REQ-RT-005 Implementation execution workspaces
+- [REQ-RT-006](#req-rt-006) — 3.7 REQ-RT-006 Review PR establishment
+- [REQ-RT-007](#req-rt-007) — 3.8 REQ-RT-007 Implementation Contract bytes and storage
+- [REQ-RT-036](#req-rt-036) — 3.9 REQ-RT-036 Restore of a contract without loss
+- [REQ-RT-008](#req-rt-008) — 3.10 REQ-RT-008 Self-review and delivery
+- [REQ-RT-009](#req-rt-009) — 3.11 REQ-RT-009 Failure, logging, and cleanup
 - [REQ-RT-010](#req-rt-010) — 4 REQ-RT-010 Observable behavior
 - [REQ-RT-011](#req-rt-011) — 5 REQ-RT-011 Data and API formats
 - [REQ-RT-012](#req-rt-012) — 6 REQ-RT-012 Security and privacy
@@ -179,7 +183,7 @@ No module other than `github.py` may invoke `gh` directly, with one exception: `
 
 GitHub comment, review, check-run, and commit-status collections MUST paginate with explicit `page=N&per_page=100` GET requests until a selected page contains fewer than 100 items. The transport preserves API order and fails with `GitHubError` on malformed page shapes. Direct named-comment verification remains a single-ID fetch.
 
-Git lifecycle subprocesses are owned only by the `git` boundary and use argument arrays. Today `current_base.py` also runs `git show` itself; [Issue #140](https://github.com/puchinya/ai-agent-workflow/issues/140) tracks this difference.
+Git lifecycle subprocesses are owned only by the `git` boundary and use argument arrays. Only `git.py` starts a Git command ([REQ-OAC-014](workflow-spec.md#req-oac-014)).
 
 <a id="normative-requirements"></a>
 ## 3 Normative requirements
@@ -192,17 +196,29 @@ Git lifecycle subprocesses are owned only by the `git` boundary and use argument
 
 `context show ISSUE [--root PATH] [--repo OWNER/NAME]` reads the current same-repository Issue, exact current ADC pointer and named comment, and any existing local execution binding. It reports current Issue/ADC/binding state without resolving a base, creating or updating a binding, switching branches, creating worktrees, changing labels, or mutating GitHub. Missing, closed, unapproved, stale, malformed, and unbound states are explicit bounded results.
 
-A valid binding is summarized only by identity, digest, base/HEAD, branch, and current state; local workspace paths and arbitrary environment data are not exposed. Today the result also contains the local path in `work_directory`; [Issue #140](https://github.com/puchinya/ai-agent-workflow/issues/140) decides whether the rule or the output changes.
+A valid binding is summarized only by identity, digest, base/HEAD, branch, and current state; local workspace paths and arbitrary environment data are not exposed ([REQ-RT-035](#req-rt-035)).
+
+<a id="req-rt-035"></a>
+<a id="req-rt-035-no-workspace-path-in-the-context-result"></a>
+### 3.2 REQ-RT-035 No workspace path in the context result
+
+`context show` MUST NOT print an absolute path of the local workspace in any state.
+
+- `BOUND` and `STALE_BINDING` have no `work_directory`. `ACTIVE_EPOCH` and `ADOPTED` have no `workspace_attachment`.
+- `STALE_BINDING` has `workspace_matches` in `frozen_context`. Its value tells whether the recorded workspace is the current one.
+- When the `reason` of a failure contains the path of the root, the command prints `<workspace>` in its place. This includes the form with doubled backslashes that an operating system error uses on Windows.
+
+The local records keep their format and their digests.
 
 <a id="req-rt-002"></a>
 <a id="req-rt-002-document-validation"></a>
-### 3.2 REQ-RT-002 Document validation
+### 3.3 REQ-RT-002 Document validation
 
 `docs validate [--root PATH]` validates canonical documentation structure, internal links, stable requirement/decision identifiers, and cross-document traceability. `docs format (--write|--check) [--root PATH]` deterministically numbers headings and refreshes generated contents maps; check mode reports drift without writing. Neither route fetches external links or performs semantic document migration.
 
 <a id="req-rt-003"></a>
 <a id="req-rt-003-feature-branch-bases"></a>
-### 3.3 REQ-RT-003 Feature branch bases
+### 3.4 REQ-RT-003 Feature branch bases
 
 `work branch ISSUE --base-ref REF --base-sha SHA|auto --branch-ref REF` needs an open Issue with a current approved ADC and a clean worktree. It reads the remote base and stops when its SHA differs from `--base-sha`, before the branch changes.
 
@@ -210,7 +226,7 @@ The command switches to an existing local branch, or it creates the branch at th
 
 <a id="req-rt-004"></a>
 <a id="req-rt-004-implementation-base-resolution"></a>
-### 3.4 REQ-RT-004 Implementation base resolution
+### 3.5 REQ-RT-004 Implementation base resolution
 
 `work base ISSUE [--base-ref REF]` selects a base and writes nothing. Without a binding, it needs a clean worktree. It uses the default branch of the repository when `--base-ref` is absent. It reads the remote SHA without a fetch and returns `BASE_SELECTED` with the ref and the SHA.
 
@@ -218,7 +234,7 @@ With a binding, the command returns the frozen base with the status `FROZEN`. It
 
 <a id="req-rt-005"></a>
 <a id="req-rt-005-implementation-execution-workspaces"></a>
-### 3.5 REQ-RT-005 Implementation execution workspaces
+### 3.6 REQ-RT-005 Implementation execution workspaces
 
 `work bind ISSUE --base-ref REF --base-sha SHA|auto --branch-ref REF` freezes the repository, the Issue, the ADC, the base, the branch, and the worktree before source edits. It needs an open Issue, a current approved ADC, and a clean worktree on the named branch. The branch cannot be `main`, `master`, or the base branch. HEAD must contain the base. The recorded initial HEAD is the frozen base commit.
 
@@ -236,7 +252,7 @@ Compatibility: `work adoption-plan`, `adoption-apply`, and `adoption-refresh` an
 
 <a id="req-rt-006"></a>
 <a id="req-rt-006-review-pr-establishment"></a>
-### 3.6 REQ-RT-006 Review PR establishment
+### 3.7 REQ-RT-006 Review PR establishment
 
 `pr ensure ISSUE --branch-ref REF --base-ref REF --title TITLE --body-file PATH` creates or reuses the one pull request of the bound work. It needs a clean worktree on the bound branch and the frozen base ref. The remote branch must already have the local HEAD, because the command does not push.
 
@@ -260,7 +276,7 @@ When the base moved before the first pull request, the command records the proof
 
 <a id="req-rt-007"></a>
 <a id="req-rt-007-implementation-contract-bytes-and-storage"></a>
-### 3.7 REQ-RT-007 Implementation Contract bytes and storage
+### 3.8 REQ-RT-007 Implementation Contract bytes and storage
 
 The ADC is one top-level comment on its Issue. Its body is the exact bytes of the ADC. A separate `PASES_ADC_POINTER_V1` comment names the comment ID, the SHA-256, the byte length, the predecessor, and the state `draft` or `approved`. Each new pointer is added to this journal. Old comments and pointers stay unchanged.
 
@@ -272,13 +288,33 @@ ADC requirement bullets preserve stable `REQ-N` and area-scoped `REQ-AREA-NNN` i
 
 `adc verify` reads the pointer and its named comment and compares the Issue, the byte length, the SHA, and the exact bytes. It does not accept another comment in its place.
 
-`adc restore` makes this check first and then replaces the destination file in one step. A destination with other content stops the command unless the caller allows the replacement explicitly. The replacement first saves a backup of the local file. A failure leaves the local file unchanged. Today `adc restore` has no such option, comparison, or backup, and it replaces a different file; [Issue #140](https://github.com/puchinya/ai-agent-workflow/issues/140) tracks this difference.
+`adc restore` makes this check first and then writes the destination without loss of a local change ([REQ-RT-036](#req-rt-036)).
 
 Older Issues hold their pointer in an `## Agent Development Contract` block of the Issue body. The runtime can read this block. When such an Issue starts the journal, keep the block unchanged. The first journal record names the Comment ID of the old pointer as its predecessor, or `none` when there was no old pointer. Do not delete or rewrite the block unless a separately approved migration format records its exact prior bytes and predecessor.
 
+<a id="req-rt-036"></a>
+<a id="req-rt-036-restore-of-a-contract-without-loss"></a>
+### 3.9 REQ-RT-036 Restore of a contract without loss
+
+`adc restore ISSUE PATH` MUST verify the contract on GitHub before it reads the destination.
+
+| Destination | Result |
+|---|---|
+| It does not exist | The command creates it, with its parent folders. It never overwrites a file that appears after the check. |
+| It has the same bytes | The command succeeds and writes nothing. |
+| It has other bytes | The command changes nothing, stops with exit code 2, and names `--replace`. |
+| It has other bytes, and the caller gives `--replace` | The command saves a backup, verifies it, and then replaces the file in one step. |
+| It is a symbolic link or not a regular file | The command stops. |
+
+The backup is in the same folder. Its name is `NAME.DIGEST.bak`, where `DIGEST` is the first 12 characters of the SHA-256 of the old bytes. The command writes the backup to a temporary file, verifies it, and then gives it its name, so an interruption leaves no incomplete backup. An existing backup with the same bytes is used again. An existing file with that name and other bytes stops the command.
+
+Immediately before the replacement, the command reads the destination again and stops when it changed. Every failure leaves the local file unchanged. The command does not delete a backup.
+
+The result keeps the status `RESTORED`. `changed` tells whether the command wrote the destination, and `backup` is the path of the backup or null. The reason of a stop goes to standard error.
+
 <a id="req-rt-008"></a>
 <a id="req-rt-008-self-review-and-delivery"></a>
-### 3.8 REQ-RT-008 Self-review and delivery
+### 3.10 REQ-RT-008 Self-review and delivery
 
 `delivery readiness` passes only when these records pass for the same Issue, pull request, HEAD, ADC, and Plan: Verification, Acceptance, the self-audit, and the V3 Independent Review. Verification and Acceptance must be published on the Issue. The Issue must be in `verification`, or in `user-review` with the exact existing session and its passing Readiness. It must have no `attention:*` label. An unaccepted dependency stops Readiness.
 
@@ -296,7 +332,7 @@ Ordinary Phase, Readiness, User Review, and owner merge checks do not query the 
 
 For `Refs #N`, `delivery finalize` closes the Issue only when the latest Activation record has schema V2 and became effective after the merge. It also reads the current Ruleset and effective policy from a clean local default worktree at current main.
 
-When no Activation record exists, or the latest one has another schema, the command returns `MERGED_AWAITING_ISSUE_COMPLETION`. It returns `BLOCKED` for a V2 Activation that became effective before the merge, an Issue that was closed in another way, a policy difference, or an unreadable state. Two limits prevent this close today. An Activation that skipped the Ruleset has schema V3. Also, the command opens the administrator session of the policy check only for Issue #63, so another Issue stops with `BLOCKED` today. [Issue #140](https://github.com/puchinya/ai-agent-workflow/issues/140) tracks both.
+When no Activation record exists, or the latest one has another schema, the command returns `MERGED_AWAITING_ISSUE_COMPLETION`. It returns `BLOCKED` for a V2 Activation that became effective before the merge, an Issue that was closed in another way, a policy difference, or an unreadable state. Two limits prevent this close today. An Activation that skipped the Ruleset has schema V3. Also, the command opens the administrator session of the policy check only for Issue #63, so another Issue stops with `BLOCKED` today. [Issue #144](https://github.com/puchinya/ai-agent-workflow/issues/144) tracks both.
 
 The command stores one exclusive close intent, sends at most one close request, and reads the Issue state directly, in the list, and directly again. After an unclear response, it only reads the state. It never repeats the request and never reopens an Issue.
 
@@ -304,7 +340,7 @@ Before the merge of a pull request with `Refs #N`, its title, body, and commit m
 
 <a id="req-rt-009"></a>
 <a id="req-rt-009-failure-logging-and-cleanup"></a>
-### 3.9 REQ-RT-009 Failure, logging, and cleanup
+### 3.11 REQ-RT-009 Failure, logging, and cleanup
 
 An invalid profile stops a command that needs it before any work. An unknown scope never becomes broader. Commands run other programs without a shell. The runner of Plan and gate commands has a time limit and an output limit, and it replaces given secrets in the output. A failed GitHub request names its method and endpoint. Tokens and payload contents are never printed.
 
@@ -457,13 +493,13 @@ The Ruleset commands work only for the Activation of this repository. They are b
 
 `delivery consumer-activation-preflight` is read-only. `consumer-activation-ruleset-plan --output PATH` requires a clean worktree and binds a canonical JSON plan to the committed profile, repository and owner IDs, default branch and current SHA, trusted check/App-ID pairs, current effective policy evidence, managed Ruleset identity/body, and open-PR impact. The plan includes the exact Ruleset payload, operation, blockers, and SHA-256.
 
-`consumer-activation-ruleset-apply --plan PATH --approval-comment-id ID` verifies an unchanged Ruleset and returns `VERIFIED`. When a write is necessary, it returns `ADMIN_AUTH_REQUIRED` with exit code 2 and writes nothing.
+`consumer-activation-ruleset-apply --plan PATH --owner-decision-comment-id ID --approval-comment-id ID` verifies an unchanged Ruleset and returns `VERIFIED`; this needs no approval. When a write is necessary, it verifies both approvals ([REQ-F01-205](workflow-spec.md#req-f01-205)). Then it returns `ADMIN_AUTH_REQUIRED` with exit code 2 and writes nothing.
 
-`consumer-activation-admin-apply` makes the change. Before writing, it revalidates the exact, unedited approval of the owner on Activation Issue #57, the current repository and admin identity, all plan inputs, and readable policy sources. A plan permits at most one repository Ruleset POST or PUT. After the write, the runtime requires exact Ruleset detail and effective-policy readback before it appends ownership evidence to #57. A lost or malformed response may be reconciled by exact fresh reads; an ambiguous state never triggers a second write or rollback.
+`consumer-activation-admin-apply` makes the change. It takes the same two comment IDs and verifies both approvals before the administrator login. Before writing, it revalidates the exact, unedited two-line approval of the owner on Activation Issue #57, the current repository and admin identity, all plan inputs, and readable policy sources. A plan permits at most one repository Ruleset POST or PUT. After the write, the runtime requires exact Ruleset detail and effective-policy readback before it appends ownership evidence to #57. A lost or malformed response may be reconciled by exact fresh reads; an ambiguous state never triggers a second write or rollback.
 
 HTTP 403 is unavailable evidence and never means unconfigured.
 
-The internal `delivery consumer-activation-admin-plan` and `consumer-activation-admin-apply` continuations support only `isolated-gh-device`. A shared CLI/direct-runtime guard checks known Cloud, hosted, CI, SSH/remote markers, requires an interactive terminal with visible output, and requests explicit operator confirmation of local host control. Local Codex, local Claude Code, and owner-controlled local VMs use the same checks. This is an operational trust assumption, not cryptographic host attestation.
+Every command that needs the administrator login ([REQ-F01-206](workflow-spec.md#req-f01-206)) supports only `isolated-gh-device`. A shared CLI/direct-runtime guard checks known Cloud, hosted, CI, SSH/remote markers, requires an interactive terminal with visible output, and requests explicit operator confirmation of local host control. Local Codex, local Claude Code, and owner-controlled local VMs use the same checks. This is an operational trust assumption, not cryptographic host attestation.
 
 Device mode runs `gh auth login --hostname github.com --web --git-protocol https --insecure-storage` in a new private mode-0700 `GH_CONFIG_DIR` after the local challenge is visible, and strips all four ambient GitHub token variables from login and Admin API children. It never falls back to PAT, App, network-secret, ordinary saved `gh` auth, SDK, direct REST, or another writer. If local confirmation, device login, owner identity, repository Admin permission, or a complete policy source read fails, return blocked without policy writes.
 
@@ -592,7 +628,7 @@ An invalid current ADC pointer or referenced body may be recorded as unavailable
 
 `python -m p_ases recovery apply --plan PATH --approval-comment-id ID` revalidates the exact canonical plan, direct Owner Decision V4, subject and scope digests, expiry/use limit, clean workspace, current Issue/PR/ADC/epoch/branch/HEAD/base/Phase/labels, and target. If current ADC verification or active-epoch readback fails, apply blocks before writing an Intent, changing labels, or appending an Applied root. Recovery apply does not restore or supersede an invalid ADC pointer/body; that requires a separately authorized canonical ADC repair route.
 
-The V4 decision may come from the in-process direct-chat channel (`operator_reported_chat_v1`, OWNER_RECOVERY only) or the standard-host operator channel (`operator_reported_cli_v1`); both bind the same plan, subject, scope and authenticated owner. Today the runtime also accepts the chat channel for `OWNER_EXCEPTION_CONTINUE` and `OWNER_EXCEPTION_COMPLETE`; [Issue #140](https://github.com/puchinya/ai-agent-workflow/issues/140) decides whether the rule or the runtime changes.
+The V4 decision may come from the in-process direct-chat channel (`operator_reported_chat_v1`, OWNER_RECOVERY only, [REQ-OAC-013](workflow-spec.md#req-oac-013)) or the standard-host operator channel (`operator_reported_cli_v1`); both bind the same plan, subject, scope and authenticated owner.
 
 A nonblocking OS lock serializes each operation ID across concurrent callers; a competing process stops before any GitHub write, and the kernel releases the lock if its holder exits. The current-epoch reader rejects every unmatched Recovery record by default.
 

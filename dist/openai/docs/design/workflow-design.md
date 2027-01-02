@@ -14,20 +14,22 @@
 - [5 DES-F01 Consumer gate routing and history](#5-des-f01-consumer-gate-routing-and-history)
   - [5.1 DES-F01-008 Effective branch-policy assessment](#51-des-f01-008-effective-branch-policy-assessment)
   - [5.2 DES-F01-009 Exact-plan Ruleset writes](#52-des-f01-009-exact-plan-ruleset-writes)
-  - [5.3 DES-F01-010 V1 preservation and current checks](#53-des-f01-010-v1-preservation-and-current-checks)
-  - [5.4 DES-F01-011 Versioned V2 setup and record](#54-des-f01-011-versioned-v2-setup-and-record)
-  - [5.5 DES-F01-012 Record-comment effective time](#55-des-f01-012-record-comment-effective-time)
-  - [5.6 DES-F01-013 Bootstrap and independent delivery gates](#56-des-f01-013-bootstrap-and-independent-delivery-gates)
-  - [5.7 DES-F01-014 Activation-scoped administrator session](#57-des-f01-014-activation-scoped-administrator-session)
-  - [5.8 DES-F01-015 Chat-confirmed decisions and separated operations](#58-des-f01-015-chat-confirmed-decisions-and-separated-operations)
-  - [5.9 DES-F01-016 Native Independent Review execution and confidence](#59-des-f01-016-native-independent-review-execution-and-confidence)
-  - [5.10 DES-F01-031 Generic ADC-authorized Phase rebaseline](#510-des-f01-031-generic-adc-authorized-phase-rebaseline)
-  - [5.11 DES-F01-038 Historical Binding provenance](#511-des-f01-038-historical-binding-provenance)
-  - [5.12 DES-F01-042 Current evidence selection](#512-des-f01-042-current-evidence-selection)
-  - [5.13 DES-F01-043 Shared local eligibility guard](#513-des-f01-043-shared-local-eligibility-guard)
-  - [5.14 DES-F01-044 Scoped device-auth Admin client](#514-des-f01-044-scoped-device-auth-admin-client)
-  - [5.15 DES-F01-045 Separated policy and merge authority](#515-des-f01-045-separated-policy-and-merge-authority)
-  - [5.16 DES-F01-067 Execution epoch reset and active identity](#516-des-f01-067-execution-epoch-reset-and-active-identity)
+  - [5.3 DES-F01-205 Verification of two approval comments](#53-des-f01-205-verification-of-two-approval-comments)
+  - [5.4 DES-F01-010 V1 preservation and current checks](#54-des-f01-010-v1-preservation-and-current-checks)
+  - [5.5 DES-F01-011 Versioned V2 setup and record](#55-des-f01-011-versioned-v2-setup-and-record)
+  - [5.6 DES-F01-012 Record-comment effective time](#56-des-f01-012-record-comment-effective-time)
+  - [5.7 DES-F01-013 Bootstrap and independent delivery gates](#57-des-f01-013-bootstrap-and-independent-delivery-gates)
+  - [5.8 DES-F01-014 Activation-scoped administrator session](#58-des-f01-014-activation-scoped-administrator-session)
+  - [5.9 DES-F01-206 Places that open the administrator session](#59-des-f01-206-places-that-open-the-administrator-session)
+  - [5.10 DES-F01-015 Chat-confirmed decisions and separated operations](#510-des-f01-015-chat-confirmed-decisions-and-separated-operations)
+  - [5.11 DES-F01-016 Native Independent Review execution and confidence](#511-des-f01-016-native-independent-review-execution-and-confidence)
+  - [5.12 DES-F01-031 Generic ADC-authorized Phase rebaseline](#512-des-f01-031-generic-adc-authorized-phase-rebaseline)
+  - [5.13 DES-F01-038 Historical Binding provenance](#513-des-f01-038-historical-binding-provenance)
+  - [5.14 DES-F01-042 Current evidence selection](#514-des-f01-042-current-evidence-selection)
+  - [5.15 DES-F01-043 Shared local eligibility guard](#515-des-f01-043-shared-local-eligibility-guard)
+  - [5.16 DES-F01-044 Scoped device-auth Admin client](#516-des-f01-044-scoped-device-auth-admin-client)
+  - [5.17 DES-F01-045 Separated policy and merge authority](#517-des-f01-045-separated-policy-and-merge-authority)
+  - [5.18 DES-F01-067 Execution epoch reset and active identity](#518-des-f01-067-execution-epoch-reset-and-active-identity)
 - [6 DES-WF-003 Workspace execution flow](#6-des-wf-003-workspace-execution-flow)
   - [6.1 DES-F01-097 Combined Phase continuation and solo-owner identity](#61-des-f01-097-combined-phase-continuation-and-solo-owner-identity)
   - [6.2 DES-F01-099 Approved historical commit segment map](#62-des-f01-099-approved-historical-commit-segment-map)
@@ -77,20 +79,22 @@
 - [DES-WF-002](#des-wf-002) — 4 DES-WF-002 Data flow and ownership
 - [DES-F01-008](#des-f01-008) — 5.1 DES-F01-008 Effective branch-policy assessment
 - [DES-F01-009](#des-f01-009) — 5.2 DES-F01-009 Exact-plan Ruleset writes
-- [DES-F01-010](#des-f01-010) — 5.3 DES-F01-010 V1 preservation and current checks
-- [DES-F01-011](#des-f01-011) — 5.4 DES-F01-011 Versioned V2 setup and record
-- [DES-F01-012](#des-f01-012) — 5.5 DES-F01-012 Record-comment effective time
-- [DES-F01-013](#des-f01-013) — 5.6 DES-F01-013 Bootstrap and independent delivery gates
-- [DES-F01-014](#des-f01-014) — 5.7 DES-F01-014 Activation-scoped administrator session
-- [DES-F01-015](#des-f01-015) — 5.8 DES-F01-015 Chat-confirmed decisions and separated operations
-- [DES-F01-016](#des-f01-016) — 5.9 DES-F01-016 Native Independent Review execution and confidence
-- [DES-F01-031](#des-f01-031) — 5.10 DES-F01-031 Generic ADC-authorized Phase rebaseline
-- [DES-F01-038](#des-f01-038) — 5.11 DES-F01-038 Historical Binding provenance
-- [DES-F01-042](#des-f01-042) — 5.12 DES-F01-042 Current evidence selection
-- [DES-F01-043](#des-f01-043) — 5.13 DES-F01-043 Shared local eligibility guard
-- [DES-F01-044](#des-f01-044) — 5.14 DES-F01-044 Scoped device-auth Admin client
-- [DES-F01-045](#des-f01-045) — 5.15 DES-F01-045 Separated policy and merge authority
-- [DES-F01-067](#des-f01-067) — 5.16 DES-F01-067 Execution epoch reset and active identity
+- [DES-F01-205](#des-f01-205) — 5.3 DES-F01-205 Verification of two approval comments
+- [DES-F01-010](#des-f01-010) — 5.4 DES-F01-010 V1 preservation and current checks
+- [DES-F01-011](#des-f01-011) — 5.5 DES-F01-011 Versioned V2 setup and record
+- [DES-F01-012](#des-f01-012) — 5.6 DES-F01-012 Record-comment effective time
+- [DES-F01-013](#des-f01-013) — 5.7 DES-F01-013 Bootstrap and independent delivery gates
+- [DES-F01-014](#des-f01-014) — 5.8 DES-F01-014 Activation-scoped administrator session
+- [DES-F01-206](#des-f01-206) — 5.9 DES-F01-206 Places that open the administrator session
+- [DES-F01-015](#des-f01-015) — 5.10 DES-F01-015 Chat-confirmed decisions and separated operations
+- [DES-F01-016](#des-f01-016) — 5.11 DES-F01-016 Native Independent Review execution and confidence
+- [DES-F01-031](#des-f01-031) — 5.12 DES-F01-031 Generic ADC-authorized Phase rebaseline
+- [DES-F01-038](#des-f01-038) — 5.13 DES-F01-038 Historical Binding provenance
+- [DES-F01-042](#des-f01-042) — 5.14 DES-F01-042 Current evidence selection
+- [DES-F01-043](#des-f01-043) — 5.15 DES-F01-043 Shared local eligibility guard
+- [DES-F01-044](#des-f01-044) — 5.16 DES-F01-044 Scoped device-auth Admin client
+- [DES-F01-045](#des-f01-045) — 5.17 DES-F01-045 Separated policy and merge authority
+- [DES-F01-067](#des-f01-067) — 5.18 DES-F01-067 Execution epoch reset and active identity
 - [DES-WF-003](#des-wf-003) — 6 DES-WF-003 Workspace execution flow
 - [DES-F01-097](#des-f01-097) — 6.1 DES-F01-097 Combined Phase continuation and solo-owner identity
 - [DES-F01-099](#des-f01-099) — 6.2 DES-F01-099 Approved historical commit segment map
@@ -152,7 +156,7 @@ Legacy design note: detailed procedures below that still mention the former flat
 | Work context is reproducible | `work base`, `work branch`, and `work bind` freeze identity; `work recover` verifies an existing immutable binding and cannot synthesize a missing one. |
 | Approved Contract execution has a stable workspace | The `work-execution` Skill asks the host to reuse or create its native isolated workspace according to policy, then writes a local Issue execution binding before edits; host lifecycle stays outside the runtime. |
 | Execution authorization continues to User Review | An approved ADC covers routine commits, normal pushes, the pull request, phase changes, evidence records, and the reading of checks; Skills do not add a PR-specific prompt. |
-| Activation administrator authority is temporary and owner-mediated | Only the two explicit Activation admin commands create a private browser-device-auth child session; ordinary commands retain ambient authentication and never escalate. |
+| Activation administrator authority is temporary and owner-mediated | Only the operations of [REQ-F01-206](../specs/workflow-spec.md#req-f01-206) create a private browser-device-auth child session; all other commands retain ambient authentication and never escalate. |
 | Implementation owns end-to-end handoff | The implementation flow continues through the pull request, the exact-HEAD evidence, and the delivery gate before reporting completion. |
 | Chat project instructions work across hosts | One Japanese project-instructions body uses one repository URL substitution and describes only capabilities available to the active chat; it does not depend on installing this workflow plugin. |
 | [REQ-F01-171](../specs/workflow-spec.md#req-f01-171) | [DES-F01-101](#des-f01-101): The current ADC reader finds the newest pointer first and then reads only the ADC comment that it names. |
@@ -189,8 +193,6 @@ consumer Issue + .agent/project.json
 `workflow/`, `runtime/`, and `adapters/` are canonical hand-authored trees. `dist/**` is generated and MUST NOT be hand-edited. The CLI is a one-shot Python 3.10+ application using the standard library. Tests replace the external boundaries with fakes and do not use network credentials.
 
 GitHub API calls are isolated in `github.py`. The one exception is the administrator login: `admin_auth.py` runs `gh auth login`. Git commands are isolated in `git.py`; they use subprocess argv, never shell interpolation.
-
-Note: `current_base.py` also runs `git show` directly; [#140](https://github.com/puchinya/ai-agent-workflow/issues/140) decides the correction.
 
 The ordinary single/child phase path is `requirements -> [specification] -> [design] -> ready -> execution -> verification -> user-review -> closed`. Parent Issues keep `requirements -> ready -> execution -> integration -> user-review -> closed`. The only optional-phase edges are the two single skips and the combined skip from requirements to ready; each skip has an independent ADC-backed reason. `closed` remains an internal terminal state and is never a repository label. The closed migration Issues #26 to #32 keep their own gate ([section 10](#migration-gate-routing)).
 
@@ -258,15 +260,25 @@ The managed state is `P-ASES Final Delivery (managed)` at repository scope, acti
 
 An independently observed legacy approval requirement is retained as a constraint; it cannot be overwritten by the managed Ruleset's lower approval count.
 
+<a id="des-f01-205"></a>
+<a id="des-f01-205-verification-of-two-approval-comments"></a>
+### 5.3 DES-F01-205 Verification of two approval comments
+
+- Implementation modules for REQ-F01-205: `runtime/p_ases/cli.py`; `runtime/p_ases/ruleset_management.py`.
+
+`cli.py::_ruleset_operation_plan` verifies both comments with the ordinary client, before the administrator login. It reads the decision with the existing reader of owner decisions. It checks the two-line approval with the function that the Ruleset writer uses, so both checks apply the same rule. The writer repeats its own check immediately before the write.
+
+The operator gives two explicit IDs. A search for the decision would hide which comment was used. One comment for both approvals would change the format of the existing records.
+
 <a id="des-f01-010"></a>
 <a id="des-f01-010-v1-preservation-and-current-checks"></a>
-### 5.3 DES-F01-010 V1 preservation and current checks
+### 5.4 DES-F01-010 V1 preservation and current checks
 
 V1 record payloads, creation-time semantics, and existing Gate Selections retain their original representation. Existing Issues resolve their pinned record through a shared strict-prefix history reader, then run the current live policy and runtime checks. A later corrupt V2 record is outside an older Issue's validated prefix; corruption in the selected prefix still blocks. New selection and successor setup read the full Activation chain.
 
 <a id="des-f01-011"></a>
 <a id="des-f01-011-versioned-v2-setup-and-record"></a>
-### 5.4 DES-F01-011 Versioned V2 setup and record
+### 5.5 DES-F01-011 Versioned V2 setup and record
 
 V2 uses separate setup, approval, and record markers. Its setup binds the raw committed profile bytes, explicit `solo_owner` mode, required `(context, App ID)` checks, exact setup branch generation, managed Ruleset ID, exact earlier Ruleset applied-record ID, and effective-policy digest. The setup PR is created only after provisioning has been verified; it never represents a planned or pending policy as applied.
 
@@ -274,13 +286,13 @@ Verification reads current policy during merged-PR validation and repeats the fu
 
 <a id="des-f01-012"></a>
 <a id="des-f01-012-record-comment-effective-time"></a>
-### 5.5 DES-F01-012 Record-comment effective time
+### 5.6 DES-F01-012 Record-comment effective time
 
 For V1, `activated_at` remains the setup PR `merged_at`. For V2, the record's GitHub comment `created_at` supplies `activated_at`; it is retained from direct/list/direct readback rather than inferred from a setup PR. Gate selection compares Issue `created_at` strictly with that time, so an Issue in the merge-to-record gap continues to use the previous eligible V1 record.
 
 <a id="des-f01-013"></a>
 <a id="des-f01-013-bootstrap-and-independent-delivery-gates"></a>
-### 5.6 DES-F01-013 Bootstrap and independent delivery gates
+### 5.7 DES-F01-013 Bootstrap and independent delivery gates
 
 Final Delivery's P-ASES evidence includes exact HEAD/ADC/Binding/Phase, Verification, Acceptance, Self-Audit, Independent Review, User Review, trusted Required Checks, PR identity and mergeability. For `solo_owner`, the normal `PASES_FINAL_DELIVERY_V3` explicitly has no branch-policy digest; V1/V2 stored result bytes and hashes remain unchanged. Final Delivery and owner merge gates do not read Rulesets or require a managed/effective policy. GitHub enforces its native branch/merge constraints at merge time and a rejection blocks without bypass or retry.
 
@@ -304,9 +316,9 @@ A create response lost after GitHub writes is recovered only when one exact chil
 
 <a id="des-f01-014"></a>
 <a id="des-f01-014-activation-scoped-administrator-session"></a>
-### 5.7 DES-F01-014 Activation-scoped administrator session
+### 5.8 DES-F01-014 Activation-scoped administrator session
 
-`admin_auth.py::temporary_admin_client` supports only `isolated-gh-device`. Each Activation Admin command requires the shared local interactive guard and runs `gh auth login --hostname github.com --web --git-protocol https --insecure-storage` in its own child with a new mode-0700 `GH_CONFIG_DIR`; all four ambient token variables are removed from login and API child environments. The operator must confirm local host control in the visible terminal. The existing normal `gh` config is unchanged, and there is no PAT, App, network-secret, or ordinary-credential fallback.
+`admin_auth.py::temporary_admin_client` supports only `isolated-gh-device`. Each operation of [REQ-F01-206](../specs/workflow-spec.md#req-f01-206) requires the shared local interactive guard and runs `gh auth login --hostname github.com --web --git-protocol https --insecure-storage` in its own child with a new mode-0700 `GH_CONFIG_DIR`; all four ambient token variables are removed from login and API child environments. The operator must confirm local host control in the visible terminal. The existing normal `gh` config is unchanged, and there is no PAT, App, network-secret, or ordinary-credential fallback.
 
 Authentication is not approval.
 
@@ -314,9 +326,17 @@ The isolated config is deleted best-effort on exit, errors, SIGINT, and handled 
 
 Before an Admin plan or apply, the selected authenticated client verifies owner/repository IDs, owner login, `permissions.admin=true`, collaborator `admin`, and complete legacy protection, Ruleset, and effective-policy reads. A 403 is unavailable. Admin-plan writes only a local canonical blocker-free plan. Admin-apply validates the exact plan and distinct approval, then reuses the single existing Ruleset writer, durable intent, and readback.
 
+<a id="des-f01-206"></a>
+<a id="des-f01-206-places-that-open-the-administrator-session"></a>
+### 5.9 DES-F01-206 Places that open the administrator session
+
+- Implementation modules for REQ-F01-206: `runtime/p_ases/cli.py`; `runtime/p_ases/consumer_activation.py`.
+
+Only `cli.py` opens the session. Three functions of `consumer_activation.py` decide the conditions of the setup, the skipped Ruleset, and the setup pull request. A test compares every place that opens a session with the list in the specification, so a new place fails until the list names it.
+
 <a id="des-f01-015"></a>
 <a id="des-f01-015-chat-confirmed-decisions-and-separated-operations"></a>
-### 5.8 DES-F01-015 Chat-confirmed decisions and separated operations
+### 5.10 DES-F01-015 Chat-confirmed decisions and separated operations
 
 `owner_consent.py` preserves V1 delegated, V2 owner-local-TTY, and V3 `chat_confirmed_gh_v1` semantics. Ordinary Issues use V4 ([section 13](#owner-authorization-in-standard-hosts)); for them, V3 records are only read. V3 means operator-reported direct same-conversation user approval followed by an authenticated GitHub owner action. It does not provide an independent broker, signed chat, or cryptographic user-role provenance. `approval_scope_sha256` binds the exact presentation and is not a signature.
 
@@ -342,7 +362,7 @@ For a new approved ADC publication, the shared `validate_approval_ready_adc` che
 
 <a id="des-f01-016"></a>
 <a id="des-f01-016-native-independent-review-execution-and-confidence"></a>
-### 5.9 DES-F01-016 Native Independent Review execution and confidence
+### 5.11 DES-F01-016 Native Independent Review execution and confidence
 
 The host owns the review lifecycle. Once the exact current subject exists and its Verification Plan is frozen, it starts one dedicated native child. It does not wait for CI or the local verification; the child reads their records when they are finished. The host waits for that child to finish, and collects the child's own result. Missing host-reported spawn/session, reviewer, or implementation-binding identifiers do not suppress this lifecycle.
 
@@ -356,7 +376,7 @@ V1/V2 bytes and readers remain unchanged for historical inspection, but cannot s
 
 <a id="des-f01-031"></a>
 <a id="des-f01-031-generic-adc-authorized-phase-rebaseline"></a>
-### 5.10 DES-F01-031 Generic ADC-authorized Phase rebaseline
+### 5.12 DES-F01-031 Generic ADC-authorized Phase rebaseline
 
 `issue phase-restart ISSUE` (alias `phase-rebaseline`) verifies the exact current approved ADC and parses one canonical `PASES_PHASE_RESTART_AUTHORIZATION_V1` block outside code fences. It accepts only an open single or child Issue at `phase:execution`, with a matching current ExecutionBinding generation and the exact `execution -> requirements` declaration. No Issue number, SHA, title, or prose sentence is embedded in the generic policy.
 
@@ -378,13 +398,13 @@ The exact approved ADC is the only authorization for a single restart. Intent/Ap
 
 <a id="des-f01-038"></a>
 <a id="des-f01-038-historical-binding-provenance"></a>
-### 5.11 DES-F01-038 Historical Binding provenance
+### 5.13 DES-F01-038 Historical Binding provenance
 
 Treat the missing old ExecutionBinding as an absent capability. Work stops, and no command reconstructs, relabels, or overwrites the Binding history. A new execution epoch is a separate generation with its own schema. It cannot insert a row into `execution-binding.json`, and the provenance of the earlier Binding stays `UNVERIFIED`.
 
 <a id="des-f01-042"></a>
 <a id="des-f01-042-current-evidence-selection"></a>
-### 5.12 DES-F01-042 Current evidence selection
+### 5.14 DES-F01-042 Current evidence selection
 
 `current_epoch.py` selects the active epoch for any Issue. It verifies the local epoch and attachment files, the Applied record that they name, the current approved ADC, the branch, and the remote HEAD. Phase evidence uses the Applied ID and body digest as the Phase generation. PRBinding V4 and WorkCheckpoint V3 carry only the active `execution_epoch_sha256`; a main-integration successor uses a later PRBinding schema. Readiness verifies that bridge against the current epoch.
 
@@ -394,7 +414,7 @@ The persisted files select the identity: the epoch and its attachment, the V1 Bi
 
 <a id="des-f01-043"></a>
 <a id="des-f01-043-shared-local-eligibility-guard"></a>
-### 5.13 DES-F01-043 Shared local eligibility guard
+### 5.15 DES-F01-043 Shared local eligibility guard
 
 One capability check guards every live Admin operation and Activation V2 operation, in the CLI and in the direct runtime ([REQ-F01-008](../specs/workflow-spec.md#req-f01-008)). It checks known Cloud/hosted/CI/SSH/remote markers, requires interactive stdin and visible output, and asks the operator to confirm control of the local host. Authenticated owner identity and complete current Admin policy readback are checked through the isolated device client before a plan or apply. Local Codex, local Claude Code and owner-controlled VMs receive the same treatment; no agent name or missing marker proves locality.
 
@@ -402,20 +422,20 @@ Cloud, hosted, CI, remote, noninteractive and unconfirmed contexts fail before w
 
 <a id="des-f01-044"></a>
 <a id="des-f01-044-scoped-device-auth-admin-client"></a>
-### 5.14 DES-F01-044 Scoped device-auth Admin client
+### 5.16 DES-F01-044 Scoped device-auth Admin client
 
 The existing isolated-gh-device route creates a fresh private mode-0700 GH_CONFIG_DIR and strips all four ambient GitHub token variables from Admin children. The browser challenge uses the owner-controlled local interactive terminal; the saved normal gh login is never used as a fallback. Admin reads and writes use gh api through the existing GitHub boundary. There is no PAT, App, network-secret, ordinary credential, SDK, direct REST, or alternate writer fallback. Incomplete or denied reads stay unavailable.
 
 <a id="des-f01-045"></a>
 <a id="des-f01-045-separated-policy-and-merge-authority"></a>
-### 5.15 DES-F01-045 Separated policy and merge authority
+### 5.17 DES-F01-045 Separated policy and merge authority
 
 Keep ruleset_management.py::apply_ruleset_plan as the only Ruleset writer. A newly computed exact plan and separate RULESET_PLAN_APPLY decision are required before it runs; a separate exact-HEAD PR_MERGE decision is required before Setup PR merge. Neither ADC, migration, authentication, CI, nor review substitutes for these authorities. Missing chat provenance produces no approval-dependent write.
 
 <a id="des-f01-067"></a>
 <a id="des-f01-067-issue-71-epoch-3-phase-generation"></a>
 <a id="des-f01-067-execution-epoch-reset-and-active-identity"></a>
-### 5.16 DES-F01-067 Execution epoch reset and active identity
+### 5.18 DES-F01-067 Execution epoch reset and active identity
 
 `epoch_lifecycle.reset_execution_epoch` validates the typed `PASES_EXECUTION_EPOCH_RESET_AUTH_V1` marker of the current approved ADC. It accepts any open ordinary Issue that has no V1 Binding and no earlier reset record. It has no Issue-number rule.
 
@@ -471,13 +491,13 @@ It appends one immutable Intent, applies at most one complete-label `verificatio
 
 C/D findings alone do not authorize this transition, so they are fixed while the Issue is still in `execution`, as [REQ-GRD-007](../specs/runtime-spec.md#req-grd-007) requires.
 
-**Owner authorization and completion.** Ruleset plans retain their own repository, repository-ID, owner-ID, Activation Issue, Required Checks and plan digest. The operator supplies the exact approval comment ID; the reader identifies the decision's carrier Issue from the direct GitHub comment's repository-scoped `issue_url`, then verifies the *entire* typed Owner decision against that Issue, owner and plan digest. Missing or mismatched approval cannot authorize an Admin write.
+**Owner authorization and completion.** Ruleset plans retain their own repository, repository-ID, owner-ID, Activation Issue, Required Checks and plan digest. The operator supplies the exact comment IDs of the decision and of the two-line approval. The reader requires the decision on the Activation Issue of the plan, then verifies the *entire* typed Owner decision against that Issue, owner and plan digest ([DES-F01-205](#des-f01-205)). Missing or mismatched approval cannot authorize an Admin write.
 
-The ordinary Authorization Plan for `RULESET_PLAN_APPLY` binds its decision Issue and target to the plan's configured Activation Issue; historical V2 plans with an owner decision on #63 remain readable only through their exact existing comment IDs, with no fallback search. Admin writes still require isolated local device credentials and repeated Ruleset/policy readback. The owner identity of the production repository remains pinned in `owner_authorization.py`. A consumer uses its verified identity ([DES-E2E-001](#des-e2e-001)).
+The ordinary Authorization Plan for `RULESET_PLAN_APPLY` binds its decision Issue and target to the plan's configured Activation Issue; historical V2 decisions on #63 stay readable as records, but they cannot authorize a Ruleset write. Admin writes still require isolated local device credentials and repeated Ruleset/policy readback. The owner identity of the production repository remains pinned in `owner_authorization.py`. A consumer uses its verified identity ([DES-E2E-001](#des-e2e-001)).
 
 For ordinary `PR_MERGE` on a deferred-close `Refs #N` Issue, `owner_authorization.deferred_merge_details` binds the requested Issue/PR/HEAD and rejects competing close references in PR body, title, commits, GitHub closing-Issue metadata and Issue-side cross references. The exact plan contains its safe merge title/message and a one-shot merge attempt record. `delivery finalize` derives the Issue and PR from the command's exact subject, the Activation locator from the validated project profile, and only closes after a fresh ACTIVE V2 policy proof effective *after* PR merge.
 
-A durable Issue-close intent is created exclusively before the single PATCH; ambiguous closure is recovered only through direct/list/direct state readback and never retried. An unrelated Issue, altered plan or missing isolated Admin policy proof must not be treated as approved. An Activation that skipped the Ruleset uses schema version 3 and cannot give this proof; [#140](https://github.com/puchinya/ai-agent-workflow/issues/140) decides the correction.
+A durable Issue-close intent is created exclusively before the single PATCH; ambiguous closure is recovered only through direct/list/direct state readback and never retried. An unrelated Issue, altered plan or missing isolated Admin policy proof must not be treated as approved. An Activation that skipped the Ruleset uses schema version 3 and cannot give this proof; [#144](https://github.com/puchinya/ai-agent-workflow/issues/144) decides the correction.
 
 For execution-origin recovery, the generic `epoch_lifecycle.reset_execution_epoch` and `phase_rework_lifecycle.apply_phase_rework` consume current typed ADC authorization for any valid Issue; their post/label one-shot boundaries remain authoritative.
 
@@ -672,7 +692,7 @@ The only comment-driven execution transition is the exact whole-body P-ASES-DECI
 
 External reviewers can use native formal review. For a self-authored `solo_owner` PR, an ordinary Issue uses the V4 carrier with `operator_reported_cli_v1` ([DES-OAC-001](#des-oac-001)). V1 relay, V2 local-TTY, and V3 `chat_confirmed_gh_v1` records remain read-compatible. The record enters the complete feedback/thread evaluator; Final Delivery re-reads the carrier and snapshot. Formal self-approval remains invalid.
 
-`integration.py` owns the parent child set, native dependency DAG, merged PR/Issue readback, main ancestry, and typed Integration Verification/Acceptance evidence. The current code is fixed to the closed parent Issue #26; [#140](https://github.com/puchinya/ai-agent-workflow/issues/140) decides the support of other parents.
+`integration.py` owns the parent child set, native dependency DAG, merged PR/Issue readback, main ancestry, and typed Integration Verification/Acceptance evidence. The current code is fixed to the closed parent Issue #26; [#146](https://github.com/puchinya/ai-agent-workflow/issues/146) decides the support of other parents.
 
 `parent_gate.py` owns shared reconstruction of the evidence bundles of Issue #26 from GitHub Actions run, job, step, and Check Run APIs. The Issue comments are discoverable pointers and cannot prove execution on their own. The proof stays outside the named commit, while deletion or edit of a comment fails closed. The reader rejects caller-supplied PASS JSON even when all supplied artifact hashes match.
 

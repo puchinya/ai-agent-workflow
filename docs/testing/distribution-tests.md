@@ -154,7 +154,7 @@ Each host package is independently inspectable and includes only its required sh
 
 The packages contain no credentials, no service endpoints, and no copied consumer state. The build and the validation need no network access and fetch no external schema.
 
-**Note:** No automated test blocks the network or searches the packages for credentials ([#140](https://github.com/puchinya/ai-agent-workflow/issues/140)).
+**Note:** No automated test blocks the network or searches the packages for credentials ([#145](https://github.com/puchinya/ai-agent-workflow/issues/145)).
 
 <a id="tst-dist-008"></a>
 <a id="tst-dist-008-failure-and-publication-boundary"></a>
@@ -168,7 +168,7 @@ The packages contain no credentials, no service endpoints, and no copied consume
 
 Each failure stops the publication, and the source and the tag do not change. An invalid tag or a changed generated file creates no asset and repairs nothing. The publish job needs the complete `verify` matrix, and it is the only job with write permission. A lookup error other than `release not found` or an upload error fails the job. A retry replaces the expected assets of the existing release.
 
-**Note:** No automated test simulates a schema error during packaging, a failed matrix, or a GitHub lookup or upload error ([#140](https://github.com/puchinya/ai-agent-workflow/issues/140)).
+**Note:** No automated test simulates a schema error during packaging, a failed matrix, or a GitHub lookup or upload error ([#145](https://github.com/puchinya/ai-agent-workflow/issues/145)).
 
 <a id="tst-dist-009"></a>
 <a id="tst-dist-009-entry-documents-describe-current-work-only"></a>

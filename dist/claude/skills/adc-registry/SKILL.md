@@ -26,6 +26,8 @@ python -m p_ases adc verify 123 --repo OWNER/REPO
 python -m p_ases adc restore 123 path/to/contract.md --repo OWNER/REPO
 ~~~
 
+`adc restore` stops when the destination has other bytes. Show the difference to the user first. Add `--replace` only when the user accepts the replacement; the command then keeps the old bytes in a `.bak` file next to the destination. In a folder that Git tracks, that backup is an untracked file, and commands that need a clean worktree stop until it is moved.
+
 ## Failure handling and output
 
 A missing or duplicate pointer, stale predecessor chain, edited/deleted comment, wrong comment association, hash/length mismatch, malformed ADC, or non-approved state is a failure. The pointer journal supplies the recorded state; a historically approved comment may contain a draft-only header from an older publication and remains readable without rewriting it. New approved writes must pass the stricter final-content and predecessor preflight. Do not guess a nearby comment ID or fall back to an old local copy. Report the exact pointer state, comment ID when verified, digest, byte length, and reason.

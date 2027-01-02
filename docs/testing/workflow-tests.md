@@ -282,7 +282,7 @@ Requirement: [REQ-KIND-002](../specs/workflow-spec.md#req-kind-002). Design: [DE
 
 The results with and without the matching label are equal, and the label set changes only in `phase:*` and `attention:*`. Every contradiction stops before a write, and the message names the labels. A relation that changes before the write gives 0 writes. A change before the readback gives a blocked result. Existing records keep their digests.
 
-**Note:** The parent completion commands accept only the closed parent Issue #26. [Issue #140](https://github.com/puchinya/ai-agent-workflow/issues/140) decides how another parent Issue completes.
+**Note:** The parent completion commands accept only the closed parent Issue #26. [Issue #146](https://github.com/puchinya/ai-agent-workflow/issues/146) decides how another parent Issue completes.
 
 <a id="tst-kind-003"></a>
 <a id="tst-kind-003-missing-phase-label"></a>
