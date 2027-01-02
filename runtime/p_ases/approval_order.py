@@ -394,15 +394,23 @@ def record_question(root: Path, session_id: str, tool_use_id: Any, value: Any) -
     return None
 
 
-def record_selection(root: Path, session_id: str, tool_use_id: Any, value: Any, response: Any) -> str | None:
-    """Record the answer of a dialog. Return a reason when a selected approval is not recorded."""
-    state = _session(root, _digest(session_id))
-    # A host can return the answer, and a free reply of the owner next to it, in its input and in its result.
+def _owner_texts(value: Any, response: Any) -> tuple[list[dict[str, Any]], list[Any], list[str]]:
+    """Return the answers, the other remarks, and every normalized text of the owner in one dialog event.
+
+    A host can return the answer, and a free reply of the owner next to it, in its input and in its result.
+    """
     parts = [part for part in (value, response) if isinstance(part, dict)]
     answers = [part["answers"] for part in parts if isinstance(part.get("answers"), dict)]
     remarks = [text for part in parts for name, text in part.items() if name not in ("questions", "answers") and text]
     given = [*(text for row in answers for text in row.values()), *remarks]
-    texts = [normalized_reply(text) for item in given for text in (item if isinstance(item, list) else [item])]
+    return answers, remarks, [normalized_reply(text) for item in given
+                              for text in (item if isinstance(item, list) else [item])]
+
+
+def record_selection(root: Path, session_id: str, tool_use_id: Any, value: Any, response: Any) -> str | None:
+    """Record the answer of a dialog. Return a reason when a selected approval is not recorded."""
+    state = _session(root, _digest(session_id))
+    answers, remarks, texts = _owner_texts(value, response)
     rejected = next((text for text in texts if text in REJECTION_PHRASES), None)
     asked = state["asked"]
     if asked is None or not isinstance(tool_use_id, str) or asked["tool_use_sha256"] != _digest(tool_use_id):
@@ -685,7 +693,15 @@ def handle_event(event: Any, *, dialog: bool = False) -> dict[str, Any] | None:
     if name in ("PreToolUse", "PostToolUse") and event.get("tool_name") == QUESTION_TOOL:
         value, tool_use_id = event.get("tool_input"), event.get("tool_use_id")
         if name == "PostToolUse":
-            reason = record_selection(root, session_id, tool_use_id, value, event.get("tool_response"))
+            response = event.get("tool_response")
+            try:
+                reason = record_selection(root, session_id, tool_use_id, value, response)
+            except (ApprovalOrderError, OSError) as exc:
+                # The agent must still learn that the selected approval has no record.
+                if APPROVAL_PHRASES.isdisjoint(_owner_texts(value, response)[2]):
+                    raise
+                print(f"p-ases approval order was not recorded: {exc}", file=sys.stderr)
+                reason = _UNRECORDED
             return None if reason is None else {"hookSpecificOutput": {
                 "hookEventName": name, "additionalContext": reason}}
         reason = record_question(root, session_id, tool_use_id, value)

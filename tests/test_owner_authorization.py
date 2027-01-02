@@ -3141,6 +3141,26 @@ class ApprovalOrderTests(unittest.TestCase):
         approval_order._path(self.root, "approval", other["plan_sha256"]).write_text("{", encoding="utf-8")
         self.assertUnrecorded(self.select(other, self.APPROVE))
 
+    def test_a_damaged_plan_returns_a_reason_only_for_a_selected_approval(self):
+        plan = self.plan()
+        for failure in ("damaged", "not written"):
+            for label in (self.APPROVE, "差し戻す"):
+                with self.subTest(failure=failure, label=label), contextlib.redirect_stderr(io.StringIO()) as errors:
+                    approval_order.register_plan(self.root, plan, self.text(plan))
+                    self.ask(plan)
+                    if failure == "damaged":
+                        approval_order._path(self.root, "plan", plan["plan_sha256"]).write_text("{", encoding="utf-8")
+                        broken = contextlib.nullcontext()
+                    else:
+                        broken = patch("p_ases.approval_order._save_session", side_effect=OSError("disk"))
+                    with broken:
+                        if label == self.APPROVE:
+                            self.assertUnrecorded(self.select(plan, label))
+                            self.assertIn("approval order was not recorded", errors.getvalue())
+                        else:
+                            self.assertRaises((ApprovalOrderError, OSError), self.select, plan, label)
+                    self.assertFalse(self.approved(plan))
+
     def test_an_approval_phrase_as_a_button_opens_when_no_plan_waits(self):
         value = {"questions": [{"question": "色は？", "options": [{"label": "承認する"}]}]}
         plan = self.plan()
