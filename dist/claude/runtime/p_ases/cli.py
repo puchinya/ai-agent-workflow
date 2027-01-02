@@ -148,6 +148,7 @@ from .issue_graph import (
 from .phase_evidence import (
     BOOTSTRAP_ISSUES as PHASE_EVIDENCE_BOOTSTRAP_ISSUES,
     PhaseEvidenceError,
+    _check_activation,
     newest_phase_evidence_id,
     publish_phase_evidence,
     reissue_phase_receipts,
@@ -164,7 +165,7 @@ from .implementation_scope import (
 from .phase_restart import PhaseRestartError, restart_issue_phase
 from .epoch_lifecycle import EpochLifecycleError, reset_execution_epoch, restore_execution_epoch
 from .current_epoch import (
-    CurrentEpochError, epoch_paths as current_epoch_paths, read_current_epoch,
+    _exception_candidate_kind, CurrentEpochError, epoch_paths as current_epoch_paths, read_current_epoch,
 )
 from .phase_rework_lifecycle import PhaseReworkLifecycleError, apply_phase_rework
 
@@ -7209,73 +7210,265 @@ def _apply_authorized_exception_issue_close(
         raise OwnerAuthorizationError(str(exc)) from exc
 
 
-def _activation_v2_proof(root: Path, github: GitHub, repository: str, *,
-                                 policy_github: GitHub | None = None) -> dict[str, Any] | None:
-    """Return fresh ACTIVE V2 and policy proof, or None while Activation is not active."""
-    profile = load_profile(root)
-    activation_issue = profile.activation_issue_number
-    if type(activation_issue) is not int or activation_issue < 1:
-        raise CLIError("Activation V2 requires a configured positive Activation Issue")
-    history = read_consumer_activation_history(github, repository, activation_issue)
-    if not history or history[-1][0].schema_version != 2:
+def _deferred_close_exclusion(github: GitHub, issue: dict[str, Any], pr: dict[str, Any], *,
+                              activation_issue: int, merge_message: str) -> tuple[str, ...]:
+    """Name why finalize must not close this Issue. A record is only recognized here, never validated."""
+    number, pr_number = issue["number"], pr["number"]
+    try:
+        kind = resolve_issue_kind(issue)
+    except PhaseError as exc:
+        return (f"deferred close needs a decided Issue kind: {exc}",)
+    if kind is IssueKind.PARENT:
+        return (f"Issue #{number} is a parent Issue; its close needs the separate parent completion",)
+    if number == activation_issue:
+        return (f"Issue #{number} is the Activation Issue; it stays open",)
+    comments = github.issue_comments(number)
+    if (not isinstance(comments, list) or any(not isinstance(row, dict) for row in comments)
+            or type(issue.get("comments")) is not int or len(comments) != issue["comments"]
+            or any(type(row.get("id")) is not int or not isinstance(row.get("body"), str) for row in comments)
+            or len({row["id"] for row in comments}) != len(comments)):
+        return ("Issue comments cannot be read completely; an exception completion cannot be ruled out",)
+    reason = None
+    for row in comments:
+        record = _exception_candidate_kind(row["body"])
+        if record is None:
+            continue
+        subject = _exception_subject(row["body"]) if record in {"intent", "applied"} else None
+        if subject is None:
+            reason = f"exception record comment {row['id']} does not show its operation and pull request"
+            break
+        if subject == ("OWNER_EXCEPTION_COMPLETE", pr_number):
+            reason = f"pull request #{pr_number} has an exception completion record (comment {row['id']})"
+            break
+    if reason is None and _EXCEPTION_MERGE_SENTENCE.search(merge_message):
+        reason = f"the merge commit of pull request #{pr_number} has the message of an exception merge"
+    if reason is None:
+        return ()
+    if issue.get("state") == "closed":
+        return (reason, f"Issue #{number} is already closed")
+    from .owner_recovery import exception_close_details
+    try:
+        exception_close_details(github, issue_number=number, pr_number=pr_number, pr_head_sha40=pr["head"]["sha"])
+    except (ValueError, RuntimeError, LookupError, TypeError, AttributeError) as exc:
+        return (reason, f"the ISSUE_CLOSE procedure is not available: {exc}",
+                f"the owner decides whether to close Issue #{number} and closes it on GitHub")
+    return (reason, f"use the separate ISSUE_CLOSE procedure to close Issue #{number}: "
+                    "make the plan with delivery owner-authorize-plan ISSUE_CLOSE, record the approval of the "
+                    "owner with delivery owner-authorize-commit, and give the comment ID of that decision to "
+                    "recovery exception-close-apply --approval-comment-id")
+
+
+_EXCEPTION_MERGE_SENTENCE = re.compile(
+    r"Implementation delivered\. Issue #[0-9]+ remains open pending verified Consumer Activation V2\.")
+
+
+def _exception_subject(body: str) -> tuple[str, int | None] | None:
+    """Read the operation and the pull request of an exception record, or None when they are not clear."""
+    def unique(items: list[tuple[str, Any]]) -> dict[str, Any]:
+        if len({key for key, _value in items}) != len(items):
+            raise ValueError("duplicate key")
+        return dict(items)
+
+    lines = body.strip().split("\n")
+    if len(lines) < 3 or lines[-1].strip() != "-->":
         return None
     try:
-        require_local_activation_execution()
-        if policy_github is None:
-            raise LocalExecutionError("ADMIN_DEVICE_AUTH_REQUIRED: Activation V2 needs isolated-gh-device")
-        require_isolated_device_admin_client(policy_github)
-    except LocalExecutionError as exc:
-        raise CLIError(str(exc)) from exc
-    if policy_github.repo.casefold() != github.repo.casefold():
-        raise CLIError("Activation policy reader targets a different repository")
-    record, record_id = history[-1]
-    if (repository.casefold() != github.repo.casefold()
-            or profile.final_delivery_review_mode != "solo_owner"
-            or record.activation_issue_number != activation_issue or record.repository.casefold() != repository.casefold()
-            or record.review_mode != "solo_owner" or record.ruleset_id is None
-            or record.branch_policy_sha256 is None or record.ruleset_applied_record_id is None):
-        raise CLIError("latest Activation record is not the configured Consumer Activation V2")
-    required_checks = profile.required_check_policy()
-    checks = tuple((name, app_id) for name, app_id in profile.required_checks if app_id is not None)
-    if len(checks) != len(profile.required_checks):
-        raise CLIError("Activation V2 policy lacks trusted Required Check App IDs")
-    metadata = github.repository_metadata()
-    default_branch = metadata.get("default_branch")
+        value = json.loads("\n".join(lines[1:-1]), object_pairs_hook=unique)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(value, dict) or "pr_number" not in value:
+        return None
+    operation, number = value.get("operation"), value["pr_number"]
+    valid_number = type(number) is int and number > 0
+    if operation == "OWNER_EXCEPTION_COMPLETE" and valid_number:
+        return operation, number
+    if operation == "OWNER_EXCEPTION_CONTINUE" and (valid_number or number is None):
+        return operation, number
+    return None
+
+
+def _clean_worktree_at_main(root: Path, github: GitHub) -> tuple[str, str]:
+    default_branch = github.repository_metadata().get("default_branch")
     if not isinstance(default_branch, str) or not default_branch:
-        raise CLIError("Activation V2 default branch is unavailable")
-    branch_row = github.branch(default_branch)
-    main_sha = branch_row.get("commit", {}).get("sha") if isinstance(branch_row.get("commit"), dict) else None
+        raise CLIError("Activation default branch is unavailable")
+    commit = github.branch(default_branch).get("commit")
+    main_sha = commit.get("sha") if isinstance(commit, dict) else None
     if not isinstance(main_sha, str) or not re.fullmatch(r"[0-9a-f]{40}", main_sha):
-        raise CLIError("Activation V2 current default branch SHA is invalid")
+        raise CLIError("Activation current default branch SHA is invalid")
     if current_branch(root) != default_branch or not worktree_clean(root) or head_sha40(root) != main_sha:
         raise CLIError("post-merge Activation verification requires a clean local default worktree at current main")
+    return default_branch, main_sha
+
+
+def _activation_common_proof(root: Path, github: GitHub, repository: str, issue_number: int,
+                             activation: tuple[Any, int]) -> tuple[dict[str, Any], tuple[tuple[str, int], ...]]:
+    """Verify what V2 and V3 share: Gate Selection, repository, review mode, main profile, ADC, and worktree."""
+    record, record_id = activation
+    _check_activation(github, issue_number)
+    profile = load_profile(root)
+    activation_issue = profile.activation_issue_number
+    if (repository.casefold() != github.repo.casefold()
+            or profile.final_delivery_review_mode != "solo_owner" or record.review_mode != "solo_owner"
+            or record.activation_issue_number != activation_issue
+            or record.repository.casefold() != repository.casefold()):
+        raise CLIError("latest Activation record is not the configured Consumer Activation")
+    checks = tuple((name, app_id) for name, app_id in profile.required_checks if app_id is not None)
+    if len(checks) != len(profile.required_checks):
+        raise CLIError("Activation policy lacks trusted Required Check App IDs")
+    default_branch, main_sha = _clean_worktree_at_main(root, github)
     profile_bytes = github.regular_content_at_ref(".agent/project.json", main_sha)
     if hashlib.sha256(profile_bytes).hexdigest() != record.activation_profile_sha256:
-        raise CLIError("current main profile differs from the ACTIVE V2 Activation record")
+        raise CLIError("current main profile differs from the ACTIVE Activation record")
     current_adc = verify_adc(github, activation_issue)
     if (current_adc.pointer.state != "approved" or current_adc.pointer.sha256 != record.adc_sha256
             or current_adc.pointer.comment_id != record.adc_comment_id):
-        raise CLIError("current approved Activation ADC differs from the ACTIVE V2 record")
-    first = read_verified_managed_policy(policy_github, default_branch, checks, "solo_owner", activation_issue)
-    second = read_verified_managed_policy(policy_github, default_branch, checks, "solo_owner", activation_issue)
-    if (first != second or first.get("ruleset_id") != record.ruleset_id
-            or first.get("effective_policy_sha256") != record.branch_policy_sha256
-            or first.get("applied_record_id") != record.ruleset_applied_record_id):
-        raise CLIError("current Ruleset/effective branch policy does not match ACTIVE V2 evidence")
+        raise CLIError("current approved Activation ADC differs from the ACTIVE record")
     return {
         "status": "ACTIVE", "activation_record_id": record_id,
         "activation_record_sha256": hashlib.sha256(_canonical(record.payload())).hexdigest(),
         "activated_at": record.activated_at, "activation_adc_sha256": record.adc_sha256,
         "activation_profile_sha256": record.activation_profile_sha256,
-        "ruleset_id": record.ruleset_id, "ruleset_applied_record_id": record.ruleset_applied_record_id,
-        "effective_policy_sha256": first["effective_policy_sha256"],
         "default_branch": default_branch, "default_branch_sha40": main_sha,
-        "required_check_policy_sha256": required_checks.sha256,
+        "required_check_policy_sha256": profile.required_check_policy().sha256,
+    }, checks
+
+
+def _activation_v2_proof(root: Path, github: GitHub, repository: str, issue_number: int,
+                         activation: tuple[Any, int]) -> dict[str, Any]:
+    """Return fresh ACTIVE V2 and policy proof. The login opens only after every other check."""
+    record, _record_id = activation
+    common, checks = _activation_common_proof(root, github, repository, issue_number, activation)
+    if (record.ruleset_id is None or record.branch_policy_sha256 is None
+            or record.ruleset_applied_record_id is None):
+        raise CLIError("latest Activation record is not the configured Consumer Activation V2")
+    branch = common["default_branch"]
+    try:
+        require_local_activation_execution()
+    except LocalExecutionError as exc:
+        raise CLIError(str(exc)) from exc
+    with temporary_admin_client(repository) as admin:
+        try:
+            require_isolated_device_admin_client(admin)
+        except LocalExecutionError as exc:
+            raise CLIError(str(exc)) from exc
+        if admin.repo.casefold() != github.repo.casefold():
+            raise CLIError("Activation policy reader targets a different repository")
+        first, second = (read_verified_managed_policy(
+            admin, branch, checks, "solo_owner", record.activation_issue_number) for _ in range(2))
+    if (first != second or first.get("ruleset_id") != record.ruleset_id
+            or first.get("effective_policy_sha256") != record.branch_policy_sha256
+            or first.get("applied_record_id") != record.ruleset_applied_record_id):
+        raise CLIError("current Ruleset/effective branch policy does not match ACTIVE V2 evidence")
+    if _clean_worktree_at_main(root, github) != (branch, common["default_branch_sha40"]):
+        raise CLIError("main changed during the Activation V2 verification")
+    return {**common, "ruleset_id": record.ruleset_id,
+            "ruleset_applied_record_id": record.ruleset_applied_record_id,
+            "effective_policy_sha256": first["effective_policy_sha256"]}
+
+
+def _activation_v3_proof(root: Path, github: GitHub, repository: str, issue_number: int,
+                         activation: tuple[Any, int]) -> dict[str, Any]:
+    """Return fresh ACTIVE V3 proof. It names the skipped Ruleset and never claims a verified policy."""
+    record, _record_id = activation
+    common, checks = _activation_common_proof(root, github, repository, issue_number, activation)
+    owner, user = github.repository_metadata().get("owner"), github.authenticated_user()
+    if (not isinstance(owner, dict) or not isinstance(user, dict) or type(owner.get("id")) is not int
+            or owner.get("type") != "User" or user.get("type") != "User" or user.get("id") != owner["id"]):
+        raise CLIError("Activation V3 close requires the human repository owner as the GitHub user")
+    if sorted((item.name, item.app_id) for item in record.required_check_runs) != sorted(checks):
+        raise CLIError("recorded Required Checks differ from the current profile")
+    return {**common, "ruleset_status": "SKIPPED", "ruleset_skip_reason": record.ruleset_skip_reason}
+
+
+_CLOSE_INTENT_FIELDS = {
+    2: ("PASES_DEFERRED_ISSUE_CLOSE_INTENT_V1", ("ruleset_id", "effective_policy_sha256")),
+    3: ("PASES_DEFERRED_ISSUE_CLOSE_INTENT_V2", ("ruleset_status", "ruleset_skip_reason")),
+}
+
+
+def _close_deferred_issue(args: argparse.Namespace, repository: str, root: Path, github: GitHub,
+                          pr: dict[str, Any], merge_message: str
+                          ) -> tuple[str, list[str], int | None, dict[str, Any] | None]:
+    """Close the Issue of a merged Refs pull request one time: status, reasons, Activation version, proof."""
+    activation_issue = load_profile(root).activation_issue_number
+    if type(activation_issue) is not int or activation_issue < 1:
+        raise CLIError("deferred-close requires a configured positive Activation Issue")
+    merge_sha = pr["merge_commit_sha"]
+    issue = _issue_state_triplet(github, args.issue, repository)[0]
+    excluded = _deferred_close_exclusion(github, issue, pr, activation_issue=activation_issue,
+                                         merge_message=merge_message)
+    if excluded:
+        return "BLOCKED", list(excluded), None, None
+    intent_path = _issue_close_intent_path(root, args.issue, merge_sha)
+    has_intent = intent_path.exists() or intent_path.is_symlink()
+    closed = issue.get("state") == "closed"
+    if closed and not isinstance(issue.get("closed_at"), str):
+        return "BLOCKED", ["closed deferred-close Issue has no close time"], None, None
+    if closed and not has_intent:
+        return "BLOCKED", ["deferred-close Issue closed before this verified completion path"], None, None
+    if has_intent and not closed:
+        return "BLOCKED", ["Issue close intent exists but Issue remains open; "
+                           "recovery is read-only and no retry is permitted"], None, None
+    history = read_consumer_activation_history(github, repository, activation_issue)
+    version = history[-1][0].schema_version if history else None
+    if version not in _CLOSE_INTENT_FIELDS:
+        if closed:
+            return "BLOCKED", ["Issue closure exists without a current verified Activation V2 or V3 proof"], None, None
+        return "MERGED_AWAITING_ISSUE_COMPLETION", [], None, None
+    activation = history[-1]
+    try:
+        merged_at = datetime.fromisoformat(pr["merged_at"].replace("Z", "+00:00"))
+        activated_at = datetime.fromisoformat(activation[0].activated_at.replace("Z", "+00:00"))
+    except (KeyError, TypeError, AttributeError, ValueError) as exc:
+        raise CLIError("PR merge or Activation effective timestamp is invalid") from exc
+    if merged_at.tzinfo is None or activated_at.tzinfo is None or activated_at <= merged_at:
+        return "BLOCKED", [f"Activation V{version} must become ACTIVE after the deferred-close PR merge"], None, None
+    prove = _activation_v2_proof if version == 2 else _activation_v3_proof
+    proof = prove(root, github, repository, args.issue, activation)
+    schema, policy_fields = _CLOSE_INTENT_FIELDS[version]
+    intent = {
+        "schema": schema,
+        "repository": repository, "issue_number": args.issue, "pr_number": args.pr,
+        "pr_merge_sha40": merge_sha,
+        **{field: proof[field] for field in (
+            "activation_record_id", "activation_record_sha256", "activated_at", *policy_fields,
+            "default_branch", "default_branch_sha40")},
     }
+    if closed:
+        existing = _read_json(intent_path, "Issue close intent", root=root)
+        # main moves after the close; every other field still has to match.
+        if (not isinstance(existing, dict)
+                or {**existing, "default_branch_sha40": None} != {**intent, "default_branch_sha40": None}
+                or not re.fullmatch(r"[0-9a-f]{40}", str(existing.get("default_branch_sha40")))):
+            raise CLIError("existing Issue close intent does not match current Activation proof")
+        return "FINALIZED", [], version, proof
+    current = read_consumer_activation_history(github, repository, activation_issue)
+    if not current or current[-1] != activation:
+        raise CLIError("the latest Activation changed before the Issue close")
+    if _issue_state_triplet(github, args.issue, repository)[0].get("state") != "open":
+        raise CLIError("deferred-close Issue was not open immediately before the close attempt")
+    _create_issue_close_intent(intent_path, intent, root=root)
+    close_error: GitHubError | None = None
+    try:
+        github.close_issue(args.issue)
+    except GitHubError as exc:
+        close_error = exc
+    issue_after = _issue_state_triplet(github, args.issue, repository)[0]
+    if issue_after.get("state") == "closed" and isinstance(issue_after.get("closed_at"), str):
+        return "FINALIZED", [], version, proof
+    return "BLOCKED", ["Issue close did not read back as closed; durable intent prevents another PATCH"
+                       + (f" ({close_error})" if close_error else "")], version, proof
 
 
-def _delivery_finalize(args: argparse.Namespace, repository: str, root: Path, github: GitHub, *,
-                       policy_github: GitHub | None = None) -> int:
+_FINALIZE_NOTES = {
+    "MERGED_AWAITING_ISSUE_COMPLETION":
+        "deferred-close Issue remains open until an Activation V2 or V3 becomes effective after the merge",
+    3: "deferred Issue closure uses one durable close intent and read-only recovery; "
+       "the Ruleset was skipped and was not verified",
+}
+
+
+def _delivery_finalize(args: argparse.Namespace, repository: str, root: Path, github: GitHub) -> int:
     try:
         pr = github.pull_request(args.pr)
         issue = github.issue(args.issue)
@@ -7291,6 +7484,7 @@ def _delivery_finalize(args: argparse.Namespace, repository: str, root: Path, gi
         except WorkError as exc:
             association_mode = None
             reasons.append(f"PR Issue association is invalid: {exc}")
+        merge_message = None
         if association_mode == "deferred_close" and pr.get("merged") is True:
             raw_head = pr.get("head")
             current_pr_head = raw_head.get("sha") if isinstance(raw_head, dict) else None
@@ -7313,100 +7507,27 @@ def _delivery_finalize(args: argparse.Namespace, repository: str, root: Path, gi
             comparison = github.compare_commits(merge_sha, main_sha)
             if comparison.get("status") not in {"ahead", "identical"}:
                 reasons.append("merged PR commit is not contained in current main")
-        activation_proof = None
-        close_status = None
-        if association_mode == "auto_close":
-            if issue.get("state") != "closed":
-                reasons.append("GitHub has not auto-closed the Issue after merge")
-            close_status = "FINALIZED" if not reasons else "BLOCKED"
-        elif association_mode == "deferred_close":
-            if not reasons:
-                profile = load_profile(root)
-                activation_issue = profile.activation_issue_number
-                if type(activation_issue) is not int or activation_issue < 1:
-                    raise CLIError("deferred-close requires a configured positive Activation Issue")
-                history = read_consumer_activation_history(github, repository, activation_issue)
-                if not history or history[-1][0].schema_version != 2:
-                    close_intent_path = _issue_close_intent_path(root, args.issue, merge_sha)
-                    if issue.get("state") == "closed" or close_intent_path.exists() or close_intent_path.is_symlink():
-                        close_status = "BLOCKED"
-                        reasons.append("Issue closure exists without a current verified Activation V2 proof")
-                    else:
-                        close_status = "MERGED_AWAITING_ISSUE_COMPLETION"
-                else:
-                    activation_proof = _activation_v2_proof(
-                        root, github, repository, policy_github=policy_github,
-                    )
-                    if activation_proof is None:
-                        close_status = "MERGED_AWAITING_ISSUE_COMPLETION"
-                    else:
-                        try:
-                            merged_at = datetime.fromisoformat(pr["merged_at"].replace("Z", "+00:00"))
-                            activated_at = datetime.fromisoformat(activation_proof["activated_at"].replace("Z", "+00:00"))
-                        except (KeyError, TypeError, ValueError) as exc:
-                            raise CLIError("PR merge or Activation V2 effective timestamp is invalid") from exc
-                        if merged_at.tzinfo is None or activated_at.tzinfo is None or activated_at <= merged_at:
-                            reasons.append("Activation V2 must become ACTIVE after the deferred-close PR merge")
-                            close_status = "BLOCKED"
-                        else:
-                            intent = {
-                                "schema": "PASES_DEFERRED_ISSUE_CLOSE_INTENT_V1",
-                                "repository": repository, "issue_number": args.issue, "pr_number": args.pr,
-                                "pr_merge_sha40": merge_sha,
-                                "activation_record_id": activation_proof["activation_record_id"],
-                                "activation_record_sha256": activation_proof["activation_record_sha256"],
-                                "activated_at": activation_proof["activated_at"],
-                                "ruleset_id": activation_proof["ruleset_id"],
-                                "effective_policy_sha256": activation_proof["effective_policy_sha256"],
-                                "default_branch": activation_proof["default_branch"],
-                                "default_branch_sha40": activation_proof["default_branch_sha40"],
-                            }
-                            intent_path = _issue_close_intent_path(root, args.issue, merge_sha)
-                            issue_before = _issue_state_triplet(github, args.issue, repository)[0]
-                            if intent_path.exists() or intent_path.is_symlink():
-                                existing = _read_json(intent_path, "Issue close intent", root=root)
-                                if existing != intent:
-                                    raise CLIError("existing Issue close intent does not match current Activation proof")
-                                if issue_before.get("state") == "closed" and isinstance(issue_before.get("closed_at"), str):
-                                    close_status = "FINALIZED"
-                                else:
-                                    close_status = "BLOCKED"
-                                    reasons.append("Issue close intent exists but Issue remains open; recovery is read-only and no retry is permitted")
-                            else:
-                                if issue_before.get("state") == "closed":
-                                    raise CLIError("deferred-close Issue closed before this verified completion path")
-                                if issue_before.get("state") != "open":
-                                    raise CLIError("deferred-close Issue was not open immediately before the close attempt")
-                                _create_issue_close_intent(intent_path, intent, root=root)
-                                close_error: GitHubError | None = None
-                                try:
-                                    github.close_issue(args.issue)
-                                except GitHubError as exc:
-                                    close_error = exc
-                                issue_after = _issue_state_triplet(github, args.issue, repository)[0]
-                                if issue_after.get("state") == "closed" and isinstance(issue_after.get("closed_at"), str):
-                                    close_status = "FINALIZED"
-                                else:
-                                    close_status = "BLOCKED"
-                                    reasons.append(
-                                        "Issue close did not read back as closed; durable intent prevents another PATCH"
-                                        + (f" ({close_error})" if close_error else "")
-                                    )
-        if association_mode is None:
-            close_status = "BLOCKED"
-        status = close_status or ("BLOCKED" if reasons else "FINALIZED")
+        version, activation_proof = None, None
+        if association_mode == "auto_close" and issue.get("state") != "closed":
+            reasons.append("GitHub has not auto-closed the Issue after merge")
+        if association_mode == "deferred_close" and not isinstance(merge_message, str):
+            reasons.append("deferred-close PR is not confirmed as merged")
+        status = "BLOCKED" if reasons else "FINALIZED"
+        if association_mode == "deferred_close" and not reasons:
+            status, reasons, version, activation_proof = _close_deferred_issue(
+                args, repository, root, github, pr, merge_message)
         value = {"status": status, "issue": args.issue, "pr": args.pr,
                  "merge_sha40": merge_sha, "main_sha40": main_sha,
                  "reasons": reasons, "issue_state": github.issue(args.issue).get("state"),
                  "association_mode": association_mode,
-                 "activation_v2": activation_proof,
-                 "note": ("deferred-close Issue remains open until post-merge Activation V2 and effective policy verify"
-                          if status == "MERGED_AWAITING_ISSUE_COMPLETION" else
-                          "deferred Issue closure uses one durable close intent and read-only recovery")}
+                 "activation_v2": activation_proof if version == 2 else None,
+                 "activation_v3": activation_proof if version == 3 else None,
+                 "note": _FINALIZE_NOTES.get(status) or _FINALIZE_NOTES.get(version) or
+                         "deferred Issue closure uses one durable close intent and read-only recovery"}
         _json(value)
         return 0 if status == "FINALIZED" and not reasons else 2
     except (ADCError, ConsumerActivationError, RulesetManagementError,
-            GitHubError, CLIError, OSError, ValueError) as exc:
+            GitHubError, GitError, CLIError, OSError, ValueError) as exc:
         return _blocked_result((str(exc),))
 
 
@@ -8345,6 +8466,8 @@ def _parser() -> argparse.ArgumentParser:
         "consumer-activation-setup", help="create the consumer Activation Issue and setup PR")
     activation_setup.add_argument("--skip-ruleset", action="store_true",
                                   help="resume after the user explicitly chose to skip an unavailable Ruleset")
+    activation_setup.add_argument("--new-setup-pr", action="store_true",
+                                  help="give up a merged V2 setup PR that cannot be verified and start a new setup")
     activation_setup.add_argument("--repo", help="repository owner/name; defaults to origin")
     activation_setup.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
     activation_verify = delivery_commands.add_parser(
@@ -8822,24 +8945,28 @@ def _run(args: argparse.Namespace) -> int:
             if args.verb == "gate-policy":
                 return _delivery_gate_policy(args, repository, root, github)
             if args.verb == "consumer-activation-setup":
+                options = {"new_setup_pr": True} if args.new_setup_pr else {}
                 try:
+                    if args.skip_ruleset and args.new_setup_pr:
+                        raise ConsumerActivationError("--new-setup-pr cannot be used with --skip-ruleset")
                     if args.skip_ruleset:
                         if activation_skip_requires_admin(root, github):
                             with temporary_admin_client(repository) as admin:
-                                result = setup_consumer_activation(root, github, skip_ruleset=True, policy_github=admin)
+                                result = setup_consumer_activation(
+                                    root, github, skip_ruleset=True, policy_github=admin, **options)
                         else:
-                            result = setup_consumer_activation(root, github, skip_ruleset=True)
+                            result = setup_consumer_activation(root, github, skip_ruleset=True, **options)
                     elif activation_setup_requires_admin(root):
                         try:
                             with temporary_admin_client(repository) as admin:
-                                result = setup_consumer_activation(root, github, policy_github=admin)
+                                result = setup_consumer_activation(root, github, policy_github=admin, **options)
                         except AdminAuthError:
-                            result = setup_consumer_activation(root, github, probe_ruleset=True)
+                            result = setup_consumer_activation(root, github, probe_ruleset=True, **options)
                     else:
-                        result = setup_consumer_activation(root, github)
+                        result = setup_consumer_activation(root, github, **options)
                     _json(result)
                     return 0 if result.get("status") == "ACTIVE" else 2
-                except ConsumerActivationError as exc:
+                except (ConsumerActivationError, AdminAuthError, ProfileError) as exc:
                     review_mode = "unknown"
                     checks_verified = False
                     try:
@@ -9072,32 +9199,6 @@ def _run(args: argparse.Namespace) -> int:
             if args.verb == "final":
                 return _delivery_final(args, repository, root, github)
             if args.verb == "finalize":
-                if args.issue == 63 and args.pr == 64:
-                    eligible_deferred_close = False
-                    try:
-                        candidate_pr = github.pull_request(args.pr)
-                        candidate_mode = parse_issue_association(candidate_pr.get("body"), args.issue)
-                        eligible_deferred_close = (
-                            candidate_pr.get("state") == "closed"
-                            and candidate_pr.get("merged") is True
-                            and candidate_mode == "deferred_close"
-                        )
-                    except (GitHubError, WorkError, CLIError):
-                        pass
-                    if eligible_deferred_close:
-                        try:
-                            activation_history = read_consumer_activation_history(github, repository, 57)
-                        except (ConsumerActivationError, GitHubError):
-                            # Let the finalizer emit its normal blocked result from the
-                            # authoritative read; no Admin session is opened on failure.
-                            return _delivery_finalize(args, repository, root, github)
-                    else:
-                        activation_history = []
-                    if activation_history and activation_history[-1][0].schema_version == 2:
-                        with temporary_admin_client(repository) as admin:
-                            return _delivery_finalize(
-                                args, repository, root, github, policy_github=admin,
-                            )
                 return _delivery_finalize(args, repository, root, github)
             if args.verb == "parent":
                 return _delivery_parent(args, repository, root, github)
