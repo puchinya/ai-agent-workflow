@@ -21,9 +21,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
 
 from p_ases.adc import publish_adc
+from p_ases.adc_preflight import add_request_findings
 from p_ases.approval_order import (
     ApprovalOrderError, record_answer, record_reply, register_plan, require_recorded_approval,
 )
+from p_ases.approval_request import read_summary, title_space
 from p_ases.cli import (
     CLI_ADVANCE_TARGETS, CLIError, OwnerAuthorizationError,
     _audit_independent, _delivery_final, _exception_merge_gate, _owner_merge_gate, _parser, _read_json,
@@ -231,6 +233,41 @@ class PasesCLITests(unittest.TestCase):
             self.assertEqual(output["writes_performed"], 0)
             preflight.assert_called_once_with(ROOT, b"exact candidate bytes", "puchinya/ai-agent-workflow", 86)
             github_factory.assert_not_called()
+
+            # The command checks the approval summary too, and it reads no GitHub data for that (REQ-APR-005).
+            summary = ("## Approval summary\n\n### What changes\n\n- {}\n\n### What stays the same\n\n- なし\n\n"
+                       "### What to know\n\n- なし\n")
+            passing = add_request_findings(
+                {**candidate_report, "status": "PASS", "blockers": [], "notices": ["kept"], "report_sha256": "0"},
+                summary.format("x").encode(), "puchinya/ai-agent-workflow", 86)
+            self.assertEqual(("PASS", ["kept"], "0"), tuple(passing[name] for name in ("status", "notices", "report_sha256")))
+            space = title_space(repository="puchinya/ai-agent-workflow", issue=86, summary=read_summary(
+                summary.format("x"), "the contract"))
+            for size, status, blocker, notice in (
+                    (space - 255, 0, None, None), (space - 254, 0, None, "at most 255 characters"),
+                    (space, 0, None, "at most 1 characters"), (space + 1, 2, "has 1,900 characters without", None)):
+                candidate.write_bytes(summary.format("x" * size).encode())
+                output.clear()
+                with self.subTest(size=size), patch("p_ases.cli._repo_root", return_value=ROOT), \
+                        patch("p_ases.cli.candidate_preflight", return_value={
+                            **candidate_report, "status": "PASS", "blockers": [], "notices": ["kept"]}), \
+                        patch("p_ases.cli.GitHub") as github_factory, \
+                        patch("p_ases.cli._json", side_effect=lambda value: output.update(value)):
+                    self.assertEqual(status, main([
+                        "adc", "preflight", "86", "--candidate", str(candidate),
+                        "--repo", "puchinya/ai-agent-workflow", "--root", str(ROOT)]))
+                    github_factory.assert_not_called()
+                    self.assertEqual("BLOCKED" if blocker else "PASS", output["status"])
+                    self.assertEqual((1 if blocker else 0, 2 if notice else 1), (
+                        len(output["blockers"]), len(output["notices"])))
+                    self.assertIn(blocker or "", "".join(output["blockers"]))
+                    self.assertIn(notice or "", "".join(output["notices"]))
+                    self.assertEqual("report_sha256" in output, bool(blocker or notice))
+            for text in ("# x\n", summary.format("HEAD " + "a1" * 20)):
+                report = add_request_findings({**candidate_report, "status": "PASS", "blockers": []}, text.encode(),
+                                              "puchinya/ai-agent-workflow", 86)
+                self.assertEqual("BLOCKED", report["status"])
+                self.assertIn("ADC_POINTER_REPAIR does not", report["blockers"][0])
 
             current_report = {
                 "schema": "PASES_ADC_SCOPE_AUDIT_V1", "status": "BLOCKED",

@@ -28,14 +28,15 @@ from .adc import (
     _latest_pointer_record, _parse_pointer_record_body, _publication_operation_id,
 )
 from .adc_preflight import (
-    ADCPreflightError, approved_path_scope, candidate_preflight,
+    ADCPreflightError, add_request_findings, approved_path_scope, candidate_preflight,
 )
 from .approval_order import (
     approval_question, confirm_in_terminal, covering_review, hooks_observed, merge_scope_sha256, register_plan, request_number,
     require_recorded_approval, save_attachment,
 )
 from .approval_request import (
-    ApprovalRequestError, contract_request, other_request, plain_fact, read_summary, review_request,
+    ApprovalRequestError, check_length, contract_file, contract_link, contract_request, longest_contract_request,
+    longest_review_request, other_request, plain_fact, read_summary, review_request,
 )
 from .admin_auth import AdminAuthError, temporary_admin_client
 from .local_execution import (
@@ -1921,6 +1922,50 @@ def _advance_issue_with_adc_session(
            "to": next_state.phase.value, "attention": sorted(x.value for x in next_state.attention)})
     return 0
 
+def _review_started(root: Path, issue: int, phase: Any, pull: Any) -> bool:
+    """Tell whether User Review of this pull request HEAD began. A session of it stays after a rework."""
+    # The session is saved before the phase label, so a start that stopped between them also counts.
+    return phase is Phase.USER_REVIEW or (phase is Phase.VERIFICATION and _review_session_exists(root, issue, pull))
+
+
+def _pr_text_result(args: argparse.Namespace, repository: str, root: Path, issue: dict[str, Any],
+                    pull: dict[str, Any], body: str | None) -> tuple[str, list[str]]:
+    """Compare the pull request text with the requested one, and check its approval summary. Write nothing.
+
+    Without ``body``, the pull request is new or was compared before.
+    """
+    def plain(value: Any) -> str:
+        return "" if value is None else str(value).replace("\r\n", "\n").strip()
+
+    different = [] if body is None else [name for name, live, wanted in (
+        ("title", pull.get("title"), args.title), ("body", pull.get("body"), body)) if plain(live) != plain(wanted)]
+    notes: list[str] = []
+    problem = None
+    try:
+        problem = _review_request_problem(root, repository, args.issue, issue.get("title"), pull)
+    except ProfileError as exc:
+        notes.append(f"the approval summary was not checked, because the project profile cannot be read: {exc}")
+    try:
+        started = bool(different or problem) and _review_started(
+            root, args.issue, current_phase(issue_label_names(issue)), pull)
+    except PhaseError as exc:
+        raise CLIError(str(exc)) from exc
+    number, reasons = pull.get("number"), []
+    if different:
+        text = f"the {' and the '.join(different)} of pull request {number} differ{'' if len(different) > 1 else 's'} from "\
+                "the requested text; "
+        reasons.append(text + (
+            "User Review started, so do not change the pull request: give the title and the body that it has now. A "
+            "necessary change needs an approved rework (USER_REVIEW_REWORK)" if started else
+            f"nothing was written. Change the pull request with `gh pr edit {number}` and "
+            f"{' and '.join({'title': '`--title TITLE`', 'body': '`--body-file FILE`'}[name] for name in different)}, "
+            "or correct the requested text, then run the same command again"))
+    if problem and not started:
+        reasons.append(f"{problem}; correct the pull request text with `gh pr edit {number} --body-file FILE`, then run "
+                       "the same command again")
+    return ("PR_TEXT_NEEDS_CHANGE" if reasons else "PR_READY"), reasons + notes
+
+
 def _pr_ensure(args: argparse.Namespace, repository: str, root: Path, github: GitHub) -> int:
     return _pr_ensure_with_history_session(args, repository, root, github)
 
@@ -1928,7 +1973,7 @@ def _pr_ensure(args: argparse.Namespace, repository: str, root: Path, github: Gi
 def _pr_ensure_with_history_session(
     args: argparse.Namespace, repository: str, root: Path, github: GitHub,
 ) -> int:
-    _issue, verified = _approved_issue_adc(github, args.issue, repository)
+    issue, verified = _approved_issue_adc(github, args.issue, repository)
     binding_path = execution_binding_path(root, args.issue)
     epoch_file, epoch_attachment = current_epoch_paths(root, args.issue)
     if (epoch_file.exists() or epoch_file.is_symlink()
@@ -1955,7 +2000,8 @@ def _pr_ensure_with_history_session(
                 or remote_branch_sha(root, args.branch_ref) != result.binding.pr_head_sha40):
             raise CLIError("worktree or remote branch changed during final epoch PR readback")
         pull = result.pull_request
-        _json({"status": "PR_READY", "repository": repository, "issue": args.issue,
+        status, reasons = _pr_text_result(args, repository, root, issue, pull, None)
+        _json({"status": status, "repository": repository, "issue": args.issue,
                "pr": pull.get("number"), "url": pull.get("html_url"), "state": pull.get("state"),
                "draft": pull.get("draft"), "base_ref": args.base_ref,
                "base_sha40": pull.get("base", {}).get("sha"), "frozen_base_sha40": epoch.base_sha40,
@@ -1963,12 +2009,12 @@ def _pr_ensure_with_history_session(
                "execution_epoch_sha256": epoch.sha256, "pr_binding_sha256": result.binding.sha256,
                "main_integration_sha256": result.binding.main_integration_sha256,
                "checkpoint_path": str(result.checkpoint_path), "checkpoint_sha256": result.checkpoint_sha256,
-               "reused": result.reused, "reasons": [],
+               "reused": result.reused, "reasons": reasons,
                "evidence_refs": [*(str(path) for path in current_epoch_paths(root, args.issue)),
                                  str(binding_history_path), str(result.checkpoint_path),
                                  *([f"issue-comment:{result.binding.main_integration_sha256}"]
                                    if result.binding.main_integration_sha256 else [])]})
-        return 0
+        return 0 if status == "PR_READY" else 2
     if (args.issue == 63 and repository.casefold() == "puchinya/ai-agent-workflow"
             and not binding_path.exists()
             and (adoption_path(root).exists() or adoption_path(root).is_symlink())):
@@ -2007,7 +2053,7 @@ def _pr_ensure_with_history_session(
         root, github, repository=repository, issue_number=args.issue, binding=binding,
         branch_ref=args.branch_ref, base_ref=args.base_ref, title=args.title, body=body,
     )
-    _issue, current_verified = _approved_issue_adc(github, args.issue, repository)
+    issue, current_verified = _approved_issue_adc(github, args.issue, repository)
     if current_verified.pointer != verified.pointer:
         raise CLIError("ADC pointer changed during PR ensure; the PR remains open but no newer binding was written")
     if (not worktree_clean(root) or current_branch(root) != args.branch_ref
@@ -2015,7 +2061,8 @@ def _pr_ensure_with_history_session(
             or remote_branch_sha(root, args.branch_ref) != result.binding.pr_head_sha40):
         raise CLIError("worktree or remote branch changed during final PR/ADC readback")
     pull = result.pull_request
-    _json({"status": "PR_READY", "repository": repository, "issue": args.issue,
+    status, reasons = _pr_text_result(args, repository, root, issue, pull, body if result.reused else None)
+    _json({"status": status, "repository": repository, "issue": args.issue,
            "pr": pull.get("number"), "url": pull.get("html_url"), "state": pull.get("state"),
            "draft": pull.get("draft"), "base_ref": args.base_ref,
            "base_sha40": result.pull_request.get("base", {}).get("sha"),
@@ -2026,9 +2073,10 @@ def _pr_ensure_with_history_session(
            "pr_binding_sha256": result.binding.sha256,
            "checkpoint_path": str(result.checkpoint_path),
            "checkpoint_sha256": result.checkpoint_sha256,
-           "reasons": [], "evidence_refs": [str(binding_path), str(pr_binding_path(root, args.issue, github=github)),
-                                            str(result.checkpoint_path)]})
-    return 0
+           "reasons": reasons,
+           "evidence_refs": [str(binding_path), str(pr_binding_path(root, args.issue, github=github)),
+                             str(result.checkpoint_path)]})
+    return 0 if status == "PR_READY" else 2
 
 
 def _audit_subject(args: argparse.Namespace, repository: str, root: Path,
@@ -4538,33 +4586,38 @@ def _build_owner_authorization_plan(
 
 
 def _request_text(args: argparse.Namespace, repository: str, root: Path, github: Any,
-                  plan: dict[str, Any]) -> tuple[str, tuple[str, bytes] | None]:
-    """Write the request for the owner from the subject and the records. Return it with a file to attach."""
+                  plan: dict[str, Any]) -> tuple[str, tuple[str, bytes] | None, list[dict[str, str]]]:
+    """Write the request for the owner from the subject and the records.
+
+    Return it with a file to attach and with the open findings whose descriptions did not fit into the text.
+    """
     operation, issue = plan["operation"], plan["target_issue_number"] or plan["issue_number"]
     details = plan["details"]
     title, number, pr = github.issue(issue).get("title"), request_number(root, plan), plan["pr_number"]
     ordinary = _production_legacy_target(repository, issue) is None
     if ordinary and operation in {"ADC_APPROVE", "ADC_SUPERSEDE"}:
         raw, comment = args.subject_file.read_bytes(), details.get("proposal_comment_id")
-        # The name has the number of the request, so a file of an earlier request is not the named one.
-        name = f"contract-{issue}-request-{number}.md"
-        link = None if comment is None else f"https://github.com/{repository}/issues/{issue}#issuecomment-{comment}"
-        return contract_request(operation, issue=issue, title=title, link=link, file_name=name, number=number,
-                                summary=read_summary(raw.decode("utf-8"), "the contract")), (
-            None if link is not None else (name, raw))
+        name = contract_file(issue, number)
+        link = None if comment is None else contract_link(repository, issue, comment)
+        text = contract_request(operation, issue=issue, title=title, link=link, file_name=name, number=number,
+                                summary=read_summary(raw.decode("utf-8"), "the contract"))
+        return check_length(text, "the contract"), None if link is not None else (name, raw), []
     if operation == "USER_REVIEW" and "merge_scope_sha256" in details:
         pull = github.pull_request(pr)
         records = _record_search(issue, repository, root, github)
         review = read_independent_review(records.value("independent_review"))
-        open_findings = [f"{plain_fact(item.description)}（重大度 {item.severity}）"
-                         for item in review.findings if not item.resolved]
-        return review_request(
+        open_findings = [item for item in review.findings if not item.resolved]
+        text, complete = review_request(
             issue=issue, title=title, pr=pr, base=pull["base"]["ref"], number=number,
             pr_url=f"https://github.com/{repository}/pull/{pr}",
             summary=read_summary(pull.get("body"), "the pull request"),
             checks=len(read_plan(records.value("plan").read_bytes()).entries),
             ci=[name for name, _app in load_profile(root).required_checks],
-            review_limited=getattr(review, "reviewer_id", None) is None, explained=open_findings), None
+            review_limited=getattr(review, "reviewer_id", None) is None,
+            explained=[f"{plain_fact(item.description)}（重大度 {item.severity}）" for item in open_findings])
+        return text, None, [] if complete else [
+            {"finding_id": item.finding_id, "severity": item.severity, "description": item.description}
+            for item in open_findings]
     facts: list[str] = []
     effect = None
     if operation in {"OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE"}:
@@ -4589,7 +4642,7 @@ def _request_text(args: argparse.Namespace, repository: str, root: Path, github:
         closes = details.get("association_mode") == "auto_close"
         effect = (f"PR #{pr} を {details['pr_base_ref']} に取り込み" + (f"、Issue #{issue} を閉じます。" if closes
                   else "ます。Issue は閉じません。"))
-    return other_request(operation, issue=issue, title=title, pr=pr, number=number, facts=facts, effect=effect), None
+    return other_request(operation, issue=issue, title=title, pr=pr, number=number, facts=facts, effect=effect), None, []
 
 
 def _names_the_merge(github: Any, pr: int) -> bool:
@@ -4605,18 +4658,40 @@ def _names_the_merge(github: Any, pr: int) -> bool:
     return True
 
 
-def _require_review_request(github: Any, repository: str, issue: int, pr: int, head: str) -> None:
+def _review_request_problem(root: Path, repository: str, issue: int, title: Any, pull: dict[str, Any]) -> str | None:
+    """Return why the owner could not get a request with the current pull request text, before its results exist."""
+    if _production_legacy_target(repository, issue) is not None:
+        return None
+    profile = load_profile(root)
+    if profile.final_delivery_review_mode != "solo_owner":
+        return None
+    number = pull["number"]
+    try:
+        check_length(longest_review_request(
+            issue=issue, title=title, pr=number, pr_url=f"https://github.com/{repository}/pull/{number}",
+            base=pull["base"]["ref"], summary=read_summary(pull.get("body"), "the pull request"),
+            ci=[name for name, _app in profile.required_checks]), "the pull request")
+    except ApprovalRequestError as exc:
+        return str(exc)
+    return None
+
+
+def _require_review_request(github: Any, repository: str, issue: int, pr: int, head: str, *, root: Path) -> None:
     """Stop before the review begins when its request could not be written.
 
     After the start, a change of the pull request text makes the Readiness invalid.
     """
     if _production_legacy_target(repository, issue) is None:
-        read_summary(github.pull_request(pr).get("body"), "the pull request")
+        problem = _review_request_problem(
+            root, repository, issue, github.issue(issue).get("title"), github.pull_request(pr))
+        if problem is not None:
+            raise ApprovalRequestError(problem)
         ordinary_merge_details(github, issue_number=issue, pr_number=pr, pr_head_sha40=head)
 
 
 def _approval_request(root: Path, plan: dict[str, Any], text: str,
-                      attachment: tuple[str, bytes] | None = None) -> dict[str, Any]:
+                      attachment: tuple[str, bytes] | None = None,
+                      findings: list[dict[str, str]] | None = None) -> dict[str, Any]:
     """Register the plan and return the text that the agent must present.
 
     No text is returned for a merge that the approved User Review already permits.
@@ -4627,7 +4702,8 @@ def _approval_request(root: Path, plan: dict[str, Any], text: str,
     return {"approval_scope_sha256": plan["approval_scope_sha256"], "approval_required": not covered,
             "presentation": None if covered else text,
             "approval_question": None if covered else approval_question(text), "attachment": saved,
-            "approval_hooks_observed": hooks_observed(root)}
+            "approval_hooks_observed": hooks_observed(root),
+            **({"request_details": findings} if findings else {})}
 
 
 def _owner_authorization_confirm_command(args: argparse.Namespace, root: Path) -> int:
@@ -4648,10 +4724,10 @@ def _owner_authorization_plan_command(args: argparse.Namespace, repository: str,
                           issue_number=args.target_issue):
         plan, adc_scope_preflight, subject_sha256, target_issue, pr_number, pr_head = (
             _build_owner_authorization_plan(args, repository, root, github))
-        text, attachment = _request_text(args, repository, root, github, plan)
+        request = _request_text(args, repository, root, github, plan)
     write_authorization_plan(args.output, plan)
     _json({"status": "PLANNED", "operation": operation, "output": str(args.output),
-           **_approval_request(root, plan, text, attachment),
+           **_approval_request(root, plan, *request),
            "subject_sha256": subject_sha256, "plan_sha256": plan["plan_sha256"],
            "repository": repository, "issue": plan["issue_number"], "target_issue": target_issue,
            "preflight_report_sha256": (None if adc_scope_preflight is None
@@ -6565,7 +6641,7 @@ def _user_review_evaluation(
         if args.verb != "start":
             raise UserReviewError("User Review sync/status requires an existing immutable exact-subject session")
         if review_mode == "solo_owner":
-            _require_review_request(github, repository, args.issue, args.pr, args.head)
+            _require_review_request(github, repository, args.issue, args.pr, args.head, root=root)
         session_started_at = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
         session = write_review_session(
             session_path, UserReviewSession(user_review_subject, session_started_at),
@@ -6776,10 +6852,13 @@ def _delivery_run(args: argparse.Namespace, repository: str, root: Path, github:
             report = next_conditions(state, until="closes")
             phase = state.values.get("phase")
             run.phase = "" if phase is None else phase.value
-            # The session is saved before the phase label, so a start that stopped between them also counts.
-            run.review_started = phase is Phase.USER_REVIEW or (phase is Phase.VERIFICATION and _review_session_exists(
-                root, args.issue, state.values.get("pr")))
+            run.review_started = _review_started(root, args.issue, phase, state.values.get("pr"))
         return report
+
+    def request_problem() -> str | None:
+        with shared_read_pass(shared, get_only=True):
+            return _review_request_problem(
+                root, repository, args.issue, shared.issue(args.issue).get("title"), state.values["pr"])
 
     def plan() -> tuple[Path, VerificationPlan] | None:
         with shared_read_pass(shared, get_only=True):
@@ -6865,7 +6944,7 @@ def _delivery_run(args: argparse.Namespace, repository: str, root: Path, github:
 
     run = DeliveryRun(
         args.issue, root, RunTools(
-            conditions=conditions, plan=plan, subject=subject, evidence=evidence, record=record, saved=saved,
+            conditions=conditions, request_problem=request_problem, plan=plan, subject=subject, evidence=evidence, record=record, saved=saved,
             checklist=lambda: _checklist_labels(state.values["adc"].contract),
             create_plan=lambda check=False: _captured(lambda: _verification_plan(
                 command(input=args.plan_input), repository, root, github, check=check)),
@@ -9266,8 +9345,11 @@ def _run(args: argparse.Namespace) -> int:
             if args.verb == "propose":
                 raw = args.source.read_bytes()
                 validate_approval_ready_adc(raw, repository, args.issue)
-                read_summary(raw.decode("utf-8"), "the contract")
-                comment_id, link = propose_adc(GitHub(repository), args.issue, raw)
+                summary, github = read_summary(raw.decode("utf-8"), "the contract"), GitHub(repository)
+                check_length(longest_contract_request(
+                    repository=repository, issue=args.issue, title=github.issue(args.issue).get("title"),
+                    summary=summary), "the contract")
+                comment_id, link = propose_adc(github, args.issue, raw)
                 _json({"status": "PROPOSED", "issue": args.issue, "comment_id": comment_id, "link": link,
                        "approved": False})
                 return 0
@@ -9284,7 +9366,10 @@ def _run(args: argparse.Namespace) -> int:
                             "writes_performed": 0,
                         }
                     else:
-                        report = candidate_preflight(root, args.candidate.read_bytes(), repository, args.issue)
+                        raw = args.candidate.read_bytes()
+                        report = candidate_preflight(root, raw, repository, args.issue)
+                        if _production_legacy_target(repository, args.issue) is None:
+                            report = add_request_findings(report, raw, repository, args.issue)
                 else:
                     try:
                         github = operation_client(GitHub(repository))

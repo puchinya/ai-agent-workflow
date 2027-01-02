@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import argparse
+import contextlib
+import io
+import json
 import sys
 import tempfile
 import unittest
@@ -11,6 +15,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
 
+from p_ases import cli
 from p_ases.execution import binding_digest
 from p_ases.git import head_sha40, run_git
 from p_ases.adc import ADCError
@@ -59,6 +64,23 @@ class FakeGitHub:
             "head": {"ref": head_ref, "sha": head_sha40(self.root), "repo": repository},
             "closing_issue": issue_close,
         }
+
+
+SUMMARY = """
+## Approval summary
+
+### What changes
+
+- One result.
+
+### What stays the same
+
+- One limit.
+
+### What to know
+
+- なし
+"""
 
 
 class PREnsureTests(unittest.TestCase):
@@ -135,6 +157,97 @@ class PREnsureTests(unittest.TestCase):
             )
             self.assertTrue(repeated.reused)
             self.assertEqual(github.create_count, 1)
+
+    def _ensure(self, repo, github, title, body, *, phase="execution", mode="solo_owner"):
+        """Run the command, and return its exit code and its result."""
+        path = repo / ".p_ases" / "pr-body.md"
+        path.write_bytes(body.encode("utf-8"))
+        issue = {"number": 30, "state": "open", "title": "Work", "labels": [{"name": "kind:single"}, {"name": f"phase:{phase}"}]}
+        verified = SimpleNamespace(pointer="pointer")
+        profile = {"side_effect": mode} if isinstance(mode, Exception) else {"return_value": SimpleNamespace(
+            required_checks=(("test", 1),), final_delivery_review_mode=mode)}
+        args = argparse.Namespace(issue=30, branch_ref="pases/work", base_ref="main", title=title, body_file=path)
+        with patch("p_ases.cli._approved_issue_adc", return_value=(issue, verified)), \
+                patch("p_ases.cli.load_profile", **profile), contextlib.redirect_stdout(io.StringIO()) as output:
+            code = cli._pr_ensure(args, "owner/repo", repo, github)
+        return code, json.loads(output.getvalue())
+
+    def test_a_different_title_or_body_is_reported_and_never_written(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            repo, base, _binding = self._bound_repo(Path(temporary))
+            repo, github, text = repo.resolve(), FakeGitHub(repo, base), BODY + SUMMARY
+            code, first = self._ensure(repo, github, "Work", text)
+            self.assertEqual((0, "PR_READY", []), (code, first["status"], first["reasons"]))
+            live = {**github.pull, "title": "Work"}
+            for wanted in (text, text.replace("\n", "\r\n"), "\n" + text + "\n\n"):
+                github.pull = dict(live)
+                code, same = self._ensure(repo, github, "Work", wanted)
+                self.assertEqual((0, {**first, "reused": True}), (code, same))
+            cases = (("Other", text, "the title of", "--title TITLE", "--body-file"),
+                     ("Work", text + "- more\n", "the body of", "--body-file FILE", "--title"),
+                     ("Other", text + "- more\n", "the title and the body of", "--title TITLE", None))
+            for title, body, name, option, absent in cases:
+                with self.subTest(name):
+                    github.pull = dict(live)
+                    code, result = self._ensure(repo, github, title, body)
+                    self.assertEqual((2, "PR_TEXT_NEEDS_CHANGE"), (code, result["status"]))
+                    self.assertEqual({**first, "reused": True}, {**result, "status": "PR_READY", "reasons": []})
+                    reason, = result["reasons"]
+                    for part in (name, option, "gh pr edit 73"):
+                        self.assertIn(part, reason)
+                    if absent:
+                        self.assertNotIn(absent, reason)
+                    self.assertEqual((live, 1), (github.pull, github.create_count))
+            # The binding of a new HEAD is saved, also when the text differs.
+            (repo / "next.txt").write_text("next\n", encoding="utf-8")
+            run_git(repo, "add", "next.txt")
+            run_git(repo, "commit", "--quiet", "-m", "next")
+            run_git(repo, "push", "--quiet", "origin", "pases/work")
+            github.pull = {**github._pull(body=text, head_ref="pases/work", base_ref="main"), "title": "Work"}
+            self.assertEqual(2, self._ensure(repo, github, "Other", text)[0])
+            self.assertEqual(head_sha40(repo), read_pr_binding_history(repo, 30)[-1][1].pr_head_sha40)
+
+    def test_after_the_start_of_user_review_no_change_of_the_pull_request_is_proposed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            repo, base, _binding = self._bound_repo(Path(temporary))
+            repo, github = repo.resolve(), FakeGitHub(repo, base)
+            github.pull = {**github._pull(body=BODY, head_ref="pases/work", base_ref="main"), "title": "Work"}
+            before = dict(github.pull)
+            session = repo / ".p_ases/user-review/30/one/session.json"
+            session.parent.mkdir(parents=True)
+            for phase, head, started in (("user-review", None, True), ("verification", head_sha40(repo), True),
+                                         ("verification", "e" * 40, False), ("execution", head_sha40(repo), False)):
+                with self.subTest(phase, head=head):
+                    session.write_text(str(head), encoding="utf-8")
+                    # The live text has no approval summary. It cannot change any more after the start.
+                    code, same = self._ensure(repo, github, "Work", BODY, phase=phase)
+                    self.assertEqual((0, []) if started else (2, 1), (
+                        code, same["reasons"] if started else len(same["reasons"])))
+                    code, result = self._ensure(repo, github, "Other", BODY, phase=phase)
+                    self.assertEqual((2, 1 if started else 2), (code, len(result["reasons"])))
+                    self.assertEqual(started, "USER_REVIEW_REWORK" in result["reasons"][0])
+                    self.assertEqual(not started, "gh pr edit" in "".join(result["reasons"]))
+                    self.assertEqual((before, 0), (github.pull, github.create_count))
+
+    def test_a_wrong_or_long_approval_summary_is_reported_for_a_new_and_an_existing_pull_request(self):
+        for name, text in (("exactly one approval summary", BODY),
+                           ("contains " + "a1" * 20, BODY + SUMMARY.replace("One limit", "HEAD " + "a1" * 20)),
+                           ("at most 1,900", BODY + SUMMARY.replace("One limit", "長" * 1_800))):
+            with self.subTest(name), tempfile.TemporaryDirectory() as temporary:
+                repo, base, _binding = self._bound_repo(Path(temporary))
+                repo, github = repo.resolve(), FakeGitHub(repo, base)
+                for reused in (False, True):
+                    code, result = self._ensure(repo, github, "Work", text)
+                    self.assertEqual((2, "PR_TEXT_NEEDS_CHANGE", reused), (code, result["status"], result["reused"]))
+                    reason, = result["reasons"]
+                    self.assertIn(name, reason)
+                    self.assertIn("gh pr edit 73 --body-file FILE", reason)
+                    github.pull["title"] = "Work"
+                code, result = self._ensure(repo, github, "Work", text, mode="external_reviewer")
+                self.assertEqual((0, "PR_READY", []), (code, result["status"], result["reasons"]))
+                code, result = self._ensure(repo, github, "Work", text, mode=cli.ProfileError("no profile"))
+                self.assertEqual((0, "PR_READY", 1), (code, result["status"], len(result["reasons"])))
+                self.assertIn("was not checked, because the project profile cannot be read: no profile", result["reasons"][0])
 
     def _bound_repo(self, root: Path):
         repo, bare = root / "repo", root / "remote.git"

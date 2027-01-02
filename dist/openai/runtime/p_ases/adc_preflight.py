@@ -11,6 +11,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Mapping
 
 from .adc import ADC, ADCError, VerifiedADC, parse_adc
+from .approval_request import REQUEST_LIMIT, ApprovalRequestError, read_summary, title_space
 from .execution import ExecutionBinding
 from .git import GitError, changed_paths_between, head_sha40, is_ancestor, worktree_clean
 from .immutable_object_reads import read_operation
@@ -82,6 +83,9 @@ def artifact_role_matches_path(artifact_role: str, path: str) -> bool:
 
 def _canonical(value: Any) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+TITLE_LIMIT = 256  # GitHub accepts no longer title of an Issue.
 
 
 def _report(base: dict[str, Any]) -> dict[str, Any]:
@@ -851,6 +855,35 @@ def _scope_summary(classifications: Mapping[str, Mapping[str, str]]) -> tuple[li
     if set(edits) & set(readonly):
         raise ADCPreflightError("edit and read-only path sets overlap")
     return edits, readonly
+
+
+def add_request_findings(report: dict[str, Any], raw: bytes, repository: str, issue_number: int) -> dict[str, Any]:
+    """Add the check of the approval summary to the report of the command (REQ-APR-005).
+
+    The preflight inside an owner plan does not use it: a pointer repair can name an older contract without a
+    summary. It reads no GitHub data, so it gives the space that is left for the title of the Issue.
+    """
+    blockers, notices = [], []
+    scope = "a new or replaced contract needs this for its approval; ADC_POINTER_REPAIR does not"
+    try:
+        summary = read_summary(raw.decode("utf-8"), "the contract")
+        space = title_space(repository=repository, issue=issue_number, summary=summary)
+        if space < 1:
+            blockers.append(f"the request with the approval summary of the contract has {REQUEST_LIMIT - space:,} "
+                            f"characters without the title of the Issue, but it can have at most {REQUEST_LIMIT:,} "
+                            f"with the title; shorten the approval summary ({scope})")
+        elif space < TITLE_LIMIT:
+            notices.append(f"the request for the approval has space for an Issue title of at most {space} characters; "
+                           "`adc propose` checks it with the title. Shorten the approval summary when the title is longer")
+    except (ApprovalRequestError, UnicodeError) as exc:
+        blockers.append(f"{exc} ({scope})")
+    if not blockers and not notices:
+        return report
+    base = {name: value for name, value in report.items() if name != "report_sha256"}
+    base["blockers"] = sorted({*base.get("blockers", ()), *blockers})
+    base["notices"] = [*base.get("notices", ()), *notices]
+    base["status"] = "BLOCKED" if base["blockers"] else base["status"]
+    return _report(base)
 
 
 def candidate_preflight(root: Path, raw: bytes, repository: str, issue_number: int) -> dict[str, Any]:

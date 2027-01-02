@@ -472,6 +472,22 @@
    "test_consumer_activation.SettingInventoryTests.test_every_result_of_setup_has_the_inventory",
    "test_consumer_activation.SettingInventoryTests.test_a_failed_login_and_an_invalid_profile_have_the_inventory",
    "test_consumer_activation.ConsumerActivationTests.test_ruleset_write_denial_requires_exact_unchanged_plan"
+  ],
+  "TST-RT-037": [
+   "test_pr_ensure.PREnsureTests.test_a_different_title_or_body_is_reported_and_never_written",
+   "test_pr_ensure.PREnsureTests.test_after_the_start_of_user_review_no_change_of_the_pull_request_is_proposed",
+   "test_pr_ensure.PREnsureTests.test_a_wrong_or_long_approval_summary_is_reported_for_a_new_and_an_existing_pull_request"
+  ],
+  "TST-APR-005": [
+   "test_owner_authorization.ApprovalRequestTests.test_pr_ensure_reports_a_summary_that_gives_no_request",
+   "test_owner_authorization.ApprovalTextTests.test_the_limit_counts_utf16_units_and_names_both_numbers",
+   "test_owner_authorization.ApprovalTextTests.test_no_real_request_is_longer_than_the_early_one",
+   "test_owner_authorization.ApprovalProposalTests.test_the_command_checks_the_summary_before_the_write",
+   "test_owner_authorization.ApprovalRequestTests.test_a_contract_request_that_is_too_long_leaves_no_plan",
+   "test_owner_authorization.ApprovalRequestTests.test_long_descriptions_are_given_complete_beside_the_request",
+   "test_owner_authorization.ApprovalRequestTests.test_a_review_cannot_start_without_a_request_that_can_be_written",
+   "test_verification_cli.DeliveryRunTests.test_a_wrong_or_long_approval_summary_stops_before_the_first_command",
+   "test_p_ases_cli.PasesCLITests.test_adc_scope_preflight_and_phase_reissue_cli_routes"
   ]
  },
  "manual": {},

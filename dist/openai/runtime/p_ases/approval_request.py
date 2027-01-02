@@ -1,4 +1,4 @@
-"""Write the text of an approval request for the owner (REQ-APR-001, REQ-APR-002).
+"""Write the text of an approval request for the owner (REQ-APR-001, REQ-APR-002, REQ-APR-005).
 
 The text comes from the approved subject and the saved records. It shows no SHA, comment ID, or
 operation name. This module reads no file and no GitHub data, so each fact is an argument.
@@ -16,6 +16,10 @@ from .approval_order import APPROVE_LABEL, REJECT_LABEL
 REPLY = (f"「{APPROVE_LABEL}」または「{REJECT_LABEL}」のボタンを選んでください。"
          "ボタンが出ないときは、どちらかの文だけを送ってください。")
 NONE = "なし"
+# The question dialog of Claude Code refuses a text above "about 2,000 characters". It gives no exact value.
+REQUEST_LIMIT = 1_900
+# The longest form of each value that an early check cannot know.
+_NUMBER, _COMMENT, _FINDINGS = 99_999, 999_999_999_999, 999
 _TITLE = {"approval summary", "承認の要約"}
 _PARTS = {
     "changes": ("何が変わるか", {"what changes", "何が変わるか"}),
@@ -107,6 +111,21 @@ def read_summary(text: Any, source: str) -> Summary:
     return Summary(**{name: tuple(parts[name]) for name in _PARTS})
 
 
+def request_length(text: str) -> int:
+    """Count UTF-16 units, as the program of the question dialog does."""
+    return len(text.encode("utf-16-le", errors="surrogatepass")) // 2
+
+
+def check_length(text: str, source: str) -> str:
+    """Return a request that fits into the question dialog."""
+    length = request_length(text)
+    if length > REQUEST_LIMIT:
+        raise ApprovalRequestError(
+            f"the request with the approval summary of {source} has {length:,} characters, but it can have at most "
+            f"{REQUEST_LIMIT:,}; shorten the approval summary")
+    return text
+
+
 def _title(value: Any) -> str:
     """Return the Issue title in one line without its leading tags."""
     text = " ".join(value.split()) if isinstance(value, str) else ""
@@ -139,15 +158,57 @@ def contract_request(operation: str, *, issue: int, title: Any, summary: Summary
     ], EFFECTS[operation], number)
 
 
-def review_request(*, issue: int, title: Any, pr: int, pr_url: str, base: str, summary: Summary,
-                   checks: int, ci: Iterable[str], review_limited: bool, explained: Iterable[str],
-                   number: int) -> str:
-    """Ask for the result and its merge. Every named check passed, because Readiness requires it."""
+def contract_link(repository: str, issue: int, comment: int) -> str:
+    return f"https://github.com/{repository}/issues/{issue}#issuecomment-{comment}"
+
+
+def contract_file(issue: int, number: int) -> str:
+    """Name the attached file. It has the number of the request, so a file of an earlier request is not the named one."""
+    return f"contract-{issue}-request-{number}.md"
+
+
+def longest_contract_request(*, repository: str, issue: int, title: Any, summary: Summary) -> str:
+    """Write the longest request that this summary can get before the operation and the comment are known."""
+    return max((contract_request(operation, issue=issue, title=title, summary=summary, link=link,
+                                 file_name=contract_file(issue, _NUMBER), number=_NUMBER)
+                for operation in ("ADC_APPROVE", "ADC_SUPERSEDE")
+                for link in (None, contract_link(repository, issue, _COMMENT))), key=request_length)
+
+
+def title_space(*, repository: str, issue: int, summary: Summary) -> int:
+    """Return how many characters the title of the Issue can have."""
+    one = longest_contract_request(repository=repository, issue=issue, title="x", summary=summary)
+    return REQUEST_LIMIT - request_length(one) + 1
+
+
+def longest_review_request(**values: Any) -> str:
+    """Write the longest request that this summary can get before the results of the work are known."""
+    return _review(**values, checks=_NUMBER, number=_NUMBER, review_limited=True, left=[_left(_FINDINGS)])
+
+
+def _left(count: int) -> str:
+    return f"直せない指摘が{count}件残っています。説明の全文は、この依頼の前に会話で送りました。"
+
+
+def review_request(*, explained: Iterable[str], **values: Any) -> tuple[str, bool]:
+    """Ask for the result and its merge, and tell whether the text has the description of each open finding.
+
+    Descriptions that do not fit are replaced by their number. The agent then sends them before the request.
+    """
+    rows = [f"直せない指摘が残っています：{row}" for row in explained]
+    text = _review(**values, left=rows)
+    if not rows or request_length(text) <= REQUEST_LIMIT:
+        return text, True
+    return _review(**values, left=[_left(len(rows))]), False
+
+
+def _review(*, issue: int, title: Any, pr: int, pr_url: str, base: str, summary: Summary,
+            checks: int, ci: Iterable[str], review_limited: bool, left: list[str], number: int) -> str:
+    """Every named check passed, because Readiness requires it."""
     review = "合格。直せる指摘は残っていません"
     if review_limited:
         review += "（レビュー役の識別情報の一部は、確認できていません）"
     results = [f"計画した確認：{checks}件すべて合格", f"CI：{'、'.join(ci)} がすべて合格", f"独立レビュー：{review}"]
-    left = [f"直せない指摘が残っています：{row}" for row in explained]
     notes = [row for row in summary.notes if row != NONE] + left
     return _request(f"「{_title(title)}」（[PR #{pr}]({pr_url})）を {base} に取り込みますか？", [
         *_part("できあがったもの", summary.changes), *_part(_PARTS["unchanged"][0], summary.unchanged),
