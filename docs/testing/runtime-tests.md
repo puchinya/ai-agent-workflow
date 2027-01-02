@@ -1380,13 +1380,13 @@ Only a map that gives each item one state is accepted. A Plan that does not fit 
 
 Requirement: [REQ-TEV-002](../specs/runtime-spec.md#req-tev-002). Design: [DES-TEV-002](../design/runtime-design.md#des-tev-002).
 
-**Setup and action:** Run the tool on test files with passing, failing, and skipped tests, a skipped class, a class that skips itself in its setup, a test file in a subfolder, a group that does not end, failing and skipped subtests, an expected failure, an unexpected success, a failing class setup, an import error, and a process that stops early. Start it in a changed checkout, and change the checkout during the run. Collect one results file for two requirements. Collect with a damaged file, another digest, commit, command, environment, time, or exit status, without the file, and with the file for another evidence type.
+**Setup and action:** Run the tool on test files with passing, failing, and skipped tests, a skipped class, a class that skips itself in its setup, a test file in a subfolder, a group that does not end, failing and skipped subtests, an expected failure, an unexpected success, a failing class setup, an import error, and a process that stops early. Give different numbers of processors and processes. Read the workflows of CI and the release, and compare the tests of the earlier command with the tests of all groups. Start it in a changed checkout, and change the checkout during the run. Collect one results file for two requirements. Collect with a damaged file, another digest, commit, command, environment, time, or exit status, without the file, and with the file for another evidence type.
 
 <a id="ora-tev-002"></a>
 <a id="ora-tev-002-the-file-names-what-one-run-executed"></a>
 #### 9.2.1 ORA-TEV-002 The file names what one run executed
 
-Each test has its real outcome, and no test that did not run is `PASS`. The run fails when a test fails or has no result. A changed checkout gives no file. Both requirements use one stored file with unchanged bytes. Each mismatch is refused, and no evidence is stored.
+Each test has its real outcome, and no test that did not run is `PASS`. The run fails when a test fails or has no result. No run uses more than six processes or more than the processors. CI runs each test of the earlier command once. The output names each test that did not pass. A changed checkout gives no file. Both requirements use one stored file with unchanged bytes. Each mismatch is refused, and no evidence is stored.
 
 <a id="tst-tev-003"></a>
 <a id="tst-tev-003-a-requirement-passes-only-with-its-own-tests"></a>
@@ -1422,12 +1422,12 @@ A Plan is created when the matrix links an item with its own heading to a requir
 
 Requirement: [REQ-RVO-001](../specs/runtime-spec.md#req-rvo-001). Design: [DES-RVO-001](../design/runtime-design.md#des-rvo-001).
 
-**Setup and action:** Write a form, record it and publish it without a result, complete it, and write the form again over the completed file. Call each command through the command line. Read the Skill in the source and in each host package.
+**Setup and action:** Write a form, record it and publish it without a result, complete it, and write the form again over the completed file. Call each command through the command line. Name test results of another commit, with a failed test, with another exit status, with a wrong format, and cut off as evidence of a passing and a failed item. Read the Skill in the source and in each host package.
 
 <a id="ora-rvo-001"></a>
 #### 10.1.1 ORA-RVO-001 Only a completed form is a review
 
-The form contains the current subject, each required item once, and no result. An unfinished form is neither recorded nor published. A completed file keeps its bytes. The Skill tells the reviewer to write, publish, and report the output, and tells the implementation agent not to change it.
+The form contains the current subject, each required item once, and no result. An unfinished form is neither recorded nor published. A completed file keeps its bytes. Unfit test results never support a passing item, and nothing is then published or recorded. The Skill tells the reviewer to write, publish, and report the output, and tells the implementation agent not to change it.
 
 <a id="tst-rvo-002"></a>
 ### 10.2 TST-RVO-002 The record belongs to the unchanged output
@@ -1510,12 +1510,12 @@ Each example of a command that supports `auto` or `--from-records` uses it, and 
 
 Requirement: [REQ-RUN-001](../specs/runtime-spec.md#req-run-001). Design: [DES-RUN-001](../design/runtime-design.md#des-run-001).
 
-**Setup and action:** Make a form for a contract with one requirement, a mapped item, an item that is not mapped, and a manual item. Add a command and a manual check. Create the Plan from the unchanged form. Remove a row, an Oracle link, and the text of an Oracle, and give a command that cannot be split, an unknown program, and a kind twice. Put a code block and a comment into a procedure.
+**Setup and action:** Make a form for a contract with one requirement, a mapped item, an item that is not mapped, and a manual item. Add a command and a manual check. Create the Plan from the unchanged form. Remove a row, an Oracle link, and the text of an Oracle, and give a command that cannot be split, an unknown program, and a kind twice. Use named tests of the run of all tests for another kind, and let one of them fail, skip, not run, or belong to another HEAD. Name a test without a link to the contract, and tests of two items of one requirement. Link two Oracles to one test item. Put a code block and a comment into a procedure.
 
 <a id="ora-run-001"></a>
 #### 12.1.1 ORA-RUN-001 The form gives a complete Plan
 
-The form contains each requirement of the changed specification once for each linked test item, with the evidence type of its state, the text of its Oracle, and the sources of the matrix. A requirement of another specification is not in it. The Plan is created without a change. An incomplete matrix or option is refused, and no file is written.
+The form contains each requirement of the changed specification once for each linked test item, with the evidence type of its state, the text of its Oracle, and the sources of the matrix. A requirement of another specification is not in it. The Plan is created without a change. An incomplete matrix or option is refused, and no file is written. Named tests need no second run and give a passing result only when they passed at this HEAD.
 
 <a id="tst-run-002"></a>
 ### 12.2 TST-RUN-002 One command runs the mechanical steps
@@ -1534,12 +1534,12 @@ The run reaches Readiness, and each step is done once. All saved results and com
 
 Requirement: [REQ-RUN-003](../specs/runtime-spec.md#req-run-003). Design: [DES-RUN-003](../design/runtime-design.md#des-run-003).
 
-**Setup and action:** Stop at each step that needs another role, complete it, and run again. Interrupt the publication of a comment and a running command, also with a signal that is already ignored. Let a required check wait. Change the HEAD, a source of the Plan, and the contract. Refuse the phase change and Readiness. Use a failed self-audit and review, a failure that is newer than the form, a failed manual observation, a wrong digest of the reviewer, a damaged form, and a changed evidence file. Run after User Review started, and after the close and the merge.
+**Setup and action:** Stop at each step that needs another role, complete it, and run again. Interrupt the publication of a comment and a running command, also with a signal that is already ignored. Let a required check wait or fail, and complete the self-audit and the review before it passes. Change the HEAD, a source of the Plan, and the contract. Refuse the phase change and Readiness. Use a failed self-audit and review, a failure that is newer than the form, a failed manual observation, a wrong digest of the reviewer, a damaged form, and a changed evidence file. Run after User Review started, and after the close and the merge.
 
 <a id="ora-run-003"></a>
 #### 12.3.1 ORA-RUN-003 A run continues and repeats nothing
 
-Each stop names the missing result and the next step. A second run repeats no passing command and adds no comment. Nothing of an older HEAD, Plan, or contract is used, and no older pass replaces a newer failure. Each open condition of the start stops the run. The phase does not move without all four results, and a refused phase change or Readiness is not `READY`. In the phase `verification`, each stop names the rework command first. An interrupted command does not continue alone, and an ignored signal stays ignored. After User Review started, nothing changes.
+Each stop names the missing result and the next step. A second run repeats no passing command and adds no comment. Nothing of an older HEAD, Plan, or contract is used, and no older pass replaces a newer failure. Each open condition of the start stops the run. A review that passes first is saved and used later, but opens nothing before the checks pass. The phase does not move without all four results, and a refused phase change or Readiness is not `READY`. In the phase `verification`, each stop names the rework command first. An interrupted command does not continue alone, and an ignored signal stays ignored. After User Review started, nothing changes.
 
 <a id="tst-run-004"></a>
 ### 12.4 TST-RUN-004 The actions are visible before and after the run
