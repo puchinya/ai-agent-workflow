@@ -22,8 +22,11 @@ from p_ases.git import head_sha40, worktree_clean  # noqa: E402
 
 # This module builds the distributions in the checkout, so it runs alone.
 ALONE = ("test_distribution.py",)
-# Few slow files hold most of the time, so a process gets a small group of tests, not a file.
-GROUP = 8
+# Few slow files hold most of the time, so a process gets a group of tests, not a file. Each process imports the
+# runtime again, so small groups cost time too.
+GROUP = 24
+# The tests share the computer with other work, for example with a review of the same commit.
+MOST_JOBS = 6
 # A group that hangs ends the run as a failure.
 TIMEOUT_SECONDS = 900
 ORDER = ("PASS", "SKIPPED", "FAIL")
@@ -146,7 +149,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True, help="file for the test results")
     parser.add_argument("--environment", default=f"{platform.system().lower()}-python{platform.python_version()}")
-    parser.add_argument("--jobs", type=int, default=min(6, os.cpu_count() or 1))
+    parser.add_argument("--jobs", type=int, default=MOST_JOBS,
+                        help=f"processes at the same time; at most {MOST_JOBS}, and not more than the processors")
     parser.add_argument("--tests", type=Path, default=ROOT / "tests", help=argparse.SUPPRESS)
     parser.add_argument("--file", help=argparse.SUPPRESS)
     parser.add_argument("--start", type=int, default=0, help=argparse.SUPPRESS)
@@ -162,7 +166,7 @@ def main(argv: list[str] | None = None) -> int:
     if not worktree_clean(ROOT):
         print("commit or remove all changes first: the results name one commit", file=sys.stderr)
         return 2
-    status, results = run_all(args.tests, args.jobs)
+    status, results = run_all(args.tests, max(1, min(args.jobs, MOST_JOBS, os.cpu_count() or 1)))
     if head_sha40(ROOT) != head or not worktree_clean(ROOT):
         print("the checkout changed during the run, so no results are written", file=sys.stderr)
         return 2
@@ -172,6 +176,9 @@ def main(argv: list[str] | None = None) -> int:
              "results": dict(sorted(results.items())), "schema": "PASES_TEST_RESULTS_V1"}
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(value, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
+    for name, outcome in value["results"].items():
+        if outcome != "PASS":
+            print(f"{outcome}: {ascii_text(name.encode())}")
     counts = {name: sum(row == name for row in results.values()) for name in ORDER}
     print(f"{len(results)} tests at {head}: {counts}; exit status {status}")
     return status

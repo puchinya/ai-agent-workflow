@@ -12,13 +12,32 @@ The host runs one sequence:
 2. Exact frozen Binding.
 3. Specification, design, and Test Oracle artifacts with their receipts, then `ready`.
 4. `execution` and the implementation.
-5. Current Verification, Acceptance, Self-Audit, Required CI, and a current native Independent Review.
+5. Current Verification, Acceptance, Self-Audit, Required CI, and a current native Independent Review. CI, the local verification, and the review run [at the same time](#checks-of-one-head).
 6. `verification` and Review Readiness.
 7. `user-review start`.
 
 CLI commands are one-shot mutations and readbacks. Skills and host guides own the orchestration.
 
 `delivery run ISSUE` performs the mechanical part of steps 5 and 6: the Plan, the planned commands, Verification, Acceptance, the saved self-audit and review, the phase, and Readiness. Use it in place of a script of your own. Show its steps first with `--dry-run`. When a step is `NEEDED` or `BLOCKED`, follow its `next_step` and run the same command again. It does not review, approve, start User Review, or merge. The separate commands stay available and give the same results.
+
+## Checks of one HEAD
+
+CI, the local verification, and the Independent Review of one HEAD do not wait for each other:
+
+1. Compare the final difference with the contract and its checklist yourself, and correct what you find. Then push the HEAD and check the pull request. CI starts with the push.
+2. Freeze the Verification Plan for this HEAD with `delivery run`. The form of the reviewer needs it. The same command then starts the planned commands. Run it in the background when the host can do this.
+3. Let the reviewer start as soon as the Plan is frozen. It reads the contract and the complete difference first, and the records of CI and the local verification when they are finished.
+4. Complete the recorded self-audit when the evidence of the local verification exists. The review does not wait for it.
+5. When one of them finds a problem, collect the results of the others too, and correct everything in one new HEAD. Correct at once only when the failure is so large that the other results have no use.
+6. A new HEAD needs all of them again. No earlier result counts for it.
+
+The rules for these checks:
+
+- A check without a result is `not finished`. Never report it as passed, and never use it as a reason for a pass.
+- A review that is `PASS` first opens nothing. The phase, Readiness, and User Review need a passing CI, Verification, Acceptance, and Self-Audit for the same HEAD too.
+- Run each test once for each HEAD and environment. The reviewer reads the record of a test that CI or the local verification runs, and does not run it again. Within the local verification, `--check-tests` of `verification plan-form` uses the run of all tests also for evidence of another kind.
+- These tests share one computer. Start the complete test suite once and not twice at the same time, and keep the limit of processes of the test runner. A reviewer runs at most one command with tests at a time.
+- A reviewer that changes files for a check uses its own copy outside the checkout, because the local verification needs an unchanged checkout.
 
 ## Corrections
 

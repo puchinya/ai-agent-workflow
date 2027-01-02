@@ -109,9 +109,11 @@ CLIはPython標準ライブラリ中心の単発プロセスで、常駐サー�
 
 ## 開発・検証
 
+単体テストの結果は1つのcommitを示すので、未コミットの変更がないcheckoutで実行します。
+
 ```sh
 python -m compileall runtime tools tests
-python -m unittest discover -s tests -p 'test_*.py'
+python tools/run_tests.py --output .p_ases/test-results.json
 python -m p_ases docs validate --root .
 python -m p_ases docs format --check --root .
 python tools/validate_pases_traceability.py specification

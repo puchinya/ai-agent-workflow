@@ -156,6 +156,11 @@
    "test_cli_work_readiness.NextConditionTests.test_the_verdict_of_a_real_review_decides_its_condition"
   ],
   "TST-RUN-001": [
+   "test_verification_cli.DeliveryRunTests.test_two_oracles_of_one_test_item_give_a_plan",
+   "test_verification_cli.DeliveryRunTests.test_each_item_with_a_named_test_has_its_entry",
+   "test_verification_cli.DeliveryRunTests.test_named_tests_of_the_one_run_give_evidence_of_another_kind",
+   "test_verification_cli.DeliveryRunTests.test_a_named_test_that_does_not_pass_gives_no_evidence",
+   "test_verification_cli.DeliveryRunTests.test_only_a_mapped_test_of_each_requirement_gives_evidence",
    "test_verification_cli.DeliveryRunTests.test_the_plan_form_comes_from_the_matrix",
    "test_verification_cli.DeliveryRunTests.test_a_manual_item_of_the_map_gets_its_procedure",
    "test_verification_cli.DeliveryRunTests.test_an_incomplete_matrix_or_option_gives_no_form",
@@ -178,6 +183,7 @@
    "test_verification_cli.DeliveryRunTests.test_only_the_named_environment_of_a_command_runs_here"
   ],
   "TST-RUN-003": [
+   "test_verification_cli.DeliveryRunTests.test_a_review_that_passes_before_the_checks_opens_nothing",
    "test_verification_cli.DeliveryRunTests.test_a_waiting_check_saves_nothing_and_hides_no_review",
    "test_verification_cli.DeliveryRunTests.test_an_interrupted_publication_is_not_repeated",
    "test_verification_cli.DeliveryRunTests.test_evidence_of_another_head_contract_or_plan_is_not_used",
@@ -199,6 +205,8 @@
    "test_verification_cli.DeliveryRunTests.test_one_command_repeats_until_readiness"
   ],
   "TST-RVO-001": [
+   "test_distribution.DistributionMigrationTests.test_the_skills_start_the_checks_of_one_head_together",
+   "test_work_readiness.ReviewOutputTests.test_only_passing_results_of_the_same_commit_support_a_passing_item",
    "test_work_readiness.ReviewOutputTests.test_the_form_has_the_subject_and_every_item_and_no_result",
    "test_work_readiness.ReviewOutputTests.test_the_commands_reach_their_functions",
    "test_distribution.DistributionMigrationTests.test_the_reviewer_writes_and_publishes_its_own_output"
@@ -236,6 +244,8 @@
    "test_verification_plan.TestMapTests.test_a_plan_still_needs_each_source_kind"
   ],
   "TST-TEV-002": [
+   "test_parent_acceptance.RunTestsTests.test_ci_runs_each_test_of_the_earlier_command_once",
+   "test_parent_acceptance.RunTestsTests.test_the_number_of_processes_has_a_limit",
    "test_parent_acceptance.RunTestsTests.test_each_test_has_its_real_outcome",
    "test_parent_acceptance.RunTestsTests.test_a_process_that_stops_early_fails_the_run",
    "test_parent_acceptance.RunTestsTests.test_a_changed_checkout_gives_no_results",

@@ -928,7 +928,7 @@ head = state.get("head", "b" * 40)
 value = {"schema": "PASES_TEST_RESULTS_V1", "head_sha40": head, "command": state.get("command", [sys.executable, *sys.argv]),
          "environment": state.get("environment", "here"), "exit_status": state.get("claimed", state["status"]),
          "observed_at": state.get("time", datetime.datetime.now(datetime.timezone.utc).isoformat()),
-         "results": {"t.one": state.get("one", "PASS"), "t.two": "PASS"}}
+         "results": {state.get("name", "t.one"): state.get("one", "PASS"), "t.two": "PASS"}}
 if state.get("write", True):
     pathlib.Path(sys.argv[sys.argv.index("--output") + 1]).write_text(json.dumps(value))
 sys.exit(state["status"])
@@ -980,6 +980,7 @@ The second result.
                                         str(self.root), "c" * 40)
         self.pr_binding = PRBinding("owner/repo", 29, 501, "a" * 64, "c" * 40, "pases/verification", 83, self.HEAD)
         self.open, self.refuse = {}, None
+        self.open_check = ("BLOCKED", "a check is queued")
         self.local_head, self.clean = self.HEAD, True
         check = verification.GateResult
         for target, value in (
@@ -998,7 +999,7 @@ The second result.
                 ("_read_json", self.read_json),
                 ("required_check_fork_status", lambda *_args, **_options: False),
                 ("evaluate_required_checks", lambda *_args, subject, **_options: check(
-                    "PASS" if self.github.checks else "BLOCKED", () if self.github.checks else ("a check is queued",),
+                    "PASS" if self.github.checks else self.open_check[0], () if self.github.checks else (self.open_check[1],),
                     subject, "9" * 64).validate()),
                 ("next_conditions", self.conditions), ("head_sha40", lambda _root: self.local_head),
                 ("worktree_clean", lambda _root: self.clean),
@@ -1447,6 +1448,114 @@ The second result.
         self.binding = replace(self.binding, adc_comment_id=502, adc_sha256="e" * 64)
         self.pr_binding = replace(self.pr_binding, adc_comment_id=502, adc_sha256="e" * 64)
         self.assertEqual("NEEDED", self.go()[2]["plan"]["status"])
+
+    def test_a_review_that_passes_before_the_checks_opens_nothing(self):
+        self.github.checks = False
+        self.go(*self.prepare())
+        self.fill_audit()
+        code, status, steps = self.go(*self.review())
+        # The review is saved while a check is open, and nothing after the gates starts.
+        self.assertEqual(("DONE", "DONE", "BLOCKED", 2, "STOPPED"), (
+            steps["independent-review"]["status"], steps["self-audit"]["status"], steps["verification"]["status"], code, status))
+        self.assertEqual(([], []), (self.calls, [name for name in ("acceptance", "phase", "readiness") if name in steps]))
+        code, status, steps = self.go()
+        self.assertEqual(("REUSED", "STOPPED", []), (steps["independent-review"]["status"], status, self.calls))
+        # A failed check is the same for the steps, also when the review is read for the first time.
+        self.open_check = ("FAIL", "a check failed")
+        for option in ((), self.review(name="later.json")):
+            code, status, steps = self.go(*option)
+            self.assertEqual((2, "STOPPED", "BLOCKED", "a check failed", []), (
+                code, status, steps["verification"]["status"], steps["verification"]["reason"], self.calls))
+            self.assertIn(steps["independent-review"]["status"], ("REUSED", "DONE"))
+            self.assertEqual([], [name for name in ("acceptance", "phase", "readiness") if name in steps])
+        self.github.checks = True
+        code, status, steps = self.go()
+        self.assertEqual((0, "READY", "REUSED", 1), (code, status, steps["independent-review"]["status"], self.suite_runs()))
+        # On a new HEAD, neither the passing check nor the passing review of the old HEAD counts.
+        self.HEAD = self.local_head = self.github.head = "d" * 40
+        self.pr_binding = replace(self.pr_binding, pr_head_sha40=self.HEAD)
+        self.suite(status=0, head=self.HEAD)
+        self.phase, self.github.checks, self.calls = "execution", False, []
+        code, status, steps = self.go()
+        self.assertEqual(("DONE", "BLOCKED", "NEEDED", "STOPPED", [], 2), (
+            *(steps[name]["status"] for name in ("evidence", "verification", "independent-review")), status, self.calls,
+            self.suite_runs()))
+
+    def check_tests(self, names="t.one", output="plan-input.json"):
+        return self.form("--check-tests", f"e2e_verification={names}", output=output)
+
+    def test_named_tests_of_the_one_run_give_evidence_of_another_kind(self):
+        code, result = self.check_tests(" t.one , t.one")
+        self.assertEqual((0, 3), (code, result["entries"]), result)
+        entries = json.loads((self.root / "plan-input.json").read_text(encoding="utf-8"))["entries"]
+        entry = entries[-1]
+        self.assertEqual(("REQ-AA-001", "TST-AA-001", "here-e2e_verification", ["e2e_verification"], entries[0]["command"],
+                          "These tests in the run of all tests show the result: t.one"),
+                         tuple(entry[name] for name in ("req_id", "test_id", "target", "evidence_required", "command", "acceptance")))
+        option = ("--plan-input", self.root / "plan-input.json")
+        code, status, steps = self.go(*option)
+        self.assertEqual((1, 3, "DONE", 1), (steps["evidence"]["commands_run"], steps["evidence"]["records_added"],
+                                             steps["acceptance"]["status"], self.suite_runs()), steps)
+        self.fill_audit()
+        self.assertEqual("READY", self.go(*self.review())[1])
+        self.assertEqual(1, self.suite_runs())
+
+    def test_each_item_with_a_named_test_has_its_entry(self):
+        (self.root / "docs/testing/traceability.md").write_text(self.MATRIX.replace(
+            "[TST-AA-001](tests.md#b)", "[TST-AA-001](tests.md#b), [TST-AA-002](tests.md#b)"), encoding="utf-8")
+        (self.root / "docs/testing/test-map.json").write_text(json.dumps({
+            "schema": "PASES_TEST_MAP_V1", "manual": {}, "migrating": [],
+            "mapped": {"TST-AA-001": ["t.one"], "TST-AA-002": ["t.two"]}}), encoding="utf-8")
+        self.assertEqual(0, self.check_tests("t.two,t.one")[0])
+        entries = json.loads((self.root / "plan-input.json").read_text(encoding="utf-8"))["entries"]
+        self.assertEqual([("TST-AA-001", "t.one"), ("TST-AA-002", "t.two")], [
+            (row["test_id"], row["acceptance"].rpartition(": ")[2]) for row in entries
+            if row["evidence_required"] == ["e2e_verification"]])
+        code, status, steps = self.go("--plan-input", self.root / "plan-input.json")
+        self.assertEqual((1, "DONE", 1), (steps["evidence"]["commands_run"], steps["acceptance"]["status"], self.suite_runs()))
+
+    def test_two_oracles_of_one_test_item_give_a_plan(self):
+        (self.root / "docs/testing/traceability.md").write_text(self.MATRIX.replace(
+            "[ORA-AA-001](tests.md#a)", "[ORA-AA-001](tests.md#a), [ORA-AA-002](tests.md#a)"), encoding="utf-8")
+        self.assertEqual(0, self.check_tests()[0])
+        value = json.loads((self.root / "plan-input.json").read_text(encoding="utf-8"))
+        self.assertEqual((5, 3), (len(value["entries"]), len(value["tests"])))
+        code, status, steps = self.go("--plan-input", self.root / "plan-input.json")
+        self.assertEqual(("DONE", "DONE", 1), (steps["plan"]["status"], steps["acceptance"]["status"], self.suite_runs()), steps)
+
+    def test_a_named_test_that_does_not_pass_gives_no_evidence(self):
+        self.check_tests()
+        option = ("--plan-input", self.root / "plan-input.json")
+        for state, reason in (({"status": 0, "one": "SKIPPED"}, "mapped test was skipped"),
+                              ({"status": 0, "name": "t.other"}, "mapped test was not executed"),
+                              ({"status": 1, "one": "FAIL"}, "exit status 1"),
+                              ({"status": 0, "head": "d" * 40}, "another commit")):
+            with self.subTest(state=state):
+                self.suite(**state)
+                code, status, steps = self.go(*option)
+                self.assertEqual((2, "BLOCKED", "STOPPED"), (code, steps["evidence"]["status"], status))
+                self.assertIn(reason, steps["evidence"]["reason"])
+                self.assertEqual([], [name for name in ("verification", "acceptance", "readiness") if name in steps])
+                # Verification alone also refuses, although the record of the other kind can be PASS.
+                code, result = self.run_cli("verification", "validate", 29, "auto")
+                self.assertEqual(2, code)
+                self.assertNotEqual("PASS", result["status"])
+                option = ()
+
+    def test_only_a_mapped_test_of_each_requirement_gives_evidence(self):
+        for names, reason in (("t.two", "names no mapped test of REQ-AA-001"), ("t.one,t.two", "does not give to a requirement"),
+                              ("t.one,", "does not give to a requirement")):
+            code, result = self.check_tests(names)
+            self.assertEqual(2, code)
+            self.assertIn(reason, result["reasons"][0])
+        self.assertIn("only once", self.form("--check-tests", "e2e_verification=t.one", "--check",
+                                             "e2e_verification=python check.py")[1]["reasons"][0])
+        self.contract.requirement_ids = ("REQ-AA-001", "REQ-AA-002")
+        self.assertIn("names no mapped test of REQ-AA-002", self.check_tests()[1]["reasons"][0])
+        self.contract.requirement_ids = ("REQ-AA-001",)
+        (self.root / "docs/testing/test-map.json").unlink()
+        self.assertIn("names no mapped test of REQ-AA-001", self.check_tests()[1]["reasons"][0])
+        self.assertFalse((self.root / "plan-input.json").exists())
 
     def test_another_plan_input_is_refused(self):
         self.go(*self.prepare())

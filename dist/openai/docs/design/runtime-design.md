@@ -1018,7 +1018,7 @@ The map is a separate JSON file, because the matrix is a Markdown table for peop
 
 The evidence record has the field `output_sha256`. For the type `test_results`, this is the digest of the results file. The record format does not change, and the Verification result binds the file through the evidence digest. The file is stored as `.p_ases/test-results/<Issue>/<digest>.json`.
 
-`tools/run_tests.py` starts one process for each group of eight tests. Few test files hold most of the time, so one process for each file would wait for the longest file. The distribution tests build files in the checkout and run alone at the end. The tool reads the commit and the state of the checkout through `git.py`.
+`tools/run_tests.py` starts one process for each group of at most 24 tests. Few test files hold most of the time, so one process for each file would wait for the longest file. Each process starts Python and imports the runtime again. With groups of eight tests, this was about a third of the work, and groups of 24 tests needed about 9 percent less processor time in one measurement. The distribution tests build files in the checkout and run alone at the end. The same tool runs in CI: one process for all tests took ten minutes on Windows, which was almost the whole time of CI. The package install of CI leaves the folder `runtime/p_ases.egg-info`, so Git ignores it. The limit of six processes also applies to a given `--jobs`. The tool reads the commit and the state of the checkout through `git.py`.
 
 - Implementation modules for REQ-TEV-002: `runtime/p_ases/test_evidence.py`; `runtime/p_ases/cli.py`.
 
@@ -1052,6 +1052,8 @@ Most test specifications use the IDs of Oracles and test items in their headings
 ### 17.1 DES-RVO-001 The reviewer writes the output
 
 The existing input format already contains everything that the reviewer decides, so it stays. The missing part was a way to start it without the implementation agent: the subject digests and the item IDs are long, and agents copied them by script. `cli.py` writes the form from the same function that later checks the result. Empty values make an unfinished form invalid without a new state.
+
+The rule for test results stands in the function that reads the output for both commands, so a wrong record is neither published nor saved. It looks at the schema in the file and not at the file name. A file that cannot be read as JSON is recognized by its field names. A failed item may name a failed run, because this run is its reason.
 
 - Implementation modules for REQ-RVO-001: `runtime/p_ases/cli.py`.
 
@@ -1136,6 +1138,8 @@ The digests were calculated by scripts of the agents before. The runtime reads t
 
 The form is a separate file, and `delivery run` does not make it silently. The Plan decides what is tested, so its author must be able to read and change it before it is frozen. The commands come from options and not from a new project setting, because the evidence for Acceptance differs between Issues.
 
+`--check-tests` needs no new field in a Plan or a record. Its entry stands next to the `test_results` entry of the same test item, and the existing rule for mapped tests proves the named ones. A test name that the map does not contain would have no such proof, so it is refused. Both entries have the same command and environment, so `delivery run` starts it once.
+
 - Implementation modules for REQ-RUN-001: `runtime/p_ases/plan_form.py`; `runtime/p_ases/cli.py`.
 
 <a id="des-run-002"></a>
@@ -1157,6 +1161,8 @@ The runtime did not run planned commands before, because it cannot know whether 
 A file with the progress was rejected. It would be a second source next to the records, and a stop between two writes could leave it wrong. Every record already names its exact subject, so the next step follows from the records.
 
 Only the evidence, the self-audit, and the review are reused, because their work is slow or belongs to another role. The gates are calculated again: this is cheap, finds a changed check, and repairs an old result without a special case. The time of a form is compared with the newest saved result and not only with a passing one. Publication was already safe to repeat, because it searches for the equal comment first.
+
+The review was already independent of the required checks in the runtime. Only the written order made agents wait, so the lifecycle standard changed and not this command.
 
 The folder in `.p_ases/runs/` has the digest of the subject as its name. A new HEAD therefore gets new forms. `process.py` now ends its command when the caller is interrupted: it first sends the soft signal to the group, waits for one second, and then forces the end. A termination request and a closed terminal count as an interruption. A forced kill of the process cannot be handled.
 

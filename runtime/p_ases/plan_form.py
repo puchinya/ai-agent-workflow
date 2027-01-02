@@ -46,7 +46,7 @@ def command_words(text: str) -> tuple[str, ...]:
 
 
 def check_option(text: str) -> tuple[str, str]:
-    """Split ``KIND=TEXT`` of ``--check`` or ``--manual-check``."""
+    """Split ``KIND=TEXT`` of ``--check``, ``--check-tests``, or ``--manual-check``."""
     kind, separator, value = text.partition("=")
     if not separator or re.fullmatch(r"[a-z][a-z0-9_]*", kind) is None or not value.strip():
         raise PlanError("a check must have the form KIND=TEXT")
@@ -93,15 +93,41 @@ def _matrix_rows(matrix: str) -> dict[str, list[dict[str, dict[str, str]]]]:
     return rows
 
 
+def _chosen_tests(
+    kind: str, text: str, contract: list[str], mapped: dict[str, list[tuple[str, str, str]]], test_map: TestMap | None,
+) -> list[tuple[str, tuple[str, str, str], list[str]]]:
+    """Return each test item of a requirement with its named tests that give evidence of another kind.
+
+    Only a mapped test is accepted. The ``test_results`` entry of the same item then proves that the test ran and
+    passed at this HEAD, so a missing, skipped, or failed test never gives a passing Verification.
+    """
+    names = list(dict.fromkeys(name.strip() for name in text.split(",")))
+    chosen, used = [], set()
+    for requirement in contract:
+        items = [(item, [name for name in names if name in test_map.mapped[item[1]]])
+                 for item in mapped.get(requirement, ())]
+        items = [(item, found) for item, found in items if found]
+        if not items:
+            raise PlanError(f"--check-tests {kind} names no mapped test of {requirement}; name one from "
+                            f"{TEST_MAP_PATH}, or use --check with a command")
+        used.update(name for _item, found in items for name in found)
+        chosen += [(requirement, item, found) for item, found in items]
+    if unknown := [name for name in names if name not in used]:
+        raise PlanError(f"--check-tests {kind} names tests that the test map does not give to a requirement of the "
+                        f"contract: {', '.join(unknown)}")
+    return chosen
+
+
 def build_plan_input(
     requirement_ids: Iterable[str], read: Callable[[str], str], declared: Callable[[str], Iterable[str]],
     test_map: TestMap | None, *, environment: str, target: str, test_command: tuple[str, ...],
     checks: Iterable[tuple[str, str]] = (), manual_checks: Iterable[tuple[str, str]] = (),
+    check_tests: Iterable[tuple[str, str]] = (),
 ) -> dict[str, Any]:
     """Plan every requirement of the changed specifications. Each check covers each requirement of the contract."""
     contract = sorted(set(requirement_ids))
-    checks, manual_checks = tuple(checks), tuple(manual_checks)
-    kinds = [kind for kind, _text in (*checks, *manual_checks)]
+    checks, manual_checks, check_tests = tuple(checks), tuple(manual_checks), tuple(check_tests)
+    kinds = [kind for kind, _text in (*checks, *manual_checks, *check_tests)]
     if len(set(kinds)) != len(kinds):
         raise PlanError("give each KIND only once; one command can make several checks")
     rows = _matrix_rows(read(MATRIX_PATH))
@@ -125,6 +151,7 @@ def build_plan_input(
     tests: list[dict[str, Any]] = []
     oracles: dict[str, dict[str, Any]] = {}
     first: dict[str, tuple[str, str, str]] = {}
+    mapped: dict[str, list[tuple[str, str, str]]] = {}
 
     def add(requirement: str, oracle: str, test: str, document: str, name: str, command: Iterable[str],
             procedure: str, acceptance: str, kind: str) -> None:
@@ -132,8 +159,10 @@ def build_plan_input(
             "req_id": requirement, "oracle_id": oracle, "test_id": test, "target": name,
             "environment": environment, "command": list(command), "manual_procedure": procedure, "risk": "high",
             "acceptance": acceptance, "evidence_required": [kind]})
-        tests.append({"test_id": test, "req_id": requirement, "target": name, "source_ref": document,
-                      "derived_from_implementation": False})
+        definition = {"test_id": test, "req_id": requirement, "target": name, "source_ref": document,
+                      "derived_from_implementation": False}
+        if definition not in tests:  # Two Oracles can use one test item, and a Plan defines it once.
+            tests.append(definition)
 
     for requirement in sorted(required):
         seen: set[tuple[str, str]] = set()
@@ -151,6 +180,8 @@ def build_plan_input(
                     seen.add((oracle, test))
                     first.setdefault(requirement, (oracle, test, document))
                     state = None if test_map is None else test_map.state(test)
+                    if state == "mapped":
+                        mapped.setdefault(requirement, []).append((oracle, test, document))
                     manual = state == "manual"
                     add(requirement, oracle, test, document, target, () if manual else test_command,
                         _section(read(document), test, document) if manual else "",
@@ -164,6 +195,10 @@ def build_plan_input(
         for kind, text in manual_checks:
             add(requirement, oracle, test, document, f"{target}-{kind}", (), text,
                 f"The observed result agrees with {oracle}.", kind)
+    for kind, text in check_tests:
+        for requirement, item, names in _chosen_tests(kind, text, contract, mapped, test_map):
+            add(requirement, *item, f"{target}-{kind}", test_command, "",
+                "These tests in the run of all tests show the result: " + ", ".join(names), kind)
     sources = [("oracle", MATRIX_PATH), *(("specification", name) for name in specifications),
                *(("test_specification", name) for name in sorted(documents))]
     if test_map is not None:
