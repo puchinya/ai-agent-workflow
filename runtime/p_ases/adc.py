@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
@@ -3186,28 +3187,84 @@ def verify_adc_forward_generations(
     )
 
 
-def restore_adc(github: GitHub, issue_number: int, destination: Path) -> VerifiedADC:
-    verified = verify_adc(github, issue_number)
-    destination = Path(destination)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp_name = tempfile.mkstemp(prefix=f".{destination.name}.", suffix=".tmp", dir=destination.parent)
-    temporary = Path(temp_name)
+@dataclass(frozen=True)
+class ADCRestore:
+    verified: VerifiedADC
+    changed: bool
+    backup: Path | None
+
+
+def _local_bytes(path: Path) -> bytes | None:
+    """Read a regular file, or return None when nothing exists there."""
     try:
-        if hasattr(os, "fchmod"):
-            os.fchmod(fd, 0o600)
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(mode):
+        raise ADCError(f"{path} is a symbolic link or not a regular file")
+    return path.read_bytes()
+
+
+def _verified_temporary(path: Path, data: bytes) -> Path:
+    """Write the bytes to a private file next to the path and read them back."""
+    fd, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    temporary = Path(name)
+    try:
         with os.fdopen(fd, "wb") as stream:
-            stream.write(verified.contract.content)
+            if hasattr(os, "fchmod"):
+                os.fchmod(stream.fileno(), 0o600)
+            stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, destination)
-    except OSError:
-        try:
-            os.close(fd)
-        except OSError:
-            pass
+        if temporary.read_bytes() != data:
+            raise ADCError(f"the written bytes for {path} differ on readback")
+    except BaseException:
         temporary.unlink(missing_ok=True)
         raise
-    return verified
+    return temporary
+
+
+def _create_exact(path: Path, data: bytes) -> None:
+    """Create a complete new file. An existing file is never overwritten."""
+    temporary = _verified_temporary(path, data)
+    try:
+        os.link(temporary, path)
+    except FileExistsError as exc:
+        raise ADCError(f"{path} appeared during the restore; nothing was overwritten") from exc
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def restore_adc(github: GitHub, issue_number: int, destination: Path, *, replace: bool = False) -> ADCRestore:
+    """Write the verified contract without loss of a different local file."""
+    verified = verify_adc(github, issue_number)
+    data = verified.contract.content
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    existing = _local_bytes(destination)
+    if existing is None:
+        _create_exact(destination, data)
+        return ADCRestore(verified, True, None)
+    if existing == data:
+        return ADCRestore(verified, False, None)
+    if not replace:
+        raise ADCError(f"{destination} has other bytes than the contract; nothing was changed. "
+                       "Use --replace to save a backup and replace it")
+    backup = destination.with_name(f"{destination.name}.{hashlib.sha256(existing).hexdigest()[:12]}.bak")
+    saved = _local_bytes(backup)
+    if saved is None:
+        _create_exact(backup, existing)
+        saved = _local_bytes(backup)
+    if saved != existing:
+        raise ADCError(f"{backup} has other bytes than the file to save; nothing was replaced")
+    temporary = _verified_temporary(destination, data)
+    try:
+        if _local_bytes(destination) != existing:
+            raise ADCError(f"{destination} changed during the restore; nothing was replaced")
+        os.replace(temporary, destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return ADCRestore(verified, True, backup)
 
 
 # No PASES_ marker: the phase check reads a comment with such a marker as a record of started work.

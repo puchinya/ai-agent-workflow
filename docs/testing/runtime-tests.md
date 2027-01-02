@@ -71,6 +71,14 @@ The CLI cases use the current P-ASES commands. A case for old records or for an 
     - [2.29.1 ORA-RT-031 Expected result](#2291-ora-rt-031-expected-result)
   - [2.30 TST-RT-032 Bounded and sanitized GitHub API child timeout](#230-tst-rt-032-bounded-and-sanitized-github-api-child-timeout)
     - [2.30.1 ORA-RT-032 Expected result](#2301-ora-rt-032-expected-result)
+  - [2.31 TST-RT-035 Context results without a local path](#231-tst-rt-035-context-results-without-a-local-path)
+    - [2.31.1 ORA-RT-035 Expected result](#2311-ora-rt-035-expected-result)
+  - [2.32 TST-RT-036 Contract restore without loss](#232-tst-rt-036-contract-restore-without-loss)
+    - [2.32.1 ORA-RT-036 Expected result](#2321-ora-rt-036-expected-result)
+  - [2.33 TST-F01-205 Two approval comments of a Ruleset write](#233-tst-f01-205-two-approval-comments-of-a-ruleset-write)
+    - [2.33.1 ORA-F01-205 Expected result](#2331-ora-f01-205-expected-result)
+  - [2.34 TST-F01-206 List of administrator logins](#234-tst-f01-206-list-of-administrator-logins)
+    - [2.34.1 ORA-F01-206 Expected result](#2341-ora-f01-206-expected-result)
 - [3 Owner authorization runtime tests](#3-owner-authorization-runtime-tests)
   - [3.1 TST-OAC-002 Operator-reported trust boundary](#31-tst-oac-002-operator-reported-trust-boundary)
     - [3.1.1 ORA-OAC-002 Expected result](#311-ora-oac-002-expected-result)
@@ -82,6 +90,10 @@ The CLI cases use the current P-ASES commands. A case for old records or for an 
     - [3.4.1 ORA-OAC-005 Expected result](#341-ora-oac-005-expected-result)
   - [3.5 TST-OAC-008 Legacy recovery compatibility](#35-tst-oac-008-legacy-recovery-compatibility)
     - [3.5.1 ORA-OAC-008 Expected result](#351-ora-oac-008-expected-result)
+  - [3.6 TST-OAC-013 Chat-only approval of an exception](#36-tst-oac-013-chat-only-approval-of-an-exception)
+    - [3.6.1 ORA-OAC-013 Expected result](#361-ora-oac-013-expected-result)
+  - [3.7 TST-OAC-014 Git commands only in the Git module](#37-tst-oac-014-git-commands-only-in-the-git-module)
+    - [3.7.1 ORA-OAC-014 Expected result](#371-ora-oac-014-expected-result)
 - [4 Main integration, Owner Recovery, and edit scope tests](#4-main-integration-owner-recovery-and-edit-scope-tests)
   - [4.1 TST-RT-034 Generic Owner Recovery CLI and write boundary](#41-tst-rt-034-generic-owner-recovery-cli-and-write-boundary)
     - [4.1.1 ORA-RT-034 Expected result](#411-ora-rt-034-expected-result)
@@ -259,6 +271,14 @@ The CLI cases use the current P-ASES commands. A case for old records or for an 
 - [ORA-RT-031](#ora-rt-031) — 2.29.1 ORA-RT-031 Expected result
 - [TST-RT-032](#tst-rt-032) — 2.30 TST-RT-032 Bounded and sanitized GitHub API child timeout
 - [ORA-RT-032](#ora-rt-032) — 2.30.1 ORA-RT-032 Expected result
+- [TST-RT-035](#tst-rt-035) — 2.31 TST-RT-035 Context results without a local path
+- [ORA-RT-035](#ora-rt-035) — 2.31.1 ORA-RT-035 Expected result
+- [TST-RT-036](#tst-rt-036) — 2.32 TST-RT-036 Contract restore without loss
+- [ORA-RT-036](#ora-rt-036) — 2.32.1 ORA-RT-036 Expected result
+- [TST-F01-205](#tst-f01-205) — 2.33 TST-F01-205 Two approval comments of a Ruleset write
+- [ORA-F01-205](#ora-f01-205) — 2.33.1 ORA-F01-205 Expected result
+- [TST-F01-206](#tst-f01-206) — 2.34 TST-F01-206 List of administrator logins
+- [ORA-F01-206](#ora-f01-206) — 2.34.1 ORA-F01-206 Expected result
 - [TST-OAC-002](#tst-oac-002) — 3.1 TST-OAC-002 Operator-reported trust boundary
 - [ORA-OAC-002](#ora-oac-002) — 3.1.1 ORA-OAC-002 Expected result
 - [TST-OAC-003](#tst-oac-003) — 3.2 TST-OAC-003 Exact plan and live-subject validation
@@ -269,6 +289,10 @@ The CLI cases use the current P-ASES commands. A case for old records or for an 
 - [ORA-OAC-005](#ora-oac-005) — 3.4.1 ORA-OAC-005 Expected result
 - [TST-OAC-008](#tst-oac-008) — 3.5 TST-OAC-008 Legacy recovery compatibility
 - [ORA-OAC-008](#ora-oac-008) — 3.5.1 ORA-OAC-008 Expected result
+- [TST-OAC-013](#tst-oac-013) — 3.6 TST-OAC-013 Chat-only approval of an exception
+- [ORA-OAC-013](#ora-oac-013) — 3.6.1 ORA-OAC-013 Expected result
+- [TST-OAC-014](#tst-oac-014) — 3.7 TST-OAC-014 Git commands only in the Git module
+- [ORA-OAC-014](#ora-oac-014) — 3.7.1 ORA-OAC-014 Expected result
 - [TST-RT-034](#tst-rt-034) — 4.1 TST-RT-034 Generic Owner Recovery CLI and write boundary
 - [ORA-RT-034](#ora-rt-034) — 4.1.1 ORA-RT-034 Expected result
 - [TST-OAC-011](#tst-oac-011) — 4.2 TST-OAC-011 Exact Owner Recovery decision scope
@@ -408,7 +432,7 @@ The valid profile reports `READY`; missing or malformed profiles report `UNAVAIL
 
 Results expose bounded identity and digest fields without issue/comment bodies or workspace paths. Every case is read-only and does not re-resolve a frozen base or create a binding.
 
-**Note:** The current command prints the local workspace path of a binding. [Issue #140](https://github.com/puchinya/ai-agent-workflow/issues/140) decides which behavior is correct.
+[ORA-RT-035](#ora-rt-035) gives the result for local paths.
 
 <a id="tst-rt-003"></a>
 <a id="tst-rt-003-document-owner-validation"></a>
@@ -486,7 +510,7 @@ Also reject bootstrap targets and the special Issues #57 and #63 of this reposit
 
 The approved comment ID/SHA and bytes match; invalid or changed pointer records fail before writes. An ordinary-Issue successor repair appends a new exact ADC and pointer record only after separate exact ADC_SUPERSEDE authorization and unchanged direct/list/direct observations; the old comment and pointer history remain untouched. Every ordinary Issue uses the same route, and the special and bootstrap Issues remain excluded.
 
-**Note:** `adc restore` must stop on a local difference, keep a backup, and keep the local file after a failure ([REQ-RT-007](../specs/runtime-spec.md#req-rt-007)). The current command replaces the local copy without that check and backup, and no test covers the rule. [Issue #140](https://github.com/puchinya/ai-agent-workflow/issues/140) decides the correction.
+[ORA-RT-036](#ora-rt-036) gives the result of a restore over a local file.
 
 <a id="tst-rt-009"></a>
 <a id="tst-rt-009-contract-execution-authority"></a>
@@ -602,7 +626,7 @@ Simulate one POST, one PUT, zero-write NOOP, process death after successful POST
 
 Plan digests change when any bound input changes, including setup generation. Activation does not create a V2 setup PR before policy verification. If an existing proposal's immutable policy binding is stale, the old PR stays unchanged and a new setup branch, plan, and PR bind the current policy.
 
-Only a fresh exact `RULESET_PLAN_APPLY` owner decision plus the owner-authenticated two-line approval on Issue #57 can reach the single managed Ruleset writer. Only `delivery consumer-activation-admin-apply` calls that writer. `delivery consumer-activation-ruleset-apply` returns `ADMIN_AUTH_REQUIRED` when a change is needed, and it writes no Ruleset.
+Only a fresh exact V3 `RULESET_PLAN_APPLY` owner decision plus the owner-authenticated two-line approval on Issue #57, each named by its own comment ID, can reach the single managed Ruleset writer. Only `delivery consumer-activation-admin-apply` calls that writer. `delivery consumer-activation-ruleset-apply` returns `ADMIN_AUTH_REQUIRED` when a change is needed, and it writes no Ruleset.
 
 A durable intent recovers the same exact Ruleset and approval after process death without a second POST/PUT; without intent, an unowned same-name Ruleset is rejected. An exact owned policy performs no write and requires no write approval. Historical V2 verification reads only through its bound applied-record ID while new issuance validates the full history. External-reviewer V1 reports the complete inventory and cannot be ACTIVE with missing required checks. Every ambiguous write result performs reads only and never triggers a second POST/PUT or rollback.
 
@@ -831,7 +855,7 @@ Vary the current pointer, the predecessor declaration and its optional `(N bytes
 <a id="ora-rt-031-expected-result"></a>
 #### 2.29.1 ORA-RT-031 Expected result
 
-Only the exact current ADC comment, the immutable origin, valid event times, a supported Phase label, and the bound PR give a current state. Any mismatch gives a bounded blocked or stale state. The command reads no older ADC body and writes nothing. [ORA-RT-002](#ora-rt-002) gives the rule for local workspace paths, and [Issue #140](https://github.com/puchinya/ai-agent-workflow/issues/140) decides its open question.
+Only the exact current ADC comment, the immutable origin, valid event times, a supported Phase label, and the bound PR give a current state. Any mismatch gives a bounded blocked or stale state. The command reads no older ADC body and writes nothing. [ORA-RT-035](#ora-rt-035) gives the rule for local workspace paths.
 
 <a id="tst-rt-032"></a>
 <a id="232-tst-rt-032-bounded-and-sanitized-github-api-child-timeout"></a>
@@ -849,6 +873,54 @@ Exercise a real helper process in a bounded subprocess test to confirm standard-
 
 Every GitHub API child, including REST and GraphQL, has the fixed 30-second bound. Timeout becomes a sanitized `GitHubError`; no credential, payload, query, variables, stdout/stderr, timeout detail, or chained exception diagnostic escapes, and no request is blindly retried.
 
+<a id="tst-rt-035"></a>
+<a id="tst-rt-035-context-results-without-a-local-path"></a>
+### 2.31 TST-RT-035 Context results without a local path
+
+**Setup and action:** Use `tests/test_issue_phases.py` and `tests/test_cli_project_context.py`. Run `context show` for each state: bound, stale in the same workspace and in another one, bound elsewhere, active epoch, adopted epoch, not bound, and each failure. Let a failure contain the root path in the plain form and in the form with doubled backslashes.
+
+<a id="ora-rt-035"></a>
+<a id="ora-rt-035-expected-result"></a>
+#### 2.31.1 ORA-RT-035 Expected result
+
+No result contains the root path or the recorded workspace path. `STALE_BINDING` gives the correct value of `workspace_matches`. The other fields, the states, and the exit codes do not change, and no local record changes.
+
+<a id="tst-rt-036"></a>
+<a id="tst-rt-036-contract-restore-without-loss"></a>
+### 2.32 TST-RT-036 Contract restore without loss
+
+**Setup and action:** Use `tests/test_adc_intake.py`. Restore a published contract to a missing file, a file with the same bytes, and a file with other bytes, with and without `--replace`. Use an existing backup with the same bytes and with other bytes, a symbolic link, and a folder as the destination. Change the destination after the first read, create it after the check, and make the write of the backup and of the destination fail.
+
+<a id="ora-rt-036"></a>
+<a id="ora-rt-036-expected-result"></a>
+#### 2.32.1 ORA-RT-036 Expected result
+
+Only a missing file and an explicit replacement change the destination. A replacement has a verified backup with the old bytes. The same bytes give a success without a write. Every other case keeps the destination byte for byte, leaves no temporary file, and returns exit code 2 with a reason. `changed` and `backup` describe the writes correctly.
+
+<a id="tst-f01-205"></a>
+<a id="tst-f01-205-two-approval-comments-of-a-ruleset-write"></a>
+### 2.33 TST-F01-205 Two approval comments of a Ruleset write
+
+**Setup and action:** Use `tests/test_p_ases_cli.py`, `tests/test_issue_neutral_authority.py`, and `tests/test_ruleset_management.py` with a fake GitHub that has the V3 decision and the two-line approval in separate comments. Run `consumer-activation-admin-apply` from the CLI to the write request. Then omit each ID, exchange the IDs, and use another plan, another Issue, a V1 or V2 decision, and an edited or repeated comment.
+
+<a id="ora-f01-205"></a>
+<a id="ora-f01-205-expected-result"></a>
+#### 2.33.1 ORA-F01-205 Expected result
+
+The correct two IDs give one write request and an applied record with the ID of the two-line approval. Each other case gives the status of [REQ-F01-205](../specs/workflow-spec.md#req-f01-205) with exit code 2, no login, and no write. `consumer-activation-ruleset-apply` never writes. An unchanged Ruleset needs no approval.
+
+<a id="tst-f01-206"></a>
+<a id="tst-f01-206-list-of-administrator-logins"></a>
+### 2.34 TST-F01-206 List of administrator logins
+
+**Setup and action:** Use `tests/test_p_ases_cli.py`. Find every use of the name `temporary_admin_client` in the syntax tree of the runtime, and the operation that contains each call. Compare the calls with the table of the specification. Add a direct call and an indirect use in a copy of the source and compare again. Run the conditional operations with each value of their condition.
+
+<a id="ora-f01-206"></a>
+<a id="ora-f01-206-expected-result"></a>
+#### 2.34.1 ORA-F01-206 Expected result
+
+The calls and the table are equal, no other use exists, and each added use is found. Each conditional operation opens a session only when its condition is true.
+
 <a id="issue-81-standard-host-owner-authorization-runtime-tests"></a>
 <a id="owner-authorization-runtime-tests"></a>
 ## 3 Owner authorization runtime tests
@@ -865,9 +937,7 @@ Specification: [REQ-OAC-002](../specs/workflow-spec.md#req-oac-002), [REQ-OAC-00
 <a id="ora-oac-002-expected-result"></a>
 #### 3.1.1 ORA-OAC-002 Expected result
 
-The only accepted V4 channel is `operator_reported_cli_v1`, and the runtime never claims it proves chat source, role, or conversation identity. No arbitrary consent input is accepted. Rejections occur before the dependent GitHub write, and the error/evidence wording does not describe V4 as host-attested or cryptographically signed.
-
-**Note:** The runtime also accepts the V4 channel `operator_reported_chat_v1` for `OWNER_RECOVERY` and for the two exception operations. [Issue #140](https://github.com/puchinya/ai-agent-workflow/issues/140) decides the correct scope of this channel.
+The accepted V4 channel is `operator_reported_cli_v1`. `OWNER_RECOVERY` can also use `operator_reported_chat_v1` ([ORA-OAC-013](#ora-oac-013)), and the runtime never claims it proves chat source, role, or conversation identity. No arbitrary consent input is accepted. Rejections occur before the dependent GitHub write, and the error/evidence wording does not describe V4 as host-attested or cryptographically signed.
 
 <a id="tst-oac-003"></a>
 <a id="tst-oac-003-exact-plan-and-live-subject-validation"></a>
@@ -881,7 +951,7 @@ The only accepted V4 channel is `operator_reported_cli_v1`, and the runtime neve
 
 Only a canonical plan whose local and live subjects still match can reach its operation handler. Each stale, mismatched, unauthorized, or incomplete input blocks before the dependent mutation; GitHub API requests remain routed through `github.py`, and Git operations remain routed through `git.py`.
 
-**Note:** `current_base.py` also calls `git show` directly. [Issue #140](https://github.com/puchinya/ai-agent-workflow/issues/140) tracks the correction. The Admin login in `admin_auth.py` is the one `gh` call outside `github.py`.
+**Note:** The Admin login in `admin_auth.py` is the one `gh` call outside `github.py`.
 
 <a id="tst-oac-004"></a>
 <a id="tst-oac-004-v4-carriers-and-operation-separation"></a>
@@ -930,6 +1000,30 @@ Mutate intent, target, actor, PR HEAD, issue state, decision version, scope, or 
 `PASES_USER_REVIEW_REWORK_RECOVERY_V1` stays readable only as an old record of Issue #81. It never gives an approval, and no new operation can use it. A malformed record or a record of another subject blocks.
 
 The #63 null-target ADC plan remains V3 `AUTHORIZED` with its historical CLI result shape. #57/#63 and open ordinary PR_MERGE resumes keep the V3 reader/status behavior. Only a closed ordinary Issue uses V4 with the exact intent and owner-merged PR subject. Drift or incomplete history returns the existing blocked result. All tested resumes are read-only and issue zero POST, PUT, merge, or retry calls.
+
+<a id="tst-oac-013"></a>
+<a id="tst-oac-013-chat-only-approval-of-an-exception"></a>
+### 3.6 TST-OAC-013 Chat-only approval of an exception
+
+**Setup and action:** Use `tests/test_owner_recovery.py`, `tests/test_owner_authorization.py`, and `tests/test_owner_consent.py`. Give a correct chat grant for each exception operation to both in-process entries, also in a consumer repository. Put a chat-only exception decision in the comments and apply it before an application, after an Intent, and after an Applied record. Repeat with `OWNER_RECOVERY` and with the ordinary approval channel.
+
+<a id="ora-oac-013"></a>
+<a id="ora-oac-013-expected-result"></a>
+#### 3.6.1 ORA-OAC-013 Expected result
+
+Both entries refuse the exception operations with zero GitHub requests. No new application uses the decision, and no record changes. The decision history and an applied exception stay readable. `OWNER_RECOVERY` and the ordinary approval of an exception work as before.
+
+<a id="tst-oac-014"></a>
+<a id="tst-oac-014-git-commands-only-in-the-git-module"></a>
+### 3.7 TST-OAC-014 Git commands only in the Git module
+
+**Setup and action:** Use `tests/test_owner_authorization.py`. Find the runtime modules that can start a program, directly or through `process.py`. Search each of them, except `git.py`, for a Git command in any string. Add such a command to a copy of a module, and add a program start to another module. Read the profile of a commit through `current_base.py`, and repeat with a commit that has no profile.
+
+<a id="ora-oac-014"></a>
+<a id="ora-oac-014-expected-result"></a>
+#### 3.7.1 ORA-OAC-014 Expected result
+
+The modules that can start a program are the known ones. Only `git.py` has a Git command, except the fixed verification command in `gate_policy.py`. Each addition is found. The profile bytes equal the bytes in the commit. A missing profile stops the check.
 
 <a id="main-integration-owner-recovery-and-edit-scope-tests"></a>
 ## 4 Main integration, Owner Recovery, and edit scope tests
@@ -1101,7 +1195,7 @@ Requirement: [REQ-PERF-003](../specs/runtime-spec.md#req-perf-003). Design: [DES
 
 Unsafe or incomplete objects and changed live subjects remain rejected. A read respects a rate-limit response and its Retry-After value. A 403/429 failure stops with a reason and does not trigger a retry or a write. Active immutable reads never exceed eight. Negative-case rejection and write counts match the unoptimized path; the object cache never holds a live read, and live reads preserve their original direct/list/direct and pre/post-write boundaries.
 
-**Note:** No automated test covers 429 or Retry-After on this path, and the runtime does not read the wait time ([#140](https://github.com/puchinya/ai-agent-workflow/issues/140)).
+**Note:** No automated test covers 429 or Retry-After on this path, and the runtime does not read the wait time ([#145](https://github.com/puchinya/ai-agent-workflow/issues/145)).
 
 <a id="tst-perf-004"></a>
 <a id="tst-perf-004-diagnostics-and-progress"></a>
@@ -1117,7 +1211,7 @@ Requirement: [REQ-PERF-004](../specs/runtime-spec.md#req-perf-004). Design: [DES
 
 Diagnostics contain wall-clock time, endpoint-class GET counts, cache hits/misses, Git subprocess count, history count, and stage/target progress. Counts match the fake activity. Machine-readable stdout keeps its existing schema, and neither secrets nor comment bodies appear in stdout or stderr.
 
-**Note:** No automated test puts a secret or a comment body in the inputs and checks the output, and none checks the counters for cache hits, cache misses, and GETs of each endpoint class ([#140](https://github.com/puchinya/ai-agent-workflow/issues/140)).
+**Note:** No automated test puts a secret or a comment body in the inputs and checks the output, and none checks the counters for cache hits, cache misses, and GETs of each endpoint class ([#145](https://github.com/puchinya/ai-agent-workflow/issues/145)).
 
 <a id="tst-perf-005"></a>
 <a id="tst-perf-005-fixed-history-performance-and-verdict-parity"></a>

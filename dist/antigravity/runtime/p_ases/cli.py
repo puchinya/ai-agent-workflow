@@ -48,7 +48,7 @@ from .owner_authorization import (
     authorize_plan, bind_adc_candidate_preflight, verify_adc_candidate_preflight,
     create_authorization_plan, deferred_merge_details,
     issue63_deferred_merge_details, ordinary_merge_details, pr_merge_subject_sha256, read_authorization_plan,
-    resume_authorization, write_authorization_plan,
+    refuse_chat_only_exception, resume_authorization, write_authorization_plan,
     _validate_ordinary_adc_authorization_subject, recovery_scope_sha256,
     recovery_subject_sha256, rework_scope_sha256, validate_bootstrap_rework_source,
     _check_owner_local_tty, _read_history as _verified_owner_history,
@@ -72,7 +72,8 @@ from .consumer_activation import (
 )
 from .ruleset_management import (
     RulesetManagementError, apply_ruleset_plan, build_ruleset_plan, preflight as ruleset_preflight,
-    read_plan as read_ruleset_plan, read_verified_managed_policy, write_plan as write_ruleset_plan,
+    read_plan as read_ruleset_plan, read_verified_managed_policy, verify_exact_approval,
+    write_plan as write_ruleset_plan,
 )
 from .git import (
     GitError, current_branch, discover_repository, head_sha40, worktree_clean, push_bootstrap_commit_exact,
@@ -1320,32 +1321,46 @@ def _project_status(root: Path) -> int:
     return 0
 
 
+def _without_workspace_path(text: str, root: Path) -> str:
+    """Hide the local root. An OSError on Windows shows its path with doubled backslashes."""
+    if root == Path(root.anchor):
+        return text
+    plain = str(root)
+    for form in (plain.replace("\\", "\\\\"), plain, root.as_posix()):
+        text = text.replace(form, "<workspace>")
+    return text
+
+
 def _context_show(issue_number: int, repository: str, root: Path, github: GitHub) -> int:
     """Read Issue, approved ADC, and an existing frozen binding without resolving a base."""
+    def reply(value: dict[str, Any]) -> None:
+        reason = value.get("reason")
+        _json({**value, "reason": _without_workspace_path(reason, root)} if isinstance(reason, str) else value)
+
     try:
         issue = github.issue(issue_number)
     except GitHubError as exc:
-        _json({"status": "ISSUE_UNAVAILABLE", "issue": issue_number,
+        reply({"status": "ISSUE_UNAVAILABLE", "issue": issue_number,
                "repository": repository, "binding_status": "NOT_EVALUATED", "reason": str(exc)})
         return 2
     if issue.get("number") != issue_number or issue.get("pull_request") is not None:
-        _json({"status": "ISSUE_INVALID", "issue": issue_number, "repository": repository,
+        reply({"status": "ISSUE_INVALID", "issue": issue_number, "repository": repository,
                "binding_status": "NOT_EVALUATED", "reason": "GitHub readback is not the requested Issue"})
         return 2
     if issue.get("state") != "open":
-        _json({"status": "ISSUE_CLOSED", "issue": issue_number, "repository": repository,
+        reply({"status": "ISSUE_CLOSED", "issue": issue_number, "repository": repository,
                "issue_state": issue.get("state"), "binding_status": "NOT_EVALUATED",
                "reason": "context is available only for an open Issue"})
         return 2
     try:
         verified = verify_adc(github, issue_number)
     except ADCError as exc:
-        _json({"status": "ADC_UNAVAILABLE", "issue": issue_number, "repository": repository,
+        reply({"status": "ADC_UNAVAILABLE", "issue": issue_number, "repository": repository,
                "issue_state": "open", "binding_status": "NOT_EVALUATED", "reason": str(exc)})
         return 2
     if (verified.pointer.state != "approved"
             or verified.contract.repository.casefold() != repository.casefold()):
-        _json({"status": "ADC_NOT_APPROVED", "issue": issue_number, "repository": repository,
+        reply({"status": "ADC_NOT_APPROVED", "issue": issue_number, "repository": repository,
                "issue_state": "open", "adc_status": verified.pointer.state.upper(),
                "adc_comment_id": verified.pointer.comment_id,
                "adc_sha256": verified.pointer.sha256,
@@ -1360,21 +1375,20 @@ def _context_show(issue_number: int, repository: str, root: Path, github: GitHub
         try:
             epoch = read_current_epoch(github, root, issue_number, verified)
         except (CurrentEpochError, GitHubError, GitError, OSError, ValueError) as exc:
-            _json({"status": "EPOCH_INVALID", "issue": issue_number, "repository": repository,
+            reply({"status": "EPOCH_INVALID", "issue": issue_number, "repository": repository,
                    "binding_status": "INVALID", "reason": str(exc)})
             return 2
-        _json({"status": "ACTIVE_EPOCH", "issue": issue_number, "repository": repository,
+        reply({"status": "ACTIVE_EPOCH", "issue": issue_number, "repository": repository,
                "issue_state": "open", "adc_status": "APPROVED",
                "adc_comment_id": epoch.adc_comment_id, "adc_sha256": epoch.adc_sha256,
                "binding_status": "ACTIVE_EXECUTION_EPOCH",
                "execution_identity_sha256": epoch.sha256, "epoch_id": epoch.epoch_id,
                "historical_binding_provenance": epoch.historical_binding_provenance,
                "frozen_context": {"base_ref": epoch.base_ref, "base_sha": epoch.base_sha40,
-                                  "branch_ref": epoch.branch_ref,
-                                  "workspace_attachment": str(attachment_file)}})
+                                  "branch_ref": epoch.branch_ref}})
         return 0
     if path_has_symlink(binding_path):
-        _json({"status": "BINDING_INVALID", "issue": issue_number, "repository": repository,
+        reply({"status": "BINDING_INVALID", "issue": issue_number, "repository": repository,
                "issue_state": "open", "adc_status": "APPROVED", "binding_status": "INVALID",
                "reason": "ExecutionBinding path traverses a symbolic link"})
         return 2
@@ -1393,12 +1407,11 @@ def _context_show(issue_number: int, repository: str, root: Path, github: GitHub
                         or identity.issue_number != issue_number):
                     raise ExecutionAdoptionError("adoption artifacts do not bind the current repository/Issue")
             except (ExecutionAdoptionError, ExecutionError, OSError, ValueError) as exc:
-                _json({"status": "ADOPTION_INVALID", "issue": issue_number, "repository": repository,
+                reply({"status": "ADOPTION_INVALID", "issue": issue_number, "repository": repository,
                        "issue_state": "open", "adc_status": "APPROVED", "binding_status": "INVALID",
                        "reason": str(exc)})
                 return 2
-            attachment = attached_file
-            _json({"status": "ADOPTED", "issue": issue_number, "repository": repository,
+            reply({"status": "ADOPTED", "issue": issue_number, "repository": repository,
                    "issue_state": "open", "adc_status": "APPROVED",
                    "adc_comment_id": verified.pointer.comment_id, "adc_sha256": verified.pointer.sha256,
                    "binding_status": "ADOPTED_EPOCH", "execution_identity_sha256": identity.sha256,
@@ -1406,11 +1419,10 @@ def _context_show(issue_number: int, repository: str, root: Path, github: GitHub
                    "frozen_context": {"base_ref": identity.selected_base_ref,
                                       "base_sha": identity.selected_base_sha40,
                                       "branch_ref": identity.branch_ref,
-                                      "observed_start_head_sha40": identity.observed_start_head_sha40,
-                                      "workspace_attachment": str(attachment)}})
+                                      "observed_start_head_sha40": identity.observed_start_head_sha40}})
             return 0
     if not binding_path.is_file():
-        _json({"status": "NOT_BOUND", "issue": issue_number, "repository": repository,
+        reply({"status": "NOT_BOUND", "issue": issue_number, "repository": repository,
                "issue_state": "open", "adc_status": "APPROVED",
                "adc_comment_id": verified.pointer.comment_id,
                "adc_sha256": verified.pointer.sha256,
@@ -1419,14 +1431,14 @@ def _context_show(issue_number: int, repository: str, root: Path, github: GitHub
     try:
         binding = read_binding(binding_path)
     except (ExecutionError, OSError, ValueError) as exc:
-        _json({"status": "BINDING_INVALID", "issue": issue_number, "repository": repository,
+        reply({"status": "BINDING_INVALID", "issue": issue_number, "repository": repository,
                "issue_state": "open", "adc_status": "APPROVED", "binding_status": "INVALID",
                "reason": str(exc)})
         return 2
     if (binding.repository.casefold() != repository.casefold() or binding.issue_number != issue_number
             or binding.adc_comment_id != verified.pointer.comment_id
             or binding.adc_sha256 != verified.pointer.sha256):
-        _json({"status": "STALE_BINDING", "issue": issue_number, "repository": repository,
+        reply({"status": "STALE_BINDING", "issue": issue_number, "repository": repository,
                "issue_state": "open", "adc_status": "APPROVED",
                "adc_comment_id": verified.pointer.comment_id,
                "adc_sha256": verified.pointer.sha256, "binding_status": "STALE_ADC",
@@ -1434,21 +1446,21 @@ def _context_show(issue_number: int, repository: str, root: Path, github: GitHub
                "binding_adc_sha256": binding.adc_sha256,
                "frozen_context": {"base_ref": binding.base_ref, "base_sha": binding.base_sha,
                                   "branch_ref": binding.branch_ref,
-                                  "work_directory": binding.work_directory,
+                                  "workspace_matches": Path(binding.work_directory) == root,
                                   "initial_head_sha": binding.initial_head_sha}})
         return 2
     if Path(binding.work_directory) != root:
-        _json({"status": "NOT_BOUND_HERE", "issue": issue_number, "repository": repository,
+        reply({"status": "NOT_BOUND_HERE", "issue": issue_number, "repository": repository,
                "issue_state": "open", "adc_status": "APPROVED",
                "adc_comment_id": verified.pointer.comment_id,
                "adc_sha256": verified.pointer.sha256, "binding_status": "BOUND_ELSEWHERE"})
         return 2
-    _json({"status": "BOUND", "issue": issue_number, "repository": repository,
+    reply({"status": "BOUND", "issue": issue_number, "repository": repository,
            "issue_state": "open", "adc_status": "APPROVED",
            "adc_comment_id": verified.pointer.comment_id,
            "adc_sha256": verified.pointer.sha256, "binding_status": "BOUND",
            "frozen_context": {"base_ref": binding.base_ref, "base_sha": binding.base_sha,
-                              "branch_ref": binding.branch_ref, "work_directory": binding.work_directory,
+                              "branch_ref": binding.branch_ref,
                               "initial_head_sha": binding.initial_head_sha}})
     return 0
 
@@ -3434,12 +3446,12 @@ def _checked_review_record(path: Path) -> tuple[UserReviewSubject, UserReviewRes
 
 
 def _ruleset_operation_plan(
-        github: GitHub, plan_path: Path,
+        github: GitHub, plan_path: Path, owner_decision_comment_id: int | None = None,
         approval_comment_id: int | None = None) -> tuple[dict[str, Any], int | None]:
-    """Bind Ruleset apply to exact plan identity and its authenticated owner decision.
+    """Bind Ruleset apply to its exact plan, V3 owner decision, and two-line approval.
 
-    The approval's carrier Issue comes from the direct GitHub comment's
-    repository-scoped issue_url, never from a fixed migration Issue number.
+    Both comments must be on the Activation Issue of the plan. The order of the
+    checks decides whether the result is a pending approval or a blocked one.
     """
     plan = read_ruleset_plan(plan_path)
     metadata = github.repository_metadata()
@@ -3454,25 +3466,30 @@ def _ruleset_operation_plan(
         raise CLIError("Ruleset plan repository and owner differ from the live GitHub identity")
     if plan["diff"]["operation"] == "noop":
         return plan, None
-    if type(approval_comment_id) is not int or approval_comment_id < 1:
-        raise OwnerDecisionError("missing exact owner operation/subject approval comment ID")
-    carrier = github.issue_comment(plan["activation_issue_number"], approval_comment_id)
-    expected_prefix = f"https://api.github.com/repos/{github.repo}/issues/"
-    url = carrier.get("issue_url") if isinstance(carrier, dict) else None
-    if (not isinstance(url, str) or not url.startswith(expected_prefix)
-            or re.fullmatch(r"[1-9][0-9]*", url[len(expected_prefix):]) is None):
-        raise OwnerDecisionError("Ruleset approval carrier does not belong to a repository Issue")
-    owner_issue_number = int(url[len(expected_prefix):])
-    verified = read_verified_owner_decision(
-        github, issue_number=owner_issue_number, owner_id=plan["owner_id"],
-        operation="RULESET_PLAN_APPLY", subject_sha256=plan["plan_sha256"],
-        repository_id=plan["repository_id"],
-    )
-    if verified.comment_id != approval_comment_id:
-        raise OwnerDecisionError("Ruleset owner decision differs from the exact approval carrier")
-    if (verified.decision.schema in {"PASES_OWNER_DECISION_V2", "PASES_OWNER_DECISION_V3"}
-            and verified.decision.operation_plan_sha256 != plan["plan_sha256"]):
-        raise OwnerDecisionError("owner-local RULESET_PLAN_APPLY decision is bound to another plan")
+    if any(type(value) is not int or value < 1 for value in (owner_decision_comment_id, approval_comment_id)):
+        raise OwnerDecisionError(
+            "missing exact owner operation/subject comment IDs: --owner-decision-comment-id and --approval-comment-id")
+    issue_number = plan["activation_issue_number"]
+    try:
+        carrier = github.issue_comment(issue_number, owner_decision_comment_id)
+        url = carrier.get("issue_url") if isinstance(carrier, dict) else None
+        expected = f"https://api.github.com/repos/{github.repo}/issues/{issue_number}"
+        if not isinstance(url, str) or url.casefold() != expected.casefold():
+            raise OwnerDecisionError("Ruleset owner decision is not on the Activation Issue of the plan")
+        verified = read_verified_owner_decision(
+            github, issue_number=issue_number, owner_id=plan["owner_id"],
+            operation="RULESET_PLAN_APPLY", subject_sha256=plan["plan_sha256"],
+            repository_id=plan["repository_id"],
+        )
+        if verified.comment_id != owner_decision_comment_id:
+            raise OwnerDecisionError("Ruleset owner decision differs from the given decision comment ID")
+        if verified.decision.schema != "PASES_OWNER_DECISION_V3":
+            raise OwnerDecisionError("a Ruleset write requires a V3 owner decision")
+        if verified.decision.operation_plan_sha256 != plan["plan_sha256"]:
+            raise OwnerDecisionError("RULESET_PLAN_APPLY decision is bound to another plan")
+        verify_exact_approval(github, plan, approval_comment_id)
+    except GitHubError as exc:
+        raise OwnerDecisionError(f"Ruleset approval readback failed: {exc}") from exc
     return plan, verified.comment_id
 
 
@@ -4961,6 +4978,7 @@ def execute_chat_confirmed_authorization(
     the resulting V3 evidence remains operator-reported, not host-signed.
     """
     plan = read_authorization_plan(args.plan)
+    refuse_chat_only_exception(plan)
     user_review_context = _validate_owner_authorization_source(args, plan, repository, github)
     result = authorize_chat_confirmed_plan(
         github, root, plan, grant, user_review_context=user_review_context,
@@ -7983,6 +8001,8 @@ def _parser() -> argparse.ArgumentParser:
     restore = adc_commands.add_parser("restore")
     restore.add_argument("issue", type=_positive_number)
     restore.add_argument("destination", type=Path)
+    restore.add_argument("--replace", action="store_true",
+                         help="replace a different local file after a backup next to it")
     restore.add_argument("--repo", help="repository owner/name; defaults to origin")
     preflight = adc_commands.add_parser(
         "preflight", help="read-only candidate ADC path closure or current-worktree scope audit",
@@ -8344,7 +8364,10 @@ def _parser() -> argparse.ArgumentParser:
     ruleset_apply = delivery_commands.add_parser(
         "consumer-activation-ruleset-apply", help="apply one exact owner-approved Ruleset plan")
     ruleset_apply.add_argument("--plan", required=True, type=Path, help="canonical Ruleset plan JSON")
-    ruleset_apply.add_argument("--approval-comment-id", type=_positive_number)
+    ruleset_apply.add_argument("--owner-decision-comment-id", type=_positive_number,
+                       help="comment ID of the V3 owner decision for this plan")
+    ruleset_apply.add_argument("--approval-comment-id", type=_positive_number,
+                       help="comment ID of the two-line approval for this plan")
     ruleset_apply.add_argument("--repo", help="repository owner/name; defaults to origin")
     ruleset_apply.add_argument("--root", type=Path, help="repository root; defaults to the current checkout")
     owner_plan = delivery_commands.add_parser(
@@ -8460,7 +8483,10 @@ def _parser() -> argparse.ArgumentParser:
     admin_apply = delivery_commands.add_parser(
         "consumer-activation-admin-apply", help="apply an exact-approved Ruleset plan with local isolated device auth")
     admin_apply.add_argument("--plan", required=True, type=Path)
-    admin_apply.add_argument("--approval-comment-id", type=_positive_number)
+    admin_apply.add_argument("--owner-decision-comment-id", type=_positive_number,
+                       help="comment ID of the V3 owner decision for this plan")
+    admin_apply.add_argument("--approval-comment-id", type=_positive_number,
+                       help="comment ID of the two-line approval for this plan")
     admin_apply.add_argument("--auth-mode", choices=("isolated-gh-device",), default="isolated-gh-device",
                              help="the only supported mode is isolated browser device authentication")
     admin_apply.add_argument("--repo", help="repository owner/name; defaults to origin")
@@ -8666,7 +8692,13 @@ def _run(args: argparse.Namespace) -> int:
         if args.namespace == "context":
             root = _runtime_root(args)
             repository = args.repo or discover_repository(root)
-            return _context_show(args.issue, repository, root, operation_client(GitHub(repository)))
+            try:
+                return _context_show(args.issue, repository, root, operation_client(GitHub(repository)))
+            except (OSError, ValueError) as exc:
+                hidden = _without_workspace_path(str(exc), root)
+                if hidden == str(exc):
+                    raise
+                raise CLIError(hidden) from None
 
         if args.namespace in {"work", "pr", "audit", "delivery", "user-review", "recovery"}:
             root = _runtime_root(args)
@@ -8851,7 +8883,8 @@ def _run(args: argparse.Namespace) -> int:
                     authorized_plan_sha: str | None = None
                     if args.verb == "consumer-activation-admin-apply":
                         try:
-                            plan, _decision_id = _ruleset_operation_plan(github, args.plan, args.approval_comment_id)
+                            plan, _decision_id = _ruleset_operation_plan(
+                                github, args.plan, args.owner_decision_comment_id, args.approval_comment_id)
                         except OwnerDecisionError as exc:
                             if "missing exact owner operation/subject" in str(exc):
                                 _json({"status": "PENDING_APPROVAL", "stage": "AWAIT_OWNER_POLICY_DECISION",
@@ -8860,11 +8893,6 @@ def _run(args: argparse.Namespace) -> int:
                             raise
                         _verify_activation_plan_checkpoint(root, repository, plan)
                         authorized_plan_sha = plan["plan_sha256"]
-                        if plan["diff"]["operation"] != "noop" and args.approval_comment_id is None:
-                            _json({"status": "PENDING_APPROVAL", "stage": "AWAIT_OWNER_POLICY_DECISION",
-                                   "plan_path": str(args.plan), "plan_sha256": authorized_plan_sha,
-                                   "reasons": ["the isolated owner relay must return the exact Issue #57 approval comment ID"]})
-                            return 2
                     with temporary_admin_client(repository, auth_mode=args.auth_mode) as admin:
                         profile = load_profile(root)
                         if profile.activation_issue_number != 57:
@@ -9010,7 +9038,8 @@ def _run(args: argparse.Namespace) -> int:
                     return _blocked_result((str(exc),))
             if args.verb == "consumer-activation-ruleset-apply":
                 try:
-                    plan, _decision_id = _ruleset_operation_plan(github, args.plan, args.approval_comment_id)
+                    plan, _decision_id = _ruleset_operation_plan(
+                        github, args.plan, args.owner_decision_comment_id, args.approval_comment_id)
                     if plan["diff"]["operation"] == "noop":
                         with temporary_admin_client(repository) as admin:
                             policy = _verify_ruleset_noop(admin, plan)
@@ -9256,8 +9285,11 @@ def _run(args: argparse.Namespace) -> int:
                        "state": verified.pointer.state,
                        "requirement_ids": verified.contract.requirement_ids})
                 return 0
-            verified = restore_adc(github, args.issue, args.destination)
+            restored = restore_adc(github, args.issue, args.destination, replace=args.replace)
+            verified = restored.verified
             _json({"status": "RESTORED", "issue": args.issue, "destination": str(args.destination),
+                   "changed": restored.changed,
+                   "backup": None if restored.backup is None else str(restored.backup),
                    "comment_id": verified.pointer.comment_id, "adc_sha256": verified.pointer.sha256,
                    "byte_length": verified.pointer.byte_length})
             return 0

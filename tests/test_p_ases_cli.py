@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import ast
 import contextlib
 import copy
 import hashlib
 import io
 import itertools
 import json
+import re
 import sys
 import tempfile
 import time
@@ -1211,10 +1213,10 @@ class PasesCLITests(unittest.TestCase):
                          ("consumer-activation-ruleset-plan", Path("/tmp/pases-plan.json")))
         apply = _parser().parse_args([
             "delivery", "consumer-activation-ruleset-apply", "--plan", "/tmp/pases-plan.json",
-            "--approval-comment-id", "123", "--root", str(ROOT),
+            "--owner-decision-comment-id", "122", "--approval-comment-id", "123", "--root", str(ROOT),
         ])
-        self.assertEqual((apply.verb, apply.plan, apply.approval_comment_id),
-                         ("consumer-activation-ruleset-apply", Path("/tmp/pases-plan.json"), 123))
+        self.assertEqual((apply.verb, apply.plan, apply.owner_decision_comment_id, apply.approval_comment_id),
+                         ("consumer-activation-ruleset-apply", Path("/tmp/pases-plan.json"), 122, 123))
         no_approval = _parser().parse_args([
             "delivery", "consumer-activation-ruleset-apply", "--plan", "/tmp/pases-plan.json",
             "--root", str(ROOT),
@@ -1225,6 +1227,7 @@ class PasesCLITests(unittest.TestCase):
             "--repo", "puchinya/ai-agent-workflow", "--root", str(ROOT),
         ])
         self.assertIsNone(admin_apply.approval_comment_id)
+        self.assertIsNone(admin_apply.owner_decision_comment_id)
         self.assertEqual(admin_apply.auth_mode, "isolated-gh-device")
         admin_plan = _parser().parse_args([
             "delivery", "consumer-activation-admin-plan", "--output", "/tmp/pases-plan.json",
@@ -1338,7 +1341,7 @@ class PasesCLITests(unittest.TestCase):
             },
             issue_comment=lambda issue, comment_id: {
                 "id": comment_id,
-                "issue_url": "https://api.github.com/repos/puchinya/ai-agent-workflow/issues/63",
+                "issue_url": "https://api.github.com/repos/puchinya/ai-agent-workflow/issues/57",
             },
         )
         with patch("p_ases.cli._runtime_root", return_value=ROOT), \
@@ -1351,8 +1354,8 @@ class PasesCLITests(unittest.TestCase):
                 patch("p_ases.cli._json") as emit:
             result = main([
                 "delivery", "consumer-activation-ruleset-apply", "--plan", "/tmp/pases-plan.json",
-                "--approval-comment-id", "123", "--repo", "puchinya/ai-agent-workflow",
-                "--root", str(ROOT),
+                "--owner-decision-comment-id", "122", "--approval-comment-id", "123",
+                "--repo", "puchinya/ai-agent-workflow", "--root", str(ROOT),
             ])
         self.assertEqual(result, 2)
         self.assertEqual(emit.call_args.args[0]["status"], "PENDING_APPROVAL")
@@ -1604,6 +1607,173 @@ class PasesCLITests(unittest.TestCase):
                 )
         validate.assert_called_once_with(github, plan, raw)
         preflight.assert_called_once()
+
+    # Each place that opens the administrator login: the function, then the conditions around the call.
+    ADMIN_LOGINS = {
+        ("consumer-activation-admin-plan", "consumer-activation-admin-apply"): 1,
+        ("consumer-activation-preflight",): 1,
+        ("consumer-activation-ruleset-plan",): 1,
+        ("consumer-activation-ruleset-apply", "noop"): 1,
+        ("consumer-activation-setup", "activation_skip_requires_admin"): 1,
+        ("consumer-activation-setup", "activation_setup_requires_admin"): 1,
+        ("consumer-activation-verify", "activation_pr_requires_admin"): 1,
+        ("_perform_authorized_merge", 57, "activation_pr_requires_admin"): 1,
+        ("finalize", 63, 64, "schema_version", 2): 1,
+    }
+
+    @staticmethod
+    def admin_logins(source):
+        """Return the enclosing function or command of each login, with the words of its conditions."""
+        found = []
+
+        def words(node):
+            names = [item.value if isinstance(item, ast.Constant) else item.attr if isinstance(item, ast.Attribute)
+                     else item.id for item in ast.walk(node)
+                     if isinstance(item, (ast.Constant, ast.Attribute, ast.Name))]
+            return [name for name in names if isinstance(name, (str, int)) and not isinstance(name, bool)]
+
+        def visit(node, function, conditions):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                function, conditions = node.name, []
+            if (isinstance(node, ast.Call)
+                    and "temporary_admin_client" in (getattr(node.func, "id", ""), getattr(node.func, "attr", ""))):
+                found.append((function, tuple(conditions)))
+            for name, value in ast.iter_fields(node):
+                inner = conditions + words(node.test) if isinstance(node, ast.If) and name == "body" else conditions
+                for child in value if isinstance(value, list) else [value]:
+                    if isinstance(child, ast.AST):
+                        visit(child, function, inner)
+
+        visit(ast.parse(source), None, [])
+        return found
+
+    @staticmethod
+    def admin_login_uses(source):
+        """Name each use of the login in one module: its definition, its import, a direct call, or another use."""
+        name, tree = "temporary_admin_client", ast.parse(source)
+        called = {id(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
+        uses = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef) and node.name == name:
+                uses.append("definition")
+            elif isinstance(node, ast.alias) and name in (node.name, node.asname):
+                uses.append("other" if node.asname else "import")
+            elif isinstance(node, ast.Name) and node.id == name:
+                uses.append("call" if id(node) in called else "other")
+            elif (isinstance(node, ast.Attribute) and node.attr == name
+                  or isinstance(node, ast.Constant) and isinstance(node.value, str) and name in node.value):
+                uses.append("other")
+        return sorted(uses, key=["definition", "import", "call", "other"].index)
+
+    def listed_logins(self, logins):
+        """Count the logins of each listed operation, and return the logins outside the list."""
+        counts, outside = dict.fromkeys(self.ADMIN_LOGINS, 0), []
+        for function, conditions in logins:
+            present = {function, *conditions}
+            operations = [key for key in self.ADMIN_LOGINS if set(key) <= present]
+            if len(operations) == 1:
+                counts[operations[0]] += 1
+            else:
+                outside.append((function, conditions))
+        return counts, outside
+
+    def test_every_admin_login_is_in_the_list_of_the_specification(self):
+        runtime = ROOT / "runtime/p_ases"
+        sources = {path.name: path.read_text(encoding="utf-8") for path in sorted(runtime.glob("*.py"))}
+        # Any other use of the name could start a login that the list does not show.
+        self.assertEqual({name: uses for name, source in sources.items() if (uses := self.admin_login_uses(source))},
+                         {"admin_auth.py": ["definition"], "cli.py": ["import"] + ["call"] * 9})
+        for added in ("login = temporary_admin_client\nlogin(repository)",
+                      "functools.partial(temporary_admin_client, repository)()",
+                      'getattr(admin_auth, "temporary_admin_client")(repository)',
+                      "admin_auth.temporary_admin_client(repository)",
+                      "from .admin_auth import temporary_admin_client as login"):
+            with self.subTest(added=added):
+                self.assertNotEqual(self.admin_login_uses(sources["cli.py"] + "\n" + added + "\n"),
+                                    ["import"] + ["call"] * 9)
+        users = [name for name, source in sources.items() if self.admin_logins(source)]
+        self.assertEqual(users, ["cli.py"])
+        logins = self.admin_logins(sources["cli.py"])
+        self.assertEqual(len(logins), 9)
+        self.assertEqual(self.listed_logins(logins), (self.ADMIN_LOGINS, []))
+
+        specification = (ROOT / "docs/specs/workflow-spec.md").read_text(encoding="utf-8")
+        section = specification.split('<a id="req-f01-206"></a>', 1)[1].split('<a id="req-f01-', 2)[1]
+        rows = [line.split("|")[1] for line in section.splitlines() if line.startswith("| ")][1:]
+        commands = {word for key in self.ADMIN_LOGINS for word in key
+                    if isinstance(word, str) and word.startswith("consumer-activation-")}
+        self.assertEqual(set(re.findall(r"`delivery (consumer-activation-[a-z-]+)`", " ".join(rows))), commands)
+        self.assertEqual(sum("`delivery finalize`" in row for row in rows), 1)
+        self.assertEqual(sum("`execute_chat_confirmed_authorization`" in row for row in rows), 1)
+        self.assertEqual(len(rows), 7)
+
+        added = sources["cli.py"] + "\n\ndef another(repository):\n    with temporary_admin_client(repository):\n        pass\n"
+        self.assertEqual(self.listed_logins(self.admin_logins(added))[1], [("another", ())])
+        second = sources["cli.py"].replace(
+            "                        result = ruleset_preflight(root, admin)\n",
+            "                        result = ruleset_preflight(root, admin)\n"
+            "                    with temporary_admin_client(repository) as admin:\n                        pass\n")
+        self.assertNotEqual(self.listed_logins(self.admin_logins(second)), (self.ADMIN_LOGINS, []))
+
+    def test_setup_without_ruleset_logs_in_only_after_a_denied_write(self):
+        fake_github = SimpleNamespace(repo="puchinya/ai-agent-workflow")
+        for required in (True, False):
+            with self.subTest(required=required), \
+                    patch("p_ases.cli._runtime_root", return_value=ROOT), \
+                    patch("p_ases.cli.discover_repository", return_value="puchinya/ai-agent-workflow"), \
+                    patch("p_ases.cli.GitHub", return_value=fake_github), \
+                    patch("p_ases.cli.activation_skip_requires_admin", return_value=required), \
+                    patch("p_ases.cli.temporary_admin_client",
+                          return_value=contextlib.nullcontext(fake_github)) as login, \
+                    patch("p_ases.cli.setup_consumer_activation", return_value={"status": "ACTIVE"}), \
+                    patch("p_ases.cli._json"):
+                status = main(["delivery", "consumer-activation-setup", "--skip-ruleset", "--repo",
+                               "puchinya/ai-agent-workflow", "--root", str(ROOT)])
+                self.assertEqual((status, login.called), (0, required))
+
+    def test_the_merge_logs_in_only_for_a_v2_setup_pull_request(self):
+        from p_ases.cli import _perform_authorized_merge
+
+        repository = "puchinya/ai-agent-workflow"
+        github = SimpleNamespace(repo=repository)
+        cases = ((57, True, None, True), (57, False, None, False), (63, True, None, False),
+                 (57, True, "PASES_CONSUMER_ACTIVATION_SKIP_MERGE_SCOPE_V1", False),
+                 (57, True, "PASES_OWNER_EXCEPTION_MERGE_SCOPE_V1", False))
+        for issue, v2_setup, schema, expected in cases:
+            plan = {"plan_sha256": "f" * 64, "repository": repository, "target_issue_number": issue,
+                    "pr_number": 72, "pr_head_sha40": "c" * 40, "details": {"schema": schema}}
+            exception = schema == "PASES_OWNER_EXCEPTION_MERGE_SCOPE_V1"
+            decision = {"status": "AUTHORIZED", "operation": "PR_MERGE", "chat_signature": False,
+                        "evidence_type": "PASES_OWNER_DECISION_V4" if exception else "PASES_OWNER_DECISION_V3",
+                        "evidence_channel": "operator_reported_cli_v1" if exception else "chat_confirmed_gh_v1",
+                        "owner_decision_comment_id": 123}
+            with self.subTest(issue=issue, v2_setup=v2_setup, schema=schema), \
+                    tempfile.TemporaryDirectory() as temporary, \
+                    patch("p_ases.cli.activation_pr_requires_admin", return_value=v2_setup), \
+                    patch("p_ases.cli.temporary_admin_client",
+                          return_value=contextlib.nullcontext(github)) as login, \
+                    patch("p_ases.cli._owner_merge_gate", side_effect=CLIError("stop after the login")):
+                with self.assertRaisesRegex(CLIError, "stop after the login"):
+                    _perform_authorized_merge(object(), Path(temporary), github, plan, decision)
+                self.assertEqual(login.called, expected)
+
+    def test_ruleset_apply_logs_in_only_to_verify_an_unchanged_ruleset(self):
+        fake_github = SimpleNamespace(repo="puchinya/ai-agent-workflow")
+        policy = {"ruleset_id": 1, "applied_record_id": 2, "effective_policy_sha256": "b" * 64}
+        for operation, expected in (("noop", (0, True)), ("update", (2, False))):
+            plan = {"plan_sha256": "a" * 64, "diff": {"operation": operation}}
+            with self.subTest(operation=operation), \
+                    patch("p_ases.cli._runtime_root", return_value=ROOT), \
+                    patch("p_ases.cli.discover_repository", return_value="puchinya/ai-agent-workflow"), \
+                    patch("p_ases.cli.GitHub", return_value=fake_github), \
+                    patch("p_ases.cli._ruleset_operation_plan", return_value=(plan, None)), \
+                    patch("p_ases.cli.temporary_admin_client",
+                          return_value=contextlib.nullcontext(fake_github)) as login, \
+                    patch("p_ases.cli._verify_ruleset_noop", return_value=policy), \
+                    patch("p_ases.cli._json"):
+                status = main(["delivery", "consumer-activation-ruleset-apply", "--plan", "/tmp/plan.json",
+                               "--repo", "puchinya/ai-agent-workflow", "--root", str(ROOT)])
+                self.assertEqual((status, login.called), expected)
 
     def test_activation_setup_pending_stage_is_not_a_success_exit_code(self):
         fake_github = SimpleNamespace(repo="puchinya/ai-agent-workflow")

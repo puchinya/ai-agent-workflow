@@ -6,9 +6,9 @@ import json
 import sys
 import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
@@ -91,8 +91,6 @@ class ProjectContextCLITests(unittest.TestCase):
             self.assertEqual(result["status"], "UNAVAILABLE")
 
     def test_gate_policy_rejects_malformed_profile_before_github_issue_read(self):
-        from unittest.mock import Mock
-
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             config = root / ".agent/project.json"
@@ -195,6 +193,127 @@ class ProjectContextCLITests(unittest.TestCase):
             self.assertEqual(result["status"], "ADC_UNAVAILABLE")
             self.assertEqual(result["binding_status"], "NOT_EVALUATED")
             self.assertFalse((root / ".p_ases").exists())
+
+    def show(self, root, *, adc=None, epoch=None, identity=None):
+        """Run the command and return its exit code, its result, and the exact output."""
+        github = SimpleNamespace(issue=lambda number: {"number": number, "state": "open"})
+        output = io.StringIO()
+        with patch("p_ases.cli.GitHub", return_value=github), \
+                patch("p_ases.cli.verify_adc", **(adc or {"return_value": self.verified_adc()})), \
+                patch("p_ases.cli.read_current_epoch", **(epoch or {})), \
+                patch("p_ases.cli.read_execution_identity", **(identity or {})), \
+                contextlib.redirect_stdout(output):
+            status = main(["context", "show", "32", "--root", str(root), "--repo", "owner/repo"])
+        text = output.getvalue()
+        return status, json.loads(text), text
+
+    def bind(self, root, *, digest="a" * 64, work_directory=None):
+        write_binding(execution_binding_path(root, 32), ExecutionBinding(
+            "owner/repo", 32, 99, digest, "main", "b" * 40, "pases/issue-32",
+            str(work_directory or root), "b" * 40))
+
+    def test_no_state_of_the_context_shows_a_workspace_path(self):
+        frozen = {"base_ref": "main", "base_sha": "b" * 40, "branch_ref": "pases/issue-32"}
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            elsewhere = home / "elsewhere"
+            cases = (
+                ("BOUND", 0, {}, frozen | {"initial_head_sha": "b" * 40}),
+                ("STALE_BINDING", 2, {"digest": "d" * 64},
+                 frozen | {"workspace_matches": True, "initial_head_sha": "b" * 40}),
+                ("STALE_BINDING", 2, {"digest": "d" * 64, "work_directory": elsewhere},
+                 frozen | {"workspace_matches": False, "initial_head_sha": "b" * 40}),
+                ("NOT_BOUND_HERE", 2, {"work_directory": elsewhere}, None),
+            )
+            for number, (name, expected, options, context) in enumerate(cases):
+                with self.subTest(state=name, options=sorted(options)):
+                    root = home / str(number)
+                    root.mkdir()
+                    self.bind(root, **options)
+                    before = execution_binding_path(root, 32).read_bytes()
+                    status, result, text = self.show(root)
+                    self.assertEqual((status, result["status"]), (expected, name))
+                    self.assertEqual(result.get("frozen_context"), context)
+                    self.assertNotIn(json.dumps(str(home))[1:-1], text)
+                    self.assertEqual(execution_binding_path(root, 32).read_bytes(), before)
+
+    def test_an_epoch_shows_no_path_of_its_local_attachment(self):
+        from p_ases.cli import current_epoch_paths
+        from p_ases.execution import AdoptedExecutionEpoch
+        from p_ases.execution_adoption import adoption_path
+
+        epoch = SimpleNamespace(
+            adc_comment_id=99, adc_sha256="a" * 64, sha256="e" * 64, epoch_id="epoch-1",
+            historical_binding_provenance=None, base_ref="main", base_sha40="b" * 40,
+            branch_ref="pases/issue-32")
+        adopted = Mock(spec=AdoptedExecutionEpoch)
+        for name, value in {"repository": "owner/repo", "issue_number": 32, "sha256": "e" * 64, "adoption_id": "adoption-1",
+                            "selected_base_ref": "main", "selected_base_sha40": "b" * 40,
+                            "branch_ref": "pases/issue-32", "observed_start_head_sha40": "c" * 40}.items():
+            setattr(adopted, name, value)
+        cases = (("ACTIVE_EPOCH", lambda root: current_epoch_paths(root, 32)[1],
+                  {"epoch": {"return_value": epoch}}, {"base_ref", "base_sha", "branch_ref"}),
+                 ("ADOPTED", lambda root: adoption_path(root, 32),
+                  {"identity": {"return_value": adopted}},
+                  {"base_ref", "base_sha", "branch_ref", "observed_start_head_sha40"}))
+        for name, local_file, options, fields in cases:
+            with self.subTest(state=name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                path = local_file(root)
+                path.parent.mkdir(parents=True)
+                path.write_text("{}", encoding="utf-8")
+                status, result, text = self.show(root, **options)
+                self.assertEqual((status, result["status"]), (0, name))
+                self.assertEqual(set(result["frozen_context"]), fields)
+                self.assertNotIn(json.dumps(str(root))[1:-1], text)
+
+    def test_the_reason_of_a_failure_hides_the_root(self):
+        from p_ases.cli import current_epoch_paths
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            failure = OSError(2, "No such file", str(root / "x" / "epoch.json"))
+            status, result, text = self.show(root, adc={"side_effect": ADCError(f"cannot read {root}/adc.md")})
+            self.assertEqual((status, result["status"]), (2, "ADC_UNAVAILABLE"))
+            self.assertEqual(result["reason"], "cannot read <workspace>/adc.md")
+            path = current_epoch_paths(root, 32)[0]
+            path.parent.mkdir(parents=True)
+            path.write_text("{}", encoding="utf-8")
+            status, result, text = self.show(root, epoch={"side_effect": failure})
+            self.assertEqual((status, result["status"]), (2, "EPOCH_INVALID"))
+            self.assertIn("No such file", result["reason"])
+            self.assertIn("<workspace>", result["reason"])
+            self.assertNotIn(json.dumps(str(root))[1:-1], text)
+
+    def test_an_unexpected_file_error_hides_the_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            failure = PermissionError(13, "Permission denied", str(root / ".p_ases" / "epoch.json"))
+            for target in ("current_epoch_paths", "path_has_symlink"):
+                output, errors = io.StringIO(), io.StringIO()
+                github = SimpleNamespace(issue=lambda number: {"number": number, "state": "open"})
+                with self.subTest(target=target), patch("p_ases.cli.GitHub", return_value=github), \
+                        patch("p_ases.cli.verify_adc", return_value=self.verified_adc()), \
+                        patch(f"p_ases.cli.{target}", side_effect=failure), \
+                        contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+                    status = main(["context", "show", "32", "--root", str(root), "--repo", "owner/repo"])
+                self.assertEqual((status, output.getvalue()), (2, ""))
+                self.assertIn("Permission denied", errors.getvalue())
+                self.assertIn("<workspace>", errors.getvalue())
+                self.assertNotIn(root.name, errors.getvalue())
+
+    def test_the_hidden_root_includes_the_windows_forms(self):
+        from p_ases.cli import _without_workspace_path
+
+        root = PureWindowsPath("C:\\work\\repo")
+        for text, expected in (
+                ("cannot read C:\\work\\repo\\a.json", "cannot read <workspace>\\a.json"),
+                ("[Errno 2] No such file: 'C:\\\\work\\\\repo\\\\a.json'",
+                 "[Errno 2] No such file: '<workspace>\\\\a.json'"),
+                ("cannot read C:/work/repo/a.json", "cannot read <workspace>/a.json"),
+                ("the ADC pointer differs", "the ADC pointer differs")):
+            with self.subTest(text=text):
+                self.assertEqual(_without_workspace_path(text, root), expected)
 
 
 if __name__ == "__main__":

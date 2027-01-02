@@ -6,6 +6,7 @@ runtime cannot cryptographically attest the chat host or its user-role metadata.
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
@@ -25,7 +26,7 @@ from .adc import ADCError, is_ordinary_issue_target
 from .phases import PhaseError, resolve_issue_kind
 from .approval_order import APPROVAL_PHRASES, normalized_reply
 from .owner_consent import (
-    END, FIELDS_V2, FIELDS_V3, FIELDS_V4, OPERATIONS, OWNER_ID, REPOSITORY_ID,
+    END, EXCEPTION_OPERATIONS, FIELDS_V2, FIELDS_V3, FIELDS_V4, OPERATIONS, OWNER_ID, REPOSITORY_ID,
     SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, START_V2, START_V3, START_V4,
     OwnerDecisionError, read_verified_owner_decision,
     is_production_owner_repository, owner_identity, validate_with_plan_owner, verified_exception_owner,
@@ -1534,8 +1535,7 @@ def _decision_body_v4(plan: dict[str, Any], predecessor: int | None, *,
         raise OwnerAuthorizationError("V4 owner decisions are limited to ordinary Issue operations")
     if (evidence_channel not in {"operator_reported_cli_v1", "operator_reported_chat_v1"}
             or (evidence_channel == "operator_reported_chat_v1"
-                and plan["operation"] not in {"OWNER_RECOVERY", "OWNER_EXCEPTION_CONTINUE",
-                                                "OWNER_EXCEPTION_COMPLETE"})
+                and plan["operation"] != "OWNER_RECOVERY")
             or (plan["operation"] in {"OWNER_RECOVERY", "OWNER_EXCEPTION_CONTINUE",
                                       "OWNER_EXCEPTION_COMPLETE", "ISSUE_CLOSE"}
                 and (not _positive(plan["pr_number"])
@@ -1851,6 +1851,23 @@ def authorize_plan(
     return result
 
 
+def refuse_chat_only_exception(plan: Any) -> None:
+    """Refuse a chat-only approval of an exception before any GitHub request."""
+    if isinstance(plan, dict) and plan.get("operation") in EXCEPTION_OPERATIONS:
+        raise OwnerAuthorizationError(
+            f"{plan['operation']} needs the recorded approval of owner-authorize-commit, not a chat-only approval")
+
+
+def _without_chat_only_exception(function: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
+    """Run the refusal outside the decorator that reads the repository owner."""
+    @functools.wraps(function)
+    def wrapped(github: Any, root: Path, plan: dict[str, Any], *args: Any, **kwargs: Any) -> dict[str, Any]:
+        refuse_chat_only_exception(plan)
+        return function(github, root, plan, *args, **kwargs)
+    return wrapped
+
+
+@_without_chat_only_exception
 @verified_exception_owner
 def authorize_chat_confirmed_plan(
     github: Any, root: Path, plan: dict[str, Any], grant: ChatApprovalGrant, *,
@@ -1907,7 +1924,7 @@ def authorize_chat_confirmed_plan(
             if revalidated_context != checked["details"]["adoption_plan"]:
                 raise OwnerAuthorizationError("live adoption preflight differs from the exact approved plan")
 
-    if checked["operation"] in {"OWNER_RECOVERY", "OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE"}:
+    if checked["operation"] == "OWNER_RECOVERY":
         if source_validator is None:
             raise OwnerAuthorizationError(f"{checked['operation']} requires a live exact-scope source validator")
         if revalidated_context != checked["details"]:

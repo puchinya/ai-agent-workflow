@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import ast
 import contextlib
 import json
 import hashlib
 import io
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -327,7 +329,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
             72, head, commit_title="Exact title", commit_message="Exact message",
         )
 
-    def test_exception_decision_uses_exact_v4_chat_scope(self):
+    def test_exception_decision_uses_the_recorded_approval_channel_only(self):
         plan = {
             "operation": "OWNER_EXCEPTION_CONTINUE", "repository": REPOSITORY,
             "issue_number": 71, "target_issue_number": 71,
@@ -335,15 +337,18 @@ class OwnerAuthorizationTests(unittest.TestCase):
             "approval_scope_sha256": "c" * 64,
             "pr_number": 75, "pr_head_sha40": PLAN_HEAD,
         }
-        body = _decision_body_v4(
-            plan, 700, evidence_channel="operator_reported_chat_v1",
-        )
-        decision = parse_owner_decision(body)
-        self.assertEqual(decision.operation, "OWNER_EXCEPTION_CONTINUE")
-        self.assertEqual(decision.schema, SCHEMA_V4)
-        self.assertEqual(decision.evidence_channel, "operator_reported_chat_v1")
-        self.assertEqual(decision.pr_number, 75)
-        self.assertEqual(decision.predecessor_comment_id, 700)
+        decision = parse_owner_decision(_decision_body_v4(plan, 700))
+        self.assertEqual(
+            (decision.operation, decision.schema, decision.evidence_channel, decision.pr_number,
+             decision.predecessor_comment_id),
+            ("OWNER_EXCEPTION_CONTINUE", SCHEMA_V4, "operator_reported_cli_v1", 75, 700))
+        for operation in ("OWNER_EXCEPTION_CONTINUE", "OWNER_EXCEPTION_COMPLETE"):
+            with self.subTest(operation=operation), self.assertRaisesRegex(OwnerAuthorizationError, "channel"):
+                _decision_body_v4(plan | {"operation": operation}, 700,
+                                  evidence_channel="operator_reported_chat_v1")
+        recovery = _decision_body_v4(plan | {"operation": "OWNER_RECOVERY"}, 700,
+                                     evidence_channel="operator_reported_chat_v1")
+        self.assertEqual(parse_owner_decision(recovery).evidence_channel, "operator_reported_chat_v1")
 
     def test_bootstrap_path_allowlist_contains_only_canonical_and_generated_mirrors(self):
         self.assertIn("runtime/p_ases/cli.py", BOOTSTRAP_REWORK_PATHS)
@@ -4033,6 +4038,91 @@ class ApprovalRequestTests(unittest.TestCase):
             self.github.body = SUMMARY
             with self.assertRaisesRegex(OwnerAuthorizationError, "moved"):
                 cli._require_review_request(self.github, REPOSITORY, 130, 131, "6" * 40)
+
+
+class GitBoundaryTests(unittest.TestCase):
+    """Only git.py starts a Git command."""
+
+    DIRECT = {"admin_auth.py", "git.py", "github.py", "implementation_scope.py", "process.py"}
+    THROUGH_PROCESS = {"delivery_run.py", "gate_policy.py"}
+
+    @staticmethod
+    def program_starts(source):
+        """Tell how a module can start a program: directly, through process.py, or not at all."""
+        found = set()
+        for node in ast.walk(ast.parse(source)):
+            imported = ([item.name for item in node.names] if isinstance(node, ast.Import)
+                        else [node.module or "", *(item.name for item in node.names)]
+                        if isinstance(node, ast.ImportFrom) else [])
+            names = imported + ([node.attr] if isinstance(node, ast.Attribute) else [])
+            if isinstance(node, ast.Call):  # For example, importlib.import_module("subprocess").
+                names += [item.value for item in node.args if isinstance(item, ast.Constant)
+                          and item.value in {"subprocess", "pty"}]
+            if isinstance(node, ast.ImportFrom) and node.module == "process" or "run_process" in names:
+                found.add("process")
+            if any(re.fullmatch(r"subprocess|_posixsubprocess|pty|system|popen|startfile|create_subprocess_\w+"
+                                r"|exec[lv]\w*|spawn[lv]\w*|posix_spawn\w*", name) for name in names):
+                found.add("direct")
+        return found
+
+    @staticmethod
+    def git_words(source):
+        """Find each string, also a part of an f-string, that is or starts with a Git program."""
+        return [node.value for node in ast.walk(ast.parse(source))
+                if isinstance(node, ast.Constant) and isinstance(node.value, str)
+                and re.match(r"\s*(\S*[/\\])?git(\.exe)?(\s|$)", node.value)]
+
+    def test_only_the_git_module_starts_a_git_command(self):
+        runtime = ROOT / "runtime/p_ases"
+        sources = {path.relative_to(runtime).as_posix(): path.read_text(encoding="utf-8")
+                   for path in sorted(runtime.rglob("*.py"))}
+        starts = {name: self.program_starts(source) for name, source in sources.items()}
+        self.assertEqual({name for name, kinds in starts.items() if "direct" in kinds}, self.DIRECT)
+        self.assertEqual({name for name, kinds in starts.items() if "process" in kinds}, self.THROUGH_PROCESS)
+        commands = {name: words for name in (self.DIRECT | self.THROUGH_PROCESS) - {"git.py"}
+                    if (words := self.git_words(sources[name]))}
+        # The verification runner gets this one fixed command as data.
+        self.assertEqual(commands, {"gate_policy.py": ["git"]})
+        self.assertEqual(sources["gate_policy.py"].count('("git", "diff", "--check")'), 1)
+        for added in ("import subprocess", "from subprocess import run as r", "from os import system",
+                      'os.system("git status")', 'os.execvp("git", words)', "asyncio.create_subprocess_exec(program)",
+                      'importlib.import_module("subprocess")', "from .process import run_process",
+                      "from . import process\nprocess.run_process(words)"):
+            with self.subTest(added=added):
+                self.assertTrue(self.program_starts(sources["current_base.py"] + "\n" + added + "\n"))
+        for added in ('G = "git"\nsubprocess.run([G, "show"])', 'subprocess.run(["env", "git", "show"])',
+                      'os.system(f"git show {ref}")', 'subprocess.run("git show".split())',
+                      'subprocess.run([shutil.which("git"), "show"])', 'subprocess.run([*["git"], "show"])',
+                      'subprocess.run(["/usr/bin/git", "log"])', 'subprocess.run(["C:\\\\bin\\\\git.exe"])'):
+            with self.subTest(added=added):
+                self.assertTrue(self.git_words(sources["process.py"] + "\n" + added + "\n"))
+
+    def test_the_target_profile_comes_from_the_exact_commit(self):
+        from p_ases import current_base
+
+        self.assertFalse(hasattr(current_base, "github_profile_bytes"))
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+
+            def git(*words):
+                return subprocess.run(
+                    ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                     "-c", "core.autocrlf=false", *words],
+                    cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+
+            git("init", "-b", "main")
+            git("commit", "--allow-empty", "-m", "no profile")
+            empty = git("rev-parse", "HEAD")
+            (root / ".agent").mkdir()
+            (root / ".agent/project.json").write_bytes(b'{"name":"\xe3\x81\x82"}\r\n')
+            git("add", ".agent/project.json")
+            git("commit", "-m", "profile")
+            commit = git("rev-parse", "HEAD")
+            (root / ".agent/project.json").write_bytes(b"changed later")
+            self.assertEqual(current_base.activation_profile_bytes_at_commit(root, commit),
+                             b'{"name":"\xe3\x81\x82"}\r\n')
+            with self.assertRaises(current_base.GitError):
+                current_base.activation_profile_bytes_at_commit(root, empty)
 
 
 if __name__ == "__main__":

@@ -90,10 +90,10 @@ Ruleset planning, ownership proof, and effective-policy verification belong only
 python -m p_ases delivery owner-authorize-plan RULESET_PLAN_APPLY --ruleset-plan PLAN_PATH --output OWNER_PLAN_PATH
 ```
 
-For `RULESET_PLAN_APPLY`, `owner-authorize-commit` is intentionally fail-closed. The in-process chat integration must revalidate the exact plan and authenticated owner, post via `gh`, and direct/list/direct read back both the V3 record and the existing two-line approval on the Activation Issue. Pass that approval comment ID to the existing Admin apply continuation.
+For `RULESET_PLAN_APPLY`, `owner-authorize-commit` is intentionally fail-closed. The in-process chat integration must revalidate the exact plan and authenticated owner, post via `gh`, and direct/list/direct read back both the V3 record and the existing two-line approval on the Activation Issue. The result of the integration contains both comment IDs. Pass both to the existing Admin apply continuation: `owner_decision_comment_id` is the V3 record, and `ruleset_approval_comment_id` is the two-line approval.
 
 ```sh
-python -m p_ases delivery consumer-activation-admin-apply --plan CHECKPOINT_PLAN_PATH --approval-comment-id OWNER_APPROVAL_COMMENT_ID
+python -m p_ases delivery consumer-activation-admin-apply --plan CHECKPOINT_PLAN_PATH --owner-decision-comment-id OWNER_DECISION_COMMENT_ID --approval-comment-id RULESET_APPROVAL_COMMENT_ID
 ```
 
 Admin browser-device authentication is the only supported mode. It runs `gh auth login --hostname github.com --web --git-protocol https --insecure-storage` with a fresh mode-0700 private `GH_CONFIG_DIR`; an owner-controlled local interactive terminal must display and complete the device flow. The login and Admin API children remove all ambient GitHub token variables, and normal `gh` configuration remains unchanged. If locality, device authentication, owner identity, or complete Admin policy readback is unavailable, stop without an Admin request that could write state. There is no PAT, App, Network-secret, ordinary-auth, or SDK fallback. Cleanup deletes only the private config and does not revoke the OAuth grant. Never request, print, or store an Admin credential in chat.

@@ -12,9 +12,11 @@
 - [2 Requirements traceability](#2-requirements-traceability)
 - [3 DES-RT-001 Architecture](#3-des-rt-001-architecture)
 - [4 DES-RT-002 Data flow and ownership](#4-des-rt-002-data-flow-and-ownership)
-  - [4.1 DES-RT-003 Implementation-base resolution ownership](#41-des-rt-003-implementation-base-resolution-ownership)
-  - [4.2 DES-RT-004 Workspace binding and publication](#42-des-rt-004-workspace-binding-and-publication)
-  - [4.3 DES-RT-005 Review-PR establishment sequence](#43-des-rt-005-review-pr-establishment-sequence)
+  - [4.1 DES-RT-035 Context result without a local path](#41-des-rt-035-context-result-without-a-local-path)
+  - [4.2 DES-RT-036 Contract restore with a backup](#42-des-rt-036-contract-restore-with-a-backup)
+  - [4.3 DES-RT-003 Implementation-base resolution ownership](#43-des-rt-003-implementation-base-resolution-ownership)
+  - [4.4 DES-RT-004 Workspace binding and publication](#44-des-rt-004-workspace-binding-and-publication)
+  - [4.5 DES-RT-005 Review-PR establishment sequence](#45-des-rt-005-review-pr-establishment-sequence)
 - [5 DES-RT-006 Failure handling](#5-des-rt-006-failure-handling)
 - [6 Migration gate policy](#6-migration-gate-policy)
 - [7 DES-F01 Consumer Activation setup](#7-des-f01-consumer-activation-setup)
@@ -33,6 +35,8 @@
   - [10.3 DES-OAC-004 Single-use write and read-only recovery](#103-des-oac-004-single-use-write-and-read-only-recovery)
   - [10.4 DES-OAC-006 Compatibility-preserving recovery](#104-des-oac-006-compatibility-preserving-recovery)
   - [10.5 DES-OAC-009 Generic Owner Recovery authority](#105-des-oac-009-generic-owner-recovery-authority)
+  - [10.6 DES-OAC-013 Refusal of chat-only exception approvals](#106-des-oac-013-refusal-of-chat-only-exception-approvals)
+  - [10.7 DES-OAC-014 Git calls only in the Git module](#107-des-oac-014-git-calls-only-in-the-git-module)
 - [11 Main integration runtime](#11-main-integration-runtime)
   - [11.1 DES-F01-111 Current ADC marker validation](#111-des-f01-111-current-adc-marker-validation)
   - [11.2 DES-F01-112 Read-only integration evidence validation](#112-des-f01-112-read-only-integration-evidence-validation)
@@ -120,9 +124,11 @@
 **Stable heading map**
 - [DES-RT-001](#des-rt-001) — 3 DES-RT-001 Architecture
 - [DES-RT-002](#des-rt-002) — 4 DES-RT-002 Data flow and ownership
-- [DES-RT-003](#des-rt-003) — 4.1 DES-RT-003 Implementation-base resolution ownership
-- [DES-RT-004](#des-rt-004) — 4.2 DES-RT-004 Workspace binding and publication
-- [DES-RT-005](#des-rt-005) — 4.3 DES-RT-005 Review-PR establishment sequence
+- [DES-RT-035](#des-rt-035) — 4.1 DES-RT-035 Context result without a local path
+- [DES-RT-036](#des-rt-036) — 4.2 DES-RT-036 Contract restore with a backup
+- [DES-RT-003](#des-rt-003) — 4.3 DES-RT-003 Implementation-base resolution ownership
+- [DES-RT-004](#des-rt-004) — 4.4 DES-RT-004 Workspace binding and publication
+- [DES-RT-005](#des-rt-005) — 4.5 DES-RT-005 Review-PR establishment sequence
 - [DES-RT-006](#des-rt-006) — 5 DES-RT-006 Failure handling
 - [DES-F01-001](#des-f01-001) — 7.1 DES-F01-001 Repository-scoped migration routing
 - [DES-F01-002](#des-f01-002) — 7.2 DES-F01-002 Activation locator and setup
@@ -136,6 +142,8 @@
 - [DES-OAC-004](#des-oac-004) — 10.3 DES-OAC-004 Single-use write and read-only recovery
 - [DES-OAC-006](#des-oac-006) — 10.4 DES-OAC-006 Compatibility-preserving recovery
 - [DES-OAC-009](#des-oac-009) — 10.5 DES-OAC-009 Generic Owner Recovery authority
+- [DES-OAC-013](#des-oac-013) — 10.6 DES-OAC-013 Refusal of chat-only exception approvals
+- [DES-OAC-014](#des-oac-014) — 10.7 DES-OAC-014 Git calls only in the Git module
 - [DES-F01-111](#des-f01-111) — 11.1 DES-F01-111 Current ADC marker validation
 - [DES-F01-112](#des-f01-112) — 11.2 DES-F01-112 Read-only integration evidence validation
 - [DES-F01-113](#des-f01-113) — 11.3 DES-F01-113 Create-only evidence writer
@@ -264,15 +272,33 @@ The dependency direction is CLI -> domain modules -> injected GitHub/process bou
 
 When an execution epoch exists, `current_epoch.py` reads its fixed origin and the current approved ADC. All Issues use this reader. Its view combines the unchanged epoch digest with the current pointer and the active Phase Applied record. `issue phase-rework` uses it for one authorized label change from `verification` to `requirements`.
 
+<a id="des-rt-035"></a>
+<a id="des-rt-035-context-result-without-a-local-path"></a>
+### 4.1 DES-RT-035 Context result without a local path
+
+- Implementation modules for REQ-RT-035: `runtime/p_ases/cli.py`.
+
+`context show` builds its result from the identity, the digests, and the Git state. One function prints every result of this command and replaces the root path in a `reason`. It replaces the plain form and the form with doubled backslashes.
+
+<a id="des-rt-036"></a>
+<a id="des-rt-036-contract-restore-with-a-backup"></a>
+### 4.2 DES-RT-036 Contract restore with a backup
+
+- Implementation modules for REQ-RT-036: `runtime/p_ases/adc.py`; `runtime/p_ases/cli.py`.
+
+`adc.py::restore_adc` writes each new file to a temporary file in the same folder, flushes it, and reads it back. A new destination and a backup get their names through a hard link, which fails when the name exists. Like the other writers of the runtime, this needs a file system with hard links. Only the replacement of an existing destination uses `os.replace`.
+
+The name of the backup contains the digest of its bytes, so a repeated command does not overwrite an earlier backup.
+
 <a id="des-rt-003"></a>
 <a id="des-rt-003-implementation-base-resolution-ownership"></a>
-### 4.1 DES-RT-003 Implementation-base resolution ownership
+### 4.3 DES-RT-003 Implementation-base resolution ownership
 
 `cli.py` selects the base ref and prints the result. `work.resolve_base` compares the expected SHA. `git.remote_branch_sha` reads the remote SHA and fetches nothing. An existing binding keeps its frozen base.
 
 <a id="des-rt-004"></a>
 <a id="des-rt-004-workspace-binding-and-publication"></a>
-### 4.2 DES-RT-004 Workspace binding and publication
+### 4.4 DES-RT-004 Workspace binding and publication
 
 `execution.py` stores the binding as a history of rows. All rows have the same frozen fields, and only the ADC fields differ. `work.bind_work` checks the worktree before and after the write. The runtime selects an epoch, an adopted record, or a binding from the stored files, not from the Issue number.
 
@@ -284,7 +310,7 @@ Compatibility: `execution_adoption.py` reads the adoption epoch of Issue #63 and
 
 <a id="des-rt-005"></a>
 <a id="des-rt-005-review-pr-establishment-sequence"></a>
-### 4.3 DES-RT-005 Review-PR establishment sequence
+### 4.5 DES-RT-005 Review-PR establishment sequence
 
 `work.ensure_pull_request` checks the binding, the worktree, and the remote HEAD. It searches the exact base and head, then reuses or creates one pull request. It reads the pull request back, adds a PRBinding to the forward-only history, and stores a checkpoint.
 
@@ -445,6 +471,24 @@ Any drift or unavailable identity blocks.
 The operation journal uses one derived operation ID and append-only Intent/Applied comments. A nonblocking OS lock on that operation ID serializes local writers across processes; a competing apply fails before remote mutation, and process exit releases the lock while durable attempt state remains. A durable local attempt state is written before each remote mutation. Every write is followed by exact direct/list/direct readback.
 
 Ordinary epoch reads reject unmatched Recovery records; the locked apply path may admit only its exact newest pending Intent while resuming, without changing the active root. A complete matching operation returns a read-only NOOP; a uniquely verified partial operation may continue only at its next missing step. A possibly successful ambiguous POST/PUT is never retried. Recovery evidence is authority/status evidence only and cannot satisfy a normal Phase receipt or quality gate.
+
+<a id="des-oac-013"></a>
+<a id="des-oac-013-refusal-of-chat-only-exception-approvals"></a>
+### 10.6 DES-OAC-013 Refusal of chat-only exception approvals
+
+- Implementation modules for REQ-OAC-013: `runtime/p_ases/cli.py`; `runtime/p_ases/owner_authorization.py`; `runtime/p_ases/owner_consent.py`.
+
+Both in-process entries refuse the two exception operations before the code that reads GitHub, including the decorator that verifies the owner of a consumer repository. The writer of V4 decisions also refuses the channel. `read_verified_owner_decision` refuses it for a new application.
+
+The parser of the comments still accepts the channel. A refusal in the parser would make the other decisions of the same Issue unreadable. The reader of applied exceptions in `current_epoch.py` does not change.
+
+<a id="des-oac-014"></a>
+<a id="des-oac-014-git-calls-only-in-the-git-module"></a>
+### 10.7 DES-OAC-014 Git calls only in the Git module
+
+- Implementation modules for REQ-OAC-014: `runtime/p_ases/current_base.py`.
+
+`current_base.py` reads the profile of a commit with `git.py::activation_profile_bytes_at_commit`. A test fixes the list of the modules that can start a program. It also finds a Git command in a string of such a module outside `git.py`.
 
 <a id="issue-71-main-integration-runtime"></a>
 <a id="main-integration-runtime"></a>
@@ -887,7 +931,7 @@ The PRBinding successor verifier receives the same validated epoch from the hist
 
 - Implementation modules for REQ-OEX-002: `runtime/p_ases/owner_recovery.py`; `runtime/p_ases/owner_authorization.py`; `runtime/p_ases/owner_consent.py`; `runtime/p_ases/current_epoch.py`.
 
-Exception continuation uses a new V4 Owner Decision operation, OWNER_EXCEPTION_CONTINUE, carried by the existing direct same-conversation Owner Decision path. It does not reuse OWNER_RECOVERY or infer a decision from text, labels, draft state, or earlier approvals. Its plan SHA, approval-scope SHA, Issue/PR identity, current HEAD/base/ADC, target Phase, waived gates, and allowed paths are re-read immediately before the first write. The writer uses a separately typed append-only Intent/Applied pair and a per-operation nonblocking lock.
+Exception continuation uses the V4 Owner Decision operation OWNER_EXCEPTION_CONTINUE with the channel `operator_reported_cli_v1` ([DES-OAC-013](#des-oac-013)). It does not reuse OWNER_RECOVERY or infer a decision from text, labels, draft state, or earlier approvals. Its plan SHA, approval-scope SHA, Issue/PR identity, current HEAD/base/ADC, target Phase, waived gates, and allowed paths are re-read immediately before the first write. The writer uses a separately typed append-only Intent/Applied pair and a per-operation nonblocking lock.
 
 The Applied record says EXCEPTION_CONTINUED; each waived gate keeps its observed status, and the quality status is NOT_RUN. The existing current-epoch reader may use this record only as an explicit new execution start and never as a Verification, Acceptance, Review, Readiness, User Review, or Delivery result. Subsequent ordinary gates bind the current subject.
 

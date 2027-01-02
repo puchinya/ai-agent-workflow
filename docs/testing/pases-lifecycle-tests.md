@@ -363,7 +363,7 @@ An unknown permission read blocks acceptance of the affected control input with 
 <a id="tst-ur-003-parent-integration-evidence"></a>
 ### 2.3 TST-UR-003 Parent Integration evidence
 
-**Scope:** The parent commands accept only the parent Issue #26, which is closed, so they cannot pass for a new operation. [Issue #140](https://github.com/puchinya/ai-agent-workflow/issues/140) decides how another parent Issue completes.
+**Scope:** The parent commands accept only the parent Issue #26, which is closed, so they cannot pass for a new operation. [Issue #146](https://github.com/puchinya/ai-agent-workflow/issues/146) decides how another parent Issue completes.
 
 **Setup and action:** Remove, duplicate, open, fork, unmerged, out-of-main, and cyclic child records; invert a dependency merge timestamp; alter a merge SHA; omit or stale typed Verification/Acceptance evidence; and submit an arbitrary local PASS JSON with fabricated artifact bytes. Create a real temporary Git commit and bind its actual HEAD SHA to fake GitHub Actions run/job/step/Check Run API records.
 
@@ -401,7 +401,7 @@ Each gate must be checked separately. Final Delivery never authorizes or perform
 <a id="tst-ur-005-parent-user-review"></a>
 ### 2.5 TST-UR-005 Parent User Review
 
-**Scope:** The parent commands accept only the parent Issue #26, which is closed, so they cannot pass for a new operation. [Issue #140](https://github.com/puchinya/ai-agent-workflow/issues/140) decides how another parent Issue completes.
+**Scope:** The parent commands accept only the parent Issue #26, which is closed, so they cannot pass for a new operation. [Issue #146](https://github.com/puchinya/ai-agent-workflow/issues/146) decides how another parent Issue completes.
 
 **Setup and action:** With parent Integration blocked, verify no parent review session starts and `phase:user-review` is not set. With a passing fixed Integration subject, verify the parent phase moves from `integration` to `user-review`, an immutable session binds the parent ADC, six child/merge pairs, and Integration digest, and the first invocation returns pending. Then vary exact parent Issue decision subject, actor identity/type, session timestamp, comment edit/deletion, ADC digest, child merge SHA, and Integration digest.
 
@@ -569,7 +569,7 @@ Simulate process death after a successful POST or PUT but before ownership-recor
 <a id="ora-f01-009-expected-result"></a>
 #### 2.15.1 ORA-F01-009 Expected result
 
-Only the exact unedited owner approval for the unchanged canonical plan permits one POST or one PUT to the uniquely owned repository Ruleset. A persisted write intent lets a fresh invocation recover the exact Ruleset ID/body and predecessor, verify effective policy, and append the matching ownership record with no second write. An unowned same-name Ruleset with no intent cannot be adopted. An exact current state is a no-op. All stale, ambiguous, unauthorized, raced, or unreadable states block without modifying other Rulesets or retrying blindly.
+Only the V3 owner decision and the exact unedited two-line approval for the unchanged canonical plan together permit one POST or one PUT to the uniquely owned repository Ruleset. A persisted write intent lets a fresh invocation recover the exact Ruleset ID/body and predecessor, verify effective policy, and append the matching ownership record with no second write. An unowned same-name Ruleset with no intent cannot be adopted. An exact current state is a no-op. All stale, ambiguous, unauthorized, raced, or unreadable states block without modifying other Rulesets or retrying blindly.
 
 A legacy approval requirement of one plus Ruleset approvals of zero is `MISMATCH`; the legacy requirement is never replaced by the Ruleset value. Successful writes require exact detail and effective-policy readback plus append-only ownership evidence.
 
@@ -635,14 +635,14 @@ After the merge, the Issue stays OPEN with `MERGED_AWAITING_ISSUE_COMPLETION` un
 
 For a valid Activation base transition, `pr ensure` appends a V2 PRBinding and keeps the original ExecutionBinding and V1 PRBinding bytes. Ordinary main drift, an extra commit, a wrong setup PR or merge SHA, a profile mismatch, a changed code patch, a wrong target, or changed evidence is rejected.
 
-**Note:** Two limits prevent this close from the command line today. An Activation that skipped the Ruleset has schema V3. Also, the command opens the administrator session of the policy check only for Issue #63, so another Issue stops with `BLOCKED` today; the tests replace this check. [Issue #140](https://github.com/puchinya/ai-agent-workflow/issues/140) decides the correction.
+**Note:** Two limits prevent this close from the command line today. An Activation that skipped the Ruleset has schema V3. Also, the command opens the administrator session of the policy check only for Issue #63, so another Issue stops with `BLOCKED` today; the tests replace this check. [Issue #144](https://github.com/puchinya/ai-agent-workflow/issues/144) decides the correction.
 
 <a id="tst-f01-014"></a>
 <a id="220-tst-f01-014-activation-admin-session-and-approval-separation"></a>
 <a id="tst-f01-014-activation-admin-session-and-approval-separation"></a>
 ### 2.20 TST-F01-014 Activation admin session and approval separation
 
-**Setup and action:** Use the Activation of this repository. Run each of the two explicit Admin commands with default `--auth-mode isolated-gh-device`. Fake success, failure, and interruption of the exact `gh auth login --hostname github.com --web --git-protocol https --insecure-storage` call; verify a local interactive confirmation, private mode-0700 `GH_CONFIG_DIR`, ambient token stripping, parent `gh` config preservation, owner identity readback, and cleanup. Verify PAT and all other auth modes block before login/client creation.
+**Setup and action:** Use the Activation of this repository. Run `consumer-activation-admin-plan` and `consumer-activation-admin-apply` with default `--auth-mode isolated-gh-device`. Fake success, failure, and interruption of the exact `gh auth login --hostname github.com --web --git-protocol https --insecure-storage` call; verify a local interactive confirmation, private mode-0700 `GH_CONFIG_DIR`, ambient token stripping, parent `gh` config preservation, owner identity readback, and cleanup. Verify PAT and all other auth modes block before login/client creation.
 
 Exercise correct and incorrect owner/repository identity, admin permission, legacy protection, Ruleset inventory, and effective branch-rule responses; include 401/403/429/5xx, malformed data, incomplete pages, and complete/incomplete 404 readbacks. Exercise a clean plan, blocked plan, exact and missing Issue #57 plan approvals, plan drift, and separate command invocations. Interrupt apply after POST or PUT and retry with the same plan and approval. Record prompts, output, plan-file creation, API method sequence, and Issue #57 history before and after.
 
@@ -653,7 +653,7 @@ Cloud/hosted/CI/SSH/remote/noninteractive/unconfirmed contexts must stop before 
 <a id="ora-f01-014-expected-result"></a>
 #### 2.20.1 ORA-F01-014 Expected result
 
-The Admin commands accept only this repository, its owner, and its Activation Issue #57. Only the two explicit commands accept Admin authentication, and only through the isolated browser-device route in the owner-confirmed local interactive session. The private config has mode 0700, no inherited token variables, and does not change normal `gh` config. PAT, App, Network-secret, ordinary credentials, SDK, direct REST, and alternate writers are rejected.
+The Admin commands accept only this repository, its owner, and its Activation Issue #57. Only the operations of [REQ-F01-206](../specs/workflow-spec.md#req-f01-206) request Admin authentication, and only through the isolated browser-device route in the owner-confirmed local interactive session. The private config has mode 0700, no inherited token variables, and does not change normal `gh` config. PAT, App, Network-secret, ordinary credentials, SDK, direct REST, and alternate writers are rejected.
 
 Unavailable local confirmation/device login, identity/admin mismatch, 401/403/429/5xx, malformed or incomplete readback, blocked plan, absent exact approval, or plan drift produces no Ruleset write; a plan file is created only for a blocker-free canonical plan. A valid apply reaches at most the existing single POST or PUT path after exact Issue #57 approval. Interruption recovery performs reads only and does not issue a second write. Device config cleanup does not revoke the GitHub OAuth grant; same-OS-user subprocesses are not a strong sandbox.
 
@@ -665,7 +665,7 @@ Authentication, plan approval, User Review, Final Delivery, and merge authorizat
 
 **Setup and action:** For ADC approval, test the direct publisher, the owner-plan preview, the owner commit, and the CLI publication. Use a draft-only title, header, or status, a malformed predecessor, a stale predecessor comment or SHA, and exact final successor bytes. Change the candidate bytes after the approval. Publish an approved successor and verify that the publication does not change the Phase. Keep an immutable approved ADC that contains old draft words readable.
 
-For a new ADC with an existing binding, run `context show` and verify `STALE_BINDING` with the exact frozen base ref and SHA, branch ref, worktree, and initial HEAD. Run `work bind` with those values and the new ADC. Verify that the binding history keeps its exact old prefix, that the PRBinding bytes stay unchanged, and that `context show` returns `BOUND`. Then publish the same Phase transition for the new ADC.
+For a new ADC with an existing binding, run `context show` and verify `STALE_BINDING` with the exact frozen base ref and SHA, branch ref, and initial HEAD, and with `workspace_matches` true. Run `work bind` in the same worktree with those values and the new ADC. Verify that the binding history keeps its exact old prefix, that the PRBinding bytes stay unchanged, and that `context show` returns `BOUND`. Then publish the same Phase transition for the new ADC.
 
 For an ordinary Issue, run the V4 route: create the exact plan, present it, and commit after a direct approval in the same conversation. Read V1, V2, and V3 records as old records. For the V3 grant code, use an unclear answer, assistant text, a missing user role, a stale subject, and an actor who is not the owner.
 
@@ -926,7 +926,7 @@ Every invalid marker, record, or subject stops before the first write. An interr
 
 `--restore-local` writes nothing to GitHub. It restores both files byte for byte from the published records, and it requires that both files are missing. A missing, duplicate, changed, or foreign record blocks the restore.
 
-**Note:** No automated test makes a readback of the epoch reset fail ([#140](https://github.com/puchinya/ai-agent-workflow/issues/140)).
+**Note:** No automated test makes a readback of the epoch reset fail ([#145](https://github.com/puchinya/ai-agent-workflow/issues/145)).
 
 <a id="tst-f01-073"></a>
 <a id="tst-f01-073-readiness-identity-evidence-paths"></a>
