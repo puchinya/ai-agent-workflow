@@ -21,7 +21,7 @@ from .git import GitError, head_sha40
 from .path_safety import path_has_symlink
 
 PLAN_SCHEMA = "PASES_APPROVAL_ORDER_PLAN_V2"
-SESSION_SCHEMA = "PASES_APPROVAL_ORDER_SESSION_V1"
+SESSION_SCHEMA = "PASES_APPROVAL_ORDER_SESSION_V2"
 APPROVAL_SCHEMA = "PASES_APPROVAL_ORDER_APPROVAL_V1"
 APPROVAL_PHRASES = frozenset({
     "approve", "approved", "承認する", "このshaを承認する", "この計画を承認する",
@@ -30,17 +30,22 @@ APPROVAL_PHRASES = frozenset({
 REJECTION_PHRASES = frozenset({
     "reject", "rejected", "差し戻す", "差し戻し", "却下", "却下する", "直してほしい", "承認しない",
 })
+# The question dialog of Claude Code. Its answer arrives as a tool result and never as a message.
+QUESTION_TOOL = "AskUserQuestion"
+APPROVE_LABEL, REJECT_LABEL = "この計画を承認する", "差し戻す"
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 _PLAN_FIELDS = {"schema", "repository", "issue_number", "operation", "plan_sha256",
                 "approval_scope_sha256", "source_head_sha40", "number", "presentation", "merge_scope",
                 "registered_at", "ended", "record_sha256"}
-_SESSION_FIELDS = {"schema", "session_sha256", "presented", "waiting_plan_sha256",
+_SESSION_FIELDS = {"schema", "session_sha256", "presented", "asked", "held", "waiting_plan_sha256",
                    "approved_plan_sha256", "record_sha256"}
 _PRESENTED_FIELDS = {"plan_sha256", "answer_sha256", "presented_at"}
+_ASKED_FIELDS = _PRESENTED_FIELDS | {"tool_use_sha256"}
 _APPROVAL_FIELDS = {"schema", "repository", "issue_number", "operation", "plan_sha256",
                     "approval_scope_sha256", "channel", "session_sha256", "presentation_sha256",
                     "presented_at", "reply_sha256", "approved_at", "record_sha256"}
-_CHANNELS = {"host_events", "owner_terminal"}
+_HOST_CHANNELS = {"host_events", "host_question"}
+_CHANNELS = _HOST_CHANNELS | {"owner_terminal"}
 _IDENTITY = ("repository", "issue_number", "operation", "plan_sha256", "approval_scope_sha256")
 
 
@@ -270,16 +275,17 @@ def register_plan(root: Path, plan: dict[str, Any], presentation: str) -> None:
 
 def _session(root: Path, session_sha256: str) -> dict[str, Any]:
     empty = {"schema": SESSION_SCHEMA, "session_sha256": session_sha256,
-             "presented": None, "waiting_plan_sha256": None, "approved_plan_sha256": None}
+             "presented": None, "asked": None, "held": False,
+             "waiting_plan_sha256": None, "approved_plan_sha256": None}
     try:
         value = read_record(root, _path(root, "session", session_sha256), SESSION_SCHEMA, _SESSION_FIELDS)
     except ApprovalOrderError:
         return empty
     if value is None or value["session_sha256"] != session_sha256:
         return empty
-    presented = value["presented"]
-    if presented is not None and (not isinstance(presented, dict) or set(presented) != _PRESENTED_FIELDS):
-        return empty
+    for name, fields in (("presented", _PRESENTED_FIELDS), ("asked", _ASKED_FIELDS)):
+        if value[name] is not None and (not isinstance(value[name], dict) or set(value[name]) != fields):
+            return empty
     return value
 
 
@@ -298,6 +304,13 @@ def _approve(root: Path, plan: dict[str, Any], *, channel: str, session_sha256: 
     })
 
 
+def _at_source_head(root: Path, plan: dict[str, Any]) -> bool:
+    try:
+        return head_sha40(root) == plan["source_head_sha40"]
+    except GitError:
+        return False
+
+
 def _still_waiting(root: Path, plan_sha256: str | None) -> dict[str, Any] | None:
     """Return the waiting plan while an approval of it could still be used."""
     if plan_sha256 is None:
@@ -305,16 +318,142 @@ def _still_waiting(root: Path, plan_sha256: str | None) -> dict[str, Any] | None
     try:
         plan = _plan_record(root, plan_sha256)
         if (plan is None or plan["ended"] is not None
-                or _path(root, "approval", plan_sha256).exists()
-                or head_sha40(root) != plan["source_head_sha40"]):
+                or _path(root, "approval", plan_sha256).exists() or not _at_source_head(root, plan)):
             return None
-    except (ApprovalOrderError, GitError):
+    except ApprovalOrderError:
         return None
     return plan
 
 
-def record_answer(root: Path, session_id: str, answer: Any, *, continued: bool = False) -> str | None:
-    """Record a completed answer. Return a reason when the agent must continue."""
+_MOVED = ("The source HEAD is not the HEAD of this P-ASES approval plan, so its approval could not be used. Create the "
+          "plan again, and ask with its new `approval_question`.")
+
+
+_UNRECORDED = ("This answer is not recorded as an approval: the dialog was not the exact dialog of an active P-ASES "
+               "plan, or the owner added another remark. Do not run the approved command. Answer the remark first. "
+               "Then create the plan again when it ended, and ask with its `approval_question`.")
+
+
+def approval_question(presentation: str) -> dict[str, Any]:
+    """Return the exact input of the question dialog that shows one request with its two buttons."""
+    return {"questions": [{"question": presentation, "header": "承認", "multiSelect": False, "options": [
+        {"label": APPROVE_LABEL, "description": "上の内容のとおりに進めます"},
+        {"label": REJECT_LABEL, "description": "進めずに、直す内容を伝えます"}]}]}
+
+
+def _questions(value: Any) -> list[dict[str, Any]]:
+    rows = value.get("questions") if isinstance(value, dict) else None
+    return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+
+
+def _same_question(value: Any, presentation: str) -> bool:
+    """Compare a dialog with the exact one. A host can change only line ends and leave out a false value."""
+    rows = _questions(value)
+    if len(rows) != 1 or len(value["questions"]) != 1 or not isinstance(rows[0].get("question"), str):
+        return False
+    shown = {"multiSelect": False, **rows[0], "question": _plain(rows[0]["question"])}
+    return shown == {**approval_question(presentation)["questions"][0], "question": _plain(presentation)}
+
+
+def _asks_for_approval(root: Path, value: Any, plans: list[dict[str, Any]]) -> bool:
+    """Find a dialog that the owner could take for an approval of a plan."""
+    for row in _questions(value):
+        options = row.get("options")
+        labels = [normalized_reply(item.get("label")) for item in options
+                  if isinstance(item, dict)] if isinstance(options, list) else []
+        text = _plain(row["question"]) if isinstance(row.get("question"), str) else ""
+        if (any(label.startswith(APPROVE_LABEL) for label in labels)
+                or any(_plain(plan["presentation"]) in text for plan in plans)
+                or (any(label in APPROVAL_PHRASES for label in labels)
+                    and any(_still_waiting(root, plan["plan_sha256"]) is not None for plan in plans))):
+            return True
+    return False
+
+
+def record_question(root: Path, session_id: str, tool_use_id: Any, value: Any) -> str | None:
+    """Record a dialog that shows one complete request. Return a reason when the dialog must not open."""
+    plans = [plan for plan in _plans(root) if plan["ended"] is None]
+    if not _asks_for_approval(root, value, plans):
+        return None
+    shown = [plan for plan in plans if _same_question(value, plan["presentation"])]
+    if (len(shown) != 1 or set(value) != {"questions"} or not isinstance(tool_use_id, str) or not tool_use_id):
+        return (f"A dialog with the button {APPROVE_LABEL} must show exactly one active P-ASES approval plan. "
+                f"Call {QUESTION_TOOL} with the unchanged `approval_question` of the plan output and nothing else: "
+                "no other question, no changed text or button, and no `answers`. When the approval has no plan output, "
+                f"ask with other button names, for example 「release を承認する」 and 「承認しない」.")
+    plan, state = shown[0], _session(root, _digest(session_id))
+    if not _at_source_head(root, plan):
+        return _MOVED
+    waiting = _still_waiting(root, plan["plan_sha256"])
+    updated = {**state, "presented": None,
+               "waiting_plan_sha256": None if waiting is None else plan["plan_sha256"],
+               "asked": {"plan_sha256": plan["plan_sha256"], "answer_sha256": _digest(plan["presentation"]),
+                         "presented_at": _now(), "tool_use_sha256": _digest(tool_use_id)}}
+    updated.pop("record_sha256", None)
+    _save_session(root, updated)
+    return None
+
+
+def record_selection(root: Path, session_id: str, tool_use_id: Any, value: Any, response: Any) -> str | None:
+    """Record the answer of a dialog. Return a reason when a selected approval is not recorded."""
+    state = _session(root, _digest(session_id))
+    # A host can return the answer, and a free reply of the owner next to it, in its input and in its result.
+    parts = [part for part in (value, response) if isinstance(part, dict)]
+    answers = [part["answers"] for part in parts if isinstance(part.get("answers"), dict)]
+    remarks = [text for part in parts for name, text in part.items() if name not in ("questions", "answers") and text]
+    given = [*(text for row in answers for text in row.values()), *remarks]
+    texts = [normalized_reply(text) for item in given for text in (item if isinstance(item, list) else [item])]
+    rejected = next((text for text in texts if text in REJECTION_PHRASES), None)
+    asked = state["asked"]
+    if asked is None or not isinstance(tool_use_id, str) or asked["tool_use_sha256"] != _digest(tool_use_id):
+        # A rejection in a dialog that is not the recorded one still counts, also when its plan is damaged.
+        plans = _plans(root)
+        shown = next((plan for plan in plans if _same_question(value, plan["presentation"])), None)
+        rows = _questions(value)
+        if rejected is not None and rows and _same_question(value, str(rows[0].get("question"))):
+            _decide(root, state, None if shown is None else {"plan_sha256": shown["plan_sha256"]}, rejected,
+                    channel="host_question")
+        # A host can run the same hook twice. The second run finds the approval of the first one.
+        if shown is not None and shown["plan_sha256"] in _approved_in(root, state["session_sha256"]):
+            return None
+        return _UNRECORDED if (rejected is None and any(text in APPROVAL_PHRASES for text in texts)
+                               and _asks_for_approval(root, value, plans)) else None
+    reply = rejected
+    # A rejection always counts. An approval counts only for the exact dialog and without another remark of the owner.
+    if rejected is None and not remarks:
+        plan = _plan_record(root, asked["plan_sha256"])
+        if (plan is not None and _same_question(value, plan["presentation"]) and isinstance(response, dict)
+                and isinstance(response.get("answers"), dict) and all(row == response["answers"] for row in answers)
+                and [_plain(key) for key in response["answers"]] == [_plain(plan["presentation"])]):
+            reply = next(iter(response["answers"].values()))
+    approved = _decide(root, {**state, "asked": None}, asked, reply, channel="host_question",
+                       held=state["held"] and not any(texts))
+    return None if approved or rejected or not any(text in APPROVAL_PHRASES for text in texts) else _UNRECORDED
+
+
+def _dialog_reason(root: Path, shown: list[dict[str, Any]], waiting: dict[str, Any] | None) -> str | None:
+    """Return why an answer must not end yet on a host that can show buttons."""
+    if waiting is None and len(shown) > 1:
+        return (f"One answer presented more than one P-ASES approval plan. Call {QUESTION_TOOL} with the unchanged "
+                "`approval_question` of one plan, and ask for the next plan after its answer.")
+    if waiting is None:
+        moved = len(shown) == 1 and not _path(root, "approval", shown[0]["plan_sha256"]).exists()
+        return _MOVED if moved else None
+    question = json.dumps(approval_question(waiting["presentation"]), ensure_ascii=False)
+    return (f"The P-ASES approval plan for {waiting['operation']} of Issue #{waiting['issue_number']} waits for the "
+            f"owner's reply, and the owner must get buttons. Call {QUESTION_TOOL} now with exactly this input:\n\n"
+            f"{question}\n\nWhen the owner asked to wait or to stop and has sent no message since, do not open the "
+            "dialog again: end the answer now, and open it after their next message. Only when this session has no "
+            f"{QUESTION_TOOL} tool, end the answer with this unchanged text instead:\n\n{waiting['presentation']}")
+
+
+def record_answer(root: Path, session_id: str, answer: Any, *, continued: bool = False,
+                  dialog: bool = False) -> str | None:
+    """Record a completed answer. Return a reason when the agent must continue.
+
+    With ``dialog``, the host can show buttons, so a request that is only text is held back. This happens once
+    until the owner answers a dialog or a message arrives, so a session without the tool can still go on.
+    """
     plans = [plan for plan in _plans(root) if plan["ended"] is None]
     session_sha256 = _digest(session_id)
     state = _session(root, session_sha256)
@@ -326,11 +465,14 @@ def record_answer(root: Path, session_id: str, answer: Any, *, continued: bool =
                      "presented_at": _now()}
     waiting = (_still_waiting(root, shown[0]["plan_sha256"]) if presented is not None
                else _still_waiting(root, state["waiting_plan_sha256"]))
-    updated = {**state, "presented": presented,
+    reason = _dialog_reason(root, shown, waiting) if dialog and not state["held"] else None
+    updated = {**state, "presented": presented, "asked": None, "held": state["held"] or reason is not None,
                "waiting_plan_sha256": None if waiting is None else waiting["plan_sha256"]}
     updated.pop("record_sha256", None)
     if updated != {key: value for key, value in state.items() if key != "record_sha256"}:
         _save_session(root, updated)
+    if dialog:
+        return reason
     if continued or presented is not None:
         return None
     if len(shown) > 1:
@@ -346,31 +488,44 @@ def record_answer(root: Path, session_id: str, answer: Any, *, continued: bool =
 def record_reply(root: Path, session_id: str, reply: Any) -> bool:
     """Record the owner's message. Return whether it approved the presented plan."""
     state = _session(root, _digest(session_id))
-    presented, waiting = state["presented"], state["waiting_plan_sha256"]
+    return _decide(root, state, state["presented"], reply, channel="host_events")
+
+
+def _decide(root: Path, state: dict[str, Any], presented: dict[str, Any] | None, reply: Any, *, channel: str,
+            held: bool = False) -> bool:
+    """Apply one reply to the plan that was shown directly before it.
+
+    A message can arrive while a dialog is open. The dialog then stays valid, because its answer names it.
+    Only a rejection ends it.
+    """
+    asked = state["asked"]
+    waiting = state["waiting_plan_sha256"]
     earlier = state["approved_plan_sha256"]
     text = normalized_reply(reply)
     rejected = text in REJECTION_PHRASES
     # The approvals themselves name their session, so a damaged session record hides none of them.
     withdrawn = _approved_in(root, state["session_sha256"]) if rejected else set()
-    if presented is None and waiting is None and earlier is None and not withdrawn:
+    if all(value is None for value in (presented, waiting, earlier, asked)) and not withdrawn and not state["held"]:
         return False
     plan = None if presented is None or rejected else _plan_record(root, presented["plan_sha256"])
-    approved = plan is not None and plan["ended"] is None and text in APPROVAL_PHRASES
+    # A plan that was registered again must also be shown again.
+    approved = (plan is not None and plan["ended"] is None and text in APPROVAL_PHRASES
+                and _time(plan["registered_at"]) <= _time(presented["presented_at"]))
     # Clear the presentation first: a failure below can lose an approval but never create one.
     updated = {
         "schema": SESSION_SCHEMA, "session_sha256": state["session_sha256"], "presented": None,
+        "asked": None if rejected else asked, "held": held,
         "waiting_plan_sha256": None if rejected or approved else waiting,
         "approved_plan_sha256": plan["plan_sha256"] if approved else None if rejected else earlier,
     }
-    if updated != {key: value for key, value in state.items() if key != "record_sha256"}:
-        _save_session(root, updated)
+    _save_session(root, updated)
     if rejected:
         # A rejection also withdraws every approval of this session. One may still wait for its merge.
-        _reject_all(root, {waiting, earlier, None if presented is None else presented["plan_sha256"]} - {None}
+        _reject_all(root, {waiting, earlier, *(shown["plan_sha256"] for shown in (presented, asked) if shown)} - {None}
                     | withdrawn)
     if not approved:
         return False
-    _approve(root, plan, channel="host_events", session_sha256=state["session_sha256"],
+    _approve(root, plan, channel=channel, session_sha256=state["session_sha256"],
              presentation_sha256=presented["answer_sha256"], presented_at=presented["presented_at"], reply=reply)
     return True
 
@@ -404,7 +559,7 @@ def _read_approval(root: Path, registered: dict[str, Any]) -> dict[str, Any] | N
         return None
     if (any(approval[name] != registered[name] for name in _IDENTITY)
             or approval["channel"] not in _CHANNELS
-            or (approval["channel"] == "host_events") != isinstance(approval["session_sha256"], str)):
+            or (approval["channel"] in _HOST_CHANNELS) != isinstance(approval["session_sha256"], str)):
         raise ApprovalOrderError("APPROVAL_ORDER_INVALID: the recorded approval belongs to another plan")
     if not _time(registered["registered_at"]) <= _time(approval["presented_at"]) <= _time(approval["approved_at"]):
         raise ApprovalOrderError("APPROVAL_ORDER_INVALID: the recorded steps are not in order")
@@ -458,7 +613,8 @@ def require_recorded_approval(root: Path, plan: dict[str, Any]) -> dict[str, Any
     this merge. The merge plan itself must still be active, so a rejection of it always stops the merge.
     """
     plan_sha256 = plan["plan_sha256"]
-    help_text = ("present this exact plan as the last answer and wait for the owner's reply; without active host "
+    help_text = ("ask with the unchanged `approval_question` of this plan, or without a question dialog present its "
+                 "exact text as the last answer, and wait for the owner's reply; without active host "
                  "hooks the owner runs `python -m p_ases delivery owner-authorize-confirm --plan PATH`")
     registered = _plan_record(root, plan_sha256)
     if registered is None:
@@ -495,8 +651,11 @@ def _checkout(value: Any) -> Path | None:
     return None
 
 
-def handle_event(event: Any) -> dict[str, Any] | None:
-    """Handle one Claude Code or Codex hook event and return its JSON answer."""
+def handle_event(event: Any, *, dialog: bool = False) -> dict[str, Any] | None:
+    """Handle one Claude Code or Codex hook event and return its JSON answer.
+
+    ``dialog`` says that the hooks of this host also report the question dialog.
+    """
     if not isinstance(event, dict):
         raise ApprovalOrderError("hook input must be a JSON object")
     root = _checkout(event.get("cwd"))
@@ -508,18 +667,27 @@ def handle_event(event: Any) -> dict[str, Any] | None:
     name = event.get("hook_event_name")
     if name == "Stop":
         reason = record_answer(root, session_id, event.get("last_assistant_message"),
-                               continued=event.get("stop_hook_active") is not False)
+                               continued=event.get("stop_hook_active") is not False, dialog=dialog)
         return None if reason is None else {"decision": "block", "reason": reason}
     if name == "UserPromptSubmit":
         record_reply(root, session_id, event.get("prompt"))
         return None
+    if name in ("PreToolUse", "PostToolUse") and event.get("tool_name") == QUESTION_TOOL:
+        value, tool_use_id = event.get("tool_input"), event.get("tool_use_id")
+        if name == "PostToolUse":
+            reason = record_selection(root, session_id, tool_use_id, value, event.get("tool_response"))
+            return None if reason is None else {"hookSpecificOutput": {
+                "hookEventName": name, "additionalContext": reason}}
+        reason = record_question(root, session_id, tool_use_id, value)
+        return None if reason is None else {"hookSpecificOutput": {
+            "hookEventName": name, "permissionDecision": "deny", "permissionDecisionReason": reason}}
     raise ApprovalOrderError("hook event is not supported")
 
 
 def hook_main() -> int:
     """Read one hook event. A failure is shown but never blocks the conversation."""
     try:
-        answer = handle_event(json.loads(sys.stdin.buffer.read().decode("utf-8")))
+        answer = handle_event(json.loads(sys.stdin.buffer.read().decode("utf-8")), dialog="dialog" in sys.argv[1:])
     except (ApprovalOrderError, OSError, UnicodeError, ValueError) as exc:
         print(f"p-ases approval order was not recorded: {exc}", file=sys.stderr)
         return 1

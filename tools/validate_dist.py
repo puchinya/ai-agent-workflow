@@ -109,9 +109,15 @@ def _repository_source_target(path: object) -> tuple[Path | None, str | None]:
 def _validate_hooks(host: str, errors: list[str]) -> None:
     """Allow exactly the approval-order hooks that the packaged runtime implements."""
     rel = f"dist/{host}/hooks/hooks.json"
-    entry = [{"hooks": [{"type": "command", "command": HOOK_COMMAND % HOOK_ROOTS[host], "timeout": 10}]}]
-    if _load(ROOT / rel, errors) != {"hooks": {"Stop": entry, "UserPromptSubmit": entry}}:
-        errors.append(f"{rel}: must contain exactly the two approval-order hooks")
+    # Only Claude Code reports the answer of its question dialog to a hook.
+    dialog = host == "claude"
+    command = HOOK_COMMAND % HOOK_ROOTS[host] + (" dialog" if dialog else "")
+    entry = {"hooks": [{"type": "command", "command": command, "timeout": 10}]}
+    expected = {name: [entry] for name in ("Stop", "UserPromptSubmit")}
+    if dialog:
+        expected.update({name: [{"matcher": "AskUserQuestion", **entry}] for name in ("PreToolUse", "PostToolUse")})
+    if _load(ROOT / rel, errors) != {"hooks": expected}:
+        errors.append(f"{rel}: must contain exactly the approval-order hooks of this host")
     if not (ROOT / "dist" / host / "runtime/p_ases/approval_order.py").is_file():
         errors.append(f"{rel}: the approval-order runtime module does not exist")
 

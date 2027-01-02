@@ -11,7 +11,7 @@ For approved ADC work, the `work-execution` Skill resolves the selected base ref
 The host owns the orchestration. The complete rules are in these files of this package:
 
 - `standards/lifecycle.md`: the order of the work, corrections, Readiness, the User Review session, and live Admin commands.
-- `skills/delivery-control/SKILL.md`: Owner authorization. Each operation needs one exact plan, its `presentation` shown unchanged, and a direct approval in this conversation.
+- `skills/delivery-control/SKILL.md`: Owner authorization. Each operation needs one exact plan, its `approval_question` shown unchanged in the question dialog, and a direct approval in this conversation.
 - `skills/user-review/SKILL.md`: the user's decision, and a change request after User Review starts.
 
 Main rules for each Issue:
@@ -40,7 +40,7 @@ If the host uses a custom worktree destination, ignore only its actual relative 
 
 ### Approval order and Git hooks
 
-This package contains `hooks/hooks.json` with the `Stop` and `UserPromptSubmit` hooks. Claude Code loads them when the plugin is enabled. They need `python3` on the `PATH`. They record only digests and times below `.p_ases/`, read no conversation file, and use no network. `delivery owner-authorize-commit` stops for an ordinary Issue unless the plan was shown first and the user's next message approved it. Without active hooks, the owner runs `python -m p_ases delivery owner-authorize-confirm --plan PLAN_PATH` in their own terminal.
+This package contains `hooks/hooks.json` with the `Stop` and `UserPromptSubmit` hooks, and with the `PreToolUse` and `PostToolUse` hooks for the question dialog only. Claude Code loads them when the plugin is enabled. They need `python3` on the `PATH`. They record only digests and times below `.p_ases/`, read no conversation file, and use no network. `delivery owner-authorize-commit` stops for an ordinary Issue unless the plan was shown first and the user approved it with the button of the dialog or with the next message. Without active hooks, the owner runs `python -m p_ases delivery owner-authorize-confirm --plan PLAN_PATH` in their own terminal.
 
 The optional commit and push guard is described in `standards/lifecycle.md`. Install it only when the user agreed.
 

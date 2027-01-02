@@ -13,7 +13,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
@@ -357,8 +357,19 @@ class NextConditionTests(unittest.TestCase):
         reviews.assert_called_once_with(self.root, 40, 64, HEAD)
         self.assertFalse(row["owner_approval_required"])
         self.assertIn("without a new question", row["next_step"])
-        self.assertIn("otherwise present its text", row["next_step"])
-        self.assertIn("present the text of the output, and after the approval", self.evaluate()[1]["merge"]["next_step"])
+        self.assertIn("otherwise ask with its `approval_question`", row["next_step"])
+        self.assertRegex(self.evaluate()[1]["merge"]["next_step"], "ask with its `approval_question`.*, and after the approval run")
+
+    def test_each_step_with_an_approval_names_the_dialog_and_the_command(self):
+        state = Mock(issue_number=40, subject_arguments="40 64", github=Mock())
+        state.readers.approved_adc.side_effect = ADCError("no approved ADC")
+        contract = next_action._adc(state)
+        with patch("p_ases.next_action._review_folder", return_value=(self.root / "none" / "x", {})):
+            review = next_action._user_review(state)
+        self.assertIn("--plan PLAN_PATH --subject-file ADC_PATH", contract.next_step)
+        for outcome in (contract, review):
+            self.assertTrue(outcome.owner_approval)
+            self.assertRegex(outcome.next_step, "ask with its `approval_question`.*owner-authorize-commit --plan PLAN_PATH")
 
     def test_the_list_can_end_at_one_condition(self):
         names = [name for name, _needs, _function in next_action.CONDITIONS]

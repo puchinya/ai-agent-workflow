@@ -26,6 +26,7 @@ from .user_review import COMMENT_NOTICE, UserReviewSubject, review_session_path
 from .verification import read_verification_result
 
 CLI = "python -m p_ases"
+ASK = "ask with its `approval_question`, or with its `presentation` on a host without the question dialog"
 WORK_PHASES = {Phase.EXECUTION, Phase.VERIFICATION, Phase.USER_REVIEW}
 PHASE_ORDER = (Phase.REQUIREMENTS, Phase.SPECIFICATION, Phase.DESIGN, Phase.READY, Phase.EXECUTION)
 
@@ -111,7 +112,8 @@ def _adc(state: State) -> Outcome:
     value, refused = _attempt(
         state.readers.approved_adc,
         f"{CLI} delivery owner-authorize-plan ADC_APPROVE --target-issue {state.issue_number} "
-        "--subject-file ADC_PATH --output PLAN_PATH", owner_approval=True)
+        f"--subject-file ADC_PATH --output PLAN_PATH; {ASK}, and after the approval run "
+        f"{CLI} delivery owner-authorize-commit --plan PLAN_PATH --subject-file ADC_PATH --root .", owner_approval=True)
     if refused is not None:
         return refused
     state.values["adc"] = value
@@ -427,7 +429,8 @@ def _user_review(state: State) -> Outcome:
     return Outcome(
         False, f"the newest User Review result is {status}; {COMMENT_NOTICE}",
         f"{CLI} delivery owner-authorize-plan USER_REVIEW --target-issue {state.issue_number} "
-        "--from-records --output PLAN_PATH; after the approval, "
+        f"--from-records --output PLAN_PATH; {ASK}, and after the approval run "
+        f"{CLI} delivery owner-authorize-commit --plan PLAN_PATH --from-records --root .; then "
         f"{CLI} user-review sync {state.subject_arguments} --root .", owner_approval=True)
 
 
@@ -436,8 +439,8 @@ def _merge(state: State) -> Outcome:
     included = bool(merge_reviews(state.root, state.issue_number, pull["number"], pull["head"]["sha"]))
     commit = f"{CLI} delivery owner-authorize-commit --plan PLAN_PATH --from-records --root ."
     after = (f"when the output has `approval_required: false`, run {commit} without a new question; otherwise "
-             "present its text and run the command after the approval" if included
-             else "present the text of the output, and after the approval run " + commit)
+             f"{ASK}, and run the command after the approval" if included
+             else f"{ASK}, and after the approval run " + commit)
     return Outcome(False, f"the pull request is open; {COMMENT_NOTICE}",
                    f"{CLI} delivery owner-authorize-plan PR_MERGE --target-issue {state.issue_number} "
                    f"--from-records --output PLAN_PATH; {after}", owner_approval=not included)

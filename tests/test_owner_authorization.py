@@ -5,6 +5,7 @@ import json
 import hashlib
 import io
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -3013,10 +3014,464 @@ class ApprovalOrderTests(unittest.TestCase):
             self.assertEqual((1, b""), (result.returncode, result.stdout))
             self.assertIn(b"was not recorded", result.stderr)
         self.assertEqual(1, event("PreToolUse").returncode)
+        self.assertEqual(1, event("PreToolUse", tool_name="Bash").returncode)
         shown = event("Stop", stop_hook_active=False, last_assistant_message=self.text(plan))
         self.assertEqual((0, b""), (shown.returncode, shown.stdout), shown.stderr)
         replied = event("UserPromptSubmit", prompt=self.APPROVE)
         self.assertEqual((0, b""), (replied.returncode, replied.stdout), replied.stderr)
+        self.assertTrue(self.approved(plan))
+
+    def ask(self, plan, *, tool: str = "call-1", value: dict | None = None, **fields):
+        value = approval_order.approval_question(self.text(plan)) if value is None else value
+        return self.event("PreToolUse", tool_name="AskUserQuestion", tool_use_id=tool, tool_input=value, **fields)
+
+    def select(self, plan, label, *, tool: str = "call-1", value: dict | None = None, response=None, **fields):
+        value = approval_order.approval_question(self.text(plan)) if value is None else value
+        answers = {value["questions"][0]["question"]: label}
+        return self.event("PostToolUse", tool_name="AskUserQuestion", tool_use_id=tool,
+                          tool_input={**value, "answers": answers},
+                          tool_response={**value, "answers": answers} if response is None else response, **fields)
+
+    def assertRefused(self, answer):
+        decision = answer["hookSpecificOutput"]
+        self.assertEqual(("PreToolUse", "deny"), (decision["hookEventName"], decision["permissionDecision"]))
+        self.assertIn("approval_question", decision["permissionDecisionReason"])
+
+    def assertUnrecorded(self, answer):
+        context = answer["hookSpecificOutput"]
+        self.assertEqual("PostToolUse", context["hookEventName"])
+        self.assertIn("not recorded as an approval", context["additionalContext"])
+
+    def test_a_selected_approval_without_a_record_returns_a_reason(self):
+        plan = self.plan()
+        value = approval_order.approval_question(self.text(plan))
+        answers = {"answers": {self.text(plan): self.APPROVE}}
+        remark = {"annotations": {self.text(plan): {"notes": "まだ待って"}}}
+        for tool_input, response in (
+                ({**value, "response": "待って"}, answers), ({**value, **remark}, answers), (value, {**answers, **remark}),
+                ({**value, "answers": {self.text(plan): "あとで"}}, answers), (answers, answers)):
+            with self.subTest(tool_input=tool_input, response=response):
+                self.ask(plan)
+                self.assertUnrecorded(self.event("PostToolUse", tool_name="AskUserQuestion", tool_use_id="call-1",
+                                                 tool_input=tool_input, tool_response=response))
+                self.assertFalse(self.approved(plan))
+        self.ask(plan)
+        self.assertUnrecorded(self.select(plan, [self.APPROVE]))
+        self.assertFalse(self.approved(plan))
+        # A rejection next to the approval is recorded, so no reason is needed.
+        for tool in ("call-1", "call-2"):
+            self.ask(plan)
+            self.assertIsNone(self.event(
+                "PostToolUse", tool_name="AskUserQuestion", tool_use_id=tool, tool_input=value,
+                tool_response={**answers, "response": "差し戻す"}))
+            self.assertRefused(self.ask(plan))
+            approval_order.register_plan(self.root, plan, self.text(plan))
+        # A typed phrase in a dialog for another approval is not about a plan.
+        release = {"questions": [{"question": "release しますか？", "options": [{"label": "release を承認する"}]}]}
+        self.assertIsNone(self.select(plan, "承認する", tool="call-3", value=release))
+        # The hook before the dialog failed, so no dialog is recorded.
+        self.assertUnrecorded(self.select(plan, self.APPROVE))
+        self.ask(plan)
+        self.assertIsNone(self.select(plan, "あとで"))
+
+    def test_a_rejection_in_the_first_of_two_dialogs_counts(self):
+        earlier, first, second = self.plan("e", issue=100), self.plan(), self.plan("b", issue=102)
+        self.ask(earlier)
+        self.select(earlier, self.APPROVE)
+        self.ask(first, tool="call-1")
+        self.ask(second, tool="call-2")
+        self.assertIsNone(self.select(first, "差し戻す", tool="call-1"))
+        self.assertFalse(self.approved(earlier))
+        self.assertRefused(self.ask(first))
+        # It also counts when the plan of the first dialog is damaged or was replaced.
+        for number, change in enumerate(("damaged", "replaced")):
+            with self.subTest(change):
+                before, old = self.plan(f"before{number}", issue=110 + number), self.plan(f"old{number}", issue=120 + number)
+                self.ask(before)
+                self.select(before, self.APPROVE)
+                self.assertTrue(self.approved(before))
+                self.ask(old, tool="call-1")
+                self.ask(self.plan(f"other{number}", issue=130 + number), tool="call-2")
+                record = approval_order._path(self.root, "plan", old["plan_sha256"])
+                if change == "damaged":
+                    record.write_text("{", encoding="utf-8")
+                else:
+                    self.plan(f"new{number}", issue=120 + number)
+                self.select(old, "差し戻す", tool="call-1")
+                self.assertFalse(self.approved(before))
+                record.unlink()
+        # A rejection in a dialog of another question changes nothing.
+        third = self.plan("c", issue=103)
+        self.ask(third)
+        value = {"questions": [{"question": "色は？", "options": [{"label": "青"}]}]}
+        self.select(third, "差し戻す", tool="call-9", value=value)
+        self.select(third, self.APPROVE)
+        self.assertTrue(self.approved(third))
+
+    def test_a_hook_that_runs_twice_reports_no_missing_record(self):
+        plan = self.plan()
+        for _run in range(2):
+            self.assertIsNone(self.ask(plan))
+        for _run in range(2):
+            self.assertIsNone(self.select(plan, self.APPROVE))
+            self.assertTrue(self.approved(plan))
+
+    def test_an_approval_phrase_as_a_button_opens_when_no_plan_waits(self):
+        value = {"questions": [{"question": "色は？", "options": [{"label": "承認する"}]}]}
+        plan = self.plan()
+        self.assertIn("no plan output", self.ask(plan, value=value)["hookSpecificOutput"]["permissionDecisionReason"])
+        self.ask(plan)
+        self.select(plan, self.APPROVE)
+        self.assertIsNone(self.ask(plan, value=value))
+        approval_order._end_plan(self.root, plan["plan_sha256"], "rejected")
+        self.assertIsNone(self.ask(plan, value=value))
+
+    def test_a_dialog_without_an_answer_cannot_repeat_the_hold(self):
+        plan = self.plan()
+        self.assertEqual("block", self.stop(self.text(plan))["decision"])
+        for response in (None, {"answers": {}}, {"answers": {self.text(plan): " "}}):
+            self.assertIsNone(self.ask(plan))
+            if response is not None:
+                self.event("PostToolUse", tool_name="AskUserQuestion", tool_use_id="call-1",
+                           tool_input=approval_order.approval_question(self.text(plan)), tool_response=response)
+            self.assertIsNone(self.stop("できませんでした。", active=True))
+
+    def test_a_message_ends_the_hold_when_nothing_else_is_recorded(self):
+        plan = self.plan()
+        self.head.return_value = "9" * 40
+        self.assertEqual("block", self.stop(self.text(plan))["decision"])
+        self.assertIsNone(self.stop("終わりました。"))
+        self.reply("続けて")
+        self.assertEqual("block", self.stop(self.text(plan))["decision"])
+
+    def test_a_missing_approval_names_the_dialog(self):
+        with self.assertRaisesRegex(ApprovalOrderError, "APPROVAL_ORDER_MISSING.*`approval_question`"):
+            approval_order.require_recorded_approval(self.root, self.plan())
+
+    def test_the_button_of_the_exact_dialog_approves_the_plan(self):
+        for number, typed in enumerate((self.APPROVE, " 承認する\n")):
+            with self.subTest(typed):
+                plan, other = self.plan(f"a{number}", issue=201 + number), self.plan(f"b{number}", issue=301 + number)
+                self.assertIsNone(self.ask(plan))
+                self.assertFalse(self.approved(plan))
+                self.assertIsNone(self.select(plan, typed))
+                self.assertTrue(self.approved(plan))
+                self.assertFalse(self.approved(other))
+                record = approval_order.require_recorded_approval(self.root, plan)
+                self.assertEqual("host_question", record["channel"])
+                self.assertLessEqual(record["presented_at"], record["approved_at"])
+                self.assertEqual(hashlib.sha256(self.text(plan).encode()).hexdigest(), record["presentation_sha256"])
+        self.assertNotIn("承認する\n\"", self.files())
+
+    def test_a_host_may_change_line_ends_and_leave_out_a_false_value(self):
+        plan = self.plan()
+        value = approval_order.approval_question(self.text(plan).replace("\n", " \r\n"))
+        value["questions"][0].pop("multiSelect")
+        self.assertIsNone(self.ask(plan, value=value))
+        self.select(plan, self.APPROVE, value=value)
+        self.assertTrue(self.approved(plan))
+
+    def test_every_other_answer_of_the_dialog_approves_nothing(self):
+        plan = self.plan()
+        question = self.text(plan)
+        responses = ({}, None, [], {"answers": None}, {"answers": {}}, {"answers": {"別の質問": self.APPROVE}},
+                     {"answers": {question: None}}, {"answers": {question: [self.APPROVE]}},
+                     {"answers": {question: self.APPROVE, "別の質問": self.APPROVE}},
+                     {"answers": {question: self.APPROVE}, "response": "やっぱり待って"},
+                     {"answers": {question: self.APPROVE}, "annotations": {question: {"notes": "まだ待って"}}})
+        for response in (*responses, *({"answers": {question: text}} for text in (
+                "", "少し直して", self.APPROVE + "。でも待って", "この計画を承認する, 差し戻す"))):
+            with self.subTest(response):
+                self.ask(plan)
+                self.event("PostToolUse", tool_name="AskUserQuestion", tool_use_id="call-1",
+                           tool_input=approval_order.approval_question(question), tool_response=response)
+                self.assertFalse(self.approved(plan))
+                # The dialog ended, so the same identifier approves nothing later.
+                self.select(plan, self.APPROVE)
+                self.assertFalse(self.approved(plan))
+
+    def test_only_the_recorded_dialog_of_the_session_counts(self):
+        plan, other = self.plan(), self.plan("b", issue=102)
+        self.select(plan, self.APPROVE)
+        self.ask(plan)
+        self.select(plan, self.APPROVE, tool="call-2")
+        self.select(plan, self.APPROVE, session="two")
+        self.select(other, self.APPROVE, tool="call-3")
+        self.assertFalse(self.approved(plan) or self.approved(other))
+        self.select(other, self.APPROVE)
+        self.assertFalse(self.approved(plan) or self.approved(other))
+        # A dialog that stayed open past the end of the answer is not valid either.
+        self.ask(plan)
+        self.answer("終わりました。")
+        self.select(plan, self.APPROVE)
+        self.assertFalse(self.approved(plan))
+
+    def test_a_dialog_that_changed_after_its_check_approves_nothing(self):
+        plan = self.plan()
+        value = approval_order.approval_question(self.text(plan))
+        value["questions"][0]["options"][0]["description"] = "何も起きません"
+        self.ask(plan)
+        self.select(plan, self.APPROVE, value=value)
+        self.assertFalse(self.approved(plan))
+
+    def test_a_replaced_plan_is_not_approved_by_its_open_dialog(self):
+        plan = self.plan()
+        self.ask(plan)
+        newer = self.plan("newer")
+        self.select(plan, self.APPROVE)
+        self.assertFalse(self.approved(plan) or self.approved(newer))
+
+    def test_a_dialog_that_differs_from_the_exact_input_does_not_open(self):
+        plan, other = self.plan(), self.plan("b", issue=102)
+        exact = approval_order.approval_question(self.text(plan))
+
+        def changed(edit):
+            value = json.loads(json.dumps(exact))
+            edit(value, value["questions"][0])
+            return value
+
+        variants = {
+            "own question": changed(lambda _value, row: row.update(question="承認しますか？")),
+            "added text": changed(lambda _value, row: row.update(question=row["question"] + "\n急いでください")),
+            "shorter text": changed(lambda _value, row: row.update(question=row["question"][5:])),
+            "other button": changed(lambda _value, row: row["options"][1].update(label="あとで")),
+            "other buttons": changed(lambda _value, row: row.update(options=[{"label": "はい"}, {"label": "いいえ"}])),
+            "other description": changed(lambda _value, row: row["options"][0].update(description="何も起きません")),
+            "one button": changed(lambda _value, row: row["options"].pop()),
+            "several answers": changed(lambda _value, row: row.update(multiSelect=True)),
+            "preview": changed(lambda _value, row: row["options"][0].update(preview="別の内容")),
+            "second question": changed(lambda value, _row: value["questions"].append(
+                {"question": "色は？", "options": [{"label": "青"}]})),
+            "second plan": changed(lambda value, _row: value["questions"].extend(
+                approval_order.approval_question(self.text(other))["questions"])),
+            "written answer": changed(lambda value, row: value.update(answers={row["question"]: self.APPROVE})),
+            "other header": changed(lambda _value, row: row.update(header="確認")),
+            "similar button": changed(lambda _value, row: row["options"][0].update(label=self.APPROVE + "（推奨）")),
+            "spaces at the button": changed(lambda _value, row: (row.update(question="承認しますか？"),
+                                                                row["options"][0].update(label=f" {self.APPROVE} "))),
+            "own similar button": {"questions": [{"question": "承認？", "options": [{"label": self.APPROVE + "（推奨）"}]}]},
+            "own approval button": {"questions": [{"question": "#101 を承認しますか？", "options": [{"label": "承認する"}]}]},
+            "additional field": changed(lambda value, _row: value.update(metadata={})),
+        }
+        for name, value in variants.items():
+            with self.subTest(name):
+                self.assertRefused(self.ask(plan, value=value))
+                self.select(plan, self.APPROVE, value=value)
+                self.assertFalse(self.approved(plan))
+        for tool in (None, "", 1):
+            self.assertRefused(self.ask(plan, tool=tool))
+        approval_order.register_plan(self.root, self.plan("c", register=False), self.text(self.plan("c", register=False)))
+        self.assertRefused(self.ask(plan))
+
+    def test_dialogs_for_other_questions_stay_as_they_are(self):
+        plan = self.plan()
+        self.present(plan)
+        before = self.files()
+        for value in ({"questions": [{"question": "色は？", "options": [{"label": "青"}, {"label": "release を承認する"}]}]},
+                      {"questions": []}, {"questions": ["x"]}, {}, None, {"questions": [{"options": [1, {"label": 2}]}]}):
+            with self.subTest(value):
+                self.assertIsNone(self.event("PreToolUse", tool_name="AskUserQuestion", tool_use_id="x", tool_input=value))
+                self.assertIsNone(self.event("PostToolUse", tool_name="AskUserQuestion", tool_use_id="x",
+                                             tool_input=value, tool_response={"answers": {"色は？": "release を承認する"}}))
+        self.assertEqual(before, self.files())
+        self.assertFalse(self.approved(plan))
+
+    def test_the_rejection_button_has_the_effect_of_a_rejection_message(self):
+        plan, earlier = self.plan(), self.plan("b", issue=102)
+        self.ask(earlier)
+        self.select(earlier, self.APPROVE)
+        self.ask(plan)
+        self.select(plan, "差し戻す")
+        self.assertFalse(self.approved(plan) or self.approved(earlier))
+        self.assertRefused(self.ask(plan))
+
+    def test_a_message_during_the_dialog_ends_it_only_when_it_rejects(self):
+        plan = self.plan()
+        self.ask(plan)
+        self.reply("<task-notification>完了</task-notification>")
+        self.reply(self.APPROVE)
+        self.assertFalse(self.approved(plan))
+        self.select(plan, self.APPROVE)
+        self.assertTrue(self.approved(plan))
+        second = self.plan("second", issue=102)
+        self.ask(second)
+        self.reply("差し戻す")
+        self.assertRefused(self.ask(second))
+
+    def test_a_rejection_message_ends_the_open_dialog_at_every_source_head(self):
+        for number, when in enumerate(("same", "moved")):
+            with self.subTest(when):
+                self.head.return_value = "2" * 40
+                plan = self.plan(when, issue=110 + number)
+                self.ask(plan)
+                self.head.return_value = "2" * 40 if when == "same" else "9" * 40
+                self.reply("差し戻す")
+                session = next(approval_order._folder(self.root).glob("session-*.json"))
+                self.assertIsNone(json.loads(session.read_text(encoding="utf-8"))["asked"])
+                self.select(plan, self.APPROVE)
+                self.assertFalse(self.approved(plan))
+                self.head.return_value = "2" * 40
+                self.assertRefused(self.ask(plan))
+                # The same plan can be registered again. The old dialog still approves nothing.
+                approval_order.register_plan(self.root, plan, self.text(plan))
+                self.select(plan, self.APPROVE)
+                self.assertFalse(approval_order._path(self.root, "approval", plan["plan_sha256"]).exists())
+
+    def test_a_rejection_during_the_dialog_withdraws_an_approval_of_another_session(self):
+        plan = self.plan()
+        self.ask(plan, session="two")
+        self.select(plan, self.APPROVE, session="two")
+        self.assertTrue(self.approved(plan))
+        self.ask(plan)
+        self.reply("差し戻す")
+        self.assertFalse(self.approved(plan))
+
+    def test_a_dialog_from_before_a_new_registration_writes_no_approval(self):
+        plan = self.plan()
+        self.ask(plan)
+        approval_order._end_plan(self.root, plan["plan_sha256"], "replaced")
+        approval_order.register_plan(self.root, plan, self.text(plan))
+        self.select(plan, self.APPROVE)
+        self.assertFalse(approval_order._path(self.root, "approval", plan["plan_sha256"]).exists())
+        self.ask(plan)
+        self.select(plan, self.APPROVE)
+        self.assertTrue(self.approved(plan))
+
+    def test_a_rejection_in_the_dialog_counts_in_every_state(self):
+        def damaged(plan):
+            approval_order._path(self.root, "plan", plan["plan_sha256"]).write_text("{", encoding="utf-8")
+
+        def registered_again(plan):
+            approval_order.register_plan(self.root, plan, self.text(plan) + "追加")
+
+        for number, change in enumerate((None, damaged, registered_again)):
+            for button, response in enumerate((None, {"answers": {}, "response": "差し戻す"},
+                                               {"answers": {"x": "差し戻す"}, "annotations": {"x": {"notes": "理由"}}})):
+                with self.subTest(change=number, response=response):
+                    index = 10 * number + button
+                    earlier = self.plan(f"e{index}", issue=400 + index)
+                    self.ask(earlier)
+                    self.select(earlier, self.APPROVE)
+                    self.assertTrue(self.approved(earlier))
+                    plan = self.plan(f"p{index}", issue=500 + index)
+                    self.ask(plan)
+                    if change is not None:
+                        change(plan)
+                    try:
+                        if response is None:
+                            self.select(plan, "差し戻す")
+                        else:
+                            self.event("PostToolUse", tool_name="AskUserQuestion", tool_use_id="call-1",
+                                       tool_input=approval_order.approval_question(self.text(plan)),
+                                       tool_response=response)
+                    except ApprovalOrderError:
+                        self.assertIs(damaged, change)
+                    self.assertFalse(self.approved(earlier))
+                    if change is damaged:
+                        approval_order._path(self.root, "plan", plan["plan_sha256"]).unlink()
+
+    def test_the_dialog_replaces_an_earlier_presentation_as_text(self):
+        plan = self.plan()
+        self.present(plan)
+        self.ask(plan)
+        self.reply(self.APPROVE)
+        self.assertFalse(self.approved(plan))
+
+    def test_a_plan_of_another_source_head_gets_no_dialog(self):
+        plan = self.plan()
+        self.head.return_value = "9" * 40
+        self.assertIn("Create the plan again", self.ask(plan)["hookSpecificOutput"]["permissionDecisionReason"])
+        self.assertIn("Create the plan again", self.stop(self.text(plan))["reason"])
+        self.assertIsNone(self.stop("終わりました。"))
+
+    def stop(self, text, active=False, dialog=True):
+        return approval_order.handle_event({
+            "hook_event_name": "Stop", "session_id": "one", "cwd": str(self.root),
+            "last_assistant_message": text, "stop_hook_active": active}, dialog=dialog)
+
+    def test_the_answer_is_held_back_again_after_each_dialog_and_message(self):
+        plan, other = self.plan(), self.plan("b", issue=102)
+        two = self.stop(self.text(plan) + "\n" + self.text(other))["reason"]
+        self.assertIn("approval_question", two)
+        self.assertNotIn("end the answer", two)
+        self.ask(plan)
+        self.select(plan, "リスクは何ですか？")
+        # The host still reports that it continues after a held answer.
+        self.assertEqual("block", self.stop("リスクはありません。", active=True)["decision"])
+        self.assertIsNone(self.stop("リスクはありません。", active=True))
+        self.reply("わかりました。")
+        self.assertEqual("block", self.stop("次に進みます。")["decision"])
+        self.ask(plan)
+        self.select(plan, "あとで決める")
+        self.assertIn("asked to wait or to stop and has sent no message since", self.stop("お待ちします。")["reason"])
+        self.assertIsNone(self.stop("お待ちします。", active=True))
+
+    def test_a_host_with_the_dialog_holds_back_a_request_without_buttons(self):
+        plan = self.plan()
+        stop = self.stop
+        self.assertIsNone(stop("まだ何も頼んでいません。"))
+        held = stop(self.text(plan))
+        self.assertEqual("block", held["decision"])
+        value = json.loads(next(line for line in held["reason"].splitlines() if line.startswith("{")))
+        self.assertEqual(approval_order.approval_question(self.text(plan)), value)
+        self.assertIsNone(self.ask(plan, value=value))
+        self.select(plan, "リスクは？")
+        # The owner asked a question. The next answer must offer the buttons again, but only once.
+        self.assertEqual("block", stop("質問への答えです。")["decision"])
+        self.assertIsNone(stop("質問への答えです。", active=True))
+        # A session without the tool ends with the text, and the message of the owner still counts.
+        self.assertIsNone(stop(self.text(plan), active=True))
+        self.reply(self.APPROVE)
+        self.assertTrue(self.approved(plan))
+        self.assertIsNone(stop(self.text(plan)))
+
+    def test_a_session_record_of_the_older_schema_counts_as_empty(self):
+        plan = self.plan()
+        self.ask(plan)
+        path = next(approval_order._folder(self.root).glob("session-*.json"))
+        old = {key: value for key, value in json.loads(path.read_text(encoding="utf-8")).items()
+               if key != "record_sha256"}
+        v1 = {**{key: value for key, value in old.items() if key not in ("asked", "held")},
+              "schema": "PASES_APPROVAL_ORDER_SESSION_V1"}
+        for record in (v1, {**old, "asked": {"plan_sha256": plan["plan_sha256"]}}, {**old, "asked": "x"}):
+            approval_order.write_record(self.root, path, record)
+            self.assertUnrecorded(self.select(plan, self.APPROVE))
+            self.assertFalse(self.approved(plan))
+        self.ask(plan)
+        self.select(plan, self.APPROVE)
+        self.assertTrue(self.approved(plan))
+
+    def test_the_hook_program_of_the_package_records_a_button(self):
+        # The program runs in its own process, so the source HEAD must be a real one.
+        git = ["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "start"], check=True)
+        head = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+        plan = {**self.plan(register=False), "source_head_sha40": head}
+        approval_order.register_plan(self.root, plan, self.text(plan))
+        hooks = json.loads((ROOT / "adapters/claude/hooks.json").read_text(encoding="utf-8"))["hooks"]
+        value = approval_order.approval_question(self.text(plan))
+
+        def event(name, hooks=hooks, **fields):
+            (entry,) = hooks[name]
+            _python, *arguments = shlex.split(entry["hooks"][0]["command"])
+            arguments = [str(ROOT / "runtime") if item.endswith("_ROOT}/runtime") else item for item in arguments]
+            result = subprocess.run([sys.executable, *arguments], cwd=self.root, capture_output=True, check=False,
+                                    input=json.dumps({"session_id": "one", "cwd": str(self.root),
+                                                      "hook_event_name": name, **fields}).encode("utf-8"))
+            self.assertEqual((0, b""), (result.returncode, result.stderr))
+            return json.loads(result.stdout) if result.stdout else None
+
+        codex = json.loads((ROOT / "adapters/openai/hooks.json").read_text(encoding="utf-8"))["hooks"]
+        self.assertIsNone(event("Stop", codex, stop_hook_active=False, last_assistant_message=self.text(plan)))
+        dialog = {"tool_name": "AskUserQuestion", "tool_use_id": "call-1"}
+        self.assertRefused(event("PreToolUse", **dialog, tool_input={**value, "answers": {}}))
+        self.assertIsNone(event("PreToolUse", **dialog, tool_input=value))
+        held = event("Stop", stop_hook_active=False, last_assistant_message=self.text(plan))
+        self.assertIn("AskUserQuestion", held["reason"])
+        self.assertIsNone(event("PreToolUse", **dialog, tool_input=value))
+        answer = {**value, "answers": {value["questions"][0]["question"]: self.APPROVE}}
+        self.assertIsNone(event("PostToolUse", **dialog, tool_input=answer, tool_response=answer))
         self.assertTrue(self.approved(plan))
 
     def test_the_terminal_records_only_a_typed_approval(self):
@@ -3429,6 +3884,10 @@ class ApprovalRequestTests(unittest.TestCase):
             approval_order.record_reply(self.root, "one", "承認する")
         self.assertEqual((False, None), tuple(cli._approval_request(self.root, merge, "依頼")[key] for key in (
             "approval_required", "presentation")))
+        self.assertIsNone(cli._approval_request(self.root, merge, "依頼")["approval_question"])
+        self.assertIn("ボタンが出ないときは、どちらかの文だけを送ってください。", REPLY)
+        self.assertEqual(approval_order.approval_question("別の依頼"),
+                         cli._approval_request(self.root, self.plan("ADC_APPROVE"), "別の依頼")["approval_question"])
         self.assertNotIn("記録にありません", self.text(merge)[0])
 
     def merge_case(self):
