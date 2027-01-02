@@ -922,7 +922,7 @@ Phase, Readiness, Verification, review, PR, and delivery readers accept only the
 
 Missing, stale, duplicated, edited, or mismatched epoch state fails closed.
 
-`pr ensure` checks the association mode of its requested body against the live pull request. It leaves the PR metadata unchanged.
+`pr ensure` checks the association mode of its requested body against the live pull request. It reports a different title or body and leaves the PR metadata unchanged ([REQ-RT-037](runtime-spec.md#req-rt-037)).
 
 <a id="req-f01-043"></a>
 <a id="req-f01-043-agent-neutral-local-eligibility"></a>

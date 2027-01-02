@@ -17,6 +17,7 @@
   - [4.3 DES-RT-003 Implementation-base resolution ownership](#43-des-rt-003-implementation-base-resolution-ownership)
   - [4.4 DES-RT-004 Workspace binding and publication](#44-des-rt-004-workspace-binding-and-publication)
   - [4.5 DES-RT-005 Review-PR establishment sequence](#45-des-rt-005-review-pr-establishment-sequence)
+  - [4.6 DES-RT-037 Comparison of the pull request text](#46-des-rt-037-comparison-of-the-pull-request-text)
 - [5 DES-RT-006 Failure handling](#5-des-rt-006-failure-handling)
 - [6 Migration gate policy](#6-migration-gate-policy)
 - [7 DES-F01 Consumer Activation setup](#7-des-f01-consumer-activation-setup)
@@ -118,6 +119,7 @@
   - [20.2 DES-APR-002 The owner can open the complete contract](#202-des-apr-002-the-owner-can-open-the-complete-contract)
   - [20.3 DES-APR-003 The approval of User Review permits its merge](#203-des-apr-003-the-approval-of-user-review-permits-its-merge)
   - [20.4 DES-APR-004 The owner answers with a button](#204-des-apr-004-the-owner-answers-with-a-button)
+  - [20.5 DES-APR-005 A wrong or long summary is reported early](#205-des-apr-005-a-wrong-or-long-summary-is-reported-early)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -129,6 +131,7 @@
 - [DES-RT-003](#des-rt-003) — 4.3 DES-RT-003 Implementation-base resolution ownership
 - [DES-RT-004](#des-rt-004) — 4.4 DES-RT-004 Workspace binding and publication
 - [DES-RT-005](#des-rt-005) — 4.5 DES-RT-005 Review-PR establishment sequence
+- [DES-RT-037](#des-rt-037) — 4.6 DES-RT-037 Comparison of the pull request text
 - [DES-RT-006](#des-rt-006) — 5 DES-RT-006 Failure handling
 - [DES-F01-001](#des-f01-001) — 7.1 DES-F01-001 Repository-scoped migration routing
 - [DES-F01-002](#des-f01-002) — 7.2 DES-F01-002 Activation locator and setup
@@ -212,6 +215,7 @@
 - [DES-APR-002](#des-apr-002) — 20.2 DES-APR-002 The owner can open the complete contract
 - [DES-APR-003](#des-apr-003) — 20.3 DES-APR-003 The approval of User Review permits its merge
 - [DES-APR-004](#des-apr-004) — 20.4 DES-APR-004 The owner answers with a button
+- [DES-APR-005](#des-apr-005) — 20.5 DES-APR-005 A wrong or long summary is reported early
 <!-- heading-map:end -->
 
 
@@ -314,7 +318,17 @@ Compatibility: `execution_adoption.py` reads the adoption epoch of Issue #63 and
 
 `work.ensure_pull_request` checks the binding, the worktree, and the remote HEAD. It searches the exact base and head, then reuses or creates one pull request. It reads the pull request back, adds a PRBinding to the forward-only history, and stores a checkpoint.
 
-When the base moved, it needs the proof of the first pull request or of a verified Activation advance. An Issue with an epoch uses the effective base of [DES-F01-114](#des-f01-114). No step changes the Phase or merges the pull request.
+When the base moved, it needs the proof of the first pull request or of a verified Activation advance. An Issue with an epoch uses the effective base of [DES-F01-114](#des-f01-114). No step changes the Phase or merges the pull request. [DES-RT-037](#des-rt-037) compares the texts after that.
+
+<a id="des-rt-037"></a>
+<a id="des-rt-037-comparison-of-the-pull-request-text"></a>
+### 4.6 DES-RT-037 Comparison of the pull request text
+
+- Implementation modules for REQ-RT-037: `runtime/p_ases/cli.py`.
+
+`cli.py` compares the texts after `work.ensure_pull_request` returned, so the binding of a HEAD never depends on them. An automatic update was rejected. It could overwrite a correction of the owner on GitHub, and after the start of User Review it would make the Readiness invalid.
+
+The condition for a started User Review is one function, which `delivery run` also uses. The session file alone is not enough, because it stays after a rework.
 
 <a id="des-rt-006"></a>
 <a id="des-rt-006-failure-handling"></a>
@@ -1322,7 +1336,7 @@ The form is a separate file, and `delivery run` does not make it silently. The P
 <a id="des-run-002-one-command-runs-the-mechanical-steps"></a>
 ### 19.2 DES-RUN-002 One command runs the mechanical steps
 
-`delivery_run.py` contains the order of the steps and the rule for usable evidence. `cli.py` gives it the functions of the separate commands and reads the JSON result that each one prints. There is no second calculation of a result, so the two ways cannot differ. Each function also keeps its readbacks before and after a write.
+`delivery_run.py` contains the order of the steps and the rule for usable evidence. `cli.py` gives it the functions of the separate commands and reads the JSON result that each one prints. There is no second calculation of a result, so the two ways cannot differ. Each function also keeps its readbacks before and after a write. The check of the request for the owner comes directly after the state, before a planned command can start ([DES-APR-005](#des-apr-005)).
 
 Two functions got an addition. The gate of `verification final` can leave out a result that is not `PASS`, and the input of Acceptance can get its digest as its name. Two different inputs therefore never meet in one file. `verification collect` and the run share the function that checks and saves one observation. The run reads the pull request once before and once after all records of one command, and not once for each record. It drops earlier read values first, because a command can run for minutes and an unrelated comment can arrive.
 
@@ -1337,6 +1351,8 @@ The runtime cannot know whether the machine is the environment of an entry. `--e
 ### 19.3 DES-RUN-003 The command stops for another role and continues later
 
 A file with the progress was rejected. It would be a second source next to the records, and a stop between two writes could leave it wrong. Every record already names its exact subject, so the next step follows from the records.
+
+A wrong approval summary is `NEEDED` and not `BLOCKED`. Its correction changes no file of the work, and `BLOCKED` would name `issue verification-rework` in the phase `verification`.
 
 Only the evidence, the self-audit, and the review are reused, because their work is slow or belongs to another role. The gates are calculated again: this is cheap, finds a changed check, and repairs an old result without a special case. The time of a form is compared with the newest saved result and not only with a passing one. Publication was already safe to repeat, because it searches for the equal comment first.
 
@@ -1364,12 +1380,13 @@ The preview follows the same path as the run, and each step stops before its act
 | [REQ-APR-002](../specs/runtime-spec.md#req-apr-002) | [DES-APR-002](#des-apr-002) | `ORA-APR-002`; `TST-APR-002` |
 | [REQ-APR-003](../specs/runtime-spec.md#req-apr-003) | [DES-APR-003](#des-apr-003) | `ORA-APR-003`; `TST-APR-003` |
 | [REQ-APR-004](../specs/runtime-spec.md#req-apr-004) | [DES-APR-004](#des-apr-004) | `ORA-APR-004`; `TST-APR-004` |
+| [REQ-APR-005](../specs/runtime-spec.md#req-apr-005) | [DES-APR-005](#des-apr-005) | `ORA-APR-005`; `TST-APR-005` |
 
 <a id="des-apr-001"></a>
 <a id="des-apr-001-the-owner-can-read-the-request"></a>
 ### 20.1 DES-APR-001 The owner can read the request
 
-`approval_request.py` reads the summary and writes the text. It reads no file and no GitHub data, so the same facts always give the same text. `cli.py` collects the facts through the existing record search. The author writes the summary, because the runtime cannot say in plain words what a change means. The Independent Review and the owner see the same section. The runtime writes every result, because an author could state a pass that no record has.
+`approval_request.py` reads the summary and writes the text. It reads no file and no GitHub data, so the same facts always give the same text. `cli.py` collects the facts through the existing record search. The author writes the summary, because the runtime cannot say in plain words what a change means. The Independent Review and the owner see the same section. The runtime writes every result, because an author could state a pass that no record has. [DES-APR-005](#des-apr-005) describes the length of the text.
 
 The earlier rule searched an answer for two SHAs. The registration now stores the request text, and the rule searches for this text. This binds the reply to what the owner read, which two SHAs did not do. A new plan for the same Issue and operation ends the older one. Two plans can have equal facts, for example after a new commit with the same summary. The number of the request keeps their texts different, and the registration refuses an equal text. An old text therefore never approves a newer plan.
 
@@ -1379,7 +1396,7 @@ The earlier rule searched an answer for two SHAs. The registration now stores th
 <a id="des-apr-002-the-owner-can-open-the-complete-contract"></a>
 ### 20.2 DES-APR-002 The owner can open the complete contract
 
-A draft publication was rejected, because it sets a pointer and the first approval requires that none exists. A file in the repository was rejected by the owner. A comment on the Issue needs no new permission and opens on a phone. `owner-authorize-plan` stays read-only, so the write is a command of its own. The comment has no `PASES_` marker, because the phase check reads a comment with such a marker as a record of started work, and no carrier reader finds the comment.
+A draft publication was rejected, because it sets a pointer and the first approval requires that none exists. A file in the repository was rejected by the owner. A comment on the Issue needs no new permission and opens on a phone. `owner-authorize-plan` stays read-only, so the write is a command of its own. The comment has no `PASES_` marker, because the phase check reads a comment with such a marker as a record of started work, and no carrier reader finds the comment. `adc propose` checks the length before the write ([DES-APR-005](#des-apr-005)).
 
 - Implementation modules for REQ-APR-002: `runtime/p_ases/adc.py`; `runtime/p_ases/owner_authorization.py`; `runtime/p_ases/cli.py`.
 
@@ -1414,3 +1431,17 @@ The answer after the hold may be text, so a session without the tool can still g
 `delivery next` names `approval_question` in each step that needs an approval: the contract, User Review, and the merge.
 
 - Implementation modules for REQ-APR-004: `runtime/p_ases/approval_order.py`; `runtime/p_ases/approval_request.py`; `runtime/p_ases/next_action.py`; `runtime/p_ases/cli.py`.
+
+<a id="des-apr-005"></a>
+<a id="des-apr-005-a-wrong-or-long-summary-is-reported-early"></a>
+### 20.5 DES-APR-005 A wrong or long summary is reported early
+
+`approval_request.py` writes the longest possible request with the same functions as the real one, and counts it. A separate estimate could become different from the real text. The early check reads the text on GitHub and not the local file, because the request uses the text on GitHub.
+
+`pr ensure` reports a wrong summary and does not stop before it creates the pull request. A project in `external_reviewer` mode needs no summary, and one rule for a new and an existing pull request is enough.
+
+`adc_preflight.py` adds the result for the summary to the report of the command and calculates the digest of the report again. The preflight inside the owner plan does not have this addition. A plan for `ADC_POINTER_REPAIR` can name an older contract without a summary, and a plan that already exists must still be usable. The plan binds the digest of its own report, so its check does not change. The preflight still reads no GitHub data, and therefore it gives the space that is left for the title.
+
+A cut in the description of a finding was rejected, because it can change the meaning. A link to the comment of the review was rejected too, because this comment is optional.
+
+- Implementation modules for REQ-APR-005: `runtime/p_ases/approval_request.py`; `runtime/p_ases/adc_preflight.py`; `runtime/p_ases/delivery_run.py`; `runtime/p_ases/cli.py`.

@@ -461,7 +461,7 @@ Treat the missing old ExecutionBinding as an absent capability. Work stops, and 
 
 The persisted files select the identity: the epoch and its attachment, the V1 Binding, or the sealed adoption of Issue #63. The Issue number does not select it. An active epoch must not coexist with a V1 Binding, and an invalid epoch never falls back to another identity. Readiness cites only the files of the validated identity, and each cited file must exist.
 
-`pr ensure` validates the exact standalone association mode declared by the requested body against the live PR and leaves PR metadata unchanged.
+`pr ensure` validates the exact standalone association mode declared by the requested body against the live PR. It reports a different title or body and leaves PR metadata unchanged.
 
 <a id="des-f01-043"></a>
 <a id="des-f01-043-shared-local-eligibility-guard"></a>

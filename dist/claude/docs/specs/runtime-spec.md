@@ -23,6 +23,7 @@
   - [3.9 REQ-RT-036 Restore of a contract without loss](#39-req-rt-036-restore-of-a-contract-without-loss)
   - [3.10 REQ-RT-008 Self-review and delivery](#310-req-rt-008-self-review-and-delivery)
   - [3.11 REQ-RT-009 Failure, logging, and cleanup](#311-req-rt-009-failure-logging-and-cleanup)
+  - [3.12 REQ-RT-037 A different pull request text is reported](#312-req-rt-037-a-different-pull-request-text-is-reported)
 - [4 REQ-RT-010 Observable behavior](#4-req-rt-010-observable-behavior)
 - [5 REQ-RT-011 Data and API formats](#5-req-rt-011-data-and-api-formats)
 - [6 REQ-RT-012 Security and privacy](#6-req-rt-012-security-and-privacy)
@@ -96,6 +97,7 @@
   - [26.2 REQ-APR-002 The owner can open the complete contract](#262-req-apr-002-the-owner-can-open-the-complete-contract)
   - [26.3 REQ-APR-003 The approval of User Review permits its merge](#263-req-apr-003-the-approval-of-user-review-permits-its-merge)
   - [26.4 REQ-APR-004 The owner answers with a button](#264-req-apr-004-the-owner-answers-with-a-button)
+  - [26.5 REQ-APR-005 A wrong or long summary is reported early](#265-req-apr-005-a-wrong-or-long-summary-is-reported-early)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -111,6 +113,7 @@
 - [REQ-RT-036](#req-rt-036) — 3.9 REQ-RT-036 Restore of a contract without loss
 - [REQ-RT-008](#req-rt-008) — 3.10 REQ-RT-008 Self-review and delivery
 - [REQ-RT-009](#req-rt-009) — 3.11 REQ-RT-009 Failure, logging, and cleanup
+- [REQ-RT-037](#req-rt-037) — 3.12 REQ-RT-037 A different pull request text is reported
 - [REQ-RT-010](#req-rt-010) — 4 REQ-RT-010 Observable behavior
 - [REQ-RT-011](#req-rt-011) — 5 REQ-RT-011 Data and API formats
 - [REQ-RT-012](#req-rt-012) — 6 REQ-RT-012 Security and privacy
@@ -166,6 +169,7 @@
 - [REQ-APR-002](#req-apr-002) — 26.2 REQ-APR-002 The owner can open the complete contract
 - [REQ-APR-003](#req-apr-003) — 26.3 REQ-APR-003 The approval of User Review permits its merge
 - [REQ-APR-004](#req-apr-004) — 26.4 REQ-APR-004 The owner answers with a button
+- [REQ-APR-005](#req-apr-005) — 26.5 REQ-APR-005 A wrong or long summary is reported early
 <!-- heading-map:end -->
 
 
@@ -260,7 +264,7 @@ The body has exactly one separate line `Closes #N` or `Refs #N` for this Issue. 
 
 The command uses the one open pull request with the exact base and head, or it creates one that is not a draft. It stops for a draft, a fork, a closed match, or more than one match. It never rewrites, converts, or duplicates a pull request. After a lost response it searches again and does not send a second request to create one.
 
-After that, the command reads the pull request back and checks its repository, base, head, HEAD SHA, and state. It stores an immutable PRBinding and a checkpoint below `.p_ases/`. A later HEAD of the same branch uses the same pull request and adds a new PRBinding. The command changes no Issue label. For a normal binding, it does not change or compare the title and the body of an existing pull request.
+After that, the command reads the pull request back and checks its repository, base, head, HEAD SHA, and state. It stores an immutable PRBinding and a checkpoint below `.p_ases/`. A later HEAD of the same branch uses the same pull request and adds a new PRBinding. The command changes no Issue label. It never changes the title or the body of an existing pull request, and it reports a difference ([REQ-RT-037](#req-rt-037)).
 
 Required Checks that are pending do not stop this command. They stop the later gates.
 
@@ -343,6 +347,25 @@ Before the merge of a pull request with `Refs #N`, its title, body, and commit m
 An invalid profile stops a command that needs it before any work. An unknown scope never becomes broader. Commands run other programs without a shell. The runner of Plan and gate commands has a time limit and an output limit, and it replaces given secrets in the output. A failed GitHub request names its method and endpoint. Tokens and payload contents are never printed.
 
 When a GitHub identity or result is unclear, the command stops, or it reads the state again. It does not repeat a write that may have succeeded. Local records are replaced in one step, so a failed write keeps the earlier record, and its temporary file is removed. Skipped targets and unexecuted platform tests are reported as unverified, not passed.
+
+<a id="req-rt-037"></a>
+<a id="req-rt-037-a-different-pull-request-text-is-reported"></a>
+### 3.12 REQ-RT-037 A different pull request text is reported
+
+`pr ensure` compares the title and the body of an existing pull request with `--title` and the content of `--body-file`. Before the comparison, it makes the line ends equal and ignores white space at the start and the end of the complete text.
+
+When the title or the body differs, the status is `PR_TEXT_NEEDS_CHANGE` instead of `PR_READY`, and the exit code is 2. `reasons` names what differs and how to correct it. The PRBinding and the checkpoint are saved as for `PR_READY`, because they do not contain these texts. When both are equal, the result does not change.
+
+The command never writes the title or the body of an existing pull request. The correction depends on the state:
+
+| State | Correction that the reason names |
+|---|---|
+| Before User Review starts | Change the pull request with `gh pr edit`, or correct the title or the file. Then run the same command again. |
+| After User Review started | Do not change the pull request. Use the title and the body that it has now. A necessary change needs an approved rework (`USER_REVIEW_REWORK`). |
+
+User Review started when the Issue has `phase:user-review`, or when it has `phase:verification` and a local User Review session of this HEAD exists. A rework returns the Issue to an earlier phase, so the first row applies again.
+
+For an Issue with an execution epoch, a difference still stops the command.
 
 <a id="req-rt-010"></a>
 <a id="req-rt-010-observable-behavior"></a>
@@ -947,7 +970,7 @@ A damaged local record ends no command with an unhandled exception. This also ap
 
 A contract that leads to `ready` names `docs/testing/traceability.md` in the Testing entry of its Artifact impact. This also applies when the work does not change that file. The contract template and the `adc-authoring` Skill state this rule.
 
-`adc preflight --candidate` reads the Artifact impact in the same way as the `ready` gate. It returns `BLOCKED` when the contract declares test documents without the traceability matrix, or when the Artifact impact cannot be read. The message names the entry to correct. An owner plan that approves or supersedes a contract uses this preflight, so it stops before the owner is asked. A later scope record does not replace the entry in the contract.
+`adc preflight --candidate` reads the Artifact impact in the same way as the `ready` gate. It returns `BLOCKED` when the contract declares test documents without the traceability matrix, or when the Artifact impact cannot be read. The message names the entry to correct. The command also checks the approval summary ([REQ-APR-005](#req-apr-005)). An owner plan that approves or supersedes a contract uses this preflight, so it stops before the owner is asked. A later scope record does not replace the entry in the contract.
 
 A contract can declare Testing as `not applicable` or `unchanged` with a reason. The preflight does not block it. Its report contains a notice that a single or child Issue cannot enter `ready` with this contract, and the plan command prints the notice. The preflight does not read GitHub and therefore does not decide the Issue kind. Contracts that are already approved stay readable, and the `ready` gate keeps its own check.
 
@@ -1209,7 +1232,7 @@ A requirement without an Oracle or a test item in the matrix, and an Oracle with
 
 | Step | Action |
 |---|---|
-| State | Read the conditions of `delivery next` up to the `Closes` line. The Git hooks and the scope snapshot do not stop the command |
+| State | Read the conditions of `delivery next` up to the `Closes` line. The Git hooks and the scope snapshot do not stop the command. Then check the request for the owner ([REQ-APR-005](#req-apr-005)) |
 | Plan | Use the frozen Plan, or freeze the input of `--plan-input` |
 | Evidence | Run each planned command once, and record the result for every entry that names it |
 | Verification | Calculate the result. Save and publish it when it is `PASS` |
@@ -1231,7 +1254,7 @@ The command does not approve, review, start User Review, merge, or change a cont
 <a id="req-run-003-the-command-stops-for-another-role-and-continues-later"></a>
 ### 25.3 REQ-RUN-003 The command stops for another role and continues later
 
-A step has the status `DONE`, `REUSED`, `NEEDED`, `BLOCKED`, `WOULD_RUN`, or `NOTHING_TO_DO`. `NEEDED` names a decision or a result that the command cannot make: the Plan input, a manual observation, a command of another environment, the artifact type, the self-audit, or the Independent Review. `BLOCKED` names a check or a saved result that did not pass, also a failed manual observation. Both have a next step. For a manual observation and for the self-audit, the command writes a form without a result into `.p_ases/runs/`. It never writes over a form.
+A step has the status `DONE`, `REUSED`, `NEEDED`, `BLOCKED`, `WOULD_RUN`, or `NOTHING_TO_DO`. `NEEDED` names a decision or a result that the command cannot make: the Plan input, a manual observation, a command of another environment, the artifact type, the self-audit, the Independent Review, or a correction of the approval summary in the pull request text. `BLOCKED` names a check or a saved result that did not pass, also a failed manual observation. Both have a next step. For a manual observation and for the self-audit, the command writes a form without a result into `.p_ases/runs/`. It never writes over a form.
 
 The same command continues the work. It keeps no state of its own and reads the records again:
 
@@ -1249,7 +1272,7 @@ When the command is interrupted, by the keyboard, by a termination request, or b
 <a id="req-run-004-the-actions-are-visible-before-and-after-the-run"></a>
 ### 25.4 REQ-RUN-004 The actions are visible before and after the run
 
-`delivery run ISSUE --dry-run` shows each step, each planned command with its number of records, and each write to GitHub. It sends only read requests and writes no file. A step that depends on a later result shows the condition for its action.
+`delivery run ISSUE --dry-run` shows each step, each planned command with its number of records, and each write to GitHub. It sends only read requests and writes no file. A step that depends on a later result shows the condition for its action. A wrong approval summary is shown as the only step after the state, as in a normal run.
 
 A normal run names each step and each command on the error output before it starts. The result lists the steps with their seconds and their number of requests to GitHub, so a slow step is visible. The references of new comments stand under `writes`. An equal comment that existed before is not named there.
 
@@ -1287,15 +1310,15 @@ The request for a contract and the request for User Review also show what change
 
 The titles can also be Japanese: `承認の要約`, `何が変わるか`, `変わらないこと`, and `知っておくこと`. Each part is a list. A part without content has the entry `- なし`. The first part must name a change. A missing, repeated, or empty part and other text stop the command. A SHA, a short SHA with a digit and a letter, a number with nine or more digits, and an operation name also stop it. In a text that comes from a record, the request replaces them with a placeholder.
 
-The request for User Review adds the results of the saved records: the number of planned checks, the required checks of CI, the verdict of the Independent Review, the description of each finding that stays open, and a missing identifier of the reviewer. It states a pass only for a result that Readiness required. Requests for a rework, a recovery, or an exception show the facts of their plan.
+The request for User Review adds the results of the saved records: the number of planned checks, the required checks of CI, the verdict of the Independent Review, the description of each finding that stays open ([REQ-APR-005](#req-apr-005) gives the rule for long descriptions), and a missing identifier of the reviewer. It states a pass only for a result that Readiness required. Requests for a rework, a recovery, or an exception show the facts of their plan.
 
-`user-review start` checks the section in the pull request text and the data of the merge before it saves a session. After the start, a change of this text makes the Readiness invalid. For a User Review that began before this rule without the section, the request asks only for the result and says that the merge needs its own approval.
+`user-review start` checks the section in the pull request text, the length of the request, and the data of the merge before it saves a session. [REQ-APR-005](#req-apr-005) defines the earlier checks and the length. After the start, a change of this text makes the Readiness invalid. For a User Review that began before this rule without the section, the request asks only for the result and says that the merge needs its own approval.
 
 <a id="req-apr-002"></a>
 <a id="req-apr-002-the-owner-can-open-the-complete-contract"></a>
 ### 26.2 REQ-APR-002 The owner can open the complete contract
 
-The request for a contract has a link to its complete text. The link works on every device that can open GitHub. `adc propose ISSUE FILE` writes the text as a comment on the Issue. The comment starts with the statement that the contract is not approved. It is no carrier and no record: it has no record marker, sets no pointer, and shows no progress of the Issue, and no gate reads it as an approval. The command writes the same text only once and reads it back. It writes nothing for a closed Issue, an invalid contract, or a contract without the approval summary.
+The request for a contract has a link to its complete text. The link works on every device that can open GitHub. `adc propose ISSUE FILE` writes the text as a comment on the Issue. The comment starts with the statement that the contract is not approved. It is no carrier and no record: it has no record marker, sets no pointer, and shows no progress of the Issue, and no gate reads it as an approval. The command writes the same text only once and reads it back. It writes nothing for a closed Issue, an invalid contract, a contract without the approval summary, or a request that is too long ([REQ-APR-005](#req-apr-005)).
 
 The contract is never committed to the Git repository for this purpose.
 
@@ -1323,7 +1346,7 @@ The Setup pull request of Consumer Activation, an exception merge, a Ruleset, a 
 
 On a host with a question dialog whose answer reaches the hooks, the agent asks for every approval of a registered plan with this dialog. It shows the complete, unchanged request text and two buttons: `この計画を承認する` and `差し戻す`. The output of each plan command has the exact input of the dialog under `approval_question`. It is `null` when no approval is needed. Claude Code is such a host.
 
-`RULESET_PLAN_APPLY` is the exception, because its request must show the plan SHA ([REQ-F01-015](workflow-spec.md#req-f01-015)), and the Skill also shows the diff; it uses the buttons for an approval without a registered plan. Before the dialog opens, the agent sends the owner each link and file that the request names.
+`RULESET_PLAN_APPLY` is the exception, because its request must show the plan SHA ([REQ-F01-015](workflow-spec.md#req-f01-015)), and the Skill also shows the diff; it uses the buttons for an approval without a registered plan. Before the dialog opens, the agent sends the owner each link and file that the request names, and each text under `request_details` ([REQ-APR-005](#req-apr-005)).
 
 Before the dialog opens, the runtime compares its input with the registered request. A dialog with the approval button opens only with exactly one active plan, its complete text, and the two buttons, and only at the source HEAD of the plan. A changed text, another question in the same dialog, and an answer that the agent wrote in advance stop it, and the agent gets the reason. While a plan waits for its approval, a dialog with another approval phrase as a button also does not open. Other dialogs do not change.
 
@@ -1340,3 +1363,40 @@ So a session without the question dialog can end the answer with the request tex
 An approval without a registered plan, for example of a release, a tag, a parent Issue, or the choice to skip the Ruleset, has no `approval_question`. The agent asks for it in the same dialog with its own button names that name the action. The runtime records no such answer, and the rules for this approval do not change.
 
 The record keeps digests and times, and no text of an answer. A program that changes the hook events or the local records is outside this boundary, as for a message.
+
+<a id="req-apr-005"></a>
+<a id="req-apr-005-a-wrong-or-long-summary-is-reported-early"></a>
+### 26.5 REQ-APR-005 A wrong or long summary is reported early
+
+A wrong approval summary and a request that is too long are reported before the Independent Review.
+
+**Length.** A request that comes from an approval summary has at most 1,900 characters. The runtime counts UTF-16 units, so an emoji counts as two. The question dialog of Claude Code refuses a longer text and names its limit only as about 2,000 characters. The lower value keeps a margin. The reason gives the current length and the limit, and says to shorten the summary.
+
+Some values are not known at the time of an early check. The check uses their longest form:
+
+- five digits for the number of checks and for the number of the request, twelve digits for a comment ID, and three digits for the number of open findings;
+- the longer one of `ADC_APPROVE` and `ADC_SUPERSEDE`, of a link and an attached file, and of a review with and without a missing identifier.
+
+A request that passed the check in `pr ensure`, `delivery run`, or `adc propose` therefore stays within the limit, as long as the numbers stay in this range and the title of the Issue, the summary, and the required checks do not change.
+
+**Pull request.** These checks apply to an ordinary Issue in `solo_owner` mode. They read the current text on GitHub.
+
+| Command | Result for a wrong summary or a request that is too long |
+|---|---|
+| `pr ensure` | `PR_TEXT_NEEDS_CHANGE` with the exit code 2 and the reason, as in [REQ-RT-037](#req-rt-037). After User Review started, it does not check the summary, because the text cannot change any more. |
+| `delivery run` | The step `approval-request` has the status `NEEDED`, and no later step starts. The result is `STOPPED`, or `PREVIEW` with `--dry-run`. Without a problem, the output has no such step. |
+| `user-review start` | The command stops before it saves a session. |
+
+When the project profile cannot be read, `pr ensure` says under `reasons` that it did not check the summary. Without another problem, the status stays `PR_READY` and the exit code 0. `delivery run` is `BLOCKED` in this case.
+
+**Contract.**
+
+| Command | Result |
+|---|---|
+| `adc preflight --candidate` | A wrong summary is in `blockers`. The command does not read GitHub, so it counts the request without the title of the Issue. When no title fits, this is in `blockers`. When fewer than 256 characters are left for the title, `notices` gives their number. This check is for a new approval or a replacement. `ADC_POINTER_REPAIR` does not need it, and the message says so. |
+| `adc propose` | It counts the request with the title of the Issue and stops before it writes a comment. |
+| `delivery owner-authorize-plan` for `ADC_APPROVE` and `ADC_SUPERSEDE` | It counts the exact request and stops before it writes a plan. |
+
+**Long findings.** When the descriptions of open findings make the request for User Review too long, the request gives their number instead, and says that the agent sent the descriptions in the conversation before it. The output of the plan command then has the complete descriptions from the saved review under `request_details`, without a cut or a replacement. The agent sends them to the owner before the dialog opens. Otherwise the request and the output do not change.
+
+A request without an approval summary, for example for an exception or a recovery, has no such check. After User Review started, a length does not stop the request.

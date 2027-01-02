@@ -19,7 +19,7 @@ Target release: <explicit value or unspecified>
 
 ### What to know
 
-- <one risk, one open question, or one fact that was not checked; `- なし` when there is none>
+- <one risk, one open question, or one fact that was not checked; `- なし` when there is none. The complete request with this section has at most 1,900 characters>
 
 ## Issue and scope
 

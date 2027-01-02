@@ -85,6 +85,8 @@ The CLI cases use the current P-ASES commands. A case for old records or for an 
     - [2.36.1 ORA-F01-208 Expected result](#2361-ora-f01-208-expected-result)
   - [2.37 TST-F01-209 Setting inventory in every Activation result](#237-tst-f01-209-setting-inventory-in-every-activation-result)
     - [2.37.1 ORA-F01-209 Expected result](#2371-ora-f01-209-expected-result)
+  - [2.38 TST-RT-037 A different pull request text is reported](#238-tst-rt-037-a-different-pull-request-text-is-reported)
+    - [2.38.1 ORA-RT-037 Expected result](#2381-ora-rt-037-expected-result)
 - [3 Owner authorization runtime tests](#3-owner-authorization-runtime-tests)
   - [3.1 TST-OAC-002 Operator-reported trust boundary](#31-tst-oac-002-operator-reported-trust-boundary)
     - [3.1.1 ORA-OAC-002 Expected result](#311-ora-oac-002-expected-result)
@@ -213,6 +215,8 @@ The CLI cases use the current P-ASES commands. A case for old records or for an 
     - [13.3.1 ORA-APR-003 Only the named merge needs no other reply](#1331-ora-apr-003-only-the-named-merge-needs-no-other-reply)
   - [13.4 TST-APR-004 The owner answers with a button](#134-tst-apr-004-the-owner-answers-with-a-button)
     - [13.4.1 ORA-APR-004 Only the answer of the exact dialog approves the plan](#1341-ora-apr-004-only-the-answer-of-the-exact-dialog-approves-the-plan)
+  - [13.5 TST-APR-005 A wrong or long summary is reported early](#135-tst-apr-005-a-wrong-or-long-summary-is-reported-early)
+    - [13.5.1 ORA-APR-005 Every early check gives the reason](#1351-ora-apr-005-every-early-check-gives-the-reason)
 <!-- contents:end -->
 
 <!-- heading-map:start -->
@@ -291,6 +295,8 @@ The CLI cases use the current P-ASES commands. A case for old records or for an 
 - [ORA-F01-208](#ora-f01-208) — 2.36.1 ORA-F01-208 Expected result
 - [TST-F01-209](#tst-f01-209) — 2.37 TST-F01-209 Setting inventory in every Activation result
 - [ORA-F01-209](#ora-f01-209) — 2.37.1 ORA-F01-209 Expected result
+- [TST-RT-037](#tst-rt-037) — 2.38 TST-RT-037 A different pull request text is reported
+- [ORA-RT-037](#ora-rt-037) — 2.38.1 ORA-RT-037 Expected result
 - [TST-OAC-002](#tst-oac-002) — 3.1 TST-OAC-002 Operator-reported trust boundary
 - [ORA-OAC-002](#ora-oac-002) — 3.1.1 ORA-OAC-002 Expected result
 - [TST-OAC-003](#tst-oac-003) — 3.2 TST-OAC-003 Exact plan and live-subject validation
@@ -409,6 +415,8 @@ The CLI cases use the current P-ASES commands. A case for old records or for an 
 - [ORA-APR-003](#ora-apr-003) — 13.3.1 ORA-APR-003 Only the named merge needs no other reply
 - [TST-APR-004](#tst-apr-004) — 13.4 TST-APR-004 The owner answers with a button
 - [ORA-APR-004](#ora-apr-004) — 13.4.1 ORA-APR-004 Only the answer of the exact dialog approves the plan
+- [TST-APR-005](#tst-apr-005) — 13.5 TST-APR-005 A wrong or long summary is reported early
+- [ORA-APR-005](#ora-apr-005) — 13.5.1 ORA-APR-005 Every early check gives the reason
 <!-- heading-map:end -->
 
 
@@ -982,6 +990,20 @@ A stop while the pull request is open keeps its number, and setup records the pu
 #### 2.37.1 ORA-F01-209 Expected result
 
 Every result has the five settings with a state of [REQ-F01-209](../specs/workflow-spec.md#req-f01-209). A skipped Ruleset gives `SKIPPED` for the Ruleset and the effective policy. No unverified setting is `VERIFIED`.
+
+<a id="tst-rt-037"></a>
+<a id="tst-rt-037-a-different-pull-request-text-is-reported"></a>
+### 2.38 TST-RT-037 A different pull request text is reported
+
+Requirement: [REQ-RT-037](../specs/runtime-spec.md#req-rt-037). Design: [DES-RT-037](../design/runtime-design.md#des-rt-037).
+
+**Setup and action:** Use `tests/test_owner_authorization.py` and `tests/test_pr_ensure.py`. Run `pr ensure` for an existing pull request with another title, another body, both, and only other line ends and outer white space. Repeat it in `phase:user-review`, in `phase:verification` with and without a session of this HEAD, and in `phase:execution` with the session of an earlier review.
+
+<a id="ora-rt-037"></a>
+<a id="ora-rt-037-expected-result"></a>
+#### 2.38.1 ORA-RT-037 Expected result
+
+Each difference gives `PR_TEXT_NEEDS_CHANGE`, the exit code 2, and a reason that names only the text that differs. The binding is saved, and no request writes to the pull request. Equal texts give the same `PR_READY` result as before. After the start of User Review, the reason names the rework and no change of the pull request. After a rework, it names `gh pr edit` again.
 
 <a id="issue-81-standard-host-owner-authorization-runtime-tests"></a>
 <a id="owner-authorization-runtime-tests"></a>
@@ -1929,7 +1951,7 @@ Requirement: [REQ-APR-001](../specs/runtime-spec.md#req-apr-001). Design: [DES-A
 <a id="ora-apr-001-the-request-is-complete-and-shows-no-sha"></a>
 #### 13.1.1 ORA-APR-001 The request is complete and shows no SHA
 
-Every request names the work, the effect, and the replies, and has no SHA and no operation name. An incomplete summary stops with the expected form, and no session is saved. The results equal the saved records. The description of an open finding and a missing identifier are visible, and a closed finding is not. A review without the summary asks only for the result.
+Every request names the work, the effect, and the replies, and has no SHA and no operation name. An incomplete summary stops with the expected form, and no session is saved. The results equal the saved records. The description of an open finding and a missing identifier are visible, and a closed finding is not. [ORA-APR-005](#ora-apr-005) gives the result for long descriptions. A review without the summary asks only for the result.
 
 <a id="tst-apr-002"></a>
 <a id="tst-apr-002-the-owner-can-open-the-complete-contract"></a>
@@ -1978,3 +2000,19 @@ Send a message and a rejection while the dialog is open, also at another source 
 The approval button and a typed approval phrase each give one approval of exactly this plan. Every other answer, and every changed, old, or foreign event, gives none. A dialog that differs from the exact input does not open, and the reason names `approval_question`. A dialog with an approval phrase as a button does not open while a plan waits, and opens when no plan waits. Dialogs for other questions are not stopped. A selected approval that is not recorded returns a reason, also when an earlier approval of the same plan exists and when a record is damaged. A hook that runs twice returns none.
 
 A rejection in the dialog withdraws the same approvals as a message. A host with the dialog never ends the first answer that asks with text only, and holds back again after each answered dialog and each message, but not after a dialog without an answer. Without the dialog, the results of a text request do not change. Each plan command that needs an approval returns the input of the dialog, and a permitted merge returns none. `delivery next` names the dialog. No text of an answer is stored.
+
+<a id="tst-apr-005"></a>
+<a id="tst-apr-005-a-wrong-or-long-summary-is-reported-early"></a>
+### 13.5 TST-APR-005 A wrong or long summary is reported early
+
+Requirement: [REQ-APR-005](../specs/runtime-spec.md#req-apr-005). Design: [DES-APR-005](../design/runtime-design.md#des-apr-005).
+
+**Setup and action:** Use `tests/test_owner_authorization.py`, `tests/test_verification_cli.py`, and `tests/test_p_ases_cli.py`. Use a missing summary, a wrong form, a SHA, and a request with the exact limit and with one more character, also with emoji. Give them to `pr ensure`, `delivery run`, its preview, `user-review start`, `adc preflight --candidate`, `adc propose`, and the plan for a contract. Repeat the pull request commands in `external_reviewer` mode, without a readable profile, in the phase `verification`, and after the start of User Review. Compare the early length with every form of the real request. Use long and short descriptions of open findings.
+
+<a id="ora-apr-005"></a>
+<a id="ora-apr-005-every-early-check-gives-the-reason"></a>
+#### 13.5.1 ORA-APR-005 Every early check gives the reason
+
+Each command gives the reason with the length and the limit, or with the wrong part. `delivery run` starts no planned command, records nothing, writes nothing to GitHub, and does not name the rework. `user-review start` saves no session, `adc propose` writes no comment, and no plan file exists. The exact limit passes everywhere. The preflight reads no GitHub data and gives the space that is left for the title, and the plan for a pointer repair does not need a summary.
+
+No real request is longer than the early length. Long descriptions are replaced by their number, and `request_details` has each of them complete. With short descriptions, the request and the output are the same as before. The other mode and a started review give no reason for the summary.
